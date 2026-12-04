@@ -544,6 +544,44 @@ await p.waitForTimeout(600);
   );
   await p3.close();
 }
+// AI help : sa section de configuration, après Vector ; un jeton en clair est refusé sur place et jamais stocké
+await p.click('[data-view="config"]');
+await p.waitForTimeout(300);
+{
+  const titles = (await p.locator('#cfg-form .form-section h2').allInnerTexts()).map(x => x.trim());
+  check(
+    titles.indexOf('AI help') === titles.indexOf('Vector') + 1,
+    'AI help : section de la page Configuration, juste après Vector',
+    titles.join(' | ')
+  );
+  const standalone = await text('#cfg-aih');
+  check(
+    /Activer AI help/.test(standalone) && /passe par le service \(passerelle serve\)/.test(standalone),
+    'AI help : fichier autonome, la section dit que le service est nécessaire',
+    standalone.slice(0, 200)
+  );
+  await p.fill('#f-ai_help-model_token', 'sk-en-clair-4242');
+  await p.waitForTimeout(350);
+  const bad = await p.locator('#cfg-aih .field:has(#f-ai_help-model_token) .help').getAttribute('class');
+  const stored = await p.evaluate(() => JSON.stringify(localStorage));
+  const preview = await text('#cfg-preview');
+  check(
+    /bad/.test(bad) && !stored.includes('sk-en-clair-4242') && !preview.includes('sk-en-clair-4242'),
+    'AI help : un jeton en clair est refusé sur place, absent du stockage et du YAML exporté',
+    bad
+  );
+  await p.fill('#f-ai_help-model_token', '${PASSERELLE_MODEL_TOKEN}');
+  await p.fill('#f-ai_help-endpoint', 'https://llm.interne.example');
+  await p.waitForTimeout(350);
+  const preview2 = await text('#cfg-preview');
+  check(
+    /ai_help:/.test(preview2) &&
+      /model_token: .?\$\{PASSERELLE_MODEL_TOKEN\}/.test(preview2) &&
+      /llm\.interne\.example/.test(preview2),
+    'AI help : une référence ${…} est gardée, la section ai_help passe dans le YAML exporté',
+    preview2.slice(-400)
+  );
+}
 check(errs.length === 0, 'aucune erreur de page ni de console', errs.join(' | '));
 await browser.close();
 if (failed) {

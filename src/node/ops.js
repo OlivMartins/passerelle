@@ -19,7 +19,7 @@ import { ENV_REF, expand, jobs, log, VERSION } from './common.js';
 export const opsContext = new AsyncLocalStorage();
 
 /* ---------- Configuration du service (section « server ») ---------- */
-const OPS_SCOPES = ['translate', 'validate', 'metrics'];
+const OPS_SCOPES = ['translate', 'validate', 'metrics', 'ai_help'];
 const OPS_LEGACY_TOKEN = 'principal';
 
 // Contrôle de forme, sans variable d’environnement : il vaut pour toutes les commandes qui lisent la configuration
@@ -242,6 +242,8 @@ export function opsScopeOf(pathname) {
   if (pathname === '/metrics') return 'metrics';
   if (pathname === '/v1/config' || /^\/v1\/(translate|inventory|schema)\//.test(pathname)) return 'translate';
   if (/^\/v1\/validate\//.test(pathname)) return 'validate';
+  // AI help : appels à un modèle (coût, données envoyées) : une portée à part
+  if (/^\/v1\/ai-help\//.test(pathname)) return 'ai_help';
   return null;
 }
 
@@ -263,7 +265,8 @@ const OPS_ROUTES = new Set([
   '/v1/schema/ddl',
   '/v1/schema/analyzers',
   '/v1/validate/vector',
-  '/v1/validate/sql'
+  '/v1/validate/sql',
+  '/v1/ai-help/status'
 ]);
 const OPS_METHODS = new Set(['GET', 'POST', 'HEAD', 'PUT', 'DELETE', 'OPTIONS', 'PATCH']);
 const opsLive = { inflight: 0 };

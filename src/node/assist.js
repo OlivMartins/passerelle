@@ -1,8 +1,5 @@
 /* Passerelle — Node.js : aide aux cas « à reprendre » (passerelle assist) */
-import asstDns from 'node:dns';
 import fs from 'node:fs';
-import http from 'node:http';
-import asstNet from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -28,9 +25,11 @@ import {
   translateLogstash,
   verdictOf
 } from '../engine/index.js';
-import { collect, expand, fail, HttpError, ingestInputs, outDir, VERSION } from './common.js';
+import { collect, fail, HttpError, ingestInputs, outDir, VERSION } from './common.js';
 import { loadCfgOrFail } from './config.js';
 import { validateVector } from './vector.js';
+import { aihChat } from './aihelp/client.js';
+import { aihLoopbackTarget, aihProfiles } from './aihelp/config.js';
 import {
   lastLines,
   verifyDiffs,
@@ -75,100 +74,20 @@ const asstStamp = d =>
     .replace('T', '-');
 
 /* ---------- Le modèle local ---------- */
-export const asstLoopback = a => (asstNet.isIPv4(a) ? a.split('.')[0] === '127' : a === '::1');
-const ASST_REFUSED =
-  'le modèle local doit être sur la boucle locale de ce poste : utilisez http://127.0.0.1:PORT, http://[::1]:PORT ou http://localhost:PORT';
-
-// L’adresse du modèle, refusée avant toute connexion si elle n’est pas celle de la boucle locale
-async function asstModelTarget(m) {
-  const raw = expand(m.endpoint).trim();
-  if (!raw)
-    throw new Error(
-      'le modèle n’a pas d’adresse : assist.model.endpoint ou --model-endpoint (par exemple http://127.0.0.1:11434)'
-    );
-  let u;
-  try {
-    u = new URL(raw);
-  } catch {
-    throw new Error(`adresse du modèle illisible : ${raw}`);
-  }
-  if (u.protocol !== 'http:') throw new Error(`${ASST_REFUSED} (pas ${u.protocol}//)`);
-  if (u.username || u.password) throw new Error('l’adresse du modèle ne porte ni identifiant ni mot de passe');
-  const host = u.hostname.replace(/^\[|\]$/g, '');
-  let addr = host;
-  if (!asstNet.isIP(host)) {
-    // Un nom : seul « localhost » est admis, résolu par le fichier hosts, et toutes ses adresses doivent être locales
-    if (host !== 'localhost') throw new Error(`${ASST_REFUSED} (« ${host} » n’est pas une adresse de bouclage)`);
-    const all = await asstDns.promises.lookup('localhost', { all: true });
-    if (!all.length || !all.every(a => asstLoopback(a.address)))
-      throw new Error(`${ASST_REFUSED} (localhost ne désigne pas la boucle locale sur ce poste)`);
-    addr = (all.find(a => a.family === 4) || all[0]).address;
-  }
-  if (!asstLoopback(addr)) throw new Error(`${ASST_REFUSED} (« ${host} » n’est pas une adresse de bouclage)`);
-  return { addr, port: Number(u.port) || 80, base: u.pathname.replace(/\/+$/, ''), host: u.host };
-}
-
-// Une demande au modèle ; la réponse est son texte. Connexion directe à l’adresse de bouclage, jamais par un proxy.
-function asstModelAsk(m, prompt) {
-  const t = m.target;
-  const openai = m.api === 'openai';
-  const messages = [
-    { role: 'system', content: prompt.system },
-    { role: 'user', content: prompt.user }
-  ];
-  const payload = JSON.stringify(
-    openai
-      ? { model: m.model, messages, temperature: 0, stream: false }
-      : { model: m.model, messages, stream: false, options: { temperature: 0 } }
-  );
-  const route = openai ? `${t.base.replace(/\/v1$/, '')}/v1/chat/completions` : `${t.base}/api/chat`;
-  const timeout = (Number(m.timeout) || 300) * 1000;
-  return new Promise((resolve, reject) => {
-    let timer = null;
-    const req = http.request(
-      {
-        host: t.addr,
-        port: t.port,
-        method: 'POST',
-        path: route,
-        agent: false,
-        headers: { host: t.host, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }
-      },
-      res => {
-        const chunks = [];
-        let size = 0;
-        res.on('data', d => {
-          size += d.length;
-          if (size > 4e6) req.destroy(new Error('réponse trop longue'));
-          else chunks.push(d);
-        });
-        res.on('end', () => {
-          clearTimeout(timer);
-          const text = Buffer.concat(chunks).toString('utf8');
-          if (res.statusCode !== 200)
-            return reject(new Error(`HTTP ${res.statusCode} ${text.slice(0, 160).replace(/\s+/g, ' ')}`.trim()));
-          try {
-            const j = JSON.parse(text);
-            const out = openai ? j.choices[0].message.content : j.message.content;
-            if (typeof out !== 'string') throw new Error('contenu absent');
-            resolve(out);
-          } catch {
-            reject(new Error('réponse illisible'));
-          }
-        });
-      }
-    );
-    timer = setTimeout(() => req.destroy(new Error('délai dépassé')), timeout);
-    req.on('error', e => {
-      clearTimeout(timer);
-      reject(
-        new Error(
-          e.code === 'ECONNREFUSED' ? `connexion refusée sur ${t.addr}:${t.port} (le modèle tourne-t-il ?)` : e.message
-        )
-      );
-    });
-    req.end(payload);
+/*
+ * Le modèle passe par le client d’AI help (src/node/aihelp/client.js) ; passerelle assist --local-model garde sa règle :
+ * un modèle de ce poste, joint directement sur la boucle locale (toute autre adresse est refusée avant la moindre
+ * connexion, jamais par un proxy), en sortie libre (la réponse est extraite d’un bloc de code).
+ */
+async function asstModelAsk(m, prompt) {
+  const r = await aihChat(m.profile, {
+    messages: [
+      { role: 'system', content: prompt.system },
+      { role: 'user', content: prompt.user }
+    ],
+    structured: 'none'
   });
+  return r.raw;
 }
 
 /* ---------- Les propositions ---------- */
@@ -531,21 +450,32 @@ async function asstRun(o, kind) {
   const cfg0 = loadCfgOrFail(o);
   const cfg = mergeConfig(cfg0, { vector: { ecs_compatibility: mode } });
 
-  // Le modèle : seulement avec --local-model, et seulement sur la boucle locale
+  // Le modèle : seulement avec --local-model, et seulement sur la boucle locale. Ses réglages viennent de ai_help (ou de
+  // l’ancienne section assist.model, lue jusqu’à 2.0), puis des options ; délai et essais restent ceux de assist.model.
   let model = null;
   if (o['local-model']) {
-    const m = Object.assign({}, cfg.assist.model);
-    if (o['model-endpoint']) m.endpoint = o['model-endpoint'];
-    if (o['model-name']) m.model = o['model-name'];
-    if (o['model-api']) m.api = o['model-api'];
+    const am = cfg.assist.model;
+    const base = aihProfiles(cfg, { cli: o }).profiles.get('default');
+    const m = { endpoint: base.endpoint, api: base.api, model: base.model };
+    if (!o['model-api'] && !(cfg.ai_help && cfg.ai_help.endpoint)) m.api = am.api || m.api;
     if (!m.model) fail('--local-model demande le nom du modèle : --model-name ou assist.model.model');
     if (!['ollama', 'openai'].includes(m.api)) fail(`--model-api attend ollama ou openai, pas « ${m.api} »`);
     try {
-      m.target = await asstModelTarget(m);
+      m.target = await aihLoopbackTarget(m.endpoint);
     } catch (e) {
       fail(e.message);
     }
-    m.attempts = Math.max(1, Math.min(5, Number(m.max_attempts) || 2));
+    m.attempts = Math.max(1, Math.min(5, Number(am.max_attempts) || 2));
+    // Profil du client : connexion directe à l’adresse de bouclage résolue, sans proxy, sans jeton exigé
+    m.profile = Object.assign({}, base, {
+      api: m.api,
+      model: m.model,
+      timeout: Number(am.timeout) || 300,
+      proxy: '',
+      structured_output: 'none',
+      retries: 0,
+      _target: { addr: m.target.addr, port: m.target.port }
+    });
     model = m;
   }
 

@@ -1,5 +1,5 @@
 /* Passerelle — moteur partie 3 : Logstash → Vector */
-import { dissectRegex, isObj, makeNotes, segName, splitTopArgs, vq, vraw } from './base.js';
+import { DEFAULT_CONFIG, dissectRegex, isObj, makeNotes, segName, splitTopArgs, vq, vraw } from './base.js';
 import { clickhouseOutput } from './sink.js';
 import { aihHoles, AIH_ANCHOR } from './aihelp/holes.js';
 
@@ -3707,7 +3707,15 @@ export function parseYAMLConfig(text) {
 export function configToYAML(cfg) {
   const head =
     '# Configuration Passerelle — à versionner avec vos pipelines (infrastructure as code)\n# Les secrets restent des variables d’environnement ${…}, résolues au déploiement.\n\n';
-  return head + toYAML({ version: 1, clickhouse: cfg.clickhouse, kafka: cfg.kafka, vector: cfg.vector }) + '\n';
+  const out = { version: 1, clickhouse: cfg.clickhouse, kafka: cfg.kafka, vector: cfg.vector };
+  // AI help : la section n’est écrite que si elle a été réglée ; un jeton n’y figure jamais en clair
+  if (cfg.ai_help && JSON.stringify(cfg.ai_help) !== JSON.stringify(DEFAULT_CONFIG.ai_help)) {
+    const a = JSON.parse(JSON.stringify(cfg.ai_help));
+    if (a.model_token && !/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(a.model_token))
+      a.model_token = '${PASSERELLE_MODEL_TOKEN}';
+    out.ai_help = a;
+  }
+  return head + toYAML(out) + '\n';
 }
 /* Archive ZIP sans compression (stored), pour regrouper les fichiers générés */
 export function makeZip(files) {

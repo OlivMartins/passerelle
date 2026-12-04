@@ -1,0 +1,665 @@
+#!/usr/bin/env node
+/*
+ * Tests d’AI help (service et ligne de commande). Un faux service de modèle HTTPS (autorité de test, jeton attendu) et
+ * le même en http sur la boucle locale jouent les cas : réponses justes, hors format, lentes, trop longues, 401, 404,
+ * 429 avec Retry-After, 503, redirection, certificat inconnu.
+ *   A  contrôles de la configuration (chaque refus a son test)
+ *   B  client du modèle
+ *   C  diagnostic (passerelle ai-help doctor) et check-config
+ *   D  service : GET /v1/ai-help/status, portée ai_help, démarrage refusé
+ * Linux seulement (openssl pour l’autorité de test).
+ *   node tests/aihelp/run.mjs
+ */
+import { spawn } from 'node:child_process';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bundleServer } from '../../scripts/bundle.mjs';
+import { DEFAULT_CONFIG, mergeConfig } from '../../src/engine/index.js';
+import { aihChat, aihModels } from '../../src/node/aihelp/client.js';
+import { aihCheck, aihProfiles } from '../../src/node/aihelp/config.js';
+import { fakeModel, makeCerts } from './fake-model.mjs';
+
+const TMP = mkdtempSync(join(tmpdir(), 'essai-aihelp-'));
+let failures = 0;
+const check = (ok, label, detail) => {
+  process.stdout.write(`${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : ` — ${String(detail).slice(0, 600)}`}\n`);
+  if (!ok) failures++;
+};
+const section = name => process.stdout.write(`\n${name}\n`);
+const J = JSON.stringify;
+const TOKEN = 'jeton-modele-7f3a9c';
+const CERTS = makeCerts(TMP);
+const BIN = join(TMP, 'passerelle.cjs');
+await bundleServer({ outfile: BIN });
+const UI = join(TMP, 'passerelle.html');
+writeFileSync(UI, '<!doctype html><html><body><script>void 0;</script></body></html>');
+
+const cfgOf = ai => mergeConfig(DEFAULT_CONFIG, { ai_help: ai });
+const errsOf = (ai, opts) => aihCheck(cfgOf(ai), opts).errors.join(' | ');
+const warnsOf = (ai, opts) => aihCheck(cfgOf(ai), opts).warnings.join(' | ');
+const TOKFILE = join(TMP, 'jeton');
+writeFileSync(TOKFILE, `${TOKEN}\n`);
+chmodSync(TOKFILE, 0o600);
+const REMOTE = {
+  enabled: true,
+  endpoint: 'https://llm.example:8443',
+  model: 'qwen3-coder-30b',
+  model_token_file: TOKFILE
+};
+
+// Lance la ligne de commande sans bloquer la boucle d’événements (le faux modèle doit pouvoir répondre)
+const cli = (args, env) =>
+  new Promise(resolve => {
+    const p = spawn(process.execPath, [BIN, ...args], {
+      env: Object.assign({ PATH: process.env.PATH, PASSERELLE_UI: UI }, env || {}),
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let out = '';
+    let err = '';
+    p.stdout.on('data', d => {
+      out += d;
+    });
+    p.stderr.on('data', d => {
+      err += d;
+    });
+    const t = setTimeout(() => p.kill('SIGKILL'), 30000);
+    p.on('exit', code => {
+      clearTimeout(t);
+      resolve({ code, stdout: out, stderr: err });
+    });
+  });
+const writeYaml = (name, text) => {
+  const f = join(TMP, name);
+  writeFileSync(f, text);
+  return f;
+};
+
+/* ====================================================================== */
+section('A. Contrôles de la configuration (échec fermé, correctif dans le message)');
+{
+  check(errsOf(REMOTE) === '', 'service distant en https avec fichier de jeton : accepté', errsOf(REMOTE));
+  check(
+    /endpoint : adresse illisible/.test(errsOf({ ...REMOTE, endpoint: 'pas une adresse' })),
+    'endpoint illisible : refusé'
+  );
+  check(
+    /porte un identifiant/.test(errsOf({ ...REMOTE, endpoint: 'https://moi:secret@llm.example' })),
+    'endpoint avec identifiant : refusé'
+  );
+  check(
+    /chaîne de requête/.test(errsOf({ ...REMOTE, endpoint: 'https://llm.example/v1?api_key=abc' })),
+    'endpoint avec chaîne de requête : refusé'
+  );
+  check(
+    /http:\/\/ vers 10\.0\.0\.5:11434 enverrait le jeton .*Utilisez https:\/\//.test(
+      errsOf({ ...REMOTE, endpoint: 'http://10.0.0.5:11434' })
+    ),
+    'http:// hors de la boucle locale : refusé, avec le correctif'
+  );
+  check(
+    errsOf({ enabled: true, endpoint: 'http://127.0.0.1:11434', model: 'petit' }) === '' &&
+      errsOf({ enabled: true, endpoint: 'http://localhost:11434', model: 'petit' }) === '' &&
+      errsOf({ enabled: true, endpoint: 'http://[::1]:11434', model: 'petit' }) === '',
+    'modèle local : http:// et jeton facultatif sur la boucle locale'
+  );
+  check(
+    /aucun jeton : un service de modèle distant demande model_token/.test(
+      errsOf({ enabled: true, endpoint: 'https://llm.example', model: 'm' })
+    ),
+    'aucun jeton hors de la boucle locale : refusé'
+  );
+  check(
+    /model_token_file : .*absent.* est illisible \(ENOENT\)/.test(
+      errsOf({ ...REMOTE, model_token_file: join(TMP, 'absent') })
+    ),
+    'fichier de jeton illisible : refusé'
+  );
+  const wide = join(TMP, 'jeton-lisible');
+  writeFileSync(wide, TOKEN);
+  chmodSync(wide, 0o644);
+  check(
+    /lisible par d’autres que le compte du service \(droits 644\) : chmod 600/.test(
+      errsOf({ ...REMOTE, model_token_file: wide })
+    ),
+    'fichier de jeton lisible par d’autres : refusé, avec le chmod'
+  );
+  check(
+    /crt_file sans key_file/.test(errsOf({ ...REMOTE, tls: { crt_file: CERTS.ca } })),
+    'tls.crt_file sans key_file : refusé'
+  );
+  check(
+    /key_file sans crt_file/.test(errsOf({ ...REMOTE, tls: { key_file: CERTS.ca } })),
+    'tls.key_file sans crt_file : refusé'
+  );
+  check(
+    /tls\.ca_file : .* est illisible/.test(errsOf({ ...REMOTE, tls: { ca_file: join(TMP, 'pas-de-ca.pem') } })),
+    'tls.ca_file illisible : refusé'
+  );
+  check(
+    /max_output_tokens \(4096\) doit rester sous context \(4096\)/.test(
+      errsOf({ ...REMOTE, context: 4096, max_output_tokens: 4096 })
+    ),
+    'max_output_tokens ≥ context : refusé'
+  );
+  check(
+    /routes\.ch\.statement désigne le profil « raisonnement », absent/.test(
+      errsOf({ ...REMOTE, routes: { 'ch.statement': 'raisonnement' } })
+    ),
+    'route vers un profil absent : refusée'
+  );
+  check(
+    errsOf({
+      ...REMOTE,
+      profiles: { raisonnement: { model: 'gros', reasoning: true } },
+      routes: { 'ch.statement': 'raisonnement' }
+    }) === '',
+    'route vers un profil nommé, qui hérite du profil de base : acceptée'
+  );
+  check(
+    /profiles\.x : clé inconnue modele/.test(errsOf({ ...REMOTE, profiles: { x: { modele: 'a' } } })),
+    'clé inconnue dans un profil : refusée'
+  );
+  check(/endpoint est vide/.test(errsOf({ enabled: true, model: 'm' })), 'endpoint vide : refusé');
+  check(/model est vide/.test(errsOf({ ...REMOTE, model: '' })), 'modèle sans nom : refusé');
+  check(/api attend openai, ollama/.test(errsOf({ ...REMOTE, api: 'anthropic' })), 'protocole inconnu : refusé');
+  // Avertissements ; le jeton en clair devient un refus avec --strict
+  const clear = { ...REMOTE, model_token_file: '', model_token: 'sk-en-clair-123' };
+  check(
+    /model_token est écrit en clair/.test(warnsOf(clear)) && !/en clair/.test(errsOf(clear)),
+    'jeton en clair : avertissement'
+  );
+  check(
+    /model_token est écrit en clair/.test(errsOf(clear, { strict: true })),
+    'jeton en clair avec --strict : refusé'
+  );
+  check(
+    /data\.literals: keep/.test(warnsOf({ ...REMOTE, data: { literals: 'keep' } })),
+    'data.literals: keep : avertissement'
+  );
+  check(
+    /audit\.requests: full/.test(warnsOf({ ...REMOTE, audit: { requests: 'full' } })),
+    'audit.requests: full : avertissement'
+  );
+  // Variables et options qui l’emportent ; l’ancienne section assist.model est lue
+  const pr = aihProfiles(cfgOf({ endpoint: 'https://a.example', model: 'a' }), {
+    env: { PASSERELLE_MODEL_ENDPOINT: 'https://b.example', PASSERELLE_MODEL: 'b', PASSERELLE_MODEL_TOKEN: 'x' }
+  }).profiles.get('default');
+  check(
+    pr.endpoint === 'https://b.example' && pr.model === 'b' && pr.model_token === '${PASSERELLE_MODEL_TOKEN}',
+    'PASSERELLE_MODEL_ENDPOINT, PASSERELLE_MODEL et PASSERELLE_MODEL_TOKEN l’emportent (le jeton reste une référence)'
+  );
+  const legacy = aihCheck(
+    mergeConfig(DEFAULT_CONFIG, { assist: { model: { endpoint: 'http://127.0.0.1:11434', model: 'p' } } })
+  );
+  check(
+    legacy.profiles.get('default').endpoint === 'http://127.0.0.1:11434' &&
+      /assist\.model est lu comme ai_help/.test(legacy.warnings.join()),
+    'assist.model est lu comme ai_help, avec un avertissement jusqu’à 2.0'
+  );
+}
+
+/* ====================================================================== */
+section('B. Client du modèle');
+const answer = code => J({ status: 'ok', code, assumptions: ['hypothèse de test'] });
+const SCHEMA = {
+  type: 'object',
+  properties: {
+    status: { type: 'string' },
+    code: { type: 'string' },
+    assumptions: { type: 'array', items: { type: 'string' } }
+  },
+  required: ['status', 'code', 'assumptions']
+};
+const MSG = [
+  { role: 'system', content: 'contrat' },
+  { role: 'user', content: 'trou' }
+];
+const prof = (fake, extra) =>
+  Object.assign(
+    aihProfiles(
+      cfgOf({ endpoint: fake.url, model: 'qwen3-coder-30b', model_token_file: TOKFILE, tls: { ca_file: CERTS.ca } })
+    ).profiles.get('default'),
+    { timeout: 5, connect_timeout: 3 },
+    extra || {}
+  );
+{
+  const fake = await fakeModel({ tls: CERTS, token: TOKEN, script: () => ({ content: answer("message LIKE '%x%'") }) });
+  const p = prof(fake);
+  let r = await aihChat(p, { messages: MSG, schema: SCHEMA });
+  const sent = fake.seen.at(-1);
+  check(
+    r.json &&
+      r.json.code === "message LIKE '%x%'" &&
+      r.usage.input === 120 &&
+      r.usage.output === 30 &&
+      r.fingerprint === 'fp_test',
+    'https, autorité privée (tls.ca_file) : réponse lue, usage et empreinte du service',
+    J(r)
+  );
+  check(
+    sent.url === '/v1/chat/completions' &&
+      sent.headers.authorization === `Bearer ${TOKEN}` &&
+      !sent.url.includes(TOKEN) &&
+      sent.body.response_format.type === 'json_schema' &&
+      sent.body.temperature === 0 &&
+      sent.body.seed === 7 &&
+      sent.body.max_tokens === 2048 &&
+      sent.body.tools === undefined,
+    'jeton dans l’en-tête (jamais dans l’adresse), sortie contrainte json_schema, température 0, graine, jamais de tools',
+    J(sent.body)
+  );
+  // Rotation : le fichier de jeton est relu à chaque appel
+  writeFileSync(TOKFILE, 'nouveau-jeton\n');
+  try {
+    await aihChat(p, { messages: MSG, schema: SCHEMA });
+    check(false, 'rotation du jeton');
+  } catch (e) {
+    check(
+      e.cls === 'auth' && /jeton refusé .*HTTP 401/.test(e.message),
+      'fichier de jeton relu à chaque appel (rotation sans redémarrage)',
+      e.message
+    );
+  }
+  writeFileSync(TOKFILE, `${TOKEN}\n`);
+  // Flux SSE : le texte arrive au fil de l’eau
+  const tokens = [];
+  r = await aihChat(p, { messages: MSG, schema: SCHEMA, onToken: t => tokens.push(t) });
+  check(
+    tokens.length > 3 && tokens.join('') === r.text && r.json.status === 'ok',
+    'flux SSE : jetons reçus au fil de l’eau, réponse complète',
+    J(tokens)
+  );
+  // Modèles
+  const models = await aihModels(p);
+  check(models.includes('qwen3-coder-30b'), 'liste des modèles : /v1/models', J(models));
+  // Fenêtre de contexte contrôlée avant l’envoi
+  const before = fake.seen.length;
+  try {
+    await aihChat(Object.assign({}, p, { context: 2100 }), {
+      messages: [{ role: 'user', content: 'x'.repeat(4000) }],
+      schema: SCHEMA
+    });
+    check(false, 'fenêtre de contexte');
+  } catch (e) {
+    check(
+      e.cls === 'too_big' && fake.seen.length === before,
+      'demande trop longue pour la fenêtre : refusée avant l’envoi',
+      e.message
+    );
+  }
+  await fake.close();
+}
+{
+  // Certificat inconnu : refusé, avec la piste tls.ca_file ; aucune option ne s’en passe
+  const fake = await fakeModel({ tls: CERTS, wrongCert: true, script: () => ({ content: answer('1') }) });
+  try {
+    await aihChat(prof(fake), { messages: MSG, schema: SCHEMA });
+    check(false, 'certificat inconnu');
+  } catch (e) {
+    check(
+      e.cls === 'tls' && /renseignez tls\.ca_file/.test(e.message) && fake.seen.length === 0,
+      'certificat inconnu : refusé avant tout envoi, piste tls.ca_file',
+      e.message
+    );
+  }
+  await fake.close();
+}
+{
+  // Statuts : 401, 404, 429 avec Retry-After, 503 puis succès, redirection, hors format, trop long, lent
+  const scen = {};
+  const fake = await fakeModel({ tls: CERTS, script: (req, body, n) => scen.f(n) });
+  const p = prof(fake);
+  const run = async (f, extra) => {
+    scen.f = f;
+    fake.seen.length = 0;
+    try {
+      return { r: await aihChat(Object.assign({}, p, extra || {}), { messages: MSG, schema: SCHEMA }) };
+    } catch (e) {
+      return { e };
+    }
+  };
+  let x = await run(() => ({ status: 401, json: { error: 'non' } }));
+  check(
+    x.e && x.e.cls === 'auth' && /jeton refusé/.test(x.e.message) && fake.seen.length === 1,
+    '401 : jeton refusé, sans rejeu'
+  );
+  x = await run(() => ({ status: 404, json: { error: 'modèle absent' } }));
+  check(x.e && x.e.cls === 'model' && /modèle ou route absent/.test(x.e.message), '404 : modèle absent');
+  let t0 = Date.now();
+  x = await run(n =>
+    n === 1 ? { status: 429, headers: { 'retry-after': '1' }, json: { error: 'quota' } } : { content: answer('1') }
+  );
+  check(
+    x.r && fake.seen.length === 2 && Date.now() - t0 >= 900,
+    '429 avec Retry-After : attend le délai demandé, puis rejoue',
+    `${fake.seen.length} ${Date.now() - t0}`
+  );
+  x = await run(() => ({ status: 429, headers: { 'retry-after': '120' }, json: { error: 'quota' } }));
+  check(
+    x.e && x.e.cls === 'quota' && /reprise dans 120 s/.test(x.e.message) && fake.seen.length === 1,
+    '429 au-delà du délai total : remonte tout de suite, « reprise dans N s »',
+    x.e && x.e.message
+  );
+  x = await run(n => (n < 3 ? { status: 503, json: { error: 'occupé' } } : { content: answer('1') }));
+  check(x.r && fake.seen.length === 3, '503 : rejoué (retries: 2), puis réponse', fake.seen.length);
+  x = await run(() => ({ status: 503, json: {} }), { retries: 0 });
+  check(x.e && x.e.cls === 'upstream' && fake.seen.length === 1, 'retries: 0 : un seul essai');
+  // Redirection : jamais suivie ; la cible ne reçoit rien
+  let leaked = 0;
+  const elsewhere = http.createServer((req, res) => {
+    leaked++;
+    res.end('{}');
+  });
+  await new Promise(r => elsewhere.listen(0, '127.0.0.1', r));
+  x = await run(() => ({
+    status: 307,
+    headers: { location: `http://127.0.0.1:${elsewhere.address().port}/vol` },
+    json: {}
+  }));
+  check(
+    x.e && /redirection refusée/.test(x.e.message) && leaked === 0,
+    'redirection : refusée, la cible ne reçoit ni jeton ni demande',
+    x.e && x.e.message
+  );
+  elsewhere.close();
+  x = await run(() => ({ raw: '<html>portail</html>', ctype: 'text/html' }));
+  check(
+    x.e && x.e.cls === 'format' && /type de contenu inattendu/.test(x.e.message),
+    'type de contenu inattendu (portail HTML) : refusé'
+  );
+  x = await run(() => ({ raw: 'x'.repeat(5 * 1024 * 1024) }));
+  check(x.e && /réponse trop longue/.test(x.e.message), 'réponse plafonnée (4 Mio)', x.e && x.e.message);
+  t0 = Date.now();
+  x = await run(() => ({ hang: true }), { timeout: 1 });
+  check(
+    x.e && x.e.cls === 'timeout' && /délai dépassé \(1 s\)/.test(x.e.message) && Date.now() - t0 < 4000,
+    'modèle lent : délai total dépassé',
+    x.e && x.e.message
+  );
+  // Sortie contrainte inconnue du service : json_schema, puis json, puis libre (auto, une fois par service et modèle)
+  x = await run(n =>
+    n === 1
+      ? { status: 400, json: { error: 'response_format inconnu' } }
+      : { content: `voici :\n\`\`\`json\n${answer('a = 1')}\n\`\`\`` }
+  );
+  check(
+    x.r &&
+      x.r.json &&
+      x.r.json.code === 'a = 1' &&
+      fake.seen[0].body.response_format.type === 'json_schema' &&
+      fake.seen[1].body.response_format.type === 'json_object',
+    'auto : sortie contrainte refusée (400), repli en json, analyse tolérante d’un bloc ```json',
+    J(fake.seen.map(s => s.body && s.body.response_format))
+  );
+  x = await run(() => ({ content: '<think>je réfléchis</think>{"status":"ok","code":"b = 2","assumptions":[]}' }));
+  check(
+    x.r && x.r.json.code === 'b = 2' && !/think/.test(x.r.text),
+    'le raisonnement <think> est retiré avant l’analyse'
+  );
+  await fake.close();
+}
+{
+  // Ollama, en http sur la boucle locale (modèle local, tests) : num_ctx à chaque appel, schéma dans format
+  const fake = await fakeModel({ script: () => ({ content: answer('c = 3') }) });
+  const p = Object.assign(
+    aihProfiles(cfgOf({ endpoint: fake.url, api: 'ollama', model: 'petit' })).profiles.get('default'),
+    {
+      timeout: 5
+    }
+  );
+  const r = await aihChat(p, { messages: MSG, schema: SCHEMA });
+  const b = fake.seen.at(-1).body;
+  check(
+    r.json.code === 'c = 3' &&
+      fake.seen.at(-1).url === '/api/chat' &&
+      b.options.num_ctx === 32768 &&
+      b.options.num_predict === 2048 &&
+      b.format.type === 'object' &&
+      !fake.seen.at(-1).headers.authorization,
+    'ollama local : /api/chat, num_ctx et num_predict envoyés, schéma dans format, sans jeton',
+    J(b)
+  );
+  const r2 = await aihChat(Object.assign({}, p, { reasoning: true }), { messages: MSG, schema: SCHEMA });
+  const b2 = fake.seen.at(-1).body;
+  check(
+    r2.json.code === 'c = 3' && b2.think === true && b2.format === undefined,
+    'ollama, reasoning: true : think, sortie libre analysée (format et think s’excluent)',
+    J(b2)
+  );
+  const toks = [];
+  await aihChat(p, { messages: MSG, schema: SCHEMA, onToken: t => toks.push(t) });
+  check(toks.join('') === answer('c = 3'), 'ollama : flux NDJSON lu au fil de l’eau');
+  await fake.close();
+  // http vers une autre machine : refusé par le client lui-même (défense en profondeur)
+  try {
+    await aihChat(Object.assign({}, p, { endpoint: 'http://192.0.2.10:11434' }), { messages: MSG, schema: SCHEMA });
+    check(false, 'http hors boucle locale');
+  } catch (e) {
+    check(
+      e.cls === 'config' && /http:\/\/ n’est admis que sur la boucle locale/.test(e.message),
+      'client : http:// vers une autre machine refusé avant toute connexion'
+    );
+  }
+}
+
+/* ====================================================================== */
+section('C. Diagnostic et check-config');
+{
+  const fake = await fakeModel({
+    tls: CERTS,
+    token: TOKEN,
+    script: () => ({ content: answer("positionCaseInsensitive(message, 'délai dépassé') > 0") })
+  });
+  const yaml = writeYaml(
+    'distant.yaml',
+    `ai_help:\n  enabled: true\n  endpoint: ${fake.url}\n  model: qwen3-coder-30b\n  model_token: \${PASSERELLE_MODEL_TOKEN}\n  tls:\n    ca_file: ${CERTS.ca}\n`
+  );
+  let r = await cli(['ai-help', 'doctor', '--config', yaml], { PASSERELLE_MODEL_TOKEN: TOKEN });
+  check(
+    r.code === 0 &&
+      /✓ TCP/.test(r.stdout) &&
+      /✓ TLS .*expire dans/.test(r.stdout) &&
+      /✓ Jeton .*accepté/.test(r.stdout) &&
+      /✓ Modèle .*présent/.test(r.stdout) &&
+      /✓ Essai .*réponse conforme.*jetons/.test(r.stdout),
+    'doctor : TCP, TLS (autorité, expiration), jeton, modèle, essai complet (durée, jetons)',
+    r.stdout + r.stderr
+  );
+  check(![r.stdout, r.stderr].some(x => x.includes(TOKEN)), 'doctor : le jeton n’apparaît dans aucune sortie');
+  r = await cli(['ai-help', 'doctor', '--config', yaml, '--format', 'json'], { PASSERELLE_MODEL_TOKEN: TOKEN });
+  let d = null;
+  try {
+    d = JSON.parse(r.stdout);
+  } catch {
+    d = null;
+  }
+  check(
+    d && d.worst === 'ok' && d.usage && d.usage.output === 30 && d.tls && d.tls.days >= 0,
+    'doctor --format json : résultat structuré (jetons, jours avant expiration)',
+    r.stdout.slice(0, 300)
+  );
+  r = await cli(['ai-help', 'doctor', '--config', yaml], { PASSERELLE_MODEL_TOKEN: 'mauvais' });
+  check(
+    r.code === 1 && /✗ Jeton .*jeton refusé/.test(r.stdout),
+    'doctor : jeton refusé → code 1, étape Jeton en échec',
+    r.stdout
+  );
+  r = await cli(['ai-help', 'doctor', '--config', yaml, '--model', 'inconnu'], { PASSERELLE_MODEL_TOKEN: TOKEN });
+  check(
+    r.code === 1 && /✗ Modèle .*inconnu absent du service \(disponibles : qwen3-coder-30b/.test(r.stdout),
+    'doctor : modèle absent → code 1, modèles disponibles cités',
+    r.stdout
+  );
+  const noCa = writeYaml(
+    'sans-ca.yaml',
+    `ai_help:\n  enabled: true\n  endpoint: ${fake.url}\n  model: qwen3-coder-30b\n  model_token: \${PASSERELLE_MODEL_TOKEN}\n`
+  );
+  r = await cli(['ai-help', 'doctor', '--config', noCa], { PASSERELLE_MODEL_TOKEN: TOKEN });
+  check(
+    r.code === 1 && /✗ TLS .*renseignez tls\.ca_file/.test(r.stdout),
+    'doctor : certificat non reconnu → piste tls.ca_file',
+    r.stdout
+  );
+  await fake.close();
+  // Modèle local (tests) : affiché clairement ; sortie libre → avertissement, qui échoue avec --strict
+  const local = await fakeModel({ script: () => ({ content: answer("message LIKE '%délai dépassé%'") }) });
+  const ly = writeYaml(
+    'local.yaml',
+    `ai_help:\n  enabled: true\n  endpoint: ${local.url}\n  api: ollama\n  model: petit\n  structured_output: none\n`
+  );
+  r = await cli(['ai-help', 'doctor', '--config', ly]);
+  check(
+    r.code === 0 &&
+      /modèle local \(tests\)/.test(r.stdout) &&
+      /· TLS .*boucle locale/.test(r.stdout) &&
+      /! Essai .*sortie libre/.test(r.stdout),
+    'doctor : modèle local (tests) affiché, http sur la boucle locale',
+    r.stdout
+  );
+  r = await cli(['ai-help', 'doctor', '--config', ly, '--strict']);
+  check(r.code === 2, 'doctor --strict : un avertissement fait échouer (code 2)', r.code);
+  await local.close();
+  // check-config : refus de la section activée, et jeton en clair refusé avec --strict
+  const bad = writeYaml('refus.yaml', 'ai_help:\n  enabled: true\n  endpoint: http://10.0.0.5:11434\n  model: m\n');
+  r = await cli(['check-config', '--config', bad]);
+  check(
+    r.code === 1 &&
+      /erreur : ai_help\.endpoint : http:\/\/ vers 10\.0\.0\.5/.test(r.stderr) &&
+      /configuration refusée/.test(r.stderr),
+    'check-config : section ai_help activée et refusée → code 1',
+    r.stderr
+  );
+  const clear = writeYaml(
+    'clair.yaml',
+    `ai_help:\n  endpoint: https://llm.example\n  model: m\n  model_token: sk-en-clair-9911\n`
+  );
+  r = await cli(['check-config', '--config', clear]);
+  check(
+    r.code === 0 &&
+      /attention : ai_help\.model_token est écrit en clair/.test(r.stderr) &&
+      !r.stdout.includes('sk-en-clair-9911') &&
+      /\(en clair, masqué\)/.test(r.stdout),
+    'check-config : jeton en clair signalé, jamais affiché',
+    r.stderr + r.stdout.slice(-300)
+  );
+  r = await cli(['check-config', '--config', clear, '--strict']);
+  check(
+    r.code === 1 && /erreur : ai_help\.model_token est écrit en clair/.test(r.stderr),
+    'check-config --strict : jeton en clair refusé',
+    r.stderr
+  );
+}
+
+/* ====================================================================== */
+section('D. Service : /v1/ai-help/status, portée ai_help, démarrage refusé');
+const freePort = () =>
+  new Promise(r => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => {
+      const p = s.address().port;
+      s.close(() => r(p));
+    });
+  });
+async function serve(config, env) {
+  const port = await freePort();
+  const p = spawn(process.execPath, [BIN, 'serve', '--listen', `127.0.0.1:${port}`], {
+    env: Object.assign({ PATH: process.env.PATH, PASSERELLE_UI: UI, PASSERELLE_CONFIG: config }, env || {}),
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let out = '';
+  p.stdout.on('data', d => {
+    out += d;
+  });
+  p.stderr.on('data', d => {
+    out += d;
+  });
+  const srv = { port, proc: p, exited: null, out: () => out };
+  p.on('exit', c => {
+    srv.exited = c;
+  });
+  for (let i = 0; i < 100; i++) {
+    if (srv.exited !== null) return srv;
+    try {
+      await fetch(`http://127.0.0.1:${port}/healthz`);
+      return srv;
+    } catch {
+      await new Promise(r => setTimeout(r, 50));
+    }
+  }
+  return srv;
+}
+{
+  const bad = writeYaml('srv-refus.yaml', 'ai_help:\n  enabled: true\n  endpoint: https://llm.example\n  model: m\n');
+  const s0 = await serve(bad);
+  await new Promise(r => setTimeout(r, 300));
+  check(
+    s0.exited === 1 &&
+      /AI help est activé mais sa configuration est refusée/.test(s0.out()) &&
+      /aucun jeton/.test(s0.out()),
+    'serve : AI help activé sans jeton vers un service distant → refuse de démarrer, avec le correctif',
+    s0.out()
+  );
+
+  const fake = await fakeModel({
+    tls: CERTS,
+    token: TOKEN,
+    script: () => ({ content: answer("message LIKE '%délai%'") })
+  });
+  const yaml = writeYaml(
+    'srv.yaml',
+    `ai_help:\n  enabled: true\n  endpoint: ${fake.url}\n  model: qwen3-coder-30b\n  model_token: \${PASSERELLE_MODEL_TOKEN}\n  tls:\n    ca_file: ${CERTS.ca}\nserver:\n  tokens:\n    - { name: traduction, token: \${T_TRAD}, scopes: [translate] }\n    - { name: aide, token: \${T_AIDE}, scopes: [ai_help] }\n`
+  );
+  const s = await serve(yaml, { PASSERELLE_MODEL_TOKEN: TOKEN, T_TRAD: 'jeton-trad-11', T_AIDE: 'jeton-aide-22' });
+  const get = (path, tok) =>
+    fetch(`http://127.0.0.1:${s.port}${path}`, { headers: tok ? { authorization: `Bearer ${tok}` } : {} }).then(
+      async r => ({
+        status: r.status,
+        text: await r.text()
+      })
+    );
+  let r = await get('/v1/ai-help/status');
+  check(r.status === 401, 'status sans jeton : 401');
+  r = await get('/v1/ai-help/status', 'jeton-trad-11');
+  check(
+    r.status === 403 && /portée « ai_help »/.test(r.text),
+    'status avec un jeton de portée translate : 403 (portée ai_help exigée)',
+    r.text
+  );
+  r = await get('/v1/ai-help/status?refresh=1', 'jeton-aide-22');
+  let st = null;
+  try {
+    st = JSON.parse(r.text);
+  } catch {
+    st = null;
+  }
+  check(
+    r.status === 200 &&
+      st.enabled &&
+      st.configured &&
+      st.health === 'green' &&
+      st.profile.model === 'qwen3-coder-30b' &&
+      st.doctor &&
+      st.doctor.worst === 'ok',
+    'status (portée ai_help) : diagnostic du service, profil, état vert',
+    r.text.slice(0, 400)
+  );
+  check(
+    !r.text.includes(TOKEN) && !/model_token/.test(r.text),
+    'status : aucun jeton ni nom de secret dans la réponse'
+  );
+  const page = await get('/');
+  const cfgPub = await get('/v1/config', 'jeton-trad-11');
+  check(
+    !/ai_help|qwen3-coder|llm|PASSERELLE_MODEL/.test(page.text + cfgPub.text),
+    'page servie et /v1/config : rien d’ai_help (publicConfig)'
+  );
+  check(!s.out().includes(TOKEN), 'journal du service : le jeton n’y figure pas');
+  s.proc.kill('SIGTERM');
+  await fake.close();
+}
+
+rmSync(TMP, { recursive: true, force: true });
+process.stdout.write(`\n${failures ? `${failures} échec(s)` : 'tout est vert'}\n`);
+process.exit(failures ? 1 : 0);

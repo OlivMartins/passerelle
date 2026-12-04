@@ -373,3 +373,7 @@ select.btn { padding-right: 30px; appearance: none; background-image: linear-gra
 .hole-tag { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; padding: 0 8px; border-radius: 999px; font: 600 11.5px/19px var(--sans); vertical-align: 1px; background: color-mix(in srgb, var(--signal) 22%, var(--panel)); color: var(--ink); border: 1px solid var(--signal); }
 .hole.ok .hole-tag { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); border-color: var(--ok); color: var(--ok); }
 .aih-count b { color: #B98A00; font-weight: 700; }
+.aih-diag { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; font: 12.5px/1.75 var(--mono); background: var(--code); white-space: pre-wrap; margin: 12px 0 0; }
+.aih-testrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.aih-testrow small { color: var(--ink-2); font-size: 12.5px; }
+.field .help.bad { color: var(--err); }

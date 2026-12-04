@@ -6,6 +6,100 @@ Quand une traduction bloque, AI help demande à un modèle de langage ce que le 
 
 AI help se livre par étapes (voir le CHANGELOG). Ce guide décrit ce qui existe à ce jour.
 
+## Configuration
+
+La configuration du modèle se fait dans la section `ai_help` de `passerelle.yaml`, ou sur la page **Configuration** de l’interface (section « AI help », après Vector), qui l’exporte dans le même fichier. Le service ne joint jamais une adresse venue du navigateur ou d’un appel d’API : seule **sa** configuration compte. Sinon, un client pourrait viser une adresse à lui et récupérer le jeton.
+
+```yaml
+ai_help:
+  enabled: true
+  endpoint: https://llm.interne.example/v1   # http:// admis seulement sur la boucle locale (modèle local, tests)
+  api: openai                                # openai (vLLM, llama.cpp, LM Studio, LiteLLM, fournisseurs) | ollama
+  model: qwen3-coder-30b                     # nom exact attendu par le service
+  model_token: ${PASSERELLE_MODEL_TOKEN}     # référence ; facultatif seulement sur la boucle locale
+  model_token_file: ''                       # l’emporte sur model_token (secret Docker, Kubernetes, LoadCredential systemd)
+  auth_header: Authorization                 # ou X-API-Key, api-key…
+  auth_scheme: Bearer                        # vide si l’en-tête porte la clé brute
+  headers: {}                                # en-têtes fixes ; valeurs secrètes en ${VARIABLE}
+  tls: { ca_file: '', crt_file: '', key_file: '', server_name: '' }
+  proxy: ''                                  # vide : direct ; env : HTTPS_PROXY/NO_PROXY ; ou une URL
+  connect_timeout: 10
+  timeout: 120
+  context: 32768
+  max_output_tokens: 2048
+  temperature: 0
+  seed: 7
+  reasoning: false
+  structured_output: auto                    # auto | json_schema | json | none
+  concurrency: 2
+  requests_per_minute: 0
+  tokens_per_day: 0
+  retries: 2
+  max_attempts: 3
+  data:
+    domains: [dsl, kibana, grafana, watcher, logstash, ingest, schema, analyzers]   # logs absent : il enverrait des lignes de journal
+    literals: mask                           # mask | keep
+    redact: [ipv4, ipv6, email, url_credentials, jwt, api_keys, long_secrets]
+    schema: table                            # table | none
+    max_request_bytes: 32768
+  audit: { requests: digest }                # none | digest | full
+  profiles: {}                               # profils nommés, mêmes clés, hérités du profil de base
+  routes: {}                                 # emplacement → profil (ex. ch.statement: raisonnement)
+  auto: on-open                              # never | on-open | always
+  apply: manual                              # manual | confirmed
+  cache_dir: ''
+```
+
+Les variables `PASSERELLE_MODEL_ENDPOINT`, `PASSERELLE_MODEL` et `PASSERELLE_MODEL_TOKEN` l’emportent. En ligne de commande : `--model-endpoint`, `--model`, `--model-token-file`. Il n’existe **pas** de `--model-token`, qui serait visible dans `ps` et dans l’historique du shell. L’ancienne section `assist.model` est lue avec un avertissement jusqu’à la version 2.0.
+
+**Modèle distant (par défaut).** `https://` et un jeton. Une autorité privée se déclare par `tls.ca_file`, un certificat client par `tls.crt_file` et `tls.key_file`. Il n’existe aucune option pour désactiver la vérification TLS.
+
+**Modèle local (tests).** Ollama ou llama.cpp sur la machine de Passerelle : `endpoint: http://127.0.0.1:11434`, `api: ollama`, sans jeton. `http://` n’est admis que sur la boucle locale (`127.0.0.1`, `::1`, `localhost`). Ce cas n’affaiblit aucune garantie du cas distant.
+
+### Contrôles au démarrage
+
+Quand `ai_help.enabled` est vrai, le service refuse de démarrer, ou de recharger sa configuration par `SIGHUP`, si un de ces contrôles échoue. Le message donne le correctif. `passerelle check-config` fait les mêmes contrôles et sort en code 1.
+
+| Refus | Pourquoi |
+|---|---|
+| endpoint illisible, avec un identifiant ou une chaîne de requête | un jeton ne passe jamais par l’adresse |
+| `http://` hors de la boucle locale | le jeton et les demandes circuleraient en clair ; un proxy TLS devant le modèle coûte peu |
+| aucun jeton hors de la boucle locale | |
+| `model_token_file` illisible, vide, ou lisible par d’autres que le compte du service | `chmod 600` |
+| `tls.crt_file` sans `tls.key_file`, ou l’inverse ; un fichier TLS illisible | |
+| `max_output_tokens` ≥ `context` | la demande n’aurait plus de place |
+| route vers un profil absent, clé inconnue dans un profil, valeur hors de son énumération | |
+
+Avertissements : un jeton écrit en clair dans le YAML (un refus avec `check-config --strict`), `data.literals: keep`, `audit.requests: full`.
+
+### Diagnostic
+
+```
+$ passerelle ai-help doctor
+default : openai · qwen3-coder-30b · llm.interne.example
+✓ Configuration lisible, aucun refus
+✓ DNS           llm.interne.example → 10.20.0.14 (3 ms)
+✓ TCP           10.20.0.14:443 (2 ms)
+✓ TLS           TLSv1.3, émis par Interne CA, expire dans 211 jours (11 ms)
+✓ Jeton         accepté (40 ms)
+✓ Modèle        qwen3-coder-30b présent
+✓ Essai         réponse conforme, 1.9 s, 214 + 38 jetons, 20 jetons/s, sortie structurée (json_schema)
+```
+
+Codes de sortie : 0, 1 si une étape échoue, 2 si un avertissement reste avec `--strict`. `--format json` rend le résultat structuré, `--profile NOM` diagnostique un profil nommé. Le service lance le même diagnostic en arrière-plan au démarrage, sans attendre, puis toutes les 5 minutes. Son résultat est dans `GET /v1/ai-help/status`, qui demande un jeton de portée `ai_help`. Sur la page Configuration, « Tester la connexion » l’affiche, et signale quand les valeurs de la page diffèrent de celles du service.
+
+### Le client
+
+Le client est écrit sur `node:https`, sans SDK ni dépendance d’exécution.
+
+- Protocoles : `openai` (`/v1/chat/completions`, `/v1/models`) et `ollama` (`/api/chat`, `/api/tags`).
+- **Jeton** : dans l’en-tête configuré, jamais dans l’adresse. Le fichier de jeton est relu à chaque appel, ce qui permet une rotation sans redémarrage.
+- **Sortie** : contrainte quand le service la connaît (`json_schema`, sinon `json`) ; `auto` sonde une fois par service et par modèle, avec une analyse tolérante en repli.
+- **Ollama** : la fenêtre de contexte part dans `num_ctx` à chaque appel, sans quoi Ollama tronque sans prévenir. La sortie contrainte et le raisonnement s’excluent : avec `reasoning: true`, la sortie est libre et analysée.
+- **Délais** : délai de connexion et délai total séparés.
+- **Rejeux** sur 429, 502, 503, 504 et coupure, avec une attente exponentielle et `Retry-After`.
+- **Garde-fous** : aucune redirection suivie, type de contenu vérifié, réponse plafonnée à 4 Mio, jamais de `tools` envoyés. La fenêtre de contexte est contrôlée **avant** l’envoi.
+
 ## Les trous
 
 Un **trou** est un élément qu’un traducteur n’a pas su produire, là où il compte un élément « à reprendre ». Chaque traduction rend ses trous : `holes` dans le moteur, et `ai_help.holes` dans les réponses de l’API `/v1/translate/*`, `/v1/schema/*`, `/v1/inventory/kibana` et `/v1/translate/watcher`.

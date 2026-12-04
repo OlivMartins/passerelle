@@ -1,4 +1,4 @@
-# Passerelle 1.10.0 — Linux x86_64
+# Passerelle 1.11.0 — Linux x86_64
 
 Passerelle traduit les requêtes DSL Elasticsearch en SQL ClickHouse et les pipelines Logstash (Kafka vers Kafka) en configurations Vector. Un seul binaire fournit l’interface web, l’API REST et la ligne de commande. Le moteur Node.js 24 LTS est embarqué : rien d’autre à installer.
 
@@ -34,13 +34,13 @@ SHA256SUMS                     sommes de contrôle
 ## Installation
 
 ```bash
-sha256sum -c passerelle-1.10.0-linux-x86_64.tar.gz.sha256
-tar xzf passerelle-1.10.0-linux-x86_64.tar.gz
-cd passerelle-1.10.0-linux-x86_64
+sha256sum -c passerelle-1.11.0-linux-x86_64.tar.gz.sha256
+tar xzf passerelle-1.11.0-linux-x86_64.tar.gz
+cd passerelle-1.11.0-linux-x86_64
 sudo ./install.sh
 ```
 
-La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.10.0-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
+La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.11.0-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
 
 Le script vérifie l’architecture, la glibc et l’intégrité des fichiers. Il crée ensuite l’utilisateur système `passerelle` et installe `/usr/local/bin/passerelle`, `/etc/passerelle/` et l’unité systemd. Un jeton d’API aléatoire est écrit dans `/etc/passerelle/passerelle.env`, puis le service est démarré.
 
@@ -158,7 +158,7 @@ passerelle assist painless ingest/ --local-model --model-name qwen2.5-coder:14b 
 
 Sans `--sample` et sans référence, les propositions sont compilées par Vector mais pas rejouées : le rapport les donne « non rejouées ». Un champ que les deux moteurs ne peuvent pas produire égal (un horodatage d’ingestion, par exemple `event.ingested`) s’écarte des deux côtés par `--ignore event.ingested`.
 
-**Le modèle local** est facultatif. Il se déclare dans `passerelle.yaml`, et ne sert que si `--local-model` est passé :
+**Le modèle local** est facultatif. Il se déclare dans `passerelle.yaml` (section `ai_help`, ou l’ancienne `assist.model`, lue jusqu’à 2.0), et ne sert que si `--local-model` est passé. Pour AI help dans le service, avec un modèle distant, voir [AI-HELP.md](AI-HELP.md) :
 
 ```yaml
 assist:

@@ -551,7 +551,8 @@ section('A. Fonctions de l’exploitation (sans serveur)');
   check(
     withLegacy.authRequired &&
       withLegacy.tokens.map(t => t.name).join() === 'principal,un' &&
-      withLegacy.tokens[0].scopes.size === 3 &&
+      withLegacy.tokens[0].scopes.size === 4 &&
+      withLegacy.tokens[0].scopes.has('ai_help') &&
       withLegacy.tokens[1].scopes.size === 1,
     'PASSERELLE_TOKEN reste un jeton de toutes les portées, nommé « principal »'
   );
