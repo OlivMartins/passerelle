@@ -1,6 +1,7 @@
 /* Passerelle — moteur : tableaux de bord Grafana branchés sur Elasticsearch, vers le plugin ClickHouse */
 import { chStr, clone, isObj, tableConfig, VERDICT_RANK, verdictOf, VERDICTS } from './base.js';
 import { indent, javaDouble, makeDslCtx, mapField, rawAlias, translateDSL } from './dsl.js';
+import { aihEntryHoles } from './aihelp/collect.js';
 
 /*
  * Un panneau Grafana interroge Elasticsearch par un modèle de requête (Lucene, mesures, regroupements) que la source
@@ -1031,7 +1032,18 @@ export function grafanaDashboard(text, cfg, opts) {
       : read.wrapper === 'resource'
         ? Object.assign({}, read.root, { spec: dash })
         : dash;
+  // AI help : chaque requête de panneau est un objet ; ses trous viennent du DSL et de ses blocages propres
+  const holeEntries = report.panels.flatMap(p =>
+    p.targets.map(t => ({
+      key: `${p.id}:${t.refId}`,
+      title: `${p.title} › ${t.refId}`,
+      tables: t.table ? [t.table] : [],
+      queries: t.result ? [{ holes: t.result.holes || [], sql: t.sql }] : [],
+      issues: t.issues || []
+    }))
+  );
   return {
+    holes: aihEntryHoles('grafana', holeEntries),
     dashboard: root,
     report,
     summary,

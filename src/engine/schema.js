@@ -2,6 +2,7 @@
 import { CH_KW, chIdent, chStr, clone, isObj, makeNotes, OTEL_RESOURCE, painlessToSQL, PRESETS } from './base.js';
 import { globToRe, makeDslCtx, mayBeNull, preprocessDSL } from './dsl.js';
 import { toYAML } from './logstash.js';
+import { aihHolesFromNotes } from './aihelp/holes.js';
 
 /*
  * Une table ClickHouse bien faite décide de la vitesse de toutes les requêtes traduites. Elle se déduit en grande
@@ -1157,7 +1158,13 @@ export function schemaFromElastic(text, cfg, opts) {
   const allNotes = notes.list.concat(...tables.map(t => t.notes));
   const order = { err: 0, warn: 1, opt: 2, info: 3 };
   allNotes.sort((a, b) => order[a.level] - order[b.level]);
-  return { tables, sql: ok.map(t => t.sql).join('\n\n') + '\n', yaml, profiles, notes: allNotes, stats };
+  // AI help : un type de mapping sans équivalent direct devient un trou ch.type (type et codec de colonne)
+  const holes = aihHolesFromNotes('schema', allNotes, {
+    slot: 'ch.type',
+    kind: n => (/type (\S+) (non traduit|inconnu)/.exec(n.title) || [null, n.title])[1],
+    assist: n => (/type \S+ (non traduit|inconnu)/.test(n.title) ? 'model' : 'none')
+  });
+  return { tables, sql: ok.map(t => t.sql).join('\n\n') + '\n', yaml, profiles, notes: allNotes, stats, holes };
 }
 function unflatSettings(flat) {
   const out = {};

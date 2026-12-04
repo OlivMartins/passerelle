@@ -6,7 +6,8 @@
  *   npm run build:ui && npm run test:ui
  *
  * Playwright n’est pas une dépendance du projet : en CI, il est installé à part (voir .github/workflows/ci.yml).
- * Ailleurs, PLAYWRIGHT_FROM désigne un dossier où « playwright » se résout.
+ * Ailleurs, PLAYWRIGHT_FROM désigne un dossier où « playwright » se résout, et PLAYWRIGHT_CHANNEL=chrome lance le Chrome
+ * du poste à la place du Chromium de Playwright.
  */
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
@@ -33,7 +34,10 @@ const check = (ok, name, detail) => {
   if (!ok) failed++;
 };
 
-const browser = await chromium.launch();
+// PLAYWRIGHT_CHANNEL=chrome : le Chrome installé sur le poste, quand le Chromium de Playwright n’est pas téléchargeable
+const browser = await chromium.launch(
+  process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}
+);
 const p = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 const errs = [];
 p.on('pageerror', e => errs.push(`pageerror ${e.message}`));
@@ -170,6 +174,22 @@ await p.waitForTimeout(500);
   check(nodes >= 3 && edges >= 2, 'ingestion, Logstash : la topologie se dessine', `${nodes} nœuds, ${edges} liens`);
   const accept = await p.locator('#view-ingest [data-role="file"]').getAttribute('accept');
   check(/\.conf/.test(accept), 'ingestion, Logstash : le sélecteur de fichiers attend des .conf', accept);
+  // AI help : le filtre ruby de batch.conf est un trou, souligné dans la configuration et compté dans le bandeau
+  await p.selectOption('#view-ingest [data-act="example"]', '2');
+  await p.waitForTimeout(400);
+  await p.click('#bench-ls [data-tab="config"]');
+  await p.waitForTimeout(200);
+  const holes = await p.locator('#bench-ls [data-role="out"] .hole').count();
+  const tag = holes ? await text('#bench-ls [data-role="out"] .hole') : '';
+  const title = holes ? await p.locator('#bench-ls [data-role="out"] .hole').first().getAttribute('title') : '';
+  const count = await text('#bench-ls [data-role="verdict"]');
+  check(
+    holes === 1 && /À TRADUIRE : filtre ruby.*✦ AI help/.test(tag) && /VRL/.test(title) && /✦ 1 blocage/.test(count),
+    'AI help : le trou du filtre ruby est souligné (raison au survol) et compté dans le bandeau',
+    `${holes} ${tag.slice(0, 120)} ${title} ${count.slice(0, 160)}`
+  );
+  await p.selectOption('#view-ingest [data-act="example"]', '0');
+  await p.waitForTimeout(300);
 }
 
 // Navigation : Kibana n’a plus de section à part (il ouvre « Autres sources »), ni Logstash (il ouvre « Ingestion ») : 7 sections (« Log vers Vector » sous « Requêtes »)
@@ -293,6 +313,14 @@ await p.waitForTimeout(500);
   await p.waitForTimeout(400);
   const chips = await p.locator('#kb .file-chip').count();
   const both = await text('#kb [data-role="tree"]');
+  await p.click('#kb .kb-row.overview');
+  await p.waitForTimeout(150);
+  const kbCount = await text('#kb [data-role="verdict"]');
+  check(
+    /✦ [5-9] blocages/.test(kbCount),
+    'AI help : Kibana, la vue d’ensemble compte les blocages des deux exports',
+    kbCount.slice(0, 200)
+  );
   check(
     chips === 2 && /Accès à l’administration/.test(both) && /Supervision du site web/.test(both),
     'kibana : un second export s’ajoute au premier',

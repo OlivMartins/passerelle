@@ -289,6 +289,7 @@ export function translatePipelines(list, cfg) {
   const all = { sources: {}, transforms: {}, sinks: {}, enrich: {} };
   const graph = { nodes: [], edges: [] };
   const stats = { ok: 0, approx: 0, ko: 0 };
+  const holes = [];
   const prefixes = new Set();
   const listeners = new Map(); // adresse → [{ pipeline, name }]
   const producers = new Map(); // adresse → [{ pipeline, refs }]
@@ -355,6 +356,7 @@ export function translatePipelines(list, cfg) {
     const ecs = st['pipeline.ecs_compatibility'];
     const cfgP = ecs === undefined ? cfg : mergeConfig(cfg, { vector: { ecs_compatibility: String(ecs) } });
     const r = translateLogstash(p.config, cfgP, {
+      holePrefix: `${compName(id)}-`,
       pipelineIO: true,
       singleKafka: kafkaOutputs === 1,
       singleKafkaInput: kafkaInputs <= 1
@@ -368,6 +370,7 @@ export function translatePipelines(list, cfg) {
       );
       continue;
     }
+    for (const h of r.holes || []) holes.push(Object.assign({}, h, { pipeline: id }));
     const pre = uniq(prefixes, compName(id));
     const ren = n => `${pre}_${n}`;
     const renRef = ref => {
@@ -582,6 +585,8 @@ export function translatePipelines(list, cfg) {
     toml: doc.toml,
     notes: notes.list,
     stats,
+    // AI help : les trous de chaque pipeline, préfixés par son nom (web-h1) pour rester uniques dans la configuration
+    holes: holes.filter(h => doc.yaml.includes(h.marker)),
     graph,
     env: [...env],
     pipelines,

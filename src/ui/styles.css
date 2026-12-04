@@ -367,3 +367,9 @@ select.btn { padding-right: 30px; appearance: none; background-image: linear-gra
 .mobile-brand { display: none; align-items: center; gap: 8px; font-weight: 700; padding: 14px 16px 0; }
 @media (prefers-reduced-motion: reduce) { .seam.run .seam-pulse { animation: none; } .gauge span, .toast, .toggle input::after { transition: none; } }
 
+/* AI help : ligne d’un trou dans le code produit, et compteur du bandeau de verdict */
+.hole { display: inline-block; width: calc(100% + 36px); margin: 1px 0 1px -18px; padding: 1px 10px 1px 15px; background: color-mix(in srgb, var(--err) 9%, transparent); border-left: 3px solid var(--err); }
+.hole.ok { background: color-mix(in srgb, var(--ok) 10%, transparent); border-left-color: var(--ok); }
+.hole-tag { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; padding: 0 8px; border-radius: 999px; font: 600 11.5px/19px var(--sans); vertical-align: 1px; background: color-mix(in srgb, var(--signal) 22%, var(--panel)); color: var(--ink); border: 1px solid var(--signal); }
+.hole.ok .hole-tag { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); border-color: var(--ok); color: var(--ok); }
+.aih-count b { color: #B98A00; font-weight: 700; }

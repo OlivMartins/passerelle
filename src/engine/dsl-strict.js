@@ -1,5 +1,6 @@
 /* Passerelle — moteur : contrôle strict d’une requête DSL, avant traduction */
 import { chStr, isObj } from './base.js';
+import { aihAnchor } from './aihelp/holes.js';
 
 /*
  * Elasticsearch refuse une clé qu’il ne connaît pas. Ignorer cette clé rendait un SQL qui s’exécute
@@ -646,7 +647,21 @@ export function applyStrictIssues(ctx, issues) {
     if (it.kind === 'todo') {
       ctx.stats.ko++;
       ctx.notes.add('err', `${it.label[0].toUpperCase()}${it.label.slice(1)} : à reprendre`, it.detail);
-      guards.push(`throwIf(1, ${chStr(`Passerelle : ${it.label} à reprendre`)})`);
+      const stop = `throwIf(1, ${chStr(`Passerelle : ${it.label} à reprendre`)})`;
+      // AI help : une option ou un modèle hors de portée se règle dans la requête elle-même ; le modèle ne peut que l’expliquer
+      guards.push(
+        ctx.holes
+          ? ctx.holes.add({
+              kind: it.label,
+              slot: 'ch.bool',
+              assist: 'explain',
+              source: it.label,
+              reason: it.detail,
+              title: it.label,
+              marker: id => `${stop} ${aihAnchor('sql', id)}`
+            }).marker
+          : stop
+      );
     } else if (it.kind === 'review') {
       ctx.stats.approx++;
       ctx.notes.add('warn', `${it.label[0].toUpperCase()}${it.label.slice(1)} non appliquée`, it.detail);

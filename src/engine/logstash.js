@@ -1,6 +1,7 @@
 /* Passerelle — moteur partie 3 : Logstash → Vector */
 import { dissectRegex, isObj, makeNotes, segName, splitTopArgs, vq, vraw } from './base.js';
 import { clickhouseOutput } from './sink.js';
+import { aihHoles, AIH_ANCHOR } from './aihelp/holes.js';
 
 const LS_MAX_DEPTH = 64;
 export function parseLogstash(src) {
@@ -776,7 +777,21 @@ class VrlGen {
     this.v.stats.ko++;
     this.todo = true;
     this.v.note('err', `Filtre ${p.name} non traduit (ligne ${p.line})`, detail, code);
-    this.comment(`À TRADUIRE : filtre ${p.name}, ligne ${p.line} du pipeline Logstash`);
+    // Tri : le modèle peut proposer un bloc VRL. Un filtre ruby que les règles de passerelle assist savent lire passe
+    // en « rules » par assistTriage (assist.js), appelé par le service et la ligne de commande : l’interface n’embarque
+    // pas ces règles, la page reste légère.
+    const assist = 'model';
+    const head = `À TRADUIRE : filtre ${p.name}, ligne ${p.line} du pipeline Logstash`;
+    const h = this.v.holes.add({
+      kind: p.name,
+      slot: 'vrl.block',
+      assist,
+      source: code || p.name,
+      reason: detail || `filtre ${p.name} non traduit`,
+      title: `filtre ${p.name} (ligne ${p.line})`,
+      marker: id => `# ${head} · ${AIH_ANCHOR} ${id}`
+    });
+    this.comment(h.marker.slice(2));
     if (code) code.split('\n').forEach(l => this.comment('  ' + l));
   }
   /* ----- structure ----- */
@@ -3086,7 +3101,9 @@ function translatePipeline(src, cfg, opts) {
     enrich: {},
     env: new Set(),
     refN: 0,
-    note: (l, t, d, c) => notes.add(l, t, d, c)
+    note: (l, t, d, c) => notes.add(l, t, d, c),
+    // AI help : chaque filtre non traduit devient un trou (bloc VRL), ancré dans son commentaire « À TRADUIRE »
+    holes: aihHoles('logstash', opts.holePrefix)
   };
   let ast;
   try {
@@ -3397,6 +3414,7 @@ function translatePipeline(src, cfg, opts) {
     toml,
     notes: notes.list,
     stats: v.stats,
+    holes: v.holes.finish(yaml),
     graph,
     sentence: sentenceTxt,
     env: [...v.env],

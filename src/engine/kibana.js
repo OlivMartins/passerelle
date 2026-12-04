@@ -3,6 +3,7 @@ import { clone, coverage, isObj, tableConfig, VERDICT_RANK, verdictOf, VERDICTS 
 import { fieldType, indent, makeDslCtx, parseDateMath, rawAlias, resolveTable, translateDSL } from './dsl.js';
 import { frDuration } from './schema.js';
 import { kqlTranslate } from './kql.js';
+import { aihEntryHoles } from './aihelp/collect.js';
 
 /*
  * Un export de Kibana (Gestion de la suite > Objets sauvegardés > Exporter) contient les vues de données, les recherches
@@ -2083,7 +2084,9 @@ export function addQuery(entry, src, cfg, decorate) {
     error: r.error || null,
     sentence: r.sentence || '',
     parameters: r.parameters || [],
-    sql: r.sql || ''
+    sql: r.sql || '',
+    // AI help : les trous de la requête, avec leur ancre dans ce SQL
+    holes: r.holes || []
   };
   if (r.error)
     entry.issues.push({
@@ -2961,7 +2964,10 @@ export function kibanaInventory(text, cfg, opts) {
       (p.parent ? 1 : 0) - (q.parent ? 1 : 0) ||
       p.title.localeCompare(q.title, 'fr')
   );
-  return summarize(read, entries, ignored, cfg, opts);
+  const inv = summarize(read, entries, ignored, cfg, opts);
+  // AI help : un trou partagé par plusieurs objets ne se traite qu’une fois ; tri par nombre d’objets débloqués
+  inv.holes = aihEntryHoles('kibana', entries);
+  return inv;
 }
 function scoreEntry(x) {
   const seen = new Set();
