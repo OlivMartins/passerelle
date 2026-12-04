@@ -7,7 +7,7 @@
  */
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, chmodSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
@@ -79,9 +79,9 @@ const freePort = () =>
     });
   });
 const servers = [];
-async function start(env) {
+async function start(env, host) {
   const port = await freePort();
-  const p = spawn(process.execPath, [BIN, 'serve', '--listen', `127.0.0.1:${port}`], {
+  const p = spawn(process.execPath, [BIN, 'serve', '--listen', `${host || '127.0.0.1'}:${port}`], {
     env: Object.assign(
       {
         PATH: process.env.PATH,
@@ -114,10 +114,10 @@ async function start(env) {
   }
   throw new Error('le serveur ne répond pas');
 }
-function request(srv, method, path, { body, headers } = {}) {
+function request(srv, method, path, { body, headers, address } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port: srv.port, method, path, headers: Object.assign({}, headers) },
+      { host: address || '127.0.0.1', port: srv.port, method, path, headers: Object.assign({}, headers) },
       res => {
         let data = '';
         res.setEncoding('utf8');
@@ -187,6 +187,32 @@ try {
   check(r.status === 200, 'avec jeton : Host public accepté (proxy nginx)', `statut ${r.status}`);
   r = await request(open, 'GET', '/healthz', { headers: { host: 'attaquant.example' } });
   check(r.status === 200, '/healthz reste accessible quel que soit le Host', `statut ${r.status}`);
+
+  /* ---------- Audit de sécurité n° 2 : « Host: localhost » ne remplace pas un jeton ---------- */
+  // Une adresse de cette machine qui n’est pas celle de la boucle locale : un client « du réseau », vu du service
+  const lan = Object.values(networkInterfaces())
+    .flat()
+    .find(i => i && i.family === 'IPv4' && !i.internal);
+  if (!lan) process.stdout.write('· aucune adresse non locale sur cette machine : essai réseau ignoré\n');
+  else {
+    const wide = await start({ PASSERELLE_TOKEN: TOKEN }, '0.0.0.0');
+    r = await request(wide, 'POST', '/v1/translate/dsl', {
+      body: DSL,
+      headers: { host: 'localhost' },
+      address: lan.address
+    });
+    check(
+      r.status === 401,
+      `écoute sur 0.0.0.0 : depuis ${lan.address}, « Host: localhost » sans jeton est refusé (401)`,
+      `statut ${r.status}`
+    );
+    r = await request(wide, 'POST', '/v1/translate/dsl', {
+      body: DSL,
+      headers: Object.assign({ host: 'localhost' }, auth),
+      address: lan.address
+    });
+    check(r.status === 200, `écoute sur 0.0.0.0 : depuis ${lan.address}, avec le jeton, accepté`, `statut ${r.status}`);
+  }
 
   /* ---------- Validation Vector : aucun secret du service ---------- */
   r = await request(prod, 'POST', '/v1/validate/vector', {

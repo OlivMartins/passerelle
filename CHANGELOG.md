@@ -2,6 +2,16 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.9.1] - 2026-12-04
+
+### Sécurité
+
+- **Sans jeton, l’API n’est plus joignable depuis le réseau** (audit de sécurité n° 2). La garde « localhost seulement » ne lisait que l’en-tête `Host`, écrit par le client : elle arrêtait un navigateur (DNS rebinding), pas un client du réseau, qui passait avec `-H 'Host: localhost'`.
+  - `passerelle serve` **refuse de démarrer** sans jeton (`PASSERELLE_TOKEN` ou `server.tokens`) sur une adresse d’écoute qui n’est pas celle de la boucle locale (`0.0.0.0`, `::`, une adresse du réseau), avec le correctif dans le message. Un rechargement (`SIGHUP`, `systemctl reload`) qui retirerait le dernier jeton d’un service ouvert au réseau est refusé de même : la configuration précédente reste en place.
+  - En mode sans jeton, la **connexion elle-même** doit venir de la boucle locale (`127.0.0.0/8`, `::1`), en plus de l’en-tête `Host`.
+  - Le message de démarrage dit ce qui est vrai : « aux seules connexions de la boucle locale ».
+  - **Image conteneur** : elle écoute sur `0.0.0.0` ; elle démarre donc seulement avec un jeton (`-e PASSERELLE_TOKEN=…`, comme l’indiquait déjà le README). La CI vérifie le refus sans jeton, puis le refus d’un appel sans jeton portant `Host: localhost`, puis une traduction avec le jeton.
+
 ## [1.9.0] - 2026-11-25
 
 ### Ajouté

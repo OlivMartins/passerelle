@@ -169,6 +169,18 @@ export const opsNormIp = addr => {
   const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(String(addr || ''));
   return m ? m[1] : String(addr || '');
 };
+// Adresse de bouclage : 127.0.0.0/8, ::1 (et sa forme ::ffff:127.x.x.x). Sert à la connexion entrante comme à l’écoute.
+export const opsLoopbackAddr = addr => {
+  const a = opsNormIp(addr);
+  return opsNet.isIPv4(a) ? a.split('.')[0] === '127' : a === '::1';
+};
+// Hôte d’écoute de la boucle locale : une adresse de bouclage, ou le nom « localhost »
+export const opsLoopbackHost = host => {
+  const h = String(host || '')
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  return h === 'localhost' || opsLoopbackAddr(h);
+};
 export function opsTrusted(rt, addr) {
   if (!rt.proxies) return false;
   const a = opsNormIp(addr);
@@ -200,7 +212,8 @@ export function opsIdentity(req, rt, trusted) {
       .slice(0, 200)
   };
 }
-// Sans jeton configuré, l’API reste ouverte (aux seuls appels adressés à localhost : voir crossSiteRefusal)
+// Sans jeton configuré, l’API reste ouverte aux seules connexions de la boucle locale (voir crossSiteRefusal) ;
+// le service refuse d’ailleurs de démarrer sans jeton sur une autre adresse d’écoute (opsListenRefusal)
 export function opsAuth(req, rt) {
   if (!rt.authRequired) return { ok: true, name: null, scopes: new Set(OPS_SCOPES) };
   const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '');
@@ -210,6 +223,20 @@ export function opsAuth(req, rt) {
   // Tous les jetons sont comparés, sans sortie anticipée : la durée ne dit pas lequel a répondu
   for (const t of rt.tokens) if (crypto.timingSafeEqual(digest, t.digest) && !found) found = t;
   return found ? { ok: true, name: found.name, scopes: found.scopes } : { ok: false, reason: 'invalide' };
+}
+/*
+ * Écoute sans jeton hors de la boucle locale : refusée au démarrage comme au rechargement (SIGHUP). La garde sur
+ * l’en-tête Host arrête un navigateur (DNS rebinding), pas un client du réseau, qui écrit l’en-tête qu’il veut.
+ * Rend le message de refus, ou '' si l’écoute est admise.
+ */
+export function opsListenRefusal(rt, host, port) {
+  if (rt.authRequired || opsLoopbackHost(host)) return '';
+  return `écoute sur ${String(host).includes(':') ? `[${host}]` : host}:${port} sans jeton : définissez PASSERELLE_TOKEN (ou server.tokens), ou écoutez sur la boucle locale (127.0.0.1:${port}). Sans jeton, n’importe quelle machine qui joint ce port appellerait l’API.`;
+}
+// Sans jeton, la connexion doit venir de la boucle locale : rend le message de refus, ou '' si elle est admise
+export function opsPeerRefusal(rt, req) {
+  if (rt.authRequired || opsLoopbackAddr(req.socket && req.socket.remoteAddress)) return '';
+  return 'sans jeton configuré (PASSERELLE_TOKEN ou server.tokens), l’API n’accepte que les connexions de la boucle locale';
 }
 export function opsScopeOf(pathname) {
   if (pathname === '/metrics') return 'metrics';

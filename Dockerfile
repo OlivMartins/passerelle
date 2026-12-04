@@ -2,6 +2,7 @@
 #   docker build -t passerelle .
 #   docker run --rm -p 127.0.0.1:8080:8080 -e PASSERELLE_TOKEN=… passerelle
 # Configuration : montez votre fichier sur /etc/passerelle/passerelle.yaml.
+# Le jeton est obligatoire : l'image écoute sur 0.0.0.0, et le service refuse de démarrer sans jeton hors de la boucle locale.
 # Le binaire autonome et l'unité systemd restent la voie d'installation sur serveur (docs/INSTALL.md).
 
 FROM node:24-slim AS build
