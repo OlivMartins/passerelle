@@ -189,7 +189,9 @@ export function makeDslCtx(cfg) {
     // AI help : trous de la traduction, et pile des clauses en cours (la source d’un trou de condition)
     holes: aihHoles('dsl'),
     clauses: [],
-    holeStatements: []
+    holeStatements: [],
+    // Paramètres qu’Elasticsearch refuserait (HTTP 400) : la requête entière est « non reconnue », pas « à reprendre »
+    invalid: []
   };
   ctx.mapField = f => mapField(ctx, f);
   ctx.kindOf = f => {
@@ -494,7 +496,10 @@ function hasTok(f, t) {
  *                statement : rien n’est rendu ici, une instruction-trou explicite s’ajoute sous son titre
  *   spec.kind    la sorte (more_like_this, scripted_metric…) ; spec.source : le fragment d’origine ; spec.assist : le tri
  */
+// Une erreur qu’Elasticsearch ferait aussi (paramètre invalide, chemin inconnu) : l’entrée est à corriger, pas à traduire
+const esRefusal = msg => Object.assign(new Error(msg), { esRefusal: true });
 function todo(ctx, what, detail, spec) {
+  if (spec && spec.invalid) ctx.invalid.push(detail || `${what} invalide`);
   ctx.stats.ko++;
   ctx.notes.add('err', `${what} non traduit`, detail);
   const s = spec || {};
@@ -1658,7 +1663,12 @@ function clauseSQL(ctx, q) {
           ? simpleQueryParse(body.query, body.default_operator)
           : luceneParse(body.query, body.default_operator);
       } catch (e) {
-        return todo(ctx, 'query_string', `${e.message} — requête : ${body.query}`, { assist: 'none' });
+        // Une erreur de syntaxe : Elasticsearch refuse aussi la requête (HTTP 400, « Failed to parse query »). La limite
+        // d’imbrication est celle de Passerelle, et simple_query_string ne refuse jamais une syntaxe : à reprendre.
+        return todo(ctx, 'query_string', `${e.message} — requête : ${body.query}`, {
+          assist: 'none',
+          invalid: !simple && !/imbriquée sur plus de/.test(e.message)
+        });
       }
       if (ast === null) {
         ctx.stats.ok++;
@@ -2155,7 +2165,7 @@ function metricDef(ctx, name, type, body, parent) {
       const ms = [].concat(body.metrics || []);
       // Tri écrit en objet ou en liste d’un seul tri, comme dans une recherche (Grafana envoie une liste)
       if (Array.isArray(body.sort) && body.sort.length !== 1)
-        throw new Error(`top_metrics : un seul tri attendu, ${body.sort.length} reçus (Elasticsearch le refuse aussi)`);
+        throw esRefusal(`top_metrics : un seul tri attendu, ${body.sort.length} reçus (Elasticsearch le refuse aussi)`);
       const sort = (Array.isArray(body.sort) ? body.sort[0] : body.sort) || {};
       const sf = isObj(sort) ? Object.keys(sort)[0] : String(sort);
       const dir = isObj(sort) ? String(isObj(sort[sf]) ? sort[sf].order : sort[sf]).toLowerCase() : 'asc';
@@ -2170,7 +2180,7 @@ function metricDef(ctx, name, type, body, parent) {
       const s = st !== st0 ? fieldAs(ctx, sf, 'num') : mapField(ctx, sf);
       const kind = isDateField(ctx, sf) ? 'date' : st && (st.kind === 'int' || st.kind === 'float') ? 'num' : null;
       if (st && !kind)
-        throw new Error(
+        throw esRefusal(
           `top_metrics : tri sur ${sf}, qui n’est ni un nombre ni une date (Elasticsearch le refuse aussi)`
         );
       const key = kind === 'date' ? `toUnixTimestamp64Milli(toDateTime64(${s}, 3))` : s;
@@ -2200,19 +2210,19 @@ function metricDef(ctx, name, type, body, parent) {
               .reverse()
               .find(l => l.rateInfo);
       const B = anc && anc.rateInfo;
-      if (!B) throw new Error('rate ne se calcule que sous un date_histogram (Elasticsearch le refuse ailleurs)');
+      if (!B) throw esRefusal('rate ne se calcule que sous un date_histogram (Elasticsearch le refuse ailleurs)');
       const SEC = { second: 1, minute: 60, hour: 3600, day: 86400, week: 604800 };
       const MONTHS = { month: 1, quarter: 3, year: 12 };
       const CAL_SEC = { MINUTE: 60, HOUR: 3600, DAY: 86400, WEEK: 604800 };
       const CAL_MONTHS = { MONTH: 1, QUARTER: 3, YEAR: 12 };
       const unit = body.unit === undefined ? null : String(body.unit);
       if (unit !== null && !SEC[unit] && !MONTHS[unit])
-        throw new Error(`rate : unité inconnue « ${unit} » (second, minute, hour, day, week, month, quarter, year)`);
+        throw esRefusal(`rate : unité inconnue « ${unit} » (second, minute, hour, day, week, month, quarter, year)`);
       const bucketMonths = B.kind === 'calendar' ? CAL_MONTHS[B.unit] : undefined;
       let divisor = null;
       if (unit && MONTHS[unit]) {
         if (!bucketMonths)
-          throw new Error(
+          throw esRefusal(
             `rate : l’unité ${unit} demande un date_histogram au mois, au trimestre ou à l’année (Elasticsearch le refuse sinon)`
           );
         divisor = bucketMonths / MONTHS[unit];
@@ -2224,7 +2234,7 @@ function metricDef(ctx, name, type, body, parent) {
       }
       const mode = String(body.mode || 'sum');
       if (mode !== 'sum' && mode !== 'value_count')
-        throw new Error(`rate : mode inconnu « ${mode} » (sum ou value_count)`);
+        throw esRefusal(`rate : mode inconnu « ${mode} » (sum ou value_count)`);
       const counted = !body.field && !body.script;
       const x = counted ? null : valueExpr(ctx, body, mode === 'sum' ? 'num' : undefined);
       const base = c =>
@@ -2354,18 +2364,18 @@ function computedTarget(ctx, L, path, { steps, key, count }) {
     for (const [i, name] of steps.entries()) {
       const def = aggs[name];
       const type = def && aggType(def);
-      if (!type) throw new Error(`chemin « ${path} » : « ${name} » n’est pas une sous-agrégation de « ${L.name} »`);
+      if (!type) throw esRefusal(`chemin « ${path} » : « ${name} » n’est pas une sous-agrégation de « ${L.name} »`);
       if (METRIC_TYPES.has(type) && i === steps.length - 1 && !count)
         return metricTarget(ctx, L, path, steps.join('_'), type, def[type], key, andJoin(conds));
       if (!SINGLE_BUCKET_TYPES.has(type))
-        throw new Error(
+        throw esRefusal(
           `chemin « ${path} » : « ${name} » (${type}) ne se traverse pas, seulement les regroupements à un seul groupe (filter, missing, nested…)`
         );
       conds.push(...buildLevel(ctx, name, { [type]: def[type] }).where);
       aggs = aggChildren(def);
     }
     if (key !== null && !count)
-      throw new Error(`chemin « ${path} » : « ${steps.at(-1)} » ne se lit que par son nombre de documents`);
+      throw esRefusal(`chemin « ${path} » : « ${steps.at(-1)} » ne se lit que par son nombre de documents`);
     const c = andJoin(conds);
     const sql = c ? `countIf(${c})` : 'count()';
     return { sql, inline: sql };
@@ -2383,7 +2393,7 @@ function metricTarget(ctx, L, path, name, type, body, key, cond) {
   const m = single
     ? metrics[0]
     : metrics.find(x => key !== null && x.alias === aliasOf(`${name}_${pathKeySuffix(key)}`));
-  if (!m) throw new Error(`chemin « ${path} » : la mesure ${type} se lit par l’une de ses valeurs (nom.clé)`);
+  if (!m) throw esRefusal(`chemin « ${path} » : la mesure ${type} se lit par l’une de ses valeurs (nom.clé)`);
   const sql = `${m.render(cond, true)}${type === 'percentiles' ? '[1]' : ''}`;
   return { sql, inline: sql, empty: cond || m.nullable ? m.empty : undefined };
 }
@@ -2420,7 +2430,7 @@ function parseOrder(order, def) {
     if (typeof o === 'string') return { by: o === '_term' ? '_key' : o, dir: 'asc' };
     const k = Object.keys(o)[0];
     const dir = String(isObj(o[k]) ? o[k].order || 'asc' : o[k]).toLowerCase();
-    if (dir !== 'asc' && dir !== 'desc') throw new Error(`sens de tri inconnu pour ${k} : ${JSON.stringify(o[k])}`);
+    if (dir !== 'asc' && dir !== 'desc') throw esRefusal(`sens de tri inconnu pour ${k} : ${JSON.stringify(o[k])}`);
     return { by: k === '_term' ? '_key' : k, dir };
   });
 }
@@ -2604,7 +2614,7 @@ function buildLevel(ctx, name, def) {
       let bucket, step, hum;
       // Un intervalle qu’Elasticsearch refuse ne devient pas une tranche d’une heure en silence
       if (body.calendar_interval && !CAL[ci])
-        throw new Error(
+        throw esRefusal(
           `intervalle calendaire inconnu : ${JSON.stringify(body.calendar_interval)} (minute, hour, day, week, month, quarter, year ou 1m, 1h, 1d, 1w, 1M, 1q, 1y)`
         );
       // Tableau de bord Grafana : l’intervalle vient du tableau de bord ($__interval), rendu en secondes par le plugin ClickHouse
@@ -2629,7 +2639,7 @@ function buildLevel(ctx, name, def) {
         L.rateInfo = { kind: 'calendar', unit };
       } else {
         const m = /^(\d+)(ms|s|m|h|d)$/.exec(String(fi || '1h'));
-        if (!m) throw new Error(`intervalle fixe inconnu : ${JSON.stringify(fi)} (unités ms, s, m, h, d)`);
+        if (!m) throw esRefusal(`intervalle fixe inconnu : ${JSON.stringify(fi)} (unités ms, s, m, h, d)`);
         let n = +m[1],
           u = m[2];
         hum = `par tranche de ${n} ${FIXED_FR[u]}`;
@@ -2645,7 +2655,7 @@ function buildLevel(ctx, name, def) {
       }
       // offset : les tranches commencent plus tard (ou plus tôt) ; la clé est le début décalé de la tranche
       const off = body.offset ? /^([+-]?)(\d+)(ms|s|m|h|d)$/.exec(String(body.offset)) : null;
-      if (body.offset && !off) throw new Error(`offset inconnu : ${JSON.stringify(body.offset)}`);
+      if (body.offset && !off) throw esRefusal(`offset inconnu : ${JSON.stringify(body.offset)}`);
       if (off) {
         const base = bucket,
           by = `INTERVAL ${off[2]} ${FIXED_UNIT[off[3]]}`,
@@ -2912,7 +2922,7 @@ function buildLevel(ctx, name, def) {
   for (const o of L.order)
     if (!o.raw && /[>.]_count$/.test(o.by)) {
       const filter = o.by.replace(/[>.]_count$/, '');
-      throw new Error(
+      throw esRefusal(
         `tri sur « ${o.by} » : Elasticsearch le refuse dans un tri (HTTP 400). Le nombre de documents d’un filtre s’y écrit « ${filter} » ou « ${filter}.doc_count » ; « _count » ne s’écrit que dans un pipeline.`
       );
     }
@@ -3288,6 +3298,7 @@ function aggQuery(ctx, env, path) {
         });
     } catch (e) {
       todo(ctx, `pipeline ${p.name}`, e.message, {
+        invalid: e.esRefusal,
         emit: 'statement',
         kind: p.type,
         source: { [p.name]: { [p.type]: p.body } }
@@ -3345,7 +3356,7 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
         ctx,
         `agrégation ${name}`,
         'Une agrégation global ne peut être définie qu’au premier niveau des agrégations.',
-        { emit: 'statement', kind: 'global', assist: 'none', source: { [name]: def } }
+        { emit: 'statement', kind: 'global', assist: 'none', source: { [name]: def }, invalid: true }
       );
       continue;
     }
@@ -3355,7 +3366,12 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
     try {
       L = buildLevel(ctx, name, def);
     } catch (e) {
-      todo(ctx, `agrégation ${name}`, e.message, { emit: 'statement', kind: t, source: { [name]: def } });
+      todo(ctx, `agrégation ${name}`, e.message, {
+        emit: 'statement',
+        kind: t,
+        source: { [name]: def },
+        invalid: e.esRefusal
+      });
       continue;
     }
     const path = parentPath.concat([L]);
@@ -3369,7 +3385,12 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
           keyAlias: L.keys.length ? L.keys[L.keys.length - 1].alias : null
         });
       } catch (e) {
-        todo(ctx, `agrégation ${name}`, e.message, { emit: 'statement', kind: t, source: { [name]: def } });
+        todo(ctx, `agrégation ${name}`, e.message, {
+          emit: 'statement',
+          kind: t,
+          source: { [name]: def },
+          invalid: e.esRefusal
+        });
       }
     }
     if (L.topHits)
@@ -3381,6 +3402,7 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
           });
         } catch (e) {
           todo(ctx, `agrégation ${th.name}`, e.message, {
+            invalid: e.esRefusal,
             emit: 'statement',
             kind: 'top_hits',
             source: { [th.name]: th.def || th.body || null }
@@ -3992,6 +4014,14 @@ function translateRequest(input, cfg, opts, columns) {
     // Paramètre invalide (taille, sens de tri…) ou construction hors de portée : mieux vaut refuser
     // la requête, comme Elasticsearch le fait d’un paramètre invalide, que renvoyer un SQL douteux
     return fail(`Traduction impossible : ${e.message}`);
+  }
+  // Elasticsearch refuserait la requête (HTTP 400) : elle est « non reconnue », comme une requête que la vérification
+  // stricte refuse. Il n’y a rien à traduire, et AI help propose de corriger l’entrée (input.fix), pas de la remplir.
+  if (ctx.invalid.length) {
+    const more = ctx.invalid.length - 1;
+    return fail(
+      `Requête refusée, comme Elasticsearch la refuserait : ${ctx.invalid[0]}${more ? ` (et ${more} autre${more > 1 ? 's' : ''} erreur${more > 1 ? 's' : ''})` : ''}.`
+    );
   }
   if (!statements.length)
     statements.push({ title: 'Comptage', sql: sqlSelect({ select: ['count() AS count'], from: table, where }) });

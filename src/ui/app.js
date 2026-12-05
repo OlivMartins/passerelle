@@ -2556,7 +2556,9 @@ const APP = {
   esc,
   hl,
   holeLines,
-  benchRoot
+  benchRoot,
+  zip: makeZip,
+  save: saveFile
 };
 function show(view) {
   S.view = view;

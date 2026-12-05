@@ -439,13 +439,14 @@ export const aihUnboundParams = code =>
  * d’en-tête devient l’étiquette de la proposition, suivie du code, le code d’origine restant en commentaire. Rend le texte,
  * ou null si le marqueur n’y est pas (proposition périmée).
  */
-export function aihApply(text, hole, code, label) {
+export function aihApply(text, hole, code, label, raw) {
   const src = String(text);
   if (!hole.marker || !src.includes(hole.marker)) return null;
   const tag = label || `AI · ${hole.id}`;
   if (hole.slot === 'vrl.block' || hole.slot === 'vrl.parse') {
-    // Dans une configuration Vector, les $ du code VRL sont doublés (Vector interpole ${VAR} et $VAR dans tout le fichier)
-    code = String(code).replace(/\$/g, '$$$$');
+    // Dans une configuration Vector, les $ du code VRL sont doublés (Vector interpole ${VAR} et $VAR dans tout le
+    // fichier) ; dans un programme VRL seul (raw), ils restent simples
+    if (!raw) code = String(code).replace(/\$/g, '$$$$');
     return src
       .split('\n')
       .map(line => {

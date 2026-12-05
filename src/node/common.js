@@ -44,22 +44,27 @@ export function runProcess(bin, args, env, timeout) {
     });
   });
 }
+// En parcourant un dossier, ni la configuration de Passerelle ni le dossier des acceptations d’AI help ne sont des
+// entrées à traduire (un fichier nommé explicitement reste lu)
+export const SKIP_FILE = /^passerelle\.ya?ml$/i;
+export const SKIP_DIR = /^(ai-help|node_modules|\..+)$/;
 export function collect(inputs, exts) {
   const out = [];
-  const walk = p => {
+  const walk = (p, explicit) => {
     let st;
     try {
       st = fs.statSync(p);
     } catch {
       fail(`introuvable : ${p}`);
     }
-    if (st.isDirectory())
+    if (st.isDirectory()) {
+      if (!explicit && SKIP_DIR.test(path.basename(p))) return;
       fs.readdirSync(p)
         .sort()
-        .forEach(n => walk(path.join(p, n)));
-    else if (exts.test(p) || inputs.includes(p)) out.push(p);
+        .forEach(n => walk(path.join(p, n), false));
+    } else if (explicit || (exts.test(p) && !SKIP_FILE.test(path.basename(p)))) out.push(p);
   };
-  inputs.forEach(walk);
+  inputs.forEach(p => walk(p, true));
   return out;
 }
 // Dossier de sortie (--out) : une erreur lisible plutôt qu’une pile Node.js

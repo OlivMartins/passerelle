@@ -1,15 +1,1 @@
--- Couverture : 1 directs, 0 à vérifier, 1 à reprendre
--- À reprendre : agrégation svc non traduit
-
--- Comptage
-SELECT
-    count() AS count
-FROM logs.events;
-
--- agrégation svc : à reprendre (h1)
-WITH base AS (
-    SELECT
-        *
-    FROM logs.events
-)
-SELECT throwIf(1, 'Passerelle : agrégation svc à traduire') /* ✦ AI help h1 */;
+-- Erreur : Requête refusée, comme Elasticsearch la refuserait : tri sur « f>_count » : Elasticsearch le refuse dans un tri (HTTP 400). Le nombre de documents d’un filtre s’y écrit « f » ou « f.doc_count » ; « _count » ne s’écrit que dans un pipeline..

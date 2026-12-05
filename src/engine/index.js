@@ -24,3 +24,4 @@ export * from './aihelp/holes.js';
 export * from './aihelp/collect.js';
 export * from './aihelp/request.js';
 export * from './aihelp/translate.js';
+export * from './aihelp/accept.js';

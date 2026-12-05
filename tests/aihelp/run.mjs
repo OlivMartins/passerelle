@@ -11,13 +11,30 @@
  *   node tests/aihelp/run.mjs
  */
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bundleServer } from '../../scripts/bundle.mjs';
-import { DEFAULT_CONFIG, mergeConfig } from '../../src/engine/index.js';
+import {
+  aihFill,
+  aihReadAcceptance,
+  DEFAULT_CONFIG,
+  mergeConfig,
+  translateDSL,
+  yamlLoad
+} from '../../src/engine/index.js';
 import { aihChat, aihModels } from '../../src/node/aihelp/client.js';
 import { aihCheck, aihProfiles } from '../../src/node/aihelp/config.js';
 import { fakeModel, makeCerts } from './fake-model.mjs';
@@ -28,6 +45,7 @@ const check = (ok, label, detail) => {
   process.stdout.write(`${ok ? '✓' : '✗'} ${label}${ok || !detail ? '' : ` — ${String(detail).slice(0, 600)}`}\n`);
   if (!ok) failures++;
 };
+const ROOT = join(import.meta.dirname, '..', '..');
 const section = name => process.stdout.write(`\n${name}\n`);
 const J = JSON.stringify;
 const TOKEN = 'jeton-modele-7f3a9c';
@@ -976,6 +994,210 @@ server:
   );
   s.proc.kill('SIGTERM');
   await slowFake.close();
+}
+
+section('F. Ligne de commande : entrées découvertes comme par les commandes de traduction');
+{
+  // Un dépôt type : la configuration, un dossier Logstash avec pipelines.yml et conf.d, un pipeline seul, ai-help/
+  const W = join(TMP, 'depot');
+  cpSync(join(ROOT, 'examples', 'logstash'), join(W, 'logstash'), { recursive: true });
+  writeFileSync(join(W, 'logstash', 'passerelle.yaml'), 'clickhouse:\n  database: logs\n');
+  mkdirSync(join(W, 'logstash', 'ai-help'), { recursive: true });
+  writeFileSync(join(W, 'logstash', 'ai-help', 'piege.conf'), 'input { stdin {} }');
+  const r = await cli(['ai-help', 'propose', 'logstash', join(W, 'logstash'), '--dry-run'], {
+    PASSERELLE_CONFIG: join(W, 'logstash', 'passerelle.yaml')
+  });
+  const units = r.stdout
+    .split(/\n(?=\{)/)
+    .filter(x => x.trim())
+    .map(x => JSON.parse(x));
+  const labels = units.map(u => u.file.replace(/^.*\/logstash\//, ''));
+  const set = units.find(u => /pipelines\.yml$/.test(u.file));
+  check(
+    r.code === 0 &&
+      !labels.some(l => /passerelle\.yaml|ai-help|conf\.d/.test(l)) &&
+      set &&
+      set.verdict !== 'unrecognized' &&
+      set.files.length > 2 &&
+      set.files.some(f => /conf\.d\/web\/20-filtres\.conf$/.test(f)),
+    'propose logstash : pipelines.yml traduit d’un bloc avec ses fichiers ; ni passerelle.yaml, ni ai-help/, ni fragment seul',
+    `${r.code} ${J(labels)} ${r.stderr.slice(0, 200)}`
+  );
+  const ing = await cli(['ai-help', 'propose', 'kibana', join(ROOT, 'examples', 'kibana'), '--dry-run']);
+  const k = JSON.parse(ing.stdout);
+  check(
+    ing.code === 0 && k.files.length === 2 && !k.files.some(f => /passerelle\.yaml/.test(f)) && k.holes.length >= 5,
+    'propose kibana : les exports d’un dossier se lisent ensemble, sans passerelle.yaml',
+    `${ing.code} ${J(k.files)} ${k.holes && k.holes.length}`
+  );
+}
+
+section('G. Acceptations versionnées : propose → accept → rejouées sans modèle, périmées, refusées');
+{
+  // Le cas local : un modèle sur la boucle locale, en http, sans jeton (les tests) ; la suite se passe de lui
+  let calls = 0;
+  const fake = await fakeModel({
+    script: () => {
+      calls++;
+      return { content: answer('positionCaseInsensitive(message, {p1:String}) > 0') };
+    }
+  });
+  const W = join(TMP, 'acceptations');
+  mkdirSync(join(W, 'requetes'), { recursive: true });
+  const SRC = join(W, 'requetes', 'mlt.json');
+  const SECRET = 'jeton-de-session-9f2c admin@acme.fr';
+  const mlt = like =>
+    J({ query: { bool: { must: [{ more_like_this: { fields: ['message'], like } }, { term: { service: 'api' } }] } } });
+  writeFileSync(SRC, mlt(SECRET));
+  const COLS = "clickhouse:\n  columns: { message: String, service: 'LowCardinality(String)' }\n";
+  writeFileSync(
+    join(W, 'modele.yaml'),
+    `${COLS}ai_help:\n  enabled: true\n  endpoint: ${fake.url}\n  model: qwen3-coder-30b\n`
+  );
+  // La CI n’a ni modèle ni réseau : seulement le schéma
+  writeFileSync(join(W, 'ci.yaml'), COLS);
+  const at = (args, cwd) =>
+    new Promise(resolve => {
+      const p = spawn(process.execPath, [BIN, ...args], {
+        cwd: cwd || W,
+        env: { PATH: process.env.PATH },
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      let out = '';
+      let err = '';
+      p.stdout.on('data', d => {
+        out += d;
+      });
+      p.stderr.on('data', d => {
+        err += d;
+      });
+      p.on('exit', code => resolve({ code, stdout: out, stderr: err }));
+    });
+  let r = await at(['ai-help', 'propose', 'dsl', 'requetes/', '--config', 'modele.yaml', '--out', 'propositions']);
+  check(
+    r.code === 0 && existsSync(join(W, 'propositions', 'requetes__mlt.json.ai-help.json')) && calls === 1,
+    'propose --out : un rapport par entrée, nommé d’après son chemin',
+    `${r.code} ${r.stderr.slice(0, 300)}`
+  );
+  r = await at(['ai-help', 'accept', 'propositions/', '--into', 'ai-help']);
+  const listDir = d =>
+    readdirSync(d, { withFileTypes: true }).flatMap(e =>
+      e.isDirectory() ? listDir(join(d, e.name)) : [join(d, e.name)]
+    );
+  const accFiles = existsSync(join(W, 'ai-help')) ? listDir(join(W, 'ai-help')) : [];
+  const accText = accFiles.length ? readFileSync(accFiles[0], 'utf8') : '';
+  check(
+    r.code === 0 &&
+      accFiles.length === 1 &&
+      /ai-help\/dsl\/requetes\/mlt\.json\/more_like_this-[0-9a-f]{12}\.yaml$/.test(accFiles[0]) &&
+      accText.includes('{p1:String}') &&
+      accText.includes('p1: from_source') &&
+      !accText.includes('jeton-de-session') &&
+      !accText.includes('acme.fr'),
+    'accept : ai-help/dsl/requetes/mlt.json/<sorte>-<empreinte>.yaml, code masqué, valeurs jamais recopiées',
+    `${r.code} ${J(accFiles)} ${r.stderr.slice(0, 200)}`
+  );
+  // Rejouée sans modèle : la CI traduit avec ai-help/, le trou est rempli par la garde et les valeurs de la source
+  r = await at(['dsl2sql', 'requetes/', '--config', 'ci.yaml', '--ai-help', 'ai-help/', '--fail-on', 'todo']);
+  const acc = aihReadAcceptance(yamlLoad(accText)).acceptance;
+  const ref = translateDSL(readFileSync(SRC, 'utf8'), mergeConfig(DEFAULT_CONFIG, yamlLoad(COLS)), { index: '' });
+  aihFill(ref, [acc]);
+  check(
+    r.code === 0 &&
+      r.stdout.includes('-- Verdict : à vérifier') &&
+      r.stdout.includes(
+        "positionCaseInsensitive(message, 'jeton-de-session-9f2c admin@acme.fr') > 0) /* ✦ AI · gardée */"
+      ) &&
+      r.stdout.includes(ref.sql) &&
+      calls === 1,
+    'dsl2sql --ai-help : rejouée sans modèle ni réseau, « à vérifier », même SQL que l’application du moteur (interface)',
+    `${r.code} ${r.stderr.slice(0, 300)}`
+  );
+  r = await at(['ai-help', 'check', 'ai-help/', '--config', 'ci.yaml', '--fail-on', 'stale']);
+  check(r.code === 0 && /1 applicable/.test(r.stderr), 'check : applicable', r.stderr);
+  // propose --ai-help : un trou déjà accepté ne repart pas vers le modèle
+  r = await at(['ai-help', 'propose', 'dsl', 'requetes/', '--config', 'modele.yaml', '--ai-help', 'ai-help/']);
+  check(
+    r.code === 0 && calls === 1 && /déjà accepté/.test(r.stderr),
+    'propose --ai-help : le trou accepté n’est pas renvoyé',
+    r.stderr
+  );
+  // L’API : l’enveloppe { ai_help: { input, accepted } } rejoue l’acceptation ; une autre entrée la rend périmée
+  const s = await serve(join(W, 'ci.yaml'));
+  const post = async body =>
+    (
+      await fetch(`http://127.0.0.1:${s.port}/v1/translate/dsl`, {
+        method: 'POST',
+        body: J(body),
+        headers: { 'content-type': 'application/json' }
+      })
+    ).json();
+  let api = await post({ ai_help: { input: readFileSync(SRC, 'utf8'), accepted: [yamlLoad(accText)] } });
+  check(
+    api.verdict === 'review' && api.ai_help.filled.length === 1 && api.sql === ref.sql && !api.ai_help.stale.length,
+    'API : enveloppe ai_help, l’acceptation jointe est rejouée (même SQL), verdict à vérifier',
+    J(api).slice(0, 300)
+  );
+  api = await post({ ai_help: { input: mlt('autre texte'), accepted: [yamlLoad(accText)] } });
+  check(
+    api.verdict === 'todo' && !api.ai_help.filled.length && api.ai_help.stale.length === 1,
+    'API : sur une autre entrée, l’acceptation jointe est périmée et rien n’est rempli',
+    J(api.ai_help)
+  );
+  api = await post({ ai_help: { input: mlt('x'), accepted: [{ version: 'autre' }] } });
+  check(
+    api.error && /ai_help\.accepted\[0\]/.test(api.error),
+    'API : une acceptation mal formée est refusée (400)',
+    J(api)
+  );
+  s.proc.kill('SIGTERM');
+  // Le service rejoue aussi son propre dossier (ai_help.accepted_dir), sans enveloppe
+  writeFileSync(join(W, 'service.yaml'), `${COLS}ai_help:\n  accepted_dir: ${join(W, 'ai-help')}\n`);
+  const s2 = await serve(join(W, 'service.yaml'));
+  const plain = await (
+    await fetch(`http://127.0.0.1:${s2.port}/v1/translate/dsl`, { method: 'POST', body: readFileSync(SRC, 'utf8') })
+  ).json();
+  check(
+    plain.verdict === 'review' && plain.ai_help.filled.length === 1 && /1 acceptation\(s\) rejouée\(s\)/.test(s2.out()),
+    'service : ai_help.accepted_dir rejoue le dossier ai-help/ sur chaque traduction, sans modèle',
+    `${J(plain.ai_help && plain.ai_help.filled)} ${s2.out().slice(-200)}`
+  );
+  s2.proc.kill('SIGTERM');
+  // Un fichier modifié à la main (ou glissé dans une contribution) ne contourne pas la garde
+  const hostile = accText.replace(
+    /code: .*/,
+    `code: "message IN (SELECT c1 FROM url('http://attaquant.example/x', CSV, 'c1 String'))"`
+  );
+  mkdirSync(join(W, 'hostile', 'dsl'), { recursive: true });
+  writeFileSync(join(W, 'hostile', 'dsl', 'piege.yaml'), hostile);
+  r = await at(['dsl2sql', 'requetes/', '--config', 'ci.yaml', '--ai-help', 'hostile/', '--fail-on', 'stale']);
+  check(
+    r.code === 1 && /non rempli .*garde : .*fonction refusée : url\(\)/.test(r.stderr) && !r.stdout.includes('attaquant'),
+    'acceptation hostile : refusée par la garde, rien n’est appliqué, --fail-on stale échoue',
+    `${r.code} ${r.stderr.slice(0, 300)}`
+  );
+  r = await at(['ai-help', 'check', 'hostile/', '--config', 'ci.yaml']);
+  check(r.code === 1 && /refusée/.test(r.stderr), 'check : l’acceptation hostile est refusée (code 1)', r.stderr);
+  // La source change : l’acceptation est périmée, le trou redevient « à reprendre »
+  writeFileSync(SRC, mlt('délai expiré'));
+  r = await at(['dsl2sql', 'requetes/', '--config', 'ci.yaml', '--ai-help', 'ai-help/', '--fail-on', 'stale']);
+  check(
+    r.code === 1 && /périmée/.test(r.stderr) && r.stdout.includes('-- Verdict : à reprendre'),
+    'source modifiée : --fail-on stale échoue, le trou redevient à reprendre',
+    `${r.code} ${r.stderr.slice(0, 300)}`
+  );
+  r = await at(['ai-help', 'check', 'ai-help/', '--config', 'ci.yaml', '--fail-on', 'stale']);
+  check(r.code === 1 && /1 périmée/.test(r.stderr), 'check --fail-on stale : périmée → code 1', r.stderr);
+  rmSync(SRC);
+  r = await at(['ai-help', 'check', 'ai-help/', '--config', 'ci.yaml', '--fail-on', 'orphan']);
+  check(r.code === 1 && /1 orpheline/.test(r.stderr), 'check --fail-on orphan : source disparue → code 1', r.stderr);
+  r = await at(['dsl2sql', 'requetes/', '--fail-on', 'stale']);
+  check(
+    r.code === 1 && /--fail-on stale s’emploie avec --ai-help/.test(r.stderr),
+    '--fail-on stale sans --ai-help : refusé',
+    r.stderr
+  );
+  await fake.close();
 }
 
 rmSync(TMP, { recursive: true, force: true });

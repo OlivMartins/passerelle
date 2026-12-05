@@ -185,6 +185,8 @@ export async function aihCreateJob(body, ctx) {
   const job = {
     id: crypto.randomUUID(),
     domain: b.domain,
+    // Le masquage de la demande : une acceptation le rejoue pour relier les mêmes paramètres aux mêmes valeurs
+    masking: { literals: def.data.literals, redact: def.data.redact },
     created: Date.now(),
     state: 'running',
     verdict: prep.verdict,
@@ -441,6 +443,7 @@ async function judge(job, it, ctx, rawCode, meta, p, lang) {
     values: Object.assign({}, it.req.params || {}),
     assumptions: meta.assumptions,
     origin: meta.origin,
+    masking: job.masking || { literals: 'mask', redact: [] },
     evidence: Object.fromEntries(attempt.checks.map(c => [c.step, { status: c.status, detail: c.detail }])),
     applied
   };
@@ -473,7 +476,15 @@ export async function aihJudgeCode(body, ctx) {
   });
   const h = prep.holes.find(x => x.id === String(b.hole));
   if (!h) throw new HttpError(404, `trou inconnu dans cette traduction : ${b.hole}`);
-  const job = { id: 'modifier', domain: b.domain, events: [], listeners: new Set(), allHoles: prep.holes };
+  // Le code de l’utilisateur porte ses valeurs en clair : rien à relier ni à rétablir à l’application
+  const job = {
+    id: 'modifier',
+    domain: b.domain,
+    masking: { literals: 'keep', redact: [] },
+    events: [],
+    listeners: new Set(),
+    allHoles: prep.holes
+  };
   const it = {
     hole: h,
     req: prep.requests[h.id] || { params: {}, redactions: {} },

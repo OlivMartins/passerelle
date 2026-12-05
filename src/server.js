@@ -6,6 +6,8 @@ import path from 'node:path';
 import sea from 'node:sea';
 import { parseArgs as utilParseArgs } from 'node:util';
 import {
+  aihFill,
+  aihReadAcceptance,
   anReport,
   clone,
   configToYAML,
@@ -72,6 +74,7 @@ import { validateVector } from './node/vector.js';
 import { esClient, verifyCommand } from './node/verify.js';
 import { assistCommand } from './node/assist.js';
 import { aiHelpCommand } from './node/aihelp/cli.js';
+import { aihCliApply, aihCliEnd, aihCliSession, aihLoadAcceptances } from './node/aihelp/accept.js';
 import { aihCheck } from './node/aihelp/config.js';
 import { aihConfigure, aihHandle, aihStop } from './node/aihelp/routes.js';
 import { aihWorkerMain } from './node/aihelp/pool.js';
@@ -123,6 +126,43 @@ function configWarnings(cfg) {
   return w;
 }
 // Refus de la section ai_help quand AI help est activé : le service ne démarre pas, le message donne le correctif
+// AI help : acceptations du service (ai_help.accepted_dir), rejouées sur chaque traduction, sans modèle. Un fichier
+// illisible est écarté et signalé, jamais appliqué à moitié.
+function acceptedOf(cfg) {
+  const dir = cfg.ai_help && cfg.ai_help.accepted_dir ? expand(cfg.ai_help.accepted_dir) : '';
+  if (!dir) return [];
+  const { list, errors } = aihLoadAcceptances(dir);
+  errors.forEach(e => log('warn', `ai_help.accepted_dir : ${e.file} écarté (${e.error})`));
+  if (list.length) log('info', `AI help : ${list.length} acceptation(s) rejouée(s) depuis ${dir}`);
+  return list;
+}
+/*
+ * Enveloppe d’une requête de traduction : { "ai_help": { "input": "<entrée>" | {…}, "accepted": [ acceptation, … ] } }.
+ * Un corps qui n’est pas cette enveloppe passe tel quel. Rend { body, accepted, error }.
+ */
+function aihEnvelope(body) {
+  const out = { body, accepted: [], error: '' };
+  if (!/^\s*\{\s*"ai_help"\s*:/.test(body)) return out;
+  let j;
+  try {
+    j = JSON.parse(body);
+  } catch {
+    return out;
+  }
+  if (!j || typeof j !== 'object' || Object.keys(j).length !== 1 || !j.ai_help || typeof j.ai_help !== 'object')
+    return out;
+  const e = j.ai_help;
+  if (e.input === undefined) return Object.assign(out, { error: 'ai_help.input attendu : l’entrée à traduire' });
+  if (e.accepted !== undefined && !Array.isArray(e.accepted))
+    return Object.assign(out, { error: 'ai_help.accepted attend une liste d’acceptations' });
+  out.body = typeof e.input === 'string' ? e.input : JSON.stringify(e.input);
+  for (const [i, a] of (e.accepted || []).entries()) {
+    const r = aihReadAcceptance(a);
+    if (!r.ok) return Object.assign(out, { error: `ai_help.accepted[${i}] : ${r.error}` });
+    out.accepted.push(Object.assign(r.acceptance, { file: `requête[${i}]` }));
+  }
+  return out;
+}
 function aiHelpRefusal(check) {
   if (!check.enabled || !check.errors.length) return '';
   return `AI help est activé mais sa configuration est refusée :\n  - ${check.errors.join('\n  - ')}\nCorrigez la section ai_help de passerelle.yaml, ou désactivez-la (ai_help.enabled: false).`;
@@ -421,6 +461,7 @@ function serve(opts) {
   const aihRefused = aiHelpRefusal(aih.check);
   if (aihRefused) throw new Error(aihRefused);
   aih.adopt();
+  let serviceAccepted = acceptedOf(cfg);
   const LIMIT = 2 * 1024 * 1024;
   const INVENTORY_LIMIT = 32 * 1024 * 1024;
   configWarnings(cfg).forEach(w => log('warn', w));
@@ -502,7 +543,7 @@ function serve(opts) {
         return;
       if (req.method !== 'POST') return json(res, 405, { error: 'méthode non autorisée' });
       // Un export Kibana complet ou un gros tableau de bord dépassent vite 2 Mio : leurs routes acceptent davantage
-      const body = await readBody(
+      let body = await readBody(
         req,
         url.pathname === '/v1/inventory/kibana' ||
           url.pathname === '/v1/translate/watcher' ||
@@ -515,11 +556,31 @@ function serve(opts) {
           : LIMIT
       );
       opsBody(rq, body);
+      // AI help : acceptations jointes à la requête (enveloppe { "ai_help": { "input": …, "accepted": […] } }), en plus
+      // de celles du service (ai_help.accepted_dir). Rejouées sans modèle, garde comprise.
+      const env = aihEnvelope(body);
+      if (env.error) return json(res, 400, { error: env.error });
+      body = env.body;
+      const aihServe = (domain, r) => {
+        const mine = env.accepted.filter(a => a.hole.domain === domain);
+        const res2 = aihFill(r, serviceAccepted.filter(a => a.hole.domain === domain).concat(mine));
+        const fps = new Set((r.holes || []).map(h => h.fingerprint));
+        return {
+          holes: r.holes,
+          filled: res2.filled,
+          refused: res2.refused,
+          // Périmée : jointe à cette requête, mais son trou n’y est plus tel quel
+          stale: mine
+            .filter(a => !fps.has(a.hole.fingerprint))
+            .map(a => ({ kind: a.hole.kind, source: a.hole.source, fingerprint: a.hole.fingerprint }))
+        };
+      };
       switch (url.pathname) {
         case '/v1/translate/dsl': {
           const r = translateDSL(body, cfg, { index: url.searchParams.get('index') || '' });
           if (r.empty) return json(res, 400, { error: 'requête vide', verdict: 'unrecognized' });
           if (r.error) return json(res, 422, { error: r.error, verdict: 'unrecognized' });
+          const aihOut = aihServe('dsl', r);
           return json(res, 200, {
             verdict: verdictOf(r),
             table: r.table,
@@ -530,7 +591,7 @@ function serve(opts) {
             notes: r.notes,
             coverage: coverage(r.stats),
             summary: r.sentence,
-            ai_help: { holes: r.holes }
+            ai_help: aihOut
           });
         }
         case '/v1/translate/logstash': {
@@ -538,6 +599,7 @@ function serve(opts) {
           const r = translateLogstash(body, cfg);
           if (r.empty) return json(res, 400, { error: 'pipeline vide', verdict: 'unrecognized' });
           if (r.error) return json(res, 422, { error: r.error, verdict: 'unrecognized' });
+          const aihOut = aihServe('logstash', r);
           return json(res, 200, {
             verdict: verdictOf(r),
             format: fmt,
@@ -547,7 +609,7 @@ function serve(opts) {
             topology: r.graph,
             env: r.env,
             summary: r.sentence,
-            ai_help: { holes: r.holes }
+            ai_help: aihOut
           });
         }
         case '/v1/translate/logstash/pipelines': {
@@ -584,6 +646,7 @@ function serve(opts) {
           if (r.error)
             return json(res, 422, { error: r.error, verdict: 'unrecognized', notes: r.notes, pipelines: r.pipelines });
           r.pipelines.forEach((p, k) => Object.assign(p, { from: list[k].from, matched: list[k].matched }));
+          const aihOut = aihServe('logstash', r);
           return json(res, 200, {
             verdict: verdictOf(r),
             format: fmt,
@@ -594,7 +657,7 @@ function serve(opts) {
             env: r.env,
             summary: r.sentence,
             pipelines: r.pipelines,
-            ai_help: { holes: r.holes }
+            ai_help: aihOut
           });
         }
         case '/v1/translate/ingest': {
@@ -617,6 +680,7 @@ function serve(opts) {
           if (!inputs.length) return json(res, 400, { error: 'aucun pipeline', verdict: 'unrecognized' });
           const r = translateIngest(inputs, cfg);
           if (r.error) return json(res, 422, { error: r.error, verdict: 'unrecognized', notes: r.notes });
+          const aihOut = aihServe('ingest', r);
           return json(res, 200, {
             verdict: verdictOf(r),
             format: fmt,
@@ -626,7 +690,7 @@ function serve(opts) {
             topology: r.graph,
             summary: r.sentence,
             pipelines: r.pipelines.map(({ vrl, ...p }) => p),
-            ai_help: { holes: r.holes }
+            ai_help: aihOut
           });
         }
         case '/v1/translate/log': {
@@ -642,6 +706,7 @@ function serve(opts) {
           });
           if (r.empty) return json(res, 400, { error: 'aucune ligne de journal', verdict: 'unrecognized' });
           if (r.error) return json(res, 400, { error: r.error });
+          const aihOut = aihServe('logs', r);
           return json(res, 200, {
             verdict: verdictOf(r),
             log_format: r.format,
@@ -656,7 +721,7 @@ function serve(opts) {
             notes: r.notes,
             coverage: coverage(r.stats),
             summary: r.sentence,
-            ai_help: { holes: r.holes }
+            ai_help: aihOut
           });
         }
         case '/v1/inventory/kibana': {
@@ -670,6 +735,7 @@ function serve(opts) {
             return json(res, 422, {
               error: `aucun objet sauvegardé lisible${inv.source.errors.length ? ` (${inv.source.errors[0]})` : ''}`
             });
+          inv.ai_help = aihServe('kibana', inv);
           if (fmt === 'md')
             return send(res, 200, inventoryMarkdown(inv), { 'content-type': 'text/markdown; charset=utf-8' });
           if (fmt === 'html')
@@ -693,6 +759,7 @@ function serve(opts) {
             return json(res, 422, {
               error: `aucune watch lisible${rep.source.errors.length ? ` (${rep.source.errors[0]})` : ''}`
             });
+          rep.ai_help = aihServe('watcher', rep);
           if (fmt === 'md')
             return send(res, 200, watcherReportMarkdown(rep), { 'content-type': 'text/markdown; charset=utf-8' });
           if (fmt === 'html')
@@ -715,6 +782,8 @@ function serve(opts) {
               error: 'aucune requête Elasticsearch dans ce tableau de bord',
               verdict: 'unrecognized'
             });
+          const aihOut = aihServe('grafana', r);
+          if (aihOut.filled.length && r.verdict === 'todo' && r.holes.every(h => h.accepted)) r.verdict = 'review';
           if (url.searchParams.get('format') === 'md')
             return send(res, 200, grafanaReportMarkdown(r), { 'content-type': 'text/markdown; charset=utf-8' });
           return json(res, 200, {
@@ -722,7 +791,7 @@ function serve(opts) {
             summary: r.summary,
             report: r.report,
             dashboard: r.dashboard,
-            ai_help: { holes: r.holes }
+            ai_help: aihOut
           });
         }
         case '/v1/schema/ddl': {
@@ -746,6 +815,7 @@ function serve(opts) {
               `-- Généré par Passerelle ${VERSION} — verdict : ${VERDICTS[verdictOf(r)]}\n\n${r.sql}`,
               { 'content-type': 'text/plain; charset=utf-8' }
             );
+          const aihOut = aihServe('schema', r);
           return json(res, 200, {
             verdict: verdictOf(r),
             sql: r.sql,
@@ -754,7 +824,7 @@ function serve(opts) {
             notes: r.notes,
             coverage: coverage(r.stats),
             summary: r.sentence,
-            ai_help: { holes: r.holes }
+            ai_help: aihOut
           });
         }
         case '/v1/schema/analyzers': {
@@ -767,7 +837,10 @@ function serve(opts) {
           const rep = anReport(r.tables, sp.get('text') || undefined, sp.get('field') || undefined);
           if (sp.get('format') === 'md')
             return send(res, 200, rep.markdown, { 'content-type': 'text/markdown; charset=utf-8' });
-          return json(res, 200, { verdict: rep.verdict, plans: rep.plans, ai_help: { holes: rep.holes } });
+          const aihOut = aihServe('analyzers', rep);
+          if (aihOut.filled.length && rep.verdict === 'todo' && rep.holes.every(h => h.accepted))
+            rep.verdict = 'review';
+          return json(res, 200, { verdict: rep.verdict, plans: rep.plans, ai_help: aihOut });
         }
         case '/v1/validate/vector':
           return json(res, 200, await limited(() => validateVector(body, url.searchParams.get('format') || 'yaml')));
@@ -824,6 +897,7 @@ function serve(opts) {
       const nextAih = aihConfigure(next);
       const aihReload = aiHelpRefusal(nextAih.check);
       if (aihReload) throw new Error(aihReload);
+      const nextAccepted = acceptedOf(next);
       try {
         opsAuditOpen(nextOps.auditLog);
       } catch (e) {
@@ -834,6 +908,7 @@ function serve(opts) {
       ops = nextOps;
       aih = nextAih;
       aih.adopt();
+      serviceAccepted = nextAccepted;
       opsTraceConfigure(ops);
       configWarnings(cfg).forEach(w => log('warn', w));
       opsInc('passerelle_config_reloads_total', { result: 'ok' });
@@ -877,7 +952,9 @@ Utilisation :
   passerelle assist ruby     <pipeline.conf|dossier>... [--sample FICHIER (--logstash-bin CHEMIN | --reference FICHIER|DOSSIER)] [--local-model] [--ignore CHAMP]... [--out DOSSIER] [--no-values] [--strict]
   passerelle assist painless <pipeline.yml|dossier>... [--sample FICHIER --reference FICHIER] [--local-model] [--ignore CHAMP]... [--out DOSSIER] [--no-values] [--strict]
   passerelle ai-help doctor  [--config FICHIER] [--profile NOM] [--strict] [--format json] [--model-endpoint URL] [--model NOM] [--model-token-file FICHIER]
-  passerelle ai-help propose <dsl|kibana|grafana|watcher|logstash|ingest|logs|schema|analyzers> <entrées>... [--config FICHIER] [--dry-run] [--index MOTIF] [--out DOSSIER]
+  passerelle ai-help propose <dsl|kibana|grafana|watcher|logstash|ingest|logs|schema|analyzers> <entrées>... [--config FICHIER] [--dry-run] [--index MOTIF] [--out DOSSIER] [--ai-help ai-help/]
+  passerelle ai-help accept  <rapport.ai-help.json|dossier>... --into ai-help/ [--only gardée|compilée|exécutée|confirmée]
+  passerelle ai-help check   ai-help/ [--config FICHIER] [--fail-on stale|orphan] [--format json]
   passerelle check-config [--config FICHIER] [--quiet] [--strict]
   passerelle version
 
@@ -888,6 +965,9 @@ Variables d’environnement :
   PASSERELLE_VECTOR_BIN  binaire Vector pour /v1/validate/vector (vector par défaut)
   CLICKHOUSE_USER, CLICKHOUSE_PASSWORD, KAFKA_USERNAME, KAFKA_PASSWORD, ES_USER, ES_PASSWORD, ES_API_KEY : secrets référencés par la configuration
   PASSERELLE_MODEL_ENDPOINT, PASSERELLE_MODEL, PASSERELLE_MODEL_TOKEN : AI help, l’emportent sur ai_help.endpoint, model et model_token
+
+Toute commande de traduction accepte --ai-help DOSSIER : les propositions d’AI help acceptées (ai-help/) sont rejouées
+sans modèle, garde comprise, et --fail-on stale échoue si l’une d’elles est périmée (sa source a changé).
 
 Verdict de chaque fichier : prête, à vérifier, à reprendre, non reconnue.
 Codes de sortie : 0 succès, 1 erreur ou fichier non reconnu,
@@ -903,6 +983,9 @@ const OPTIONS = {
   out: { type: 'string' },
   format: { type: 'string' },
   'fail-on': { type: 'string' },
+  'ai-help': { type: 'string' },
+  into: { type: 'string' },
+  only: { type: 'string' },
   quiet: { type: 'boolean' },
   verbose: { type: 'boolean' },
   preset: { type: 'string' },
@@ -956,8 +1039,13 @@ function parseArgs(argv) {
     );
   }
   const o = Object.assign({ _: r.positionals }, r.values);
-  if (o['fail-on'] !== undefined && o['fail-on'] !== 'todo' && o['fail-on'] !== 'review')
-    fail(`--fail-on attend todo ou review, pas « ${o['fail-on']} »`);
+  // stale : une acceptation d’AI help périmée (--ai-help) ; orphan : seulement pour passerelle ai-help check
+  if (o['fail-on'] !== undefined) {
+    const list = String(o['fail-on']).split(',');
+    const one = ['todo', 'review', 'stale', 'orphan'].includes(o['fail-on']);
+    const pair = list.length > 1 && list.every(v => v === 'stale' || v === 'orphan');
+    if (!one && !pair) fail(`--fail-on attend todo ou review (ou stale, avec --ai-help), pas « ${o['fail-on']} »`);
+  }
   if (o.format !== undefined && !['yaml', 'toml', 'sql', 'md', 'html', 'csv', 'json'].includes(o.format))
     fail(
       `--format attend yaml ou toml (pipelines, ingest), sql ou yaml (schéma), md, html, csv ou json (inventaire), pas « ${o.format} »`
@@ -1028,6 +1116,7 @@ function batch(kind, o) {
     fail(e.message);
   }
   const fmt = kind === 'ls' ? o.format || cfg.vector.format : 'sql';
+  const aih = aihCliSession(o);
   // pipelines.yml : l’ensemble est traduit d’un bloc, avec les liaisons pipeline { send_to }
   const sets = kind === 'ls' ? o._.filter(p => /\.ya?ml$/i.test(p)) : [];
   const files = collect(
@@ -1062,6 +1151,7 @@ function batch(kind, o) {
       process.stderr.write(`✗ ${set} (non reconnu) : ${r.fatal}\n`);
       continue;
     }
+    aihCliApply(aih, 'logstash', r, [set]);
     const cov = coverage(r.stats);
     const verdict = r.error ? 'unrecognized' : verdictOf(r);
     if (verdict === 'unrecognized') errors++;
@@ -1103,6 +1193,7 @@ function batch(kind, o) {
       process.stderr.write(`✗ ${f} (non reconnue) : ${r.error || 'fichier vide'}\n`);
       continue;
     }
+    aihCliApply(aih, kind === 'dsl' ? 'dsl' : 'logstash', r, [f]);
     const cov = coverage(r.stats);
     const verdict = verdictOf(r);
     if (VERDICT_RANK[verdict] >= threshold) failing++;
@@ -1136,6 +1227,7 @@ function batch(kind, o) {
     if (o.verbose)
       r.notes.forEach(n => process.stderr.write(`    [${n.level}] ${n.title}${n.detail ? ' — ' + n.detail : ''}\n`));
   }
+  aihCliEnd(aih, o);
   if (errors) process.exit(1);
   if (failing) {
     process.stderr.write(
@@ -1158,6 +1250,8 @@ function ingestConvert(o) {
     r.notes.forEach(n => process.stderr.write(`    [${n.level}] ${n.title}${n.detail ? ' — ' + n.detail : ''}\n`));
     fail(`aucun pipeline traduit : ${r.error}`);
   }
+  const aih = aihCliSession(o);
+  aihCliApply(aih, 'ingest', r, files);
   const verdict = verdictOf(r);
   const cov = coverage(r.stats);
   if (o.out) {
@@ -1184,6 +1278,7 @@ function ingestConvert(o) {
     );
   const shown = r.notes.filter(n => o.verbose || n.level === 'err' || n.level === 'warn');
   shown.forEach(n => process.stderr.write(`    [${n.level}] ${n.title}${n.detail ? ' — ' + n.detail : ''}\n`));
+  aihCliEnd(aih, o);
   if (o['fail-on'] && VERDICT_RANK[verdict] >= VERDICT_RANK[o['fail-on']]) process.exit(2);
 }
 
@@ -1199,6 +1294,7 @@ function logConvert(o) {
   const threshold = o['fail-on'] ? VERDICT_RANK[o['fail-on']] : Infinity;
   let failing = 0;
   if (o.out) outDir(o.out);
+  const aih = aihCliSession(o);
   for (const f of files) {
     const r = logToVRL(fs.readFileSync(f, 'utf8'), cfg, {
       convention: o.convention || 'otel',
@@ -1213,6 +1309,7 @@ function logConvert(o) {
       failing++;
       continue;
     }
+    aihCliApply(aih, 'logs', r, [f]);
     const verdict = verdictOf(r);
     if (VERDICT_RANK[verdict] >= threshold) failing++;
     const summary = `${VERDICTS[verdict]} : ${r.format.label}, ${r.fields.length} champ(s), ${r.tests} test(s)${r.stats.approx ? `, ${r.stats.approx} à vérifier` : ''}`;
@@ -1228,6 +1325,7 @@ function logConvert(o) {
     const shown = r.notes.filter(n => o.verbose || n.level === 'err' || n.level === 'warn');
     shown.forEach(n => process.stderr.write(`    [${n.level}] ${n.title}${n.detail ? ' — ' + n.detail : ''}\n`));
   }
+  aihCliEnd(aih, o);
   if (failing) process.exit(2);
 }
 
@@ -1245,6 +1343,8 @@ function schemaDDL(o) {
     { preset: o.preset, compact: !!o.compact, json: !!o.json, table: o.table && o.table[0] }
   );
   if (r.error || r.empty) fail(r.error || 'aucun mapping lisible');
+  const aih = aihCliSession(o);
+  aihCliApply(aih, 'schema', r, files);
   const verdict = verdictOf(r);
   if (o.out) {
     outDir(o.out);
@@ -1263,6 +1363,7 @@ function schemaDDL(o) {
     r.notes
       .filter(n => o.verbose || n.level === 'warn' || n.level === 'err')
       .forEach(n => process.stderr.write(`    [${n.level}] ${n.title}${n.detail ? ' — ' + n.detail : ''}\n`));
+  aihCliEnd(aih, o);
   if (o['fail-on'] && VERDICT_RANK[verdict] >= VERDICT_RANK[o['fail-on']]) process.exit(2);
 }
 /*
@@ -1285,6 +1386,8 @@ function schemaAnalyzers(o) {
   );
   if (r.error || r.empty) fail(r.error || 'aucun mapping lisible');
   const rep = anReport(r.tables, o.text, o.field);
+  const aih = aihCliSession(o);
+  aihCliApply(aih, 'analyzers', rep, files);
   const fmt = o.format || 'md';
   const body =
     fmt === 'json'
@@ -1311,6 +1414,7 @@ function schemaAnalyzers(o) {
     process.stderr.write(
       `${p.plan.verdict === 'todo' ? '✗' : p.plan.verdict === 'review' ? '≈' : '✓'} ${p.plan.table} · ${p.plan.field} (${p.plan.name}) : ${VERDICTS[p.plan.verdict]}\n`
     );
+  aihCliEnd(aih, o);
   if (o['fail-on'] && VERDICT_RANK[rep.verdict] >= VERDICT_RANK[o['fail-on']]) process.exit(2);
 }
 // Corps d'une route schema : un seul document, ou { "files": { nom: contenu } } ; null si « files » est mal formé
@@ -1395,6 +1499,8 @@ function kibanaReport(o) {
   );
   if (!inv.summary.objects && !Object.keys(inv.source.ignored).length)
     fail(`aucun objet sauvegardé lisible${inv.source.errors.length ? ` (${inv.source.errors[0]})` : ''}`);
+  const aih = aihCliSession(o);
+  aihCliApply(aih, 'kibana', inv, files);
   const title = `Inventaire Kibana — ${files.map(f => path.basename(f)).join(', ')}`;
   const render = f =>
     f === 'md'
@@ -1419,6 +1525,7 @@ function kibanaReport(o) {
     `${s.objects} objet(s) : ${v.ready} prêt(s), ${v.review} à vérifier, ${v.todo} à reprendre${v.unrecognized ? `, ${v.unrecognized} non reconnu(s)` : ''}.\n`
   );
   inv.source.errors.forEach(e => process.stderr.write(`attention : ${e}\n`));
+  aihCliEnd(aih, o);
   if (o['fail-on'] && inv.entries.some(x => VERDICT_RANK[x.verdict] >= VERDICT_RANK[o['fail-on']])) process.exit(2);
 }
 
@@ -1436,6 +1543,7 @@ function grafanaConvert(o) {
   let errors = 0,
     failing = 0;
   const MARK = { ready: '✓', review: '~', todo: '!', unrecognized: '✗' };
+  const aih = aihCliSession(o);
   for (const f of files) {
     const r = grafanaDashboard(fs.readFileSync(f, 'utf8'), cfg, { index: o.index || '' });
     if (r.error) {
@@ -1448,6 +1556,7 @@ function grafanaConvert(o) {
       process.stderr.write(`✗ ${f} : aucune requête Elasticsearch dans ce tableau de bord\n`);
       continue;
     }
+    aihCliApply(aih, 'grafana', r, [f]);
     const v = r.summary.byVerdict;
     const summary = `${VERDICTS[r.verdict]} : ${r.summary.panels} panneau(x), ${v.ready} prêt(s), ${v.review} à vérifier, ${v.todo} à reprendre`;
     if (o.out) {
@@ -1467,6 +1576,7 @@ function grafanaConvert(o) {
         );
     if (o['fail-on'] && VERDICT_RANK[r.verdict] >= VERDICT_RANK[o['fail-on']]) failing++;
   }
+  aihCliEnd(aih, o);
   if (errors) process.exit(1);
   if (failing) process.exit(2);
 }
@@ -1519,6 +1629,9 @@ function watcherFiles(o) {
     { names: files.map(f => path.basename(f)), origin: files.map(f => path.basename(f)).join(', ') }
   );
   if (!rep.entries.length) fail(`aucune watch lisible${rep.source.errors.length ? ` (${rep.source.errors[0]})` : ''}`);
+  const aih = aihCliSession(o);
+  aihCliApply(aih, 'watcher', rep, files);
+  aihCliEnd(aih, o);
   watcherOutput(rep, o, null);
 }
 /*

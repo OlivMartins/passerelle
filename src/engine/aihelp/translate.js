@@ -8,6 +8,7 @@
 import { clone, isObj, verdictOf } from '../base.js';
 import { translateDSL } from '../dsl.js';
 import { translateLogstash } from '../logstash.js';
+import { pipelinesFromYML, translatePipelines } from '../pipelines.js';
 import { translateIngest } from '../ingest.js';
 import { logToVRL } from '../logvrl.js';
 import { kibanaInventory } from '../kibana.js';
@@ -51,6 +52,12 @@ const worst = byVerdict => ['unrecognized', 'todo', 'review', 'ready'].find(v =>
 /*
  * Traduit une entrée d’un domaine et rend { verdict, holes, texts, error } : texts associe à chaque trou le texte où
  * figure son marqueur (le SQL, la configuration Vector, ou le SQL de la requête d’un objet Kibana, Grafana, Watcher).
+ *
+ * Comme les commandes de traduction, certaines entrées se lisent ensemble :
+ *   - options.pipelines : l’entrée est un pipelines.yml, options.files { chemin: contenu } les fichiers qu’il désigne
+ *     (Logstash, avec les liaisons entre pipelines) ;
+ *   - options.inputs [{ name, text }] : plusieurs fichiers d’un même ensemble (pipelines d’ingestion qui s’appellent,
+ *     documents d’un même schéma, exports Kibana).
  */
 export function aihTranslate(domain, input, options, cfg) {
   const o = options || {};
@@ -69,18 +76,37 @@ export function aihTranslate(domain, input, options, cfg) {
     for (const h of out.holes) out.texts[h.id] = body;
     return out;
   };
+  const inputs =
+    Array.isArray(o.inputs) && o.inputs.length
+      ? o.inputs.map(x => ({ name: String(x.name || ''), text: String(x.text || '') }))
+      : null;
   switch (domain) {
     case 'dsl': {
       const r = translateDSL(text, cfg, { index: o.index || '' });
       return one(r, r.sql);
     }
     case 'logstash': {
+      if (o.pipelines) {
+        const files = isObj(o.files) ? o.files : {};
+        let list;
+        try {
+          list = pipelinesFromYML(text, Object.keys(files), f => {
+            if (typeof files[f] !== 'string') throw new Error(`fichier absent : ${f}`);
+            return files[f];
+          });
+        } catch (e) {
+          return unreadable(e.message);
+        }
+        const r = translatePipelines(list, cfg);
+        if (r.holes) assistTriage(r.holes, { ns: cfg.vector.log_namespace !== false });
+        return one(r, r.yaml);
+      }
       const r = translateLogstash(text, cfg);
       if (r.holes) assistTriage(r.holes, { ns: cfg.vector.log_namespace !== false });
       return one(r, r.yaml);
     }
     case 'ingest': {
-      const r = translateIngest([{ name: o.name || 'pipeline', text }], cfg);
+      const r = translateIngest(inputs || [{ name: o.name || 'pipeline', text }], cfg);
       return one(r, r.yaml);
     }
     case 'logs': {
@@ -94,7 +120,17 @@ export function aihTranslate(domain, input, options, cfg) {
     }
     case 'schema':
     case 'analyzers': {
-      const r = schemaFromElastic(text, cfg, {});
+      // Plusieurs documents d’une même migration se complètent (modèle, composants, politique ILM), comme dans la CLI
+      const r = schemaFromElastic(
+        inputs
+          ? inputs
+              .map(x => x.text.trim())
+              .map(b => (/^(GET|PUT|POST)\s/i.test(b) ? b : `POST _passerelle\n${b}`))
+              .join('\n\n')
+          : text,
+        cfg,
+        {}
+      );
       if (r.empty || r.error) return one(r, '');
       if (domain === 'schema') return one(r, r.sql);
       const rep = anReport(r.tables, o.text, o.field);
@@ -108,12 +144,17 @@ export function aihTranslate(domain, input, options, cfg) {
       let rep;
       let entries;
       if (domain === 'kibana') {
-        rep = kibanaInventory(text, cfg, { timeZone: o.timezone || null });
+        rep = kibanaInventory(inputs ? inputs.map(x => x.text) : text, cfg, {
+          timeZone: o.timezone || null,
+          names: inputs ? inputs.map(x => x.name) : undefined
+        });
         if (!rep.summary.objects) return unreadable('aucun objet sauvegardé lisible');
         entries = rep.entries;
         out.verdict = worst(rep.summary.byVerdict);
       } else if (domain === 'watcher') {
-        rep = watcherTranslate(text, cfg, {});
+        rep = watcherTranslate(inputs ? inputs.map(x => x.text) : text, cfg, {
+          names: inputs ? inputs.map(x => x.name) : undefined
+        });
         if (!rep.entries.length) return unreadable('aucune watch lisible');
         entries = rep.entries;
         out.verdict = worst(rep.summary.byVerdict);

@@ -1,0 +1,41 @@
+# Exemple de CI : rejouer les propositions AI help acceptées, sans modèle ni réseau.
+#
+# À copier dans .github/workflows/ du dépôt qui porte vos requêtes et pipelines. Le dossier ai-help/ s’y écrit par
+# « passerelle ai-help accept » (ou « Exporter ai-help/ » dans l’interface) et se relit en revue de code comme le reste.
+# Aucun secret : la génération dépend du modèle, l’application jamais.
+name: Traductions Passerelle
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  traduire:
+    runs-on: ubuntu-latest
+    env:
+      PASSERELLE_VERSION: 1.11.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Installer Passerelle (archive de la release, somme de contrôle vérifiée)
+        run: |
+          base="https://github.com/OlivMartins/passerelle/releases/download/v${PASSERELLE_VERSION}"
+          archive="passerelle-${PASSERELLE_VERSION}-linux-x86_64.tar.gz"
+          curl -fsSLO "${base}/${archive}" -O "${base}/${archive}.sha256"
+          sha256sum -c "${archive}.sha256"
+          tar xzf "${archive}"
+          echo "$PWD/passerelle-${PASSERELLE_VERSION}-linux-x86_64" >> "$GITHUB_PATH"
+      # Une acceptation dont la source a changé est « périmée » : la PR doit la refaire (propose, puis accept)
+      - name: Vérifier les acceptations
+        run: passerelle ai-help check ai-help/ --config passerelle.yaml --fail-on stale,orphan
+      # Les trous acceptés sont remplis (garde rejouée, valeurs reprises de la source) ; il ne doit rester aucun
+      # « à reprendre », et aucune acceptation périmée
+      - name: Traduire avec les acceptations
+        run: |
+          passerelle dsl2sql requetes/ --config passerelle.yaml --ai-help ai-help/ --out build/sql --fail-on todo
+          passerelle ls2vector pipelines/ --config passerelle.yaml --ai-help ai-help/ --out build/vector --fail-on todo

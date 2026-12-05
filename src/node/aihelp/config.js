@@ -16,7 +16,7 @@ import { ENV_REF, expand } from '../common.js';
 
 const DEF = DEFAULT_CONFIG.ai_help;
 // Clés d’un profil : toutes celles de ai_help, sauf les profils et les routes eux-mêmes
-export const AIH_PROFILE_KEYS = Object.keys(DEF).filter(k => k !== 'profiles' && k !== 'routes');
+export const AIH_PROFILE_KEYS = Object.keys(DEF).filter(k => !['profiles', 'routes', 'accepted_dir'].includes(k));
 const ENUMS = {
   api: ['openai', 'ollama'],
   structured_output: ['auto', 'json_schema', 'json', 'none'],
