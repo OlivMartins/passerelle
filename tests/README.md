@@ -240,3 +240,18 @@ Sans Elasticsearch, avec le binaire `clickhouse local` (`CLICKHOUSE_LOCAL`, extr
 
 - `test:attributes` : les attributs OpenTelemetry (`Map`, `JSON`) donnent le résultat de la table plate.
 - `test:clickhouse` : ce que Passerelle génère pour ses exemples (schéma, inventaire Kibana, watches) s’exécute avec les valeurs attendues, et la décision de chaque watch est recalculée à la main sur les mêmes documents ; `tests/clickhouse/analyseurs.mjs` rejoue la chaîne des analyseurs (table créée depuis un mapping, lignes insérées, plan appliqué, recherches vérifiées), et `tests/clickhouse/grafana.mjs` les requêtes des tableaux Grafana.
+
+## AI help : `npm run test:ai-help` et `npm run test:ai-help:local`
+
+`test:ai-help` (compris dans `npm test`) joue AI help contre des faux services de modèle : un service distant (HTTPS, autorité de test, jeton attendu) et un modèle local en `http` sur la boucle locale. Il couvre :
+
+- chaque refus de configuration, le client (rejeux, délais, redirections refusées, sortie hors format) et le diagnostic ;
+- les travaux du service : SSE, garde, erreur rendue au modèle, cache, anti-SSRF, `/healthz` pendant un travail ;
+- la découverte des entrées de `propose` (`pipelines.yml`, `passerelle.yaml` et `ai-help/` écartés) ;
+- les acceptations versionnées : `propose` puis `accept`, la traduction rejouée sans modèle (`--ai-help`), les cas périmé, orphelin et hostile, l’enveloppe de l’API et `ai_help.accepted_dir` ;
+- l’évaluation (`ai-help eval`, seuils et budget) et les traces GenAI ;
+- le serveur MCP, le consentement de Log vers Vector, ES|QL et EQL routés vers un profil « raisonnement ».
+
+Avec `CLICKHOUSE_LOCAL`, les propositions sont aussi compilées et exécutées : le job `clickhouse` de la CI les joue ainsi. `test:ui` déroule le parcours dans le navigateur, page servie par le service. Il va jusqu’à « Exporter ai-help/ », et vérifie que l’export, rejoué par la CLI, donne la même ligne que l’interface.
+
+`test:ai-help:local` lance le diagnostic puis l’évaluation contre un vrai modèle local (`deploy/model/local` : Ollama sur `127.0.0.1:11434`, ou `PASSERELLE_LOCAL_MODEL_ENDPOINT`). Sans lui, le banc se déclare « ignoré » et sort en 0.

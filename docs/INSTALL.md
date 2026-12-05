@@ -23,6 +23,7 @@ Facultatif, selon les fonctions utilisées :
 ```
 bin/passerelle                 binaire autonome (Node.js 24 LTS embarqué)
 systemd/passerelle.service     unité systemd durcie
+systemd/ai-help.conf           surcharge pour AI help (jeton par LoadCredential, cache), à installer une fois le modèle prêt
 etc/passerelle.yaml            configuration d’exemple
 etc/passerelle.env.example     variables d’environnement (secrets)
 install.sh                     installation, mise à jour, désinstallation
@@ -175,6 +176,34 @@ Ce que le modèle reçoit : le code du cas, la raison donnée par le traducteur,
 **Ce que la preuve vaut.** Le rejeu compare le pipeline entier : un écart peut venir d’un autre filtre que celui qu’on a repris, et `passerelle verify pipelines` dit si la traduction seule est en cause. « Confirmée sur l’échantillon » veut dire identique à la référence sur les événements rejoués, pas sur ceux que l’échantillon ne contient pas : élargissez-le (au moins une centaine d’événements, avec les cas rares) avant de reprendre une proposition, et relisez-la. Vector rejoue l’échantillon avec une entrée standard et des sorties en fichiers ; une proposition qui lit l’environnement ou appelle le réseau est écartée avant d’être compilée.
 
 **Ce que les règles ne couvrent pas** : un Ruby hors du sous-ensemble (classes, appels système, bibliothèques, blocs de plusieurs instructions, noms de champs calculés, `+` entre deux champs dont on ne connaît pas le type, division dont on ne sait pas si elle est entière) n’a pas de proposition, avec la raison dans le rapport. Quand Ruby lève une exception (une méthode sur `nil`), Logstash étiquette l’événement `_rubyexception` et s’arrête là ; la proposition continue avec une valeur neutre, et le banc le montre comme un écart. Les règles sont éprouvées contre un vrai Ruby et un vrai VRL par `npm run test:assist` (voir [tests/README.md](../tests/README.md)).
+
+## AI help dans le service
+
+AI help propose ce que le moteur n’a pas su traduire, à partir d’un modèle de langage distant (guide : [AI-HELP.md](AI-HELP.md)). Le jeton du modèle passe par un identifiant systemd : il n’est ni dans l’environnement du processus (`/proc/<pid>/environ`), ni lisible hors de `$CREDENTIALS_DIRECTORY`.
+
+```bash
+sudo install -m 0600 -o root -g root /dev/stdin /etc/passerelle/model_token <<< "$JETON_DU_MODELE"
+sudo install -D -m 0644 /usr/local/share/doc/passerelle/ai-help.conf /etc/systemd/system/passerelle.service.d/ai-help.conf
+```
+
+Puis, dans `/etc/passerelle/passerelle.yaml` :
+
+```yaml
+ai_help:
+  enabled: true
+  endpoint: https://llm.interne.example
+  model: qwen3-coder-30b
+  model_token_file: ${CREDENTIALS_DIRECTORY}/model_token
+  cache_dir: ${CACHE_DIRECTORY}
+  # accepted_dir: /etc/passerelle/ai-help     # les propositions acceptées, rejouées sans modèle
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl restart passerelle
+sudo -u passerelle passerelle ai-help doctor     # DNS, TLS, jeton, modèle, essai complet sur un trou témoin
+```
+
+Pour les épreuves de compilation et d’exécution des propositions, installez `clickhouse` et `vector` sur le serveur, puis décommentez leurs lignes dans la surcharge. Ils tournent hors de la production, sur des tables vides et des données synthétiques. Sans eux, seule la garde juge. Conteneur (`docker build --target ai-help`), Docker Compose et Kubernetes : voir la section [Déploiement](AI-HELP.md#déploiement) du guide.
 
 ## Accès à l’interface
 

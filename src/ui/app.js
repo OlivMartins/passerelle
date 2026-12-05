@@ -575,7 +575,7 @@ function render(kind) {
     // Le verdict d’abord : il dit si la sortie part telle quelle ; le pourcentage compte des clauses
     const okWord = BENCH[kind].ok || ['direct', 'directs'];
     v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${verdict}"><i></i>${verdictLabel(verdict)}</span><span class="score">${coverage(r.stats).percent} %</span><span class="score-label">${BENCH[kind].score || 'traduit automatiquement'}${r.aihAccepted ? `, dont ${r.aihAccepted} élément${r.aihAccepted > 1 ? 's' : ''} par AI help` : ''}</span>
-      <span class="counts"><span><i class="c-ok"></i>${ok} ${okWord[ok > 1 ? 1 : 0]}</span><span><i class="c-approx"></i>${approx} à vérifier${r.aihAccepted ? ' (AI help)' : ''}</span><span><i class="c-ko"></i>${ko} à reprendre</span></span>${aihBtn(r.holes, kind)}</div>
+      <span class="counts"><span><i class="c-ok"></i>${ok} ${okWord[ok > 1 ? 1 : 0]}</span><span><i class="c-approx"></i>${approx} à vérifier${r.aihAccepted ? `, dont ${r.aihAccepted} AI help` : ''}</span><span><i class="c-ko"></i>${ko} à reprendre</span></span>${aihBtn(r.holes, kind)}</div>
       <div class="gauge" role="img" aria-label="${ok} éléments traduits directement, ${approx} à vérifier, ${ko} à reprendre"><span class="c-ok" style="width:${(100 * ok) / total}%"></span><span class="c-approx" style="width:${(100 * approx) / total}%"></span><span class="c-ko" style="width:${(100 * ko) / total}%"></span></div>
       <p class="sentence">${esc(r.sentence || '')}</p>`;
   }

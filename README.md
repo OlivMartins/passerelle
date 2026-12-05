@@ -313,6 +313,22 @@ Une proposition n’est jamais une traduction : elle va dans un fichier à part 
 
 Le modèle est **en option et reste sur le poste** : sans `--local-model`, aucune connexion n’est ouverte, même si une adresse est configurée. Avec, seule la boucle locale est admise (`127.0.0.1`, `::1`, `localhost`), refusée avant toute connexion sinon. Il reçoit le code du cas et la raison donnée par le traducteur, jamais un événement de l’échantillon ni la configuration ; une proposition qui lit l’environnement ou appelle le réseau (`get_env_var`, `http_request`…) est écartée. Le rejeu de Vector n’a ni source Kafka ni sortie réseau : des fichiers. Détails et limites dans le [guide d’installation](docs/INSTALL.md#aide-aux-cas-à-reprendre).
 
+## AI help : le modèle propose, Passerelle juge
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/ai-help-dark.gif">
+  <img src="docs/assets/ai-help-light.gif" width="100%" alt="Démonstration d’AI help : une requête avec more_like_this bloque ; le bouton « ✦ AI help · 1 » ouvre le panneau, qui montre d’abord ce qui partirait vers le modèle, masqué ; la proposition passe la garde, la valeur cherchée est remise après contrôle, et une fois acceptée la ligne passe au vert, le verdict restant « à vérifier »">
+</picture>
+
+Quand une traduction bloque, dans n’importe quel onglet, **AI help** demande à un modèle de langage ce que le moteur n’a pas su produire. Le modèle est un service distant par défaut, joint en https avec un jeton ; un modèle local n’est admis que sur la boucle locale, pour les tests. La démonstration emploie un modèle scripté.
+
+- **Ce qui part est masqué** : les littéraux deviennent des paramètres (`{p1:String}`), les adresses, courriels et secrets des valeurs factices. Le panneau le montre avant le premier envoi.
+- **Passerelle juge** : garde sur l’arbre lexical, puis compilation et exécution par `clickhouse local` ou `vector validate`, hors de la production.
+- **Vous acceptez** : une proposition n’est jamais une traduction, au mieux « à vérifier ». Acceptée, elle s’écrit dans le dossier `ai-help/` du dépôt, et la CLI la rejoue **sans modèle**, garde comprise : `passerelle dsl2sql requetes/ --ai-help ai-help/ --fail-on stale`.
+- **Partout** : l’interface, l’API, la CLI (`ai-help propose`, `accept`, `check`, `eval`), un serveur MCP (`passerelle mcp`), systemd, Docker et un chart Helm.
+
+Le guide : [docs/AI-HELP.md](docs/AI-HELP.md).
+
 ## Au-delà des requêtes : Kibana, Grafana, schéma, ingestion
 
 Une migration ne se limite pas aux requêtes. Passerelle lit aussi ce qui les entoure, avec les mêmes verdicts (prête, à vérifier, à reprendre, non reconnue).
@@ -554,6 +570,8 @@ npm run build:ui         # dist/passerelle.html : l’interface autonome
 npm run build:server     # interface et dist/passerelle.cjs, sans binaire (image conteneur)
 npm run build            # interface, binaire Linux x86_64 et archive de release
 npm run demo             # GIF de démonstration du README, clair et sombre (Playwright et ffmpeg)
+npm run demo:ai-help     # GIF d’AI help, avec un modèle scripté
+npm run test:ai-help:local   # banc d’AI help contre un modèle local (deploy/model/local), « ignoré » sans lui
 ```
 
 Il faut Node.js 24. La construction du binaire se fait sous Linux x86_64. Le code est organisé ainsi : `src/engine/` pour le moteur de traduction (des modules ES, réunis par la façade `src/engine/index.js` ; il n’importe rien de Node.js ni du navigateur), `src/node/` pour les entrées-sorties de la ligne de commande, `src/server.js` pour le serveur et la CLI, `src/ui/` pour l’interface, `packaging/` pour l’unité systemd et l’installeur. `scripts/bundle.mjs` (esbuild) réunit ces modules en un seul fichier pour la page, le binaire et l’image conteneur. `node scripts/couverture.mjs --ecrire` réécrit le bloc de chiffres de la section « Ce que Passerelle sait traduire » (`npm run couverture` en donne le bilan). `npm run check` lance Biome (formatage sur 120 colonnes et règles de lint : variable non déclarée, import ou variable inutilisés, code mort) ; la CI le lance avant les tests.
