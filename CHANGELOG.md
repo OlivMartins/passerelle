@@ -2,6 +2,36 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.12.0] - 2026-12-05
+
+### Ajouté
+
+- **AI help, troisième étape : orchestrateur, épreuves, API et ligne de commande.** Le guide : [docs/AI-HELP.md](docs/AI-HELP.md#propositions--ce-qui-part-les-épreuves-lapi).
+  - **Demandes et masquage, dans le moteur** (`src/engine/aihelp/request.js`) :
+    - chaque demande porte le contrat de l’emplacement, les colonnes de la seule table, la CTE `base`, la raison et des exemples ;
+    - les littéraux deviennent des paramètres typés `{p1:String}`, reliés à leur valeur **après** la garde ;
+    - les motifs sont gardés, mais filtrés ;
+    - IP, courriels, identifiants d’URL, JWT, clés et longs secrets sont remplacés par des valeurs factices de même forme, rétablies après la garde ;
+    - la demande est plafonnée.
+  - **Règles de garde, sur l’arbre lexical**. Le SQL doit être une expression, ou un `SELECT` qui ne lit que `base`, et n’employer que les colonnes du schéma. Sont refusés : fonctions de table et accès externe, `SETTINGS`, `FORMAT`, `INTO OUTFILE`, `system.*`, `sleep*`, point-virgule, commentaires. En VRL, les fonctions qui lisent l’environnement, les secrets, le réseau ou des fichiers sont refusées.
+  - **Épreuves** (`src/node/aihelp/oracles.js`). Compilation par `clickhouse local` sur des tables vides créées depuis le schéma (`EXPLAIN PLAN`), puis exécution sur 200 lignes synthétiques tirées des types. VRL : `vector validate`. Le ClickHouse de production n’est jamais touché. L’erreur d’une épreuve est rendue au modèle pour l’essai suivant.
+  - **Orchestrateur** (`src/node/aihelp/jobs.js`) :
+    - un travail par demande, qui survit à la fermeture du navigateur et s’annule à la demande ;
+    - le service retraduit lui-même l’entrée et recalcule les trous ;
+    - la configuration du navigateur est réduite à une liste blanche ;
+    - concurrence par profil, file bornée, `requests_per_minute`, `tokens_per_day` ;
+    - cache à adresse de contenu ;
+    - Ruby lu par les règles sans appel au modèle.
+  - **Pool de calcul** (`worker_threads`, ou un processus fils pour le binaire autonome) : la retraduction et le masquage ne bloquent jamais `/healthz`.
+  - **Routes** : `POST /v1/ai-help/preview` (ce qui part, masqué, sans envoi), `POST /v1/ai-help/jobs`, `GET /v1/ai-help/jobs/{id}`, `GET /v1/ai-help/jobs/{id}/events` (SSE : `stage`, `token`, `check`, `result`, `done`), `DELETE /v1/ai-help/jobs/{id}`, `POST /v1/ai-help/explain`. Elles demandent la portée `ai_help`, et un endpoint glissé dans une requête est ignoré.
+  - **`passerelle ai-help propose <domaine> <entrées>`** : `--dry-run` montre ce qui partirait ; sinon, un rapport JSON des propositions jugées par entrée.
+  - **Métriques** `passerelle_ai_help_*` (travaux, durée et erreurs des appels, jetons, budget restant, expiration TLS, cache) et une ligne d’audit par appel au modèle (empreinte et taille de la demande, sans son contenu, sauf avec `audit.requests: full`).
+- **Tests** :
+  - banc de garde : 25 propositions SQL et 7 VRL hostiles, toutes refusées ;
+  - banc de masquage : aucune valeur sensible dans une demande capturée ;
+  - travaux contre le faux service de modèle : SSE, garde, erreur rendue au modèle, « impossible », cache, anti-SSRF, `/healthz` pendant un travail.
+  - La CI rejoue ces tests avec `clickhouse local` : un trou `more_like_this` y passe de « proposée » à « exécutée ».
+
 ## [1.11.0] - 2026-12-04
 
 ### Ajouté

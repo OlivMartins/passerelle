@@ -100,6 +100,89 @@ Le client est écrit sur `node:https`, sans SDK ni dépendance d’exécution.
 - **Rejeux** sur 429, 502, 503, 504 et coupure, avec une attente exponentielle et `Retry-After`.
 - **Garde-fous** : aucune redirection suivie, type de contenu vérifié, réponse plafonnée à 4 Mio, jamais de `tools` envoyés. La fenêtre de contexte est contrôlée **avant** l’envoi.
 
+## Propositions : ce qui part, les épreuves, l’API
+
+### Ce qui part vers le modèle
+
+Pour chaque trou, Passerelle prépare une demande qui contient :
+- le contrat de l’emplacement ;
+- les colonnes de la **seule** table concernée ;
+- la CTE `base` pour une requête entière ;
+- la raison du traducteur, deux ou trois exemples, et la source **masquée**.
+
+Le masquage suit ces règles :
+- **Littéraux** (termes cherchés, valeurs) : ils deviennent des paramètres ClickHouse typés `{p1:String}`. Le modèle les recopie tels quels, et leur valeur revient par `chStr` **après** la garde. Avec `data.literals: keep`, ils partent en clair, ce que signale un avertissement.
+- **Motifs** (regexp, joker, grok) : ils sont gardés, car le modèle doit les lire, mais filtrés (`data.redact`).
+- **Valeurs sensibles** (IPv4, IPv6, courriels, identifiants d’URL, JWT, clés d’API, longs secrets) : `redact` les remplace par des valeurs factices de même forme (`192.0.2.1`, `utilisateur1@exemple.invalid`), rétablies après la garde.
+
+La demande est plafonnée (`data.max_request_bytes`). Jamais de données d’un index, de configuration ni de secret.
+
+`POST /v1/ai-help/preview` et `passerelle ai-help propose … --dry-run` montrent la demande masquée, sans rien envoyer.
+
+### La réponse
+
+`{ "status": "ok" | "impossible", "code": "…", "assumptions": ["…"] }`. Aucune confiance n’est demandée au modèle : ce sont les épreuves qui jugent.
+
+### Les épreuves
+
+| Échelon | SQL | VRL | `input.fix` |
+|---|---|---|---|
+| Garde | expression ou `SELECT` sur `base` seulement ; colonnes du schéma ; refus des fonctions de table et d’accès externe (`url`, `file`, `s3`, `remote*`, `mysql`, `postgresql`, `executable`, `input`, `dictGet`…), de `SETTINGS`, `FORMAT`, `INTO OUTFILE`, `system.*`, `sleep*`, du point-virgule et des commentaires | fonctions refusées (`get_env_var`, `get_secret`, `http_request`, `dns_lookup`…), interpolation `$…` | même format que l’entrée |
+| Compilation | `clickhouse local`, tables vides créées depuis `clickhouse.columns`, `EXPLAIN PLAN` ; jamais le ClickHouse de production | `vector validate` | le moteur la traduit |
+| Exécution | `clickhouse local` sur 200 lignes synthétiques tirées des types (`generateRandom`, graine fixe) | rejeu d’un échantillon : `passerelle assist --sample`, `verify pipelines` | — |
+| Banc | comparaison avec Elasticsearch : pas encore jouée par AI help | | |
+
+Chaque épreuve peut rendre son erreur au modèle pour l’essai suivant (`max_attempts`). Les états d’un trou suivent l’ordre `proposée → gardée → compilée → exécutée`, ou finissent en `refusée`, `impossible` ou `indisponible` (explication seulement, quota, service injoignable).
+
+`clickhouse local` se désigne par `PASSERELLE_CLICKHOUSE_LOCAL` (« /chemin/clickhouse local »). Sans lui, ou sans schéma déclaré, la compilation est notée « non jouée » avec sa raison, et seule la garde a jugé.
+
+### Orchestration
+
+- **Un travail par demande**, et un essai par trou dans le travail.
+- **Retraduction côté service** : le service retraduit lui-même l’entrée et recalcule les trous. Il ne croit pas un trou envoyé par le client.
+- **Configuration du navigateur** (`engine_config`) : elle est réduite à une liste blanche (schéma, correspondances, options de génération), sans adresse, compte ni secret.
+- **Calcul hors de la boucle** : la retraduction et le masquage passent par un petit pool de calcul (`worker_threads`, ou un processus fils pour le binaire autonome), avec délai et limite de mémoire. `/healthz` n’attend jamais.
+- **File et quotas** : concurrence par profil (`concurrency`), file bornée (429), `requests_per_minute`, `tokens_per_day`, annulation.
+- **Cache** à adresse de contenu (empreinte du trou, profil, modèle, version du gabarit), en mémoire et dans `cache_dir`.
+- **Ruby** : un filtre `ruby` que les règles de `passerelle assist` savent lire est proposé sans appel au modèle.
+
+### API
+
+Toutes les routes demandent un jeton de portée `ai_help`. Aucune ne prend d’adresse de modèle : un champ `endpoint` glissé dans un corps est ignoré.
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/v1/ai-help/status` | diagnostic, consommation du jour, profils (sans secret) |
+| POST | `/v1/ai-help/preview` | demande masquée, sans envoi |
+| POST | `/v1/ai-help/jobs` | `{ domain, input, options, engine_config, holes? }` → `202 { job }` |
+| GET | `/v1/ai-help/jobs/{id}` | état et propositions |
+| GET | `/v1/ai-help/jobs/{id}/events` | SSE : `stage`, `token`, `check`, `result`, `done` (reprise par `Last-Event-ID`) |
+| DELETE | `/v1/ai-help/jobs/{id}` | annulation |
+| POST | `/v1/ai-help/explain` | explication en texte libre (SSE), jamais de code applicable |
+
+Derrière un reverse proxy, le flux SSE ne doit pas être mis en tampon. Le service envoie `X-Accel-Buffering: no` (nginx), et un commentaire toutes les 15 s.
+
+### En ligne de commande
+
+```
+passerelle ai-help propose dsl requetes/ --dry-run        # ce qui partirait, masqué, sans envoi
+passerelle ai-help propose dsl requetes/ --out aide/      # propositions jugées, un rapport JSON par entrée
+```
+
+Codes de sortie : 0 si chaque trou envoyable a une proposition gardée, 2 si au moins un trou est refusé ou impossible, 1 en cas d’erreur.
+
+### Observabilité
+
+- **Métriques** :
+  - `passerelle_ai_help_jobs_total{domain,slot,outcome}` ;
+  - `passerelle_ai_help_upstream_seconds{profile}` ;
+  - `passerelle_ai_help_upstream_errors_total{class}` ;
+  - `passerelle_ai_help_tokens_total{profile,direction}` ;
+  - `passerelle_ai_help_budget_remaining{profile}` ;
+  - `passerelle_ai_help_tls_expiry_seconds{profile}` ;
+  - `passerelle_ai_help_cache_hits_total`.
+- **Journal d’audit** : une ligne par appel au modèle. Elle donne le jeton appelant, le profil, l’hôte, le domaine, l’emplacement, l’empreinte du trou, la taille et le SHA-256 de la demande, les jetons, la durée et l’issue. Le contenu n’y figure qu’avec `audit.requests: full`.
+
 ## Les trous
 
 Un **trou** est un élément qu’un traducteur n’a pas su produire, là où il compte un élément « à reprendre ». Chaque traduction rend ses trous : `holes` dans le moteur, et `ai_help.holes` dans les réponses de l’API `/v1/translate/*`, `/v1/schema/*`, `/v1/inventory/kibana` et `/v1/translate/watcher`.

@@ -73,7 +73,9 @@ import { esClient, verifyCommand } from './node/verify.js';
 import { assistCommand } from './node/assist.js';
 import { aiHelpCommand } from './node/aihelp/cli.js';
 import { aihCheck } from './node/aihelp/config.js';
-import { aihConfigure, aihHandle } from './node/aihelp/routes.js';
+import { aihConfigure, aihHandle, aihStop } from './node/aihelp/routes.js';
+import { aihWorkerMain } from './node/aihelp/pool.js';
+import { isMainThread, parentPort } from 'node:worker_threads';
 
 /* ---------- Journalisation JSON (lue par journald) ---------- */
 
@@ -484,7 +486,11 @@ function serve(opts) {
       if (!url.pathname.startsWith('/v1/')) return json(res, 404, { error: 'ressource inconnue' });
       if (denied(opsScopeOf(url.pathname))) return;
       if (req.method === 'GET' && url.pathname === '/v1/config') return json(res, 200, publicConfig(cfg));
-      if (url.pathname.startsWith('/v1/ai-help/') && (await aihHandle(req, res, url, { json }))) return;
+      if (
+        url.pathname.startsWith('/v1/ai-help/') &&
+        (await aihHandle(req, res, url, { json, readBody: r => readBody(r, LIMIT), rq }))
+      )
+        return;
       if (req.method !== 'POST') return json(res, 405, { error: 'méthode non autorisée' });
       // Un export Kibana complet ou un gros tableau de bord dépassent vite 2 Mio : leurs routes acceptent davantage
       const body = await readBody(
@@ -831,6 +837,7 @@ function serve(opts) {
   // À l’arrêt, les traces en attente partent avant la sortie
   const stop = sig => {
     log('info', 'arrêt demandé', { signal: sig });
+    aihStop();
     server.close(() => {
       opsShutdown().then(() => process.exit(0));
     });
@@ -861,6 +868,7 @@ Utilisation :
   passerelle assist ruby     <pipeline.conf|dossier>... [--sample FICHIER (--logstash-bin CHEMIN | --reference FICHIER|DOSSIER)] [--local-model] [--ignore CHAMP]... [--out DOSSIER] [--no-values] [--strict]
   passerelle assist painless <pipeline.yml|dossier>... [--sample FICHIER --reference FICHIER] [--local-model] [--ignore CHAMP]... [--out DOSSIER] [--no-values] [--strict]
   passerelle ai-help doctor  [--config FICHIER] [--profile NOM] [--strict] [--format json] [--model-endpoint URL] [--model NOM] [--model-token-file FICHIER]
+  passerelle ai-help propose <dsl|kibana|grafana|watcher|logstash|ingest|logs|schema|analyzers> <entrées>... [--config FICHIER] [--dry-run] [--index MOTIF] [--out DOSSIER]
   passerelle check-config [--config FICHIER] [--quiet] [--strict]
   passerelle version
 
@@ -922,6 +930,8 @@ const OPTIONS = {
   model: { type: 'string' },
   'model-token-file': { type: 'string' },
   profile: { type: 'string' },
+  'dry-run': { type: 'boolean' },
+  replay: { type: 'boolean' },
   ignore: { type: 'string', multiple: true },
   help: { type: 'boolean', short: 'h' }
 };
@@ -1577,6 +1587,8 @@ function watcherCommand(o) {
 
 function main(argv) {
   const [cmd, ...rest] = argv;
+  // Travailleur du pool de calcul d’AI help (worker_threads, ou processus fils du binaire autonome)
+  if (cmd === '__aih-worker') return aihWorkerMain(isMainThread ? null : parentPort);
   const o = parseArgs(rest);
   if (!cmd || cmd === 'help' || cmd === '-h' || cmd === '--help' || o.help) {
     process.stdout.write(HELP + '\n');

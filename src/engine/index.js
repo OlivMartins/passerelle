@@ -22,3 +22,5 @@ export * from './replay.js';
 export * from './logvrl.js';
 export * from './aihelp/holes.js';
 export * from './aihelp/collect.js';
+export * from './aihelp/request.js';
+export * from './aihelp/translate.js';
