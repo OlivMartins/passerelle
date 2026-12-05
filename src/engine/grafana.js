@@ -1043,7 +1043,7 @@ export function grafanaDashboard(text, cfg, opts) {
     }))
   );
   return {
-    holes: aihEntryHoles('grafana', holeEntries),
+    holes: aihEntryHoles('grafana', holeEntries, cfg),
     dashboard: root,
     report,
     summary,

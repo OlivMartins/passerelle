@@ -102,7 +102,9 @@ export const DEFAULT_CONFIG = {
     routes: {},
     auto: 'on-open',
     apply: 'manual',
-    cache_dir: ''
+    cache_dir: '',
+    // Acceptations rejouées par le service sur chaque traduction, sans modèle (le dossier ai-help/ du dépôt)
+    accepted_dir: ''
   },
   // Exploitation du service (passerelle serve). tokens : [{ name, token: '${VARIABLE}', scopes: [translate, validate, metrics] }] ;
   // trusted_proxies : les reverse proxies dont on croit X-Forwarded-For et l’en-tête d’identité ; audit_log : un fichier, ou le journal du service s’il est vide ;

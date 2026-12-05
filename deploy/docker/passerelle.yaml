@@ -1,0 +1,13 @@
+# Configuration de deploy/docker/compose.yaml. L'adresse et le nom du modèle viennent de PASSERELLE_MODEL_ENDPOINT et
+# PASSERELLE_MODEL ; le jeton, du secret /run/secrets/model_token.
+clickhouse:
+  database: logs
+  default_table: events
+ai_help:
+  enabled: true
+  api: openai
+  model_token_file: /run/secrets/model_token
+  cache_dir: /tmp/passerelle-ai-help
+  accepted_dir: /etc/passerelle/ai-help
+  data:
+    literals: mask

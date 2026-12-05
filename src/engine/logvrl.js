@@ -16,7 +16,7 @@
  */
 import { isObj, makeNotes, segName, vq, vraw } from './base.js';
 import { toTOML, toYAML } from './logstash.js';
-import { aihHoles } from './aihelp/holes.js';
+import { AIH_ANCHOR, aihHoles } from './aihelp/holes.js';
 
 /* ---------- Valeurs typées : VRL distingue entier et flottant, JavaScript non ---------- */
 export class LogFloat {
@@ -1658,7 +1658,11 @@ function failure(G, what) {
     G.line(`.error.message = ${vq(what)}`);
     G.line('.tags = push(array(.tags) ?? [], "_vrl_parse_failure")');
   }
+  // AI help : la place d’un bloc proposé pour ces lignes, juste après la marque d’échec (ancre posée s’il y en a)
+  if (G.failAt === undefined) G.failAt = G.lines.length;
 }
+// L’ancre du trou vrl.parse : un bloc proposé la remplace ; s’il lit la ligne, il efface la marque d’échec
+const PARSE_ANCHOR = id => `# À REPRENDRE : lignes non reconnues — ${AIH_ANCHOR} ${id}`;
 // Le format a-t-il un message distinct de la ligne ? (les objets en ont un, un journal d’accès non)
 const hasMessage = fmt => fmt.id === 'json' || fmt.id === 'logfmt' || (fmt.ops || []).some(o => o.k === 'msg');
 function keepOriginal(G, fmt) {
@@ -2027,6 +2031,11 @@ export function logToVRL(text, cfg, options) {
     G.line('# Format non reconnu : la ligne reste dans .message. À compléter avec parse_regex ou parse_grok.');
     failure(G, 'format non reconnu par Passerelle');
   }
+  // Aucun format ne lit le journal (« à reprendre ») : l’ancre du trou vrl.parse suit la marque d’échec
+  if (fmt.id === 'none' && G.failAt !== undefined) {
+    const ind = (G.lines[G.failAt - 1] || '').match(/^\s*/)[0];
+    G.lines.splice(G.failAt, 0, `${ind}${PARSE_ANCHOR('h1')}`);
+  }
   const vrl = G.lines.join('\n') + '\n';
 
   // Prédiction, événement par événement
@@ -2096,7 +2105,7 @@ export function logToVRL(text, cfg, options) {
     tests: tests.length,
     notes: notes.list,
     stats: { ok: stats.ok, approx: stats.approx, ko: stats.ko },
-    holes: logHoles(stats, predicted, fmt, transform),
+    holes: logHoles(stats, predicted, fmt, transform, vrl),
     sentence
   };
 }
@@ -2104,7 +2113,7 @@ export function logToVRL(text, cfg, options) {
  * AI help : les lignes qu’aucun format ne lit forment un trou vrl.parse (un bloc qui découpe .message). Il enverrait des
  * lignes de journal au modèle : la configuration d’AI help l’exclut par défaut (ai_help.data.domains, sans « logs »).
  */
-function logHoles(stats, predicted, fmt, transform) {
+function logHoles(stats, predicted, fmt, transform, vrl) {
   if (!stats.ko) return [];
   const holes = aihHoles('logs');
   const lines = predicted.filter(p => !p.ok).map(p => p.text);
@@ -2116,10 +2125,10 @@ function logHoles(stats, predicted, fmt, transform) {
     reason: `${stats.ko} ligne${stats.ko > 1 ? 's' : ''} non reconnue${stats.ko > 1 ? 's' : ''}`,
     title: fmt.id === 'none' ? 'format non reconnu' : 'lignes non reconnues',
     context: { table: '', columns: {}, cte: '', neighbours: transform || '' },
-    marker: ''
+    marker: PARSE_ANCHOR
   });
   h.keep = true;
-  return holes.finish('');
+  return holes.finish(vrl);
 }
 function predictNone(conv) {
   return conv === 'otel'

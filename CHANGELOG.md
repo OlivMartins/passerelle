@@ -2,6 +2,48 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.11.0] - 2026-12-05
+
+**AI help, suite et fin du plan : acceptations versionnées, déploiement et évaluation, options.** Une proposition acceptée s’écrit dans le dossier `ai-help/` du dépôt et se rejoue **sans modèle**, garde comprise : la génération dépend du modèle, l’application jamais. Le guide : [docs/AI-HELP.md](docs/AI-HELP.md).
+
+### Ajouté
+
+- **Acceptations versionnées** ([le dossier ai-help/](docs/AI-HELP.md#acceptations-versionnées--le-dossier-ai-help)) :
+  - un fichier YAML par proposition acceptée (`passerelle.ai-help/v1`), appliqué au trou de même empreinte. La garde est rejouée, et les valeurs reviennent de la source, masquée comme à l’envoi : elles ne sont jamais recopiées dans le fichier ;
+  - `passerelle ai-help accept <rapports> --into ai-help/ [--only …]` et `passerelle ai-help check ai-help/ [--fail-on stale,orphan]` (applicable, périmée, orpheline, refusée) ;
+  - `--ai-help ai-help/` sur toutes les commandes de traduction, et `--fail-on stale` ; `propose --ai-help` ne renvoie pas un trou déjà accepté ;
+  - l’API : une enveloppe `{ "ai_help": { "input", "accepted" } }` sur les routes de traduction, qui rendent `ai_help: { holes, filled, refused, stale }` ; `ai_help.accepted_dir` pour les acceptations du service ;
+  - l’interface : « Exporter ai-help/ » dans le panneau, et une même application (`aihFill`) que la CLI et l’API ;
+  - un exemple de CI qui rejoue `ai-help/` sans modèle ni secret : [`deploy/ci/ai-help.yml`](deploy/ci/ai-help.yml).
+- **Évaluation** : `passerelle ai-help eval` porte sur des trous réels et sur des trous synthétiques, où le moteur masque une clause qu’il sait traduire et le banc compare au SQL du moteur. Il rend un rapport par profil et par emplacement (taux gardé, compilé, exécuté, confirmé ; essais ; latence p50 et p95 ; jetons), avec des seuils (`--min-rate`, `--min-confirmed`) et un budget (`--max-tokens`). Le workflow [`ai-help-eval.yml`](.github/workflows/ai-help-eval.yml) tourne chaque semaine, sur `main` seulement, dans un environnement protégé. `npm run test:ai-help:local` lance le diagnostic et l’évaluation contre un modèle local.
+- **Déploiement** ([section du guide](docs/AI-HELP.md#déploiement)) :
+  - systemd : surcharge `ai-help.conf`, livrée dans l’archive, avec le jeton par `LoadCredential` et le cache par `CacheDirectory` ;
+  - image `docker build --target ai-help`, avec `clickhouse local` et Vector (archive vérifiée par SHA-256), construite et vérifiée en CI ;
+  - Docker Compose, avec le jeton du modèle en secret fichier ;
+  - chart Helm `deploy/helm/passerelle` : AI help désactivé par défaut, jeton monté en fichier, `NetworkPolicy` de sortie ; vérifié en CI ;
+  - `deploy/model/` (Ollama derrière un proxy TLS à jeton, `Modelfile` versionné) et `deploy/model/local/`.
+- **Traces OpenTelemetry** aux conventions GenAI : un span `chat <modèle>` par appel (modèle, hôte, jetons) et un span par épreuve, jamais le contenu.
+- **ES|QL et EQL** (règles de détection, recherches, Lens) : des trous `ch.statement` sur la table de leurs index et ses colonnes, avec le code de la requête (littéraux masqués) et des exemples de la même langue. Les routes acceptent une sorte de trou (`routes: { esql: raisonnement, eql: raisonnement }`), et une proposition acceptée s’ajoute à l’objet avec sa CTE `base`.
+- **Log vers Vector** : le trou `vrl.parse` a son ancre dans le VRL, après la marque d’échec. Les lignes ne partent qu’avec deux accords : `logs` dans `ai_help.data.domains`, et le consentement de l’utilisateur à chaque demande (case à cocher, `consent: "lignes"`, `--consent lignes`).
+- **Serveur MCP** sans SDK : `passerelle mcp`, avec les outils `passerelle_holes` et `passerelle_check_proposal`. Ce dernier éprouve un code proposé sans modèle, et rend l’acceptation à écrire dans `ai-help/`.
+- **GIF d’AI help** dans le README (modèle scripté, `npm run demo:ai-help`).
+
+### Modifié
+
+- **Une requête qu’Elasticsearch refuserait est « non reconnue »** : chemin de tri inconnu ou invalide, `query_string` mal formée, `global` imbriquée, intervalle, sens ou mode inconnus. AI help y propose de corriger l’entrée (`input.fix`), plus de remplir une traduction. Sur le banc DSL, les cas « à reprendre » passent de 16 à 2 (`more_like_this`, pipeline au chemin profond) ; les 14 autres sont refusés par Elasticsearch lui-même.
+- **`ai-help propose` découvre les entrées comme les commandes de traduction** : mêmes extensions par banc ; `passerelle.yaml` et `ai-help/` écartés en parcourant un dossier (pour toutes les commandes) ; un `pipelines.yml` traduit d’un bloc avec les fichiers qu’il désigne, au lieu de fragments `conf.d` traduits un par un et d’un `pipelines.yml` pris pour une entrée illisible ; les pipelines d’ingestion, documents de schéma, exports Kibana et watches d’un dossier lus ensemble. Les rapports de `--out` sont nommés d’après le chemin de l’entrée.
+- `model_token_file` lisible par le groupe du service est admis (secret Kubernetes monté en `0440` avec `fsGroup`) ; lisible par un autre groupe ou par tous, il reste refusé.
+- Interface : le compteur dit « N à vérifier, dont M AI help ».
+
+### Corrigé
+
+- La retraduction d’AI help pour Log vers Vector écrasait les options par défaut par des valeurs absentes : le journal devenait « non reconnu » (« format inconnu »).
+
+### Mesures
+
+- `dist/passerelle.html` : 1 383 545 octets, +3,9 Ko depuis 1.10.0 (budget porté à 1.10.0 + 4 Ko) : l’amorce, et la part du moteur pour les trous synthétiques de l’évaluation, les sources ES|QL et EQL et l’ancre des journaux.
+- Banc DSL : 243 prêtes, 89 à vérifier, 2 à reprendre, 16 non reconnues.
+
 ## [1.10.0] - 2026-12-05
 
 **AI help.** Quand une traduction bloque, Passerelle demande à un modèle de langage ce que le moteur n’a pas su produire. Le modèle est un service distant par défaut ; un modèle local n’est admis que sur la boucle locale, pour les tests. Passerelle juge ensuite la proposition, et vous l’acceptez. Une proposition n’est jamais une traduction : au mieux « à vérifier », jamais « prête ». Le guide : [docs/AI-HELP.md](docs/AI-HELP.md).

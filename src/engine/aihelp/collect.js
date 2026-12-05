@@ -9,7 +9,7 @@
  * Un même trou partagé par plusieurs objets ne se traite qu’une fois : les occurrences sont réunies par empreinte,
  * et la liste est triée par nombre d’objets débloqués.
  */
-import { aihFingerprint } from './holes.js';
+import { aihFingerprint, aihTableColumns } from './holes.js';
 
 // Libellé d’une issue → sorte, emplacement et tri. Le premier motif qui convient l’emporte.
 const AIH_ISSUE_TRIAGE = [
@@ -36,7 +36,7 @@ export function aihIssueTriage(label) {
  * Trous d’une liste d’objets (entrées de l’inventaire Kibana, watches) : { key, title, queries: [{ holes, sql }],
  * issues: [{ kind, label, detail }] }. Rend la liste réunie par empreinte, triée par nombre d’objets, avec ses occurrences.
  */
-export function aihEntryHoles(domain, entries) {
+export function aihEntryHoles(domain, entries, cfg) {
   const groups = new Map();
   const add = (h, x, where) => {
     const fp = h.fingerprint || aihFingerprint(h);
@@ -57,7 +57,9 @@ export function aihEntryHoles(domain, entries) {
     for (const i of x.issues || []) {
       if (i.kind !== 'todo') continue;
       const t = aihIssueTriage(i.label);
-      const table = (x.tables && x.tables[0]) || '';
+      const table = i.table || (x.tables && x.tables[0]) || '';
+      // Une requête ES|QL ou EQL : un SELECT qui lit la CTE base (la table de ses index), avec ses colonnes
+      const statement = t.slot === 'ch.statement' && i.source && i.source.code;
       add(
         {
           domain,
@@ -67,7 +69,12 @@ export function aihEntryHoles(domain, entries) {
           source: i.source !== undefined ? i.source : i.detail || i.label,
           reason: i.detail || i.label,
           title: i.label,
-          context: { table, columns: {}, cte: '', neighbours: '' },
+          context: {
+            table,
+            columns: statement ? aihTableColumns(cfg, table) : {},
+            cte: statement ? 'base' : '',
+            neighbours: ''
+          },
           marker: ''
         },
         x,

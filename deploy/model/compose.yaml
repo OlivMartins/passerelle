@@ -1,0 +1,35 @@
+# Référence facultative : un service de modèle pour AI help, sur une autre machine que Passerelle (une machine avec GPU).
+#   cp .env.example .env    # MODEL_HOST, MODEL_TOKEN (openssl rand -hex 32), TLS_CERT, TLS_KEY
+#   docker compose up -d
+#   docker compose exec ollama ollama pull qwen3-coder:30b
+#   docker compose exec ollama ollama create passerelle-qwen3-coder -f /modelfile/Modelfile
+# Côté Passerelle : endpoint https://MODEL_HOST, api: ollama, model: passerelle-qwen3-coder, et le jeton en fichier.
+name: passerelle-modele
+services:
+  ollama:
+    image: ollama/ollama:0.12.3
+    volumes:
+      - modeles:/root/.ollama
+      - ./Modelfile:/modelfile/Modelfile:ro
+    networks: [interne]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+  proxy:
+    image: caddy:2.10
+    ports:
+      - "443:443"
+    env_file: .env
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+    networks: [interne]
+    depends_on: [ollama]
+networks:
+  interne: {}
+volumes:
+  modeles: {}

@@ -1,4 +1,4 @@
 {
-  "max_bytes": 1381072,
-  "reason": "page avant l’amorce d’AI help (1 379 024 o) + 2 Ko pour l’amorce ; le module est servi à part (/ui/aihelp.js)"
+  "max_bytes": 1383712,
+  "reason": "1.10.0 (1 379 616 o) + 4 Ko : l’amorce d’AI help, et sa part dans le moteur (trous synthétiques de l’évaluation, sources ES|QL et EQL, ancre des journaux) ; le module de l’interface est servi à part (/ui/aihelp.js)"
 }

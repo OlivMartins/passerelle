@@ -1,0 +1,119 @@
+{{- if not .Values.apiToken.existingSecret }}
+{{- fail "apiToken.existingSecret est requis : le conteneur écoute sur 0.0.0.0 et refuse de démarrer sans jeton" }}
+{{- end }}
+{{- if and .Values.aiHelp.enabled (not .Values.aiHelp.tokenSecret.name) }}
+{{- fail "aiHelp.tokenSecret.name est requis : le jeton du modèle est monté en fichier, jamais en variable d'environnement" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "passerelle.fullname" . }}
+  labels:
+    {{- include "passerelle.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "passerelle.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "passerelle.selector" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: passerelle
+          image: {{ include "passerelle.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          env:
+            - name: PASSERELLE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.apiToken.existingSecret }}
+                  key: {{ .Values.apiToken.key }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/passerelle/passerelle.yaml
+              subPath: passerelle.yaml
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.aiHelp.enabled }}
+            - name: model-token
+              mountPath: /run/secrets/passerelle-model
+              readOnly: true
+            {{- if .Values.aiHelp.caSecret.name }}
+            - name: model-ca
+              mountPath: /run/secrets/passerelle-model-ca
+              readOnly: true
+            {{- end }}
+            {{- if .Values.aiHelp.acceptedConfigMap }}
+            - name: accepted
+              mountPath: /etc/passerelle/ai-help
+              readOnly: true
+            {{- end }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "passerelle.fullname" . }}
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.aiHelp.enabled }}
+        # Le jeton du modèle : un fichier lisible du seul groupe du pod (fsGroup), relu à chaque appel (rotation)
+        - name: model-token
+          secret:
+            secretName: {{ .Values.aiHelp.tokenSecret.name }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.aiHelp.tokenSecret.key }}
+                path: {{ .Values.aiHelp.tokenSecret.key }}
+        {{- if .Values.aiHelp.caSecret.name }}
+        - name: model-ca
+          secret:
+            secretName: {{ .Values.aiHelp.caSecret.name }}
+            items:
+              - key: {{ .Values.aiHelp.caSecret.key }}
+                path: {{ .Values.aiHelp.caSecret.key }}
+        {{- end }}
+        {{- if .Values.aiHelp.acceptedConfigMap }}
+        - name: accepted
+          configMap:
+            name: {{ .Values.aiHelp.acceptedConfigMap }}
+        {{- end }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

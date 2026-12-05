@@ -1,0 +1,18 @@
+# Valeurs d'essai de la CI (helm template) : AI help activé, sortie limitée
+apiToken:
+  existingSecret: passerelle-api
+aiHelp:
+  enabled: true
+  endpoint: https://llm.interne.example
+  model: qwen3-coder-30b
+  tokenSecret: { name: passerelle-modele, key: model_token }
+  acceptedConfigMap: passerelle-ai-help
+networkPolicy:
+  enabled: true
+  egress:
+    model:
+      - to: [{ ipBlock: { cidr: 10.20.0.15/32 } }]
+        ports: [{ protocol: TCP, port: 443 }]
+    clickhouse:
+      - to: [{ ipBlock: { cidr: 10.20.0.20/32 } }]
+        ports: [{ protocol: TCP, port: 8123 }]

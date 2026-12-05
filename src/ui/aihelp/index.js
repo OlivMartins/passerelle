@@ -6,8 +6,8 @@
  * proposition acceptée à la traduction affichée. Il ne joint jamais le modèle : seulement le service, qui joint SA
  * configuration. Le jeton de l’utilisateur, quand le service en exige un, reste en mémoire de la page.
  */
+import { aihAcceptance, aihAcceptancePath, aihAcceptanceYAML, aihFill } from '../../engine/aihelp/accept.js';
 import { aihSlotLabel } from '../../engine/aihelp/holes.js';
-import { aihApply } from '../../engine/aihelp/request.js';
 import CSS from './styles.css';
 
 let A = null; // la page (APP de app.js)
@@ -19,6 +19,8 @@ const ui = {
   filter: 'all',
   detail: null,
   previewSeen: false,
+  // Log vers Vector : accord de l’utilisateur pour envoyer des lignes de journal (masquées), pour cette page
+  consent: false,
   pending: null,
   btn: null
 };
@@ -238,7 +240,7 @@ function shell(ctx) {
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', 'AI help');
   el.tabIndex = -1;
-  el.innerHTML = `<div class="aih-head"><div class="aih-title"><b>✦</b> AI help</div><div class="aih-sub"></div><button class="aih-close" type="button" aria-label="Fermer AI help">×</button></div><div class="aih-body"></div><div class="aih-foot"><span>Envoyé : le fragment masqué et les colonnes de la table. Jamais vos données ni votre configuration.</span><label><input type="checkbox" data-role="keys" ${shortcuts() ? 'checked' : ''}> raccourcis</label></div><div class="aih-live" aria-live="polite"></div>`;
+  el.innerHTML = `<div class="aih-head"><div class="aih-title"><b>✦</b> AI help</div><div class="aih-sub"></div><button class="aih-close" type="button" aria-label="Fermer AI help">×</button></div><div class="aih-body"></div><div class="aih-foot"><span>Envoyé : le fragment masqué et les colonnes de la table. Jamais vos données ni votre configuration.</span><button class="btn" type="button" data-a="export" ${accepted.size ? '' : 'hidden'}>Exporter ai-help/</button><label><input type="checkbox" data-role="keys" ${shortcuts() ? 'checked' : ''}> raccourcis</label></div><div class="aih-live" aria-live="polite"></div>`;
   if (mobile) {
     ui.scrim = document.createElement('div');
     ui.scrim.className = 'aih-scrim';
@@ -406,8 +408,9 @@ async function open(b) {
     );
     return;
   }
-  // Avant le premier envoi de la session : ce qui part, masqué, sans rien envoyer
-  if (!ui.previewSeen && !ctx.list) {
+  // Avant le premier envoi de la session : ce qui part, masqué, sans rien envoyer. Log vers Vector : les lignes de
+  // journal ne partent qu’avec l’accord explicite de l’utilisateur, demandé à chaque fois
+  if ((!ui.previewSeen || (ctx.domain === 'logs' && !ui.consent)) && !ctx.list) {
     const first = ctx.holes.find(h => h.assist === 'model');
     if (first) await preview(ui.cards.get(first.id), true);
     return;
@@ -443,6 +446,7 @@ async function run(cards, vary) {
     holes: cards.map(c => c.hole.id)
   };
   if (vary) body.vary = vary;
+  if (ctx.domain === 'logs' && ui.consent) body.consent = 'lignes';
   try {
     const j = await apiJSON('/v1/ai-help/jobs', { method: 'POST', body: JSON.stringify(body) });
     say('Demande envoyée au modèle');
@@ -548,11 +552,18 @@ async function preview(c, gate) {
     pre.textContent = r
       ? `${r.bytes} octets, valeurs ${j.literals === 'mask' ? 'masquées' : 'telles quelles'} (${r.parameters.join(', ') || 'aucune'})\n\n${r.messages.map(m => `[${m.role}]\n${m.content}`).join('\n\n')}`
       : 'Rien ne part pour ce trou.';
-    if (gate)
+    if (gate) {
+      const logs = ui.ctx.domain === 'logs';
       $('.aih-body', ui.panel).insertAdjacentHTML(
         'afterbegin',
-        '<div class="aih-note" data-role="gate">Premier envoi de la session : voici ce qui partirait vers le modèle (« Voir ce qui part »). <button class="btn primary" type="button" data-a="send">Envoyer au modèle</button></div>'
+        `<div class="aih-note" data-role="gate">${logs ? 'Log vers Vector : les lignes non reconnues partiraient vers le modèle, masquées (adresses, courriels, secrets remplacés). <label><input type="checkbox" data-role="consent"> J’accepte de les envoyer</label> ' : 'Premier envoi de la session : voici ce qui partirait vers le modèle (« Voir ce qui part »). '}<button class="btn primary" type="button" data-a="send"${logs ? ' disabled' : ''}>Envoyer au modèle</button></div>`
       );
+      const box = $('[data-role="consent"]', ui.panel);
+      if (box)
+        box.addEventListener('change', () => {
+          $('[data-a="send"]', ui.panel).disabled = !box.checked;
+        });
+    }
   } catch (e) {
     if (e.status === 401) ui.pending = () => preview(c, gate);
     pre.textContent = `Aperçu indisponible : ${e.message}`;
@@ -560,6 +571,8 @@ async function preview(c, gate) {
 }
 function markAccepted(c, a) {
   c.accepted = true;
+  const ex = ui.panel && $('[data-a="export"]', ui.panel);
+  if (ex) ex.hidden = false;
   setState(c.el, `acceptée · ${a.status}`, 'ok');
   const acc = $('[data-a="accept"]', c.el);
   if (acc) {
@@ -583,7 +596,18 @@ function accept(c) {
     close();
     return;
   }
-  const a = { status: c.state, code: c.proposal.code };
+  // L’acceptation est celle que la CLI rejoue (ai-help/) : même application, mêmes valeurs, garde comprise
+  const st = A.S[ctx.where];
+  const file = st && st.files ? st.files[st.active] : null;
+  const a = {
+    status: c.state,
+    code: c.proposal.code,
+    acceptance: aihAcceptance(Object.assign({ domain: ctx.domain }, h), c.proposal, {
+      source: file && file.name && !file.example ? file.name : '',
+      state: c.state,
+      at: new Date().toISOString()
+    })
+  };
   accepted.set(h.fingerprint, a);
   markAccepted(c, a);
   if (DOMAIN[ctx.where]) A.run(ctx.where);
@@ -603,13 +627,9 @@ function accept(c) {
 function kibanaApply(h, a) {
   const inv = A.S.kibana.inv;
   if (!inv) return;
-  for (const o of h.occurrences || []) {
-    const x = inv.entries.find(e => e.key === o.object);
-    const q = x && x.queries && x.queries[o.query];
-    if (!q || !o.marker) continue;
-    const out = aihApply(q.sql, Object.assign({}, h, { marker: o.marker }), a.code, `AI · ${a.status}`);
-    if (out) q.sql = out;
-  }
+  // Le moteur applique à chaque requête où le trou figure, ou ajoute l’instruction à l’objet (ES|QL, EQL), et met à
+  // jour les verdicts : la même application que la CLI (--ai-help)
+  aihFill(inv, [a.acceptance]);
 }
 async function edit(c) {
   const p = $('[data-role="prop"]', c.el);
@@ -677,7 +697,8 @@ async function explain(c) {
           input: ctx.input,
           options: ctx.options,
           engine_config: engineConfig(),
-          hole: c.hole.id
+          hole: c.hole.id,
+          consent: ctx.domain === 'logs' && ui.consent ? 'lignes' : undefined
         })
       },
       (type, d) => {
@@ -700,6 +721,7 @@ function onClick(e) {
   }
   if (t.dataset.open) return openDetail(t.dataset.open);
   const a = t.dataset.a;
+  if (a === 'export') return exportAccepted();
   if (a === 'all') {
     ui.detail = null;
     renderCards(ui.ctx.holes);
@@ -711,6 +733,9 @@ function onClick(e) {
   }
   if (a === 'send') {
     const g = $('[data-role="gate"]', ui.panel);
+    const box = g && $('[data-role="consent"]', g);
+    if (box && !box.checked) return;
+    if (box) ui.consent = true;
     if (g) g.remove();
     // L’aperçu a servi : il se replie, « Voir ce qui part » le rouvre
     ui.panel.querySelectorAll('[data-role="preview"]').forEach(x => {
@@ -756,50 +781,23 @@ function onKey(e) {
 /* ---------- Les propositions acceptées, réappliquées à chaque traduction ---------- */
 function patch(kind, r) {
   if (!r || !r.holes || !r.holes.length || !accepted.size) return r;
-  let n = 0;
-  for (const h of r.holes) {
-    const a = accepted.get(h.fingerprint);
-    if (!a || !h.marker) continue;
-    const ap = t => (t ? aihApply(t, h, a.code, `AI · ${a.status}`) : null);
-    let hit = false;
-    if (r.sql) {
-      const s = ap(r.sql);
-      if (s) {
-        r.sql = s;
-        hit = true;
-      }
-      if (r.statements) r.statements = r.statements.map(x => Object.assign({}, x, { sql: ap(x.sql) || x.sql }));
-    }
-    for (const k of ['yaml', 'toml', 'vrl']) {
-      const s = ap(r[k]);
-      if (s) {
-        r[k] = s;
-        hit = true;
-      }
-    }
-    if (!hit) continue;
-    h.accepted = a.status;
-    n++;
-    // Une proposition n’est jamais une traduction : au mieux « à vérifier », jamais « prête »
-    if (r.stats && r.stats.ko > 0) {
-      r.stats = Object.assign({}, r.stats, { ko: r.stats.ko - 1, approx: r.stats.approx + 1 });
-    }
-  }
-  if (!n) return r;
-  r.aihAccepted = n;
-  // La remarque du trou accepté passe de « à reprendre » à « à vérifier » ; tant qu’un trou de même raison reste
-  // ouvert, elle reste bloquante
-  const of = (note, h) => note.detail === h.reason || note.title === `${h.title} non traduit`;
-  r.notes = (r.notes || []).map(note => {
-    if (note.level !== 'err') return note;
-    const mine = r.holes.filter(h => h.accepted && of(note, h));
-    if (!mine.length || r.holes.some(h => !h.accepted && of(note, h))) return note;
-    return Object.assign({}, note, {
-      level: 'warn',
-      title: `${note.title} : proposition AI help acceptée (${mine.map(h => h.id).join(', ')}), à vérifier`
-    });
-  });
+  // Le moteur applique les acceptations comme la CLI (--ai-help) : la garde est rejouée, les valeurs reviennent de
+  // l’entrée, et une proposition n’est jamais une traduction (au mieux « à vérifier »)
+  aihFill(r, [...accepted.values()].map(a => a.acceptance).filter(Boolean));
   return r;
+}
+
+// Export : le dossier ai-help/ d’un dépôt, que la CLI et la CI rejouent sans modèle (passerelle … --ai-help ai-help/)
+function exportAccepted() {
+  const list = [...accepted.values()].map(a => a.acceptance).filter(Boolean);
+  if (!list.length) return say('aucune proposition acceptée à exporter');
+  const files = list.map(x => ({ name: `ai-help/${aihAcceptancePath(x)}`, content: aihAcceptanceYAML(x) }));
+  files.push({
+    name: 'ai-help/LISEZMOI.md',
+    content: `# Propositions AI help acceptées\n\nPasserelle les rejoue sans modèle, garde comprise :\n\n    passerelle dsl2sql requetes/ --ai-help ai-help/ --fail-on stale\n    passerelle ai-help check ai-help/ --fail-on stale\n\nChaque fichier désigne sa source (hole.source) : ${list.some(x => !x.hole.source) ? 'renseignez-la quand elle est vide (le chemin de l’entrée dans le dépôt), pour que check signale une source modifiée. ' : ''}Une source modifiée rend la proposition périmée.\n`
+  });
+  A.save('ai-help.zip', A.zip(files));
+  say(`${list.length} acceptation${list.length > 1 ? 's' : ''} exportée${list.length > 1 ? 's' : ''}`);
 }
 
 /* ---------- Page Configuration : « Tester la connexion » ---------- */

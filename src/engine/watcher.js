@@ -1543,7 +1543,7 @@ export function watcherTranslate(text, cfg, opts) {
   for (const x of live) for (const a of x.actions) actions[a.label] = (actions[a.label] || 0) + 1;
   return {
     // AI help : trous des watches (conditions et transformations en script, requêtes non traduites)
-    holes: aihEntryHoles('watcher', live),
+    holes: aihEntryHoles('watcher', live, cfg),
     source: { watches: entries.length, errors, origin: opts.origin || null },
     summary: {
       watches: live.length,

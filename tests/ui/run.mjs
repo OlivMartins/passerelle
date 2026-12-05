@@ -11,10 +11,11 @@
  */
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { bundleServer } from '../../scripts/bundle.mjs';
 import { fakeModel } from '../aihelp/fake-model.mjs';
@@ -598,6 +599,24 @@ await p.waitForTimeout(300);
   );
 }
 
+// Une archive ZIP (stockée ou deflate) : { nom: texte }
+function unzip(buf) {
+  const out = {};
+  let i = 0;
+  while (i + 30 <= buf.length && buf.readUInt32LE(i) === 0x04034b50) {
+    const method = buf.readUInt16LE(i + 8);
+    const size = buf.readUInt32LE(i + 18);
+    const nameLen = buf.readUInt16LE(i + 26);
+    const extra = buf.readUInt16LE(i + 28);
+    const name = buf.slice(i + 30, i + 30 + nameLen).toString('utf8');
+    const start = i + 30 + nameLen + extra;
+    const data = buf.slice(start, start + size);
+    out[name] = (method === 8 ? inflateRawSync(data) : data).toString('utf8');
+    i = start + size;
+  }
+  return out;
+}
+
 /* ---------- AI help servi : la page du service, un faux modèle sur la boucle locale ---------- */
 {
   const TMP = mkdtempSync(join(tmpdir(), 'essai-ui-aihelp-'));
@@ -620,6 +639,8 @@ ai_help:
   enabled: true
   endpoint: ${fake.url}
   model: qwen3-coder-30b
+  data:
+    domains: [dsl, kibana, logs]
 server:
   tokens:
     - { name: aide, token: \${T_AIDE}, scopes: [ai_help] }
@@ -741,6 +762,48 @@ server:
       !stored.includes(API_TOKEN) && !stored.includes('confidentiel'),
       'AI help servi : ni le jeton ni la proposition dans le stockage du navigateur'
     );
+    // Export : le dossier ai-help/ que la CLI rejoue sans modèle donne la même ligne que l’interface
+    const [dl] = await Promise.all([ps.waitForEvent('download'), ps.click('.aih-drawer [data-a="export"]')]);
+    const files = unzip(readFileSync(await dl.path()));
+    const accName = Object.keys(files).find(n => /^ai-help\/dsl\/.+\/more_like_this-[0-9a-f]{12}\.yaml$/.test(n));
+    const EXP = join(TMP, 'export');
+    for (const [n, c] of Object.entries(files)) {
+      mkdirSync(join(EXP, dirname(n)), { recursive: true });
+      writeFileSync(join(EXP, n), c);
+    }
+    writeFileSync(join(EXP, 'requete.json'), MLT);
+    writeFileSync(
+      join(EXP, 'ci.yaml'),
+      "clickhouse:\n  columns: { message: String, service: 'LowCardinality(String)', timestamp: 'DateTime64(3)' }\n"
+    );
+    const cliOut = await new Promise(resolve => {
+      const p = spawn(
+        process.execPath,
+        [BIN, 'dsl2sql', 'requete.json', '--config', 'ci.yaml', '--index', 'logs-*', '--ai-help', 'ai-help/'],
+        {
+          cwd: EXP,
+          env: { PATH: process.env.PATH },
+          stdio: ['ignore', 'pipe', 'pipe']
+        }
+      );
+      let o = '';
+      p.stdout.on('data', d => {
+        o += d;
+      });
+      p.on('exit', code => resolve({ code, out: o }));
+    });
+    const cliLine = (cliOut.out.split('\n').find(l => l.includes('/* ✦ AI · ')) || '').trim();
+    const uiText = await ps.locator('#view-dsl [data-role="out"]').first().textContent();
+    check(
+      accName &&
+        files['ai-help/LISEZMOI.md'] &&
+        !files[accName].includes('confidentiel') &&
+        cliOut.code === 0 &&
+        cliLine.includes("'timeout-confidentiel admin@acme.fr'") &&
+        uiText.includes(cliLine),
+      'AI help servi : « Exporter ai-help/ », rejoué par la CLI sans modèle, donne la même ligne que l’interface',
+      `${accName || Object.keys(files).join(',')} ${cliOut.code} ${cliLine}`
+    );
     // Kibana : le panneau s’ouvre en liste des blocages de l’export, avec ses filtres
     await ps.keyboard.press('Escape');
     await ps.click('[data-view="tools"]');
@@ -763,6 +826,21 @@ server:
       /\d+\s*blocages?/.test(list.sum) && list.filters === 4 && list.all && !list.gate,
       'AI help servi : Kibana, liste des blocages, quatre filtres et « Tout proposer »',
       JSON.stringify(list)
+    );
+    await ps.keyboard.press('Escape');
+    // Log vers Vector : les lignes ne partent qu’avec l’accord explicite de l’utilisateur (case à cocher)
+    await ps.click('[data-view="logs"]');
+    await ps.fill('#view-logs textarea', 'ZQ|42|x=1|BLOB alpha\nZQ|43|x=2|BLOB beta\nZQ|44|x=3|BLOB gamma');
+    await ps.waitForTimeout(600);
+    await ps.click('#view-logs .aih-btn');
+    await ps.waitForSelector('.aih-drawer [data-role="consent"]', { timeout: 5000 });
+    const sendOff = await ps.evaluate(() => document.querySelector('.aih-drawer [data-a="send"]').disabled);
+    await ps.check('.aih-drawer [data-role="consent"]');
+    const sendOn = await ps.evaluate(() => !document.querySelector('.aih-drawer [data-a="send"]').disabled);
+    check(
+      sendOff && sendOn,
+      'AI help servi : Log vers Vector, « Envoyer au modèle » attend la case « J’accepte de les envoyer »',
+      `${sendOff} ${sendOn}`
     );
     await ps.keyboard.press('Escape');
   } catch (e) {

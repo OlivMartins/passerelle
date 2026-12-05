@@ -47,7 +47,12 @@ export const AIH_SLOTS = {
   },
   'ch.type': { lang: 'sql', label: 'Type de colonne', contract: 'un type ClickHouse (et son codec éventuel)' },
   'vrl.block': { lang: 'vrl', label: 'Bloc VRL', contract: 'un bloc VRL pour un transform remap' },
-  'vrl.parse': { lang: 'vrl', label: 'Découpage VRL', contract: 'un bloc VRL qui découpe .message' },
+  'vrl.parse': {
+    lang: 'vrl',
+    label: 'Découpage VRL',
+    contract:
+      'un bloc VRL pour les lignes que le format retenu ne lit pas : il découpe .message en champs, sans fonction qui avorte (parse_regex et non parse_regex!, avec ??), et, s’il y parvient, efface la marque d’échec posée juste avant (del(.error) et l’étiquette _vrl_parse_failure, ou l’attribut log.parse.error)'
+  },
   'input.fix': {
     lang: 'text',
     label: 'Entrée corrigée',

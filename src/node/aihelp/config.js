@@ -16,7 +16,7 @@ import { ENV_REF, expand } from '../common.js';
 
 const DEF = DEFAULT_CONFIG.ai_help;
 // Clés d’un profil : toutes celles de ai_help, sauf les profils et les routes eux-mêmes
-export const AIH_PROFILE_KEYS = Object.keys(DEF).filter(k => k !== 'profiles' && k !== 'routes');
+export const AIH_PROFILE_KEYS = Object.keys(DEF).filter(k => !['profiles', 'routes', 'accepted_dir'].includes(k));
 const ENUMS = {
   api: ['openai', 'ollama'],
   structured_output: ['auto', 'json_schema', 'json', 'none'],
@@ -273,7 +273,10 @@ function checkProfile(p, at, errors, warnings, o) {
     try {
       const st = fs.statSync(f);
       fs.accessSync(f, fs.constants.R_OK);
-      if (process.platform !== 'win32' && st.mode & 0o077)
+      // Les autres comptes : jamais. Le groupe : seulement s’il est celui du service (fsGroup d’un pod Kubernetes, secret
+      // monté en 0440), sinon un autre compte du groupe lirait le jeton
+      const groups = process.platform === 'win32' ? [] : [process.getgid(), ...process.getgroups()];
+      if (process.platform !== 'win32' && (st.mode & 0o007 || (st.mode & 0o070 && !groups.includes(st.gid))))
         err(
           `model_token_file : ${f} est lisible par d’autres que le compte du service (droits ${(st.mode & 0o777).toString(8)}) : chmod 600 ${f}`
         );

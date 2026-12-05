@@ -1073,7 +1073,7 @@ check(
   folded('a\\[b[]x-zQ]+').includes('(?i)a\\\\[b(?-i:[]x-zqQ])+') && folded('web-[a').includes("'^(?:(?i)web-[a)$'"),
   'regexp insensible à la casse : échappements respectés, classe non fermée laissée telle quelle'
 );
-// query_string mal formée : à reprendre, comme Elasticsearch la refuse
+// query_string mal formée : non reconnue, comme Elasticsearch la refuse (HTTP 400) ; AI help corrigera l’entrée
 for (const q of [
   'status:500) AND service:api',
   'status:(500',
@@ -1083,9 +1083,11 @@ for (const q of [
   'status:[500 TO',
   'timeout AND'
 ]) {
+  const r = tr({ query: { query_string: { query: q } } });
   check(
-    tr({ query: { query_string: { query: q } } }).stats.ko === 1,
-    `query_string mal formée déclarée à reprendre : ${q}`
+    /^Requête refusée, comme Elasticsearch la refuserait : .*requête : /.test(r.error || ''),
+    `query_string mal formée déclarée non reconnue : ${q}`,
+    r.error || (r.stats && `ko=${r.stats.ko}`)
   );
 }
 
@@ -2346,20 +2348,17 @@ for (const [path, column] of [
     `chemin de tri ${path} → ${column}`
   );
 }
-// Elasticsearch refuse _count sur un filtre dans un tri (HTTP 400) : « à reprendre », avec l’écriture valide dans le message
+// Elasticsearch refuse _count sur un filtre dans un tri (HTTP 400) : « non reconnue », avec l’écriture valide dans le message
 for (const path of ['f>_count', 'f._count']) {
   const r = chemin(chTri({ [path]: 'desc' }, chFiltre(chCols)));
+  const e = r.error || '';
   check(
-    r.stats.ko === 1 &&
-      !r.sql.includes('ORDER BY') &&
-      r.notes.some(
-        n =>
-          n.level === 'err' &&
-          n.detail.includes(`tri sur « ${path} »`) &&
-          n.detail.includes('« f » ou « f.doc_count »') &&
-          n.detail.includes('que dans un pipeline')
-      ),
-    `chemin de tri ${path} → à reprendre (Elasticsearch le refuse), le message donne f et f.doc_count`
+    /^Requête refusée, comme Elasticsearch la refuserait/.test(e) &&
+      e.includes(`tri sur « ${path} »`) &&
+      e.includes('« f » ou « f.doc_count »') &&
+      e.includes('que dans un pipeline'),
+    `chemin de tri ${path} → non reconnue (Elasticsearch le refuse), le message donne f et f.doc_count`,
+    e || JSON.stringify(r.stats)
   );
 }
 check(
@@ -2368,9 +2367,9 @@ check(
       type === 'histogram'
         ? { field: 'bytes', interval: 1000, order: { 'f>_count': 'asc' } }
         : { field: '@timestamp', calendar_interval: 'day', order: { 'f>_count': 'asc' } };
-    return chemin({ size: 0, aggs: { h: { [type]: body, aggs: chFiltre({}) } } }).stats.ko === 1;
+    return /^Requête refusée/.test(chemin({ size: 0, aggs: { h: { [type]: body, aggs: chFiltre({}) } } }).error || '');
   }),
-  'chemin de tri f>_count → à reprendre aussi sur histogram et date_histogram'
+  'chemin de tri f>_count → non reconnue aussi sur histogram et date_histogram'
 );
 const chCentiles = chemin(
   chTri({ 'p.50': 'desc' }, { p: { percentiles: { field: 'latency_ms', percents: [99, 50] } } })
@@ -2481,21 +2480,20 @@ for (const [title, dsl] of [
   ['clé d’un filtre', chTri({ 'f.avg': 'desc' }, chFiltre({ m: chAvg }))],
   ['filtre traversé par sa clé', chTri({ "f['a']>m": 'desc' }, chFiltre({ m: chAvg }))]
 ]) {
+  // Elasticsearch refuse un chemin de tri inconnu ou invalide (HTTP 400) : la requête est « non reconnue », sans SQL
   const r = chemin(dsl);
   check(
-    !r.error &&
-      r.stats.ko > 0 &&
-      !/ORDER BY (absent|f|h|s|p)\b(?!_)/.test(r.sql) &&
-      r.notes.some(n => /chemin/.test(n.detail)),
-    `chemin de tri refusé : ${title} → à reprendre, jamais de colonne absente`
+    /^Requête refusée, comme Elasticsearch la refuserait : .*chemin/.test(r.error || '') && !r.sql,
+    `chemin de tri refusé : ${title} → non reconnue, jamais de colonne absente`,
+    r.error || (r.stats && JSON.stringify(r.stats))
   );
 }
 const chTopHits = chemin(
   chTri({ 'h>m': 'desc' }, { h: { terms: { field: 'host' }, aggs: { m: chAvg } }, d: { top_hits: { size: 1 } } })
 );
 check(
-  !chTopHits.error && chTopHits.stats.ko > 0,
-  'chemin de tri refusé avec un top_hits : à reprendre, la traduction des autres requêtes continue'
+  /^Requête refusée/.test(chTopHits.error || ''),
+  'chemin de tri refusé avec un top_hits : la requête entière est non reconnue, comme Elasticsearch la refuse'
 );
 const chScript = chemin(
   chTri(
@@ -2818,9 +2816,44 @@ check(
       if (!E.AIH_SLOTS[h.slot] || !E.AIH_ASSIST.includes(h.assist) || !r.sql.includes(h.marker)) badSlot.push(c.id);
   }
   check(
-    todoCases >= 16 && !unmatched.length,
+    todoCases >= 2 && !unmatched.length,
     `AI help : banc DSL, ${todoCases} cas à reprendre, un trou par élément à reprendre`,
     unmatched.join(', ')
+  );
+  // Requêtes qu’Elasticsearch refuse (HTTP 400) : non reconnues, et AI help propose de corriger l’entrée (input.fix),
+  // jamais de remplir une traduction
+  const REFUSED = [
+    'agg_imbrique_global',
+    'agg_terms_tri_filtre_chemin_count',
+    'agg_terms_tri_filtre_point_count',
+    'agg_terms_tri_inconnu',
+    'agg_terms_tri_chemin_inconnu',
+    'agg_terms_tri_sous_terms',
+    'agg_terms_tri_stats_sans_cle',
+    'agg_terms_tri_stats_cle_inconnue',
+    'agg_terms_tri_centiles_sans_cle',
+    'agg_terms_tri_filtre_cle',
+    'filtre_query_string_invalide',
+    'filtre_query_string_operateur_double',
+    'filtre_query_string_guillemet',
+    'audit_date_intervalle_invalide'
+  ];
+  const notRefused = REFUSED.filter(id => {
+    const c = CASES.find(x => x.id === id);
+    const cfg = c.config ? E.mergeConfig(C, c.config) : C;
+    const r = E.translateDSL(JSON.stringify(c.dsl), cfg, { index: 'logs-*' });
+    const a = E.aihTranslate('dsl', JSON.stringify(c.dsl), { index: 'logs-*' }, cfg);
+    return !(
+      /^Requête refusée, comme Elasticsearch la refuserait/.test(r.error || '') &&
+      a.verdict === 'unrecognized' &&
+      a.holes.length === 1 &&
+      a.holes[0].slot === 'input.fix'
+    );
+  });
+  check(
+    !notRefused.length,
+    `AI help : ${REFUSED.length} requêtes qu’Elasticsearch refuse → non reconnues, avec une correction de l’entrée (input.fix)`,
+    notRefused.join(', ')
   );
   check(
     !badSlot.length,
@@ -2901,7 +2934,9 @@ check(
   );
   // Tri : query_string invalide → none ; terms lookup → explain ; scripted_metric → ch.agg (NULL ancré)
   const tri = (q, kind) => E.translateDSL(JSON.stringify(q), C, { index: 'logs-*' }).holes.find(h => h.kind === kind);
-  const qs = tri({ query: { query_string: { query: 'a AND (' } } }, 'query_string');
+  // query_string au-delà de la limite d’imbrication de Passerelle : à reprendre, sans modèle (none). Une query_string
+  // mal formée, elle, est non reconnue (Elasticsearch la refuse) : voir le banc DSL ci-dessus.
+  const qs = tri({ query: { query_string: { query: `${'('.repeat(5000)}a${')'.repeat(5000)}` } } }, 'query_string');
   const tl = tri({ query: { terms: { user: { index: 'u', id: '1', path: 'p' } } } }, 'terms');
   const sm = tri({ size: 0, aggs: { m: { scripted_metric: { map_script: 'x' } } } }, 'scripted_metric');
   check(
@@ -2912,7 +2947,7 @@ check(
       sm &&
       sm.slot === 'ch.agg' &&
       /^NULL \/\*/.test(sm.marker),
-    'AI help : tri des trous DSL (query_string invalide : none ; terms lookup : explain ; scripted_metric : ch.agg)'
+    'AI help : tri des trous DSL (query_string trop imbriquée : none ; terms lookup : explain ; scripted_metric : ch.agg)'
   );
 
   // Logstash : un filtre ruby → bloc VRL, « rules » quand le sous-ensemble de Ruby le lit ; assist le retrouve encore

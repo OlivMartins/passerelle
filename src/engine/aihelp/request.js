@@ -38,7 +38,7 @@ const vrlStr = s =>
 /* ---------- Masquage ---------- */
 // Clés dont la valeur décrit la requête (champ, type, option), pas les données : elles restent en clair
 const KEEP_KEYS = new Set(
-  'field fields type operator default_operator analyzer format time_zone calendar_interval fixed_interval interval order unit lang minimum_should_match default_field sort mode script_lang buckets_path gap_policy distance_type validation_method zero_terms_query rewrite flags fuzziness execution_hint collect_mode'.split(
+  'field fields type operator default_operator analyzer format time_zone calendar_interval fixed_interval interval order unit lang minimum_should_match default_field sort mode script_lang buckets_path gap_policy distance_type validation_method zero_terms_query rewrite flags fuzziness execution_hint collect_mode language index'.split(
     ' '
   )
 );
@@ -171,6 +171,23 @@ const EXAMPLES = {
     ]
   ]
 };
+// ES|QL et EQL (trous ch.statement des règles et recherches Kibana) : des exemples de la même langue source
+const KIND_EXAMPLES = {
+  esql: [
+    [
+      'ch.statement',
+      '{"language":"esql","code":"FROM logs-* | WHERE status >= 500 | STATS n = COUNT(*) BY service | SORT n DESC | LIMIT 5","index":"logs-*"}',
+      '{"status":"ok","code":"SELECT service, count() AS n FROM base WHERE status >= 500 GROUP BY service ORDER BY n DESC LIMIT 5","assumptions":["SORT et LIMIT gardés tels quels"]}'
+    ]
+  ],
+  eql: [
+    [
+      'ch.statement',
+      '{"language":"eql","code":"sequence by user.name with maxspan=5m [authentication where event.outcome == {p1:String}] [authentication where event.outcome == {p2:String}]","index":"logs-*"}',
+      '{"status":"ok","code":"SELECT `user.name`, windowFunnel(300)(toDateTime(`@timestamp`), `event.category` = \'authentication\' AND `event.outcome` = {p1:String}, `event.category` = \'authentication\' AND `event.outcome` = {p2:String}) AS etapes FROM base GROUP BY `user.name` HAVING etapes = 2","assumptions":["la catégorie EQL est event.category","maxspan devient la fenêtre de windowFunnel, en secondes"]}'
+    ]
+  ]
+};
 const LANG_LABEL = { sql: 'SQL ClickHouse', vrl: 'VRL (Vector Remap Language)', text: 'texte' };
 
 /*
@@ -204,7 +221,11 @@ export function aihRequest(hole, opts) {
       lines[3] =
         'Règles : les valeurs masquées s’écrivent {p1:String} à la place d’une chaîne VRL ; aucune fonction qui lit l’environnement, le réseau ou des fichiers (get_env_var, get_secret, http_request, dns_lookup…) ; pas de commentaire.';
   }
-  const ex = (EXAMPLES[slot.lang === 'sql' && hole.slot === 'ch.type' ? 'type' : slot.lang] || []).slice(0, 3);
+  const ex = (
+    KIND_EXAMPLES[hole.kind] ||
+    EXAMPLES[slot.lang === 'sql' && hole.slot === 'ch.type' ? 'type' : slot.lang] ||
+    []
+  ).slice(0, 3);
   const user = [
     `Emplacement : ${hole.slot}${ctx.table ? ` (${slot.label.toLowerCase()} sur ${ctx.table})` : ''}`,
     `Sorte : ${hole.kind}`,
@@ -439,13 +460,14 @@ export const aihUnboundParams = code =>
  * d’en-tête devient l’étiquette de la proposition, suivie du code, le code d’origine restant en commentaire. Rend le texte,
  * ou null si le marqueur n’y est pas (proposition périmée).
  */
-export function aihApply(text, hole, code, label) {
+export function aihApply(text, hole, code, label, raw) {
   const src = String(text);
   if (!hole.marker || !src.includes(hole.marker)) return null;
   const tag = label || `AI · ${hole.id}`;
   if (hole.slot === 'vrl.block' || hole.slot === 'vrl.parse') {
-    // Dans une configuration Vector, les $ du code VRL sont doublés (Vector interpole ${VAR} et $VAR dans tout le fichier)
-    code = String(code).replace(/\$/g, '$$$$');
+    // Dans une configuration Vector, les $ du code VRL sont doublés (Vector interpole ${VAR} et $VAR dans tout le
+    // fichier) ; dans un programme VRL seul (raw), ils restent simples
+    if (!raw) code = String(code).replace(/\$/g, '$$$$');
     return src
       .split('\n')
       .map(line => {

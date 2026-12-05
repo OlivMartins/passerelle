@@ -1,0 +1,6 @@
+Passerelle écoute sur le service {{ include "passerelle.fullname" . }}:{{ .Values.service.port }} (jeton : Secret {{ .Values.apiToken.existingSecret }}).
+  kubectl port-forward svc/{{ include "passerelle.fullname" . }} 8080:{{ .Values.service.port }}
+{{- if .Values.aiHelp.enabled }}
+AI help : {{ .Values.aiHelp.model }} sur {{ .Values.aiHelp.endpoint }} ; jeton du modèle monté depuis le Secret {{ .Values.aiHelp.tokenSecret.name }}.
+  kubectl exec deploy/{{ include "passerelle.fullname" . }} -- node /opt/passerelle/passerelle.cjs ai-help doctor
+{{- end }}

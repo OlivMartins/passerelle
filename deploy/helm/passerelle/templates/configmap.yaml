@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "passerelle.fullname" . }}
+  labels:
+    {{- include "passerelle.labels" . | nindent 4 }}
+data:
+  passerelle.yaml: |
+    {{- .Values.config | trim | nindent 4 }}
+    {{- if .Values.aiHelp.enabled }}
+    ai_help:
+      enabled: true
+      endpoint: {{ required "aiHelp.endpoint est requis quand aiHelp.enabled vaut true" .Values.aiHelp.endpoint | quote }}
+      api: {{ .Values.aiHelp.api | quote }}
+      model: {{ required "aiHelp.model est requis quand aiHelp.enabled vaut true" .Values.aiHelp.model | quote }}
+      model_token_file: /run/secrets/passerelle-model/{{ .Values.aiHelp.tokenSecret.key }}
+      {{- if .Values.aiHelp.caSecret.name }}
+      tls:
+        ca_file: /run/secrets/passerelle-model-ca/{{ .Values.aiHelp.caSecret.key }}
+      {{- end }}
+      tokens_per_day: {{ .Values.aiHelp.tokensPerDay | int }}
+      concurrency: {{ .Values.aiHelp.concurrency | int }}
+      cache_dir: /tmp/passerelle-ai-help
+      {{- if .Values.aiHelp.acceptedConfigMap }}
+      accepted_dir: /etc/passerelle/ai-help
+      {{- end }}
+    {{- end }}

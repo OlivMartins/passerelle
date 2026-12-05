@@ -16,6 +16,7 @@ transforms:
       # Format non reconnu : la ligne reste dans .message. À compléter avec parse_regex ou parse_grok.
       .error.message = "format non reconnu par Passerelle"
       .tags = push(array(.tags) ?? [], "_vrl_parse_failure")
+      # À REPRENDRE : lignes non reconnues — ✦ AI help h1
 sinks:
   sortie:
     type: console

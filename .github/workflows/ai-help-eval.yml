@@ -1,0 +1,60 @@
+# Évaluation d'AI help contre le service de modèle de référence : trous réels et synthétiques, rapport par emplacement
+# (taux gardé, compilé, exécuté, confirmé ; essais ; latence ; jetons), joint en artefact.
+#
+# Sur main seulement, chaque semaine ou à la main, dans l'environnement protégé « ai-help-eval » (règles de
+# protection : relecteurs, branche main) : le dépôt reçoit des contributions extérieures, qui n'ont jamais le jeton du
+# modèle. Le budget de jetons est borné (--max-tokens). Secrets de l'environnement : PASSERELLE_MODEL_ENDPOINT,
+# PASSERELLE_MODEL, PASSERELLE_MODEL_TOKEN ; variable facultative AI_HELP_MIN_RATE (seuil de régression).
+name: Évaluation AI help
+
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-help-eval
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    name: Évaluation contre le modèle de référence
+    if: github.ref == 'refs/heads/main' && github.repository == 'OlivMartins/passerelle'
+    runs-on: ubuntu-latest
+    environment: ai-help-eval
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node scripts/build.mjs --no-binary
+      # Compilation et exécution des propositions, hors de toute production
+      - name: Extraire clickhouse local (image officielle)
+        run: sh tests/differential/clickhouse.sh 26.9.27.3 ./clickhouse
+      - name: Évaluer
+        env:
+          PASSERELLE_MODEL_ENDPOINT: ${{ secrets.PASSERELLE_MODEL_ENDPOINT }}
+          PASSERELLE_MODEL: ${{ secrets.PASSERELLE_MODEL }}
+          PASSERELLE_MODEL_TOKEN: ${{ secrets.PASSERELLE_MODEL_TOKEN }}
+          PASSERELLE_CLICKHOUSE_LOCAL: ${{ github.workspace }}/clickhouse local
+          MIN_RATE: ${{ vars.AI_HELP_MIN_RATE }}
+        run: |
+          printf 'ai_help:\n  enabled: true\n  model_token: ${PASSERELLE_MODEL_TOKEN}\n' > eval.yaml
+          node dist/passerelle.cjs ai-help doctor --config eval.yaml
+          node dist/passerelle.cjs ai-help eval --config eval.yaml --out eval --max-tokens 200000 ${MIN_RATE:+--min-rate "$MIN_RATE"}
+          cat eval/ai-help-eval.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Joindre le rapport
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ai-help-eval
+          path: eval/
+          if-no-files-found: ignore
