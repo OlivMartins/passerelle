@@ -75,6 +75,8 @@ import { aiHelpCommand } from './node/aihelp/cli.js';
 import { aihCheck } from './node/aihelp/config.js';
 import { aihConfigure, aihHandle, aihStop } from './node/aihelp/routes.js';
 import { aihWorkerMain } from './node/aihelp/pool.js';
+// Le module d’AI help de l’interface, assemblé par scripts/bundle.mjs et servi à la demande (/ui/aihelp.js)
+import AIH_UI from 'passerelle:aihelp-ui';
 import { isMainThread, parentPort } from 'node:worker_threads';
 
 /* ---------- Journalisation JSON (lue par journald) ---------- */
@@ -166,9 +168,11 @@ function buildUI(cfg) {
   const raw = loadUIHtml();
   const data = JSON.stringify(publicConfig(cfg)).replace(/</g, '\\u003c');
   const html = raw.replace('<script>', `<script type="application/json" id="server-config">${data}</script>\n<script>`);
-  const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
-    m => `'sha256-${crypto.createHash('sha256').update(m[1], 'utf8').digest('base64')}'`
-  );
+  const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+    .map(m => m[1])
+    // AI help : le module chargé à la demande s’exécute comme un script en ligne, autorisé par son empreinte
+    .concat([AIH_UI])
+    .map(t => `'sha256-${crypto.createHash('sha256').update(t, 'utf8').digest('base64')}'`);
   const csp = [
     "default-src 'none'",
     `script-src ${hashes.join(' ')}`,
@@ -474,6 +478,11 @@ function serve(opts) {
         return send(res, 200, ui.html, {
           'content-type': 'text/html; charset=utf-8',
           'content-security-policy': ui.csp
+        });
+      if (req.method === 'GET' && url.pathname === '/ui/aihelp.js')
+        return send(res, 200, AIH_UI, {
+          'content-type': 'text/javascript; charset=utf-8',
+          'cache-control': 'no-cache'
         });
       if (req.method === 'GET' && url.pathname === '/healthz')
         return json(res, 200, { status: 'ok', version: VERSION });

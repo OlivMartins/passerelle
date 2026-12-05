@@ -48,6 +48,9 @@ const holeLines = (html, holes) => {
   return html
     .split('\n')
     .map(line => {
+      // Proposition acceptée : la ligne passe au vert, avec son état (« ✦ AI · exécutée »)
+      const a = /✦ AI · (\p{L}+)/u.exec(line);
+      if (a) return `<span class="hole ok">${line}<span class="hole-tag">✦ AI · ${a[1]}</span></span>`;
       const m = /✦ AI help ([\w-]*h\d+)/.exec(line);
       const h = m && byId.get(m[1]);
       return h
@@ -56,10 +59,42 @@ const holeLines = (html, holes) => {
     })
     .join('\n');
 };
-const holeCount = holes =>
-  holes && holes.length
-    ? `<span class="aih-count" data-holes="${holes.length}" title="Éléments que la traduction n’a pas su produire"><b>✦</b> ${holes.length} blocage${holes.length > 1 ? 's' : ''}</span>`
-    : '';
+/*
+ * AI help : amorce. Le bouton du bandeau de verdict ; le panneau, la liste et la configuration enrichie sont servis par
+ * le service (/ui/aihelp.js, autorisé par empreinte dans la CSP) et chargés au premier clic. La page autonome ne
+ * reçoit que ces lignes : sans service, le bouton mène à la section AI help de la page Configuration.
+ */
+const AIH = { token: '', mod: null, health: '' };
+const aihBtn = (holes, where, unrec) => {
+  const n = (holes || []).length;
+  const done = (holes || []).filter(h => h.accepted).length;
+  if (!n && !unrec) return '';
+  const all = n && done === n;
+  return `<button class="aih-btn${all ? ' done' : ''}" type="button" data-aih="${where}"><b>✦</b> ${unrec ? 'AI help : expliquer / corriger l’entrée' : all ? 'AI help · acceptée' : `AI help <span class="n">${n - done}</span>`}<i class="dot ${AIH.health || (SERVER_CFG ? 'pending' : 'grey')}"></i></button>`;
+};
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-aih],[data-act="aih-test"]');
+  if (!b) return;
+  if (!SERVER_CFG) {
+    show('config');
+    $('#cfg-aih').scrollIntoView({ block: 'start' });
+    return;
+  }
+  try {
+    if (!AIH.mod) {
+      const r = await fetch('/ui/aihelp.js');
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const el = document.createElement('script');
+      el.textContent = await r.text();
+      document.head.append(el);
+      AIH.mod = window.PasserelleAIH;
+      AIH.mod.init(APP);
+    }
+    AIH.mod.open(b);
+  } catch (err) {
+    b.title = `AI help indisponible : ${err.message}`;
+  }
+});
 const ICON_COPY =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M11 5V3.5A1 1 0 0 0 10 2.5H3.5a1 1 0 0 0-1 1V10a1 1 0 0 0 1 1H5"/></svg>';
 const store = {
@@ -459,7 +494,8 @@ function translate(kind, file) {
 function run(kind, pulse) {
   const st = S[kind];
   const f = st.files[st.active];
-  const r = translate(kind, f);
+  // AI help : les propositions acceptées se réappliquent à chaque traduction, tant que l’empreinte du trou correspond
+  const r = AIH.mod ? AIH.mod.patch(kind, translate(kind, f)) : translate(kind, f);
   const changed =
     !st.res || JSON.stringify(st.res.sql || st.res.yaml || st.res.error) !== JSON.stringify(r.sql || r.yaml || r.error);
   st.res = r;
@@ -530,7 +566,7 @@ function render(kind) {
     v.hidden = true;
   } else if (r.error) {
     v.hidden = false;
-    v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-unrecognized"><i></i>${verdictLabel('unrecognized')}</span></div><p class="sentence error">${esc(r.error)}</p>`;
+    v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-unrecognized"><i></i>${verdictLabel('unrecognized')}</span>${aihBtn(r.holes, kind, true)}</div><p class="sentence error">${esc(r.error)}</p>`;
   } else {
     v.hidden = false;
     const { ok, approx, ko } = r.stats;
@@ -538,8 +574,8 @@ function render(kind) {
     const verdict = verdictOf(r);
     // Le verdict d’abord : il dit si la sortie part telle quelle ; le pourcentage compte des clauses
     const okWord = BENCH[kind].ok || ['direct', 'directs'];
-    v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${verdict}"><i></i>${verdictLabel(verdict)}</span><span class="score">${coverage(r.stats).percent} %</span><span class="score-label">${BENCH[kind].score || 'traduit automatiquement'}</span>
-      <span class="counts"><span><i class="c-ok"></i>${ok} ${okWord[ok > 1 ? 1 : 0]}</span><span><i class="c-approx"></i>${approx} à vérifier</span><span><i class="c-ko"></i>${ko} à reprendre</span>${holeCount(r.holes)}</span></div>
+    v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${verdict}"><i></i>${verdictLabel(verdict)}</span><span class="score">${coverage(r.stats).percent} %</span><span class="score-label">${BENCH[kind].score || 'traduit automatiquement'}${r.aihAccepted ? `, dont ${r.aihAccepted} élément${r.aihAccepted > 1 ? 's' : ''} par AI help` : ''}</span>
+      <span class="counts"><span><i class="c-ok"></i>${ok} ${okWord[ok > 1 ? 1 : 0]}</span><span><i class="c-approx"></i>${approx} à vérifier${r.aihAccepted ? ' (AI help)' : ''}</span><span><i class="c-ko"></i>${ko} à reprendre</span></span>${aihBtn(r.holes, kind)}</div>
       <div class="gauge" role="img" aria-label="${ok} éléments traduits directement, ${approx} à vérifier, ${ko} à reprendre"><span class="c-ok" style="width:${(100 * ok) / total}%"></span><span class="c-approx" style="width:${(100 * approx) / total}%"></span><span class="c-ko" style="width:${(100 * ko) / total}%"></span></div>
       <p class="sentence">${esc(r.sentence || '')}</p>`;
   }
@@ -1217,62 +1253,12 @@ function renderConfigForm() {
   ).join('');
   renderConfigPreview();
 }
-/*
- * AI help, section de configuration : « Tester la connexion » appelle le service (mode servi seulement), qui joint SA
- * configuration et rend son diagnostic. La page ne joint jamais le modèle elle-même, et n’envoie aucune adresse.
- */
-const AIH = { token: '' }; // jeton de l’utilisateur pour l’API, gardé en mémoire de la page seulement
+// AI help, section de configuration : « Tester la connexion » (mode servi) charge le module, qui affiche le diagnostic
+// du service ; la page ne joint jamais le modèle elle-même
 const aihConfigRow = () =>
   SERVER_CFG
-    ? '<div class="aih-testrow"><input type="password" data-role="aih-token" placeholder="Jeton de l’API (portée ai_help)" autocomplete="off" hidden><button class="btn" type="button" data-act="aih-test">Tester la connexion</button><small data-role="aih-said">Le diagnostic est celui du service : sa configuration, pas celle de cette page.</small></div><pre class="aih-diag" data-role="aih-diag" hidden></pre>'
+    ? '<div class="aih-testrow"><button class="btn" type="button" data-act="aih-test">Tester la connexion</button><small data-role="aih-said">Le diagnostic est celui du service : sa configuration, pas celle de cette page.</small></div><pre class="aih-diag" data-role="aih-diag" hidden></pre>'
     : '<p class="help">Fichier HTML autonome : AI help passe par le service (passerelle serve). Configurez ici la section ai_help à exporter.</p>';
-// Appel de l’API d’AI help, avec le jeton de l’utilisateur s’il en a donné un (portée ai_help)
-const aihFetch = (path, init) =>
-  fetch(
-    path,
-    Object.assign({}, init, {
-      headers: Object.assign({}, (init || {}).headers, AIH.token ? { authorization: `Bearer ${AIH.token}` } : {})
-    })
-  );
-async function aihTest() {
-  const box = $('[data-role="aih-diag"]');
-  box.hidden = false;
-  box.textContent = 'Diagnostic en cours…';
-  try {
-    const r = await aihFetch('/v1/ai-help/status?refresh=1');
-    // Le service exige un jeton : il est demandé ici, gardé en mémoire de la page (ni stockage, ni cookie)
-    $('[data-role="aih-token"]').hidden = r.status !== 401;
-    if (r.status === 401) {
-      box.textContent = 'Le service demande un jeton de l’API (portée ai_help) : saisissez-le à gauche.';
-      return;
-    }
-    const s = await r.json();
-    if (!r.ok) throw new Error(s.error || `HTTP ${r.status}`);
-    const mark = { ok: '✓', warn: '!', err: '✗', skip: '·' };
-    const d = s.doctor;
-    box.textContent = !s.enabled
-      ? 'AI help est désactivé dans la configuration du service.'
-      : !s.configured
-        ? `Configuration du service refusée :\n${s.errors.join('\n')}`
-        : d
-          ? d.steps.map(x => `${mark[x.status]} ${x.label.padEnd(13)} ${x.detail}`).join('\n')
-          : 'Diagnostic indisponible.';
-    const mine = `${(() => {
-      try {
-        return new URL(cfg.ai_help.endpoint).host;
-      } catch {
-        return cfg.ai_help.endpoint || '—';
-      }
-    })()}, ${cfg.ai_help.model || '—'}`;
-    const theirs = `${s.profile ? s.profile.host : '—'}, ${s.profile ? s.profile.model : '—'}`;
-    $('[data-role="aih-said"]').textContent =
-      theirs === mine
-        ? `Le service utilise : ${theirs}.`
-        : `Le service utilise : ${theirs}. Cette page exporte : ${mine}.`;
-  } catch (e) {
-    box.textContent = `✗ Service injoignable : ${e.message}`;
-  }
-}
 const mapRow = (k, v, a, b) =>
   `<div class="map-row"><input value="${esc(k)}" aria-label="${a}" placeholder="${a}" spellcheck="false"><span class="arrow" aria-hidden="true">→</span><input value="${esc(v)}" aria-label="${b}" placeholder="${b}" spellcheck="false"><button class="icon-btn" type="button" data-del-map aria-label="Supprimer la correspondance">×</button></div>`;
 function readMaps() {
@@ -1826,7 +1812,7 @@ function renderTools() {
   const total = ok + approx + ko || 1;
   v.hidden = false;
   v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${r.verdict}"><i></i>${verdictLabel(r.verdict)}</span>
-    <span class="counts"><span><i class="c-ok"></i>${ok} prêt${ok > 1 ? 's' : ''}</span><span><i class="c-approx"></i>${approx} à vérifier</span><span><i class="c-ko"></i>${ko} à reprendre</span>${holeCount(r.holes)}</span></div>
+    <span class="counts"><span><i class="c-ok"></i>${ok} prêt${ok > 1 ? 's' : ''}</span><span><i class="c-approx"></i>${approx} à vérifier</span><span><i class="c-ko"></i>${ko} à reprendre</span></span>${aihBtn(r.holes, `tool:${st.tool}`)}</div>
     <div class="gauge" role="img" aria-label="${ok} prêts, ${approx} à vérifier, ${ko} à reprendre"><span class="c-ok" style="width:${(100 * ok) / total}%"></span><span class="c-approx" style="width:${(100 * approx) / total}%"></span><span class="c-ko" style="width:${(100 * ko) / total}%"></span></div>
     <p class="sentence">${esc(r.sentence)}</p>`;
   const cur = r.tabs.find(x => x[0] === st.tab[st.tool]) || r.tabs[0];
@@ -2210,7 +2196,7 @@ function renderKbOut(view) {
   const [one, many] = sel.noun;
   const ready = n => `${n} ${n > 1 ? many : one} prêt${one === 'requête' ? 'e' : ''}${n > 1 ? 's' : ''}`;
   v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${sel.verdict}"><i></i>${verdictLabel(sel.verdict)}</span>
-    ${c ? `<span class="counts"><span><i class="c-ok"></i>${ready(c.ok)}</span><span><i class="c-approx"></i>${c.approx} à vérifier</span><span><i class="c-ko"></i>${c.ko} à reprendre</span>${holeCount(kbHoles(sel))}</span>` : ''}</div>
+    ${c ? `<span class="counts"><span><i class="c-ok"></i>${ready(c.ok)}</span><span><i class="c-approx"></i>${c.approx} à vérifier</span><span><i class="c-ko"></i>${c.ko} à reprendre</span></span>${aihBtn(kbHoles(sel), 'kibana')}` : ''}</div>
     ${c ? `<div class="gauge" role="img" aria-label="${ready(c.ok)}, ${c.approx} à vérifier, ${c.ko} à reprendre"><span class="c-ok" style="width:${(100 * c.ok) / total}%"></span><span class="c-approx" style="width:${(100 * c.approx) / total}%"></span><span class="c-ko" style="width:${(100 * c.ko) / total}%"></span></div>` : ''}
     <p class="kb-meta"><b>${esc(sel.overview ? sel.title : sel.x.title)}</b>${sel.meta ? ` · ${esc(sel.meta)}` : ''}</p>
     <p class="sentence">${esc(sel.sentence)}</p>${kbIssuesLine(sel)}`;
@@ -2554,6 +2540,24 @@ function setupKibana() {
   runKibana();
 }
 
+// Ce que le module d’AI help lit et appelle dans la page (src/ui/aihelp/) : l’état, la configuration, les rendus
+const APP = {
+  S,
+  AIH,
+  get cfg() {
+    return cfg;
+  },
+  SERVER_CFG,
+  run,
+  render,
+  renderTools,
+  renderKbOut,
+  show,
+  esc,
+  hl,
+  holeLines,
+  benchRoot
+};
 function show(view) {
   S.view = view;
   store.set('view', view);
@@ -2770,10 +2774,6 @@ function setupConfig() {
   const form = $('#cfg-form');
   form.addEventListener('input', e => {
     const el = e.target;
-    if (el.dataset.role === 'aih-token') {
-      AIH.token = el.value.trim();
-      return;
-    }
     if (el.dataset.path) {
       const p = el.dataset.path;
       // Jeton du modèle : une référence ${VARIABLE} ou un chemin de fichier ; une valeur en clair est refusée sur place,
@@ -2817,7 +2817,6 @@ function setupConfig() {
     }
   });
   form.addEventListener('click', e => {
-    if (e.target.closest('[data-act="aih-test"]')) return aihTest();
     const add = e.target.closest('[data-add-map]');
     if (add) {
       const box = $(`[data-map="${add.dataset.addMap}"]`);

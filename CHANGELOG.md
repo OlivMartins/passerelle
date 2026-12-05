@@ -2,6 +2,29 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.13.0] - 2026-12-05
+
+### Ajouté
+
+- **AI help, quatrième étape : l’interface.** Le guide : [docs/AI-HELP.md](docs/AI-HELP.md#dans-linterface).
+  - **Le bouton « ✦ AI help · N »** dans le bandeau du verdict de chaque onglet de traduction (Requêtes, Log vers Vector, Ingestion, Kibana, Grafana, Watcher, Schéma, Analyseurs), avec la pastille d’état du modèle ; sur un verdict « non reconnue », « expliquer / corriger l’entrée ».
+  - **Le panneau** (476 px, feuille en bas de l’écran sur téléphone) : une carte par trou, la proposition et les valeurs remises après contrôle, l’échelle Garde · Compilation · Exécution · Banc et la raison d’une épreuve non jouée, les hypothèses du modèle, Accepter, Autre proposition, Modifier, Écarter, Expliquer, Voir ce qui part, raccourcis clavier débrayables.
+  - **Avant le premier envoi de la session**, l’aperçu de ce qui part, masqué, et « Envoyer au modèle ».
+  - **Kibana en liste** : les blocages de l’export, leurs filtres et « Tout proposer ».
+  - **Une proposition acceptée** remplace le marqueur (`/* ✦ AI · gardée */`, ligne en vert) ; le verdict reste au mieux « à vérifier » et le bandeau compte les éléments venus d’AI help. Une entrée corrigée repasse par le moteur.
+  - **Page Configuration** : « Tester la connexion » affiche le diagnostic du service à côté de ce que la page exporte.
+  - **Le module est servi à part** (`GET /ui/aihelp.js`, autorisé par son empreinte dans la CSP) et chargé au premier clic. Le jeton de l’API se saisit dans le panneau et reste en mémoire.
+  - **Routes** : `POST /v1/ai-help/check` éprouve un code modifié à la main ; `POST /v1/ai-help/jobs` accepte `vary` (autre proposition : cache contourné, autre graine).
+- **Tests** :
+  - parcours complet dans Chrome, page servie par le service avec un faux modèle local : jeton saisi dans le panneau, aperçu sans envoi, proposition gardée, valeurs jamais envoyées, acceptation « à vérifier », ni jeton ni proposition dans le stockage, liste Kibana, feuille sur téléphone, aucune erreur CSP ;
+  - budget de poids de la page (`tests/ui/budget.json`) ;
+  - service : `vary`, `POST /v1/ai-help/check` (code accepté, code hostile refusé, trou inconnu), module servi et autorisé par la CSP.
+
+### Mesures
+
+- `dist/passerelle.html` : 1 379 616 octets, +592 octets par rapport à 1.12.0 (budget : +2 Ko).
+- Module de l’interface, servi à part : 43,6 Ko (13,1 Ko compressé).
+
 ## [1.12.0] - 2026-12-05
 
 ### Ajouté

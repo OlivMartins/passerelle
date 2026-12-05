@@ -1,6 +1,6 @@
 {
   "name": "passerelle",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "type": "module",
   "private": true,
   "description": "Traduction des requêtes DSL Elasticsearch en SQL ClickHouse et des pipelines Logstash en configurations Vector",

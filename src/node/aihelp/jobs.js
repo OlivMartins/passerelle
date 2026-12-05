@@ -201,6 +201,8 @@ export async function aihCreateJob(body, ctx) {
         proposal: null
       })),
     allHoles: prep.holes,
+    // « Autre proposition » : sans le cache, avec une graine et une température qui changent
+    vary: Number.isInteger(b.vary) && b.vary > 0 ? Math.min(b.vary, 20) : 0,
     events: [],
     listeners: new Set(),
     abort: new AbortController(),
@@ -290,7 +292,7 @@ async function runHole(job, it, ctx) {
         content: `Ta proposition précédente a été refusée par Passerelle : ${feedback}\nCorrige-la. Même format de réponse.`
       });
     const key = cacheKey(p, it.req, h);
-    let answer = n === 1 ? cacheGet(p, key) : null;
+    let answer = n === 1 && !job.vary ? cacheGet(p, key) : null;
     const cached = !!answer;
     if (cached) opsInc('passerelle_ai_help_cache_hits_total');
     if (!answer) {
@@ -305,7 +307,10 @@ async function runHole(job, it, ctx) {
       let res;
       try {
         stage('demande');
-        res = await aihChat(p, {
+        const pv = job.vary
+          ? Object.assign({}, p, { seed: p.seed + job.vary, temperature: Math.max(p.temperature, 0.4) })
+          : p;
+        res = await aihChat(pv, {
           messages,
           schema: it.req.schema,
           signal: job.abort.signal,
@@ -373,7 +378,7 @@ async function runHole(job, it, ctx) {
       lang
     );
     if (ok) {
-      if (!cached) cachePut(p, key, answer);
+      if (!cached && !job.vary) cachePut(p, key, answer);
       return;
     }
     feedback = attempt.error;
@@ -432,12 +437,67 @@ async function judge(job, it, ctx, rawCode, meta, p, lang) {
     code: bound,
     masked: code,
     parameters: Object.keys(it.req.params || {}),
+    // Valeurs masquées à l’envoi, remises après la garde : celles de l’entrée du client, qui les connaît déjà
+    values: Object.assign({}, it.req.params || {}),
     assumptions: meta.assumptions,
     origin: meta.origin,
     evidence: Object.fromEntries(attempt.checks.map(c => [c.step, { status: c.status, detail: c.detail }])),
     applied
   };
   return STAGE_RANK[status] >= 2;
+}
+
+/*
+ * Modifier : une proposition écrite (ou corrigée) par l’utilisateur passe les mêmes épreuves, sans appel au modèle.
+ * body : { domain, input, options, engine_config, hole, code }. Rend { status, proposal, checks }.
+ */
+export async function aihJudgeCode(body, ctx) {
+  const b = body || {};
+  const def = ctx.check.profiles.get('default');
+  if (!def.data.domains.includes(b.domain))
+    throw new HttpError(403, `domaine « ${b.domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`);
+  if (typeof b.code !== 'string' || !b.code.trim())
+    throw new HttpError(400, 'code attendu : la proposition à éprouver');
+  const prep = await ctx.pool.run({
+    op: 'prepare',
+    domain: String(b.domain),
+    input: String(b.input || ''),
+    options: b.options || {},
+    cfg: aihEngineConfig(ctx.cfg, b.engine_config),
+    ai: {
+      literals: def.data.literals,
+      redact: def.data.redact,
+      schema: def.data.schema,
+      max_request_bytes: def.data.max_request_bytes
+    }
+  });
+  const h = prep.holes.find(x => x.id === String(b.hole));
+  if (!h) throw new HttpError(404, `trou inconnu dans cette traduction : ${b.hole}`);
+  const job = { id: 'modifier', domain: b.domain, events: [], listeners: new Set(), allHoles: prep.holes };
+  const it = {
+    hole: h,
+    req: prep.requests[h.id] || { params: {}, redactions: {} },
+    text: prep.texts[h.id] || null,
+    status: 'en attente',
+    attempts: []
+  };
+  // Le code de l’utilisateur porte déjà ses valeurs : aucun paramètre à relier
+  const attempt = { n: 1, checks: [], code: b.code };
+  const ok = await judge(
+    job,
+    it,
+    ctx,
+    b.code,
+    { assumptions: [], origin: { source: 'utilisateur' }, attempt },
+    def,
+    aihLang(h.slot)
+  );
+  return {
+    status: ok ? it.status : 'refusée',
+    why: ok ? '' : attempt.error,
+    proposal: it.proposal,
+    checks: attempt.checks
+  };
 }
 
 // Journal d’audit : une ligne par appel (jeton appelant, profil, hôte, domaine, emplacement, empreintes, tailles, durée)

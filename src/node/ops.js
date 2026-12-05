@@ -269,7 +269,9 @@ const OPS_ROUTES = new Set([
   '/v1/ai-help/status',
   '/v1/ai-help/preview',
   '/v1/ai-help/jobs',
-  '/v1/ai-help/explain'
+  '/v1/ai-help/explain',
+  '/v1/ai-help/check',
+  '/ui/aihelp.js'
 ]);
 const OPS_METHODS = new Set(['GET', 'POST', 'HEAD', 'PUT', 'DELETE', 'OPTIONS', 'PATCH']);
 const opsLive = { inflight: 0 };
