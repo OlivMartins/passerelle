@@ -2,34 +2,39 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
-## [1.13.0] - 2026-12-05
+## [1.10.0] - 2026-12-05
+
+**AI help.** Quand une traduction bloque, Passerelle demande à un modèle de langage ce que le moteur n’a pas su produire. Le modèle est un service distant par défaut ; un modèle local n’est admis que sur la boucle locale, pour les tests. Passerelle juge ensuite la proposition, et vous l’acceptez. Une proposition n’est jamais une traduction : au mieux « à vérifier », jamais « prête ». Le guide : [docs/AI-HELP.md](docs/AI-HELP.md).
+
+Cette version réunit les quatre premières étapes d’AI help (trous typés ; configuration et client du modèle ; orchestrateur, épreuves, API et ligne de commande ; interface), précédées d’un correctif de sécurité du service.
+
+### Sécurité
+
+- **Sans jeton, l’API n’est plus joignable depuis le réseau** (audit de sécurité n° 2). La garde « localhost seulement » ne lisait que l’en-tête `Host`, écrit par le client : elle arrêtait un navigateur (DNS rebinding), pas un client du réseau, qui passait avec `-H 'Host: localhost'`.
+  - `passerelle serve` **refuse de démarrer** sans jeton (`PASSERELLE_TOKEN` ou `server.tokens`) sur une adresse d’écoute qui n’est pas celle de la boucle locale (`0.0.0.0`, `::`, une adresse du réseau), avec le correctif dans le message. Un rechargement (`SIGHUP`, `systemctl reload`) qui retirerait le dernier jeton d’un service ouvert au réseau est refusé de même : la configuration précédente reste en place.
+  - En mode sans jeton, la **connexion elle-même** doit venir de la boucle locale (`127.0.0.0/8`, `::1`), en plus de l’en-tête `Host`.
+  - Le message de démarrage dit ce qui est vrai : « aux seules connexions de la boucle locale ».
+  - **Image conteneur** : elle écoute sur `0.0.0.0` ; elle démarre donc seulement avec un jeton (`-e PASSERELLE_TOKEN=…`, comme l’indiquait déjà le README). La CI vérifie le refus sans jeton, puis le refus d’un appel sans jeton portant `Host: localhost`, puis une traduction avec le jeton.
 
 ### Ajouté
 
-- **AI help, quatrième étape : l’interface.** Le guide : [docs/AI-HELP.md](docs/AI-HELP.md#dans-linterface).
-  - **Le bouton « ✦ AI help · N »** dans le bandeau du verdict de chaque onglet de traduction (Requêtes, Log vers Vector, Ingestion, Kibana, Grafana, Watcher, Schéma, Analyseurs), avec la pastille d’état du modèle ; sur un verdict « non reconnue », « expliquer / corriger l’entrée ».
-  - **Le panneau** (476 px, feuille en bas de l’écran sur téléphone) : une carte par trou, la proposition et les valeurs remises après contrôle, l’échelle Garde · Compilation · Exécution · Banc et la raison d’une épreuve non jouée, les hypothèses du modèle, Accepter, Autre proposition, Modifier, Écarter, Expliquer, Voir ce qui part, raccourcis clavier débrayables.
-  - **Avant le premier envoi de la session**, l’aperçu de ce qui part, masqué, et « Envoyer au modèle ».
-  - **Kibana en liste** : les blocages de l’export, leurs filtres et « Tout proposer ».
-  - **Une proposition acceptée** remplace le marqueur (`/* ✦ AI · gardée */`, ligne en vert) ; le verdict reste au mieux « à vérifier » et le bandeau compte les éléments venus d’AI help. Une entrée corrigée repasse par le moteur.
-  - **Page Configuration** : « Tester la connexion » affiche le diagnostic du service à côté de ce que la page exporte.
-  - **Le module est servi à part** (`GET /ui/aihelp.js`, autorisé par son empreinte dans la CSP) et chargé au premier clic. Le jeton de l’API se saisit dans le panneau et reste en mémoire.
-  - **Routes** : `POST /v1/ai-help/check` éprouve un code modifié à la main ; `POST /v1/ai-help/jobs` accepte `vary` (autre proposition : cache contourné, autre graine).
-- **Tests** :
-  - parcours complet dans Chrome, page servie par le service avec un faux modèle local : jeton saisi dans le panneau, aperçu sans envoi, proposition gardée, valeurs jamais envoyées, acceptation « à vérifier », ni jeton ni proposition dans le stockage, liste Kibana, feuille sur téléphone, aucune erreur CSP ;
-  - budget de poids de la page (`tests/ui/budget.json`) ;
-  - service : `vary`, `POST /v1/ai-help/check` (code accepté, code hostile refusé, trou inconnu), module servi et autorisé par la CSP.
-
-### Mesures
-
-- `dist/passerelle.html` : 1 379 616 octets, +592 octets par rapport à 1.12.0 (budget : +2 Ko).
-- Module de l’interface, servi à part : 43,6 Ko (13,1 Ko compressé).
-
-## [1.12.0] - 2026-12-05
-
-### Ajouté
-
-- **AI help, troisième étape : orchestrateur, épreuves, API et ligne de commande.** Le guide : [docs/AI-HELP.md](docs/AI-HELP.md#propositions--ce-qui-part-les-épreuves-lapi).
+- **Les trous typés, dans les neuf bancs.** Chaque élément « à reprendre » d’une traduction devient un **trou** : sa sorte, l’emplacement à remplir (`ch.bool`, `ch.expr`, `ch.agg`, `ch.statement`, `ch.type`, `vrl.block`, `vrl.parse`, `input.fix`), un tri (`model`, `rules`, `explain`, `none`), le fragment d’origine, la raison du traducteur, le contexte strictement nécessaire (la table et ses seules colonnes, la CTE `base`) et une empreinte SHA-256 stable. Voir [Les trous](docs/AI-HELP.md#les-trous).
+  - **Requêtes** : clauses non traduites, agrégations et pipelines sans équivalent, `script_fields`, tris scriptés, champs runtime. Le banc DSL compte 16 cas à reprendre, et chacun a un trou par élément à reprendre.
+  - **Ingestion** : Painless et processeurs sans équivalent (Elasticsearch), filtres `ruby` et plugins sans équivalent (Logstash), avec le tri `rules` quand le sous-ensemble de Ruby de `passerelle assist` sait lire le filtre.
+  - **Autres sources** : Kibana (ES|QL, EQL, décalage temporel ; Vega et Maps en explication seulement), Watcher (conditions et transformations en script ; entrées `http` et chaînées en explication), Grafana, Schéma (`percolator`, `join`… → type ClickHouse), Analyseurs.
+  - **Log vers Vector** : les lignes qu’aucun format ne lit (`vrl.parse`), exclues par défaut de ce qui part vers le modèle.
+  - Un trou partagé par plusieurs objets (Kibana, Watcher, Grafana) ne se compte qu’une fois ; la liste est triée par nombre d’objets débloqués.
+  - **Ancres dans le code produit** : le marqueur d’un trou (`throwIf(1, …)`, commentaire `# À TRADUIRE`, `# À REPRENDRE`) est suivi de son ancre `✦ AI help hN`. Une proposition remplace ce texte exact, jamais un texte retrouvé par expression régulière. `passerelle assist` lit toujours ces commentaires.
+  - **API** : les routes `/v1/translate/*`, `/v1/schema/*` rendent `ai_help: { holes }` ; `/v1/inventory/kibana` et `/v1/translate/watcher` rendent `holes`. L’énumération des verdicts ne change pas.
+- **Configuration et client du modèle.** Voir [Configuration](docs/AI-HELP.md#configuration).
+  - **Section `ai_help` de `passerelle.yaml`** : endpoint, protocole (`openai` ou `ollama`), modèle, jeton (`${PASSERELLE_MODEL_TOKEN}` ou `model_token_file`), en-tête d’authentification, TLS (autorité privée, mTLS, SNI), proxy, délais, fenêtre de contexte, sortie structurée, quotas, données envoyées, profils nommés et routes. Les variables `PASSERELLE_MODEL_ENDPOINT`, `PASSERELLE_MODEL` et `PASSERELLE_MODEL_TOKEN` l’emportent ; en ligne de commande, `--model-endpoint`, `--model` et `--model-token-file`, sans option qui passerait un jeton en clair.
+  - **Modèle distant par défaut**, en `https://` avec un jeton. **Modèle local admis** (tests) : `http://` et un jeton facultatif, seulement sur la boucle locale.
+  - **Contrôles au démarrage, en échec fermé** : adresse illisible, avec un identifiant ou une chaîne de requête ; `http://` hors de la boucle locale ; aucun jeton vers un service distant ; fichier de jeton illisible ou lisible par d’autres ; certificat client sans clé ; autorité illisible ; `max_output_tokens` ≥ `context` ; route vers un profil absent. Le message donne le correctif. Le service refuse de démarrer, ou de recharger, quand AI help est activé et refusé ; `check-config` sort en code 1, et `--strict` refuse aussi un jeton écrit en clair.
+  - **Client du modèle** (`node:https`, sans dépendance). Le jeton part dans l’en-tête, jamais dans l’adresse, et son fichier est relu à chaque appel. TLS est toujours vérifié. La sortie est contrainte, avec une analyse tolérante en repli. Ollama reçoit `num_ctx` à chaque appel. Délais de connexion et total séparés. Rejeux sur 429, 502, 503, 504 et coupure, avec `Retry-After`. Aucune redirection suivie, réponse plafonnée, jamais de `tools`, fenêtre contrôlée avant l’envoi. Les messages disent quoi faire.
+  - **`passerelle ai-help doctor`** : DNS, TCP, TLS (autorité, jours avant expiration), jeton, présence du modèle, essai complet sur un trou témoin (durée, jetons, débit). Codes de sortie pour la CI, `--strict`, `--format json`. « Modèle local (tests) » est affiché quand c’est le cas.
+  - **`GET /v1/ai-help/status`**, avec la nouvelle **portée de jeton `ai_help`** (`PASSERELLE_TOKEN` la garde, comme toutes les portées). La route rend le diagnostic du service, lancé en arrière-plan au démarrage puis toutes les 5 minutes, les profils (sans secret), la consommation du jour et l’état (vert, ambre, rouge, gris).
+  - **Page Configuration : section « AI help »**, après Vector, rendue comme les autres. Le champ Jeton n’accepte qu’une référence `${…}` ou un chemin de fichier : une valeur en clair est refusée sur place, et n’est écrite ni dans le stockage du navigateur ni dans le YAML exporté. En mode servi, « Tester la connexion » affiche le diagnostic **du service** à côté de ce que la page exporte.
+- **Orchestrateur, épreuves, API et ligne de commande.** Voir [Propositions](docs/AI-HELP.md#propositions--ce-qui-part-les-épreuves-lapi).
   - **Demandes et masquage, dans le moteur** (`src/engine/aihelp/request.js`) :
     - chaque demande porte le contrat de l’emplacement, les colonnes de la seule table, la CTE `base`, la raison et des exemples ;
     - les littéraux deviennent des paramètres typés `{p1:String}`, reliés à leur valeur **après** la garde ;
@@ -43,69 +48,43 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
     - le service retraduit lui-même l’entrée et recalcule les trous ;
     - la configuration du navigateur est réduite à une liste blanche ;
     - concurrence par profil, file bornée, `requests_per_minute`, `tokens_per_day` ;
-    - cache à adresse de contenu ;
+    - cache à adresse de contenu, contourné par « Autre proposition » (`vary` : autre graine) ;
     - Ruby lu par les règles sans appel au modèle.
   - **Pool de calcul** (`worker_threads`, ou un processus fils pour le binaire autonome) : la retraduction et le masquage ne bloquent jamais `/healthz`.
-  - **Routes** : `POST /v1/ai-help/preview` (ce qui part, masqué, sans envoi), `POST /v1/ai-help/jobs`, `GET /v1/ai-help/jobs/{id}`, `GET /v1/ai-help/jobs/{id}/events` (SSE : `stage`, `token`, `check`, `result`, `done`), `DELETE /v1/ai-help/jobs/{id}`, `POST /v1/ai-help/explain`. Elles demandent la portée `ai_help`, et un endpoint glissé dans une requête est ignoré.
+  - **Routes** : `POST /v1/ai-help/preview` (ce qui part, masqué, sans envoi), `POST /v1/ai-help/jobs`, `GET /v1/ai-help/jobs/{id}`, `GET /v1/ai-help/jobs/{id}/events` (SSE : `stage`, `token`, `check`, `result`, `done`), `DELETE /v1/ai-help/jobs/{id}`, `POST /v1/ai-help/explain`, `POST /v1/ai-help/check` (éprouve un code modifié à la main, sans appel au modèle). Elles demandent la portée `ai_help`, et un endpoint glissé dans une requête est ignoré.
   - **`passerelle ai-help propose <domaine> <entrées>`** : `--dry-run` montre ce qui partirait ; sinon, un rapport JSON des propositions jugées par entrée.
   - **Métriques** `passerelle_ai_help_*` (travaux, durée et erreurs des appels, jetons, budget restant, expiration TLS, cache) et une ligne d’audit par appel au modèle (empreinte et taille de la demande, sans son contenu, sauf avec `audit.requests: full`).
+- **L’interface.** Voir [Dans l’interface](docs/AI-HELP.md#dans-linterface).
+  - **La ligne d’un trou** est soulignée dans le code produit, avec la raison du traducteur au survol.
+  - **Le bouton « ✦ AI help · N »** dans le bandeau du verdict de chaque onglet de traduction (Requêtes, Log vers Vector, Ingestion, Kibana, Grafana, Watcher, Schéma, Analyseurs), avec la pastille d’état du modèle ; sur un verdict « non reconnue », « expliquer / corriger l’entrée ».
+  - **Le panneau** (476 px, feuille en bas de l’écran sur téléphone) : une carte par trou, la proposition et les valeurs remises après contrôle, l’échelle Garde · Compilation · Exécution · Banc et la raison d’une épreuve non jouée, les hypothèses du modèle, Accepter, Autre proposition, Modifier, Écarter, Expliquer, Voir ce qui part, raccourcis clavier débrayables.
+  - **Avant le premier envoi de la session**, l’aperçu de ce qui part, masqué, et « Envoyer au modèle ».
+  - **Kibana en liste** : les blocages de l’export, leurs filtres et « Tout proposer ».
+  - **Une proposition acceptée** remplace le marqueur (`/* ✦ AI · gardée */`, ligne en vert) ; le verdict reste au mieux « à vérifier » et le bandeau compte les éléments venus d’AI help. Une entrée corrigée repasse par le moteur. L’acceptation vaut pour la page ouverte.
+  - **Le module est servi à part** (`GET /ui/aihelp.js`, autorisé par son empreinte dans la CSP) et chargé au premier clic. Le jeton de l’API se saisit dans le panneau et reste en mémoire. Le fichier autonome mène à la page Configuration, qui dit que le service est nécessaire.
 - **Tests** :
-  - banc de garde : 25 propositions SQL et 7 VRL hostiles, toutes refusées ;
-  - banc de masquage : aucune valeur sensible dans une demande capturée ;
-  - travaux contre le faux service de modèle : SSE, garde, erreur rendue au modèle, « impossible », cache, anti-SSRF, `/healthz` pendant un travail.
-  - La CI rejoue ces tests avec `clickhouse local` : un trou `more_like_this` y passe de « proposée » à « exécutée ».
-
-## [1.11.0] - 2026-12-04
-
-### Ajouté
-
-- **AI help, deuxième étape : configuration et client du modèle.** Le guide : [docs/AI-HELP.md](docs/AI-HELP.md#configuration).
-  - **Section `ai_help` de `passerelle.yaml`** : endpoint, protocole (`openai` ou `ollama`), modèle, jeton (`${PASSERELLE_MODEL_TOKEN}` ou `model_token_file`), en-tête d’authentification, TLS (autorité privée, mTLS, SNI), proxy, délais, fenêtre de contexte, sortie structurée, quotas, données envoyées, profils nommés et routes. Les variables `PASSERELLE_MODEL_ENDPOINT`, `PASSERELLE_MODEL` et `PASSERELLE_MODEL_TOKEN` l’emportent ; en ligne de commande, `--model-endpoint`, `--model` et `--model-token-file`, sans option qui passerait un jeton en clair.
-  - **Modèle distant par défaut**, en `https://` avec un jeton. **Modèle local admis** (tests) : `http://` et un jeton facultatif, seulement sur la boucle locale.
-  - **Contrôles au démarrage, en échec fermé** : adresse illisible, avec un identifiant ou une chaîne de requête ; `http://` hors de la boucle locale ; aucun jeton vers un service distant ; fichier de jeton illisible ou lisible par d’autres ; certificat client sans clé ; autorité illisible ; `max_output_tokens` ≥ `context` ; route vers un profil absent. Le message donne le correctif. Le service refuse de démarrer, ou de recharger, quand AI help est activé et refusé ; `check-config` sort en code 1, et `--strict` refuse aussi un jeton écrit en clair.
-  - **Client du modèle** (`node:https`, sans dépendance). Le jeton part dans l’en-tête, jamais dans l’adresse, et son fichier est relu à chaque appel. TLS est toujours vérifié. La sortie est contrainte, avec une analyse tolérante en repli. Ollama reçoit `num_ctx` à chaque appel. Délais de connexion et total séparés. Rejeux sur 429, 502, 503, 504 et coupure, avec `Retry-After`. Aucune redirection suivie, réponse plafonnée, jamais de `tools`, fenêtre contrôlée avant l’envoi. Les messages disent quoi faire.
-  - **`passerelle ai-help doctor`** : DNS, TCP, TLS (autorité, jours avant expiration), jeton, présence du modèle, essai complet sur un trou témoin (durée, jetons, débit). Codes de sortie pour la CI, `--strict`, `--format json`. « Modèle local (tests) » est affiché quand c’est le cas.
-  - **`GET /v1/ai-help/status`**, avec la nouvelle **portée de jeton `ai_help`** (`PASSERELLE_TOKEN` la garde, comme toutes les portées). La route rend le diagnostic du service, lancé en arrière-plan au démarrage puis toutes les 5 minutes, les profils (sans secret), la consommation du jour et l’état (vert, ambre, rouge, gris).
-  - **Page Configuration : section « AI help »**, après Vector, rendue comme les autres. Le champ Jeton n’accepte qu’une référence `${…}` ou un chemin de fichier : une valeur en clair est refusée sur place, et n’est écrite ni dans le stockage du navigateur ni dans le YAML exporté. En mode servi, « Tester la connexion » affiche le diagnostic **du service**, et signale quand la page exporte d’autres valeurs que celles du service.
-
-### Modifié
-
-- **`passerelle assist ruby|painless`** passe sur le nouveau client, sans changement pour l’utilisateur : `--local-model` reste limité à un modèle de ce poste, joint directement sur la boucle locale.
-- **`assist.model`** est lue comme `ai_help`, avec un avertissement, jusqu’à 2.0. Ses contrôles sont ceux d’`ai_help` : `check-config` ne signale plus une adresse `https://` locale, mais un modèle sans nom.
-- La page servie et `GET /v1/config` ne diffusent rien de la section `ai_help`.
-
-## [1.10.0] - 2026-12-04
-
-### Ajouté
-
-- **AI help, première étape : les trous typés, dans les neuf bancs, sans modèle.** Chaque élément « à reprendre » d’une traduction devient un **trou** : sa sorte, l’emplacement à remplir (`ch.bool`, `ch.expr`, `ch.agg`, `ch.statement`, `ch.type`, `vrl.block`, `vrl.parse`, `input.fix`), un tri (`model`, `rules`, `explain`, `none`), le fragment d’origine, la raison du traducteur, le contexte strictement nécessaire (la table et ses seules colonnes, la CTE `base`) et une empreinte SHA-256 stable. Le guide : [docs/AI-HELP.md](docs/AI-HELP.md).
-  - **Requêtes** : clauses non traduites, agrégations et pipelines sans équivalent, `script_fields`, tris scriptés, champs runtime. Le banc DSL compte 16 cas à reprendre, et chacun a un trou par élément à reprendre.
-  - **Ingestion** : Painless et processeurs sans équivalent (Elasticsearch), filtres `ruby` et plugins sans équivalent (Logstash), avec le tri `rules` quand le sous-ensemble de Ruby de `passerelle assist` sait lire le filtre.
-  - **Autres sources** : Kibana (ES|QL, EQL, décalage temporel ; Vega et Maps en explication seulement), Watcher (conditions et transformations en script ; entrées `http` et chaînées en explication), Grafana, Schéma (`percolator`, `join`… → type ClickHouse), Analyseurs.
-  - **Log vers Vector** : les lignes qu’aucun format ne lit (`vrl.parse`), exclues par défaut de ce qui partira vers le modèle.
-  - Un trou partagé par plusieurs objets (Kibana, Watcher, Grafana) ne se compte qu’une fois ; la liste est triée par nombre d’objets débloqués.
-- **Ancres dans le code produit** : le marqueur d’un trou (`throwIf(1, …)`, commentaire `# À TRADUIRE`, `# À REPRENDRE`) est suivi de son ancre `✦ AI help hN`. Une proposition remplacera ce texte exact, jamais un texte retrouvé par expression régulière. `passerelle assist` lit toujours ces commentaires.
-- **Interface** : dans les trois rendus de verdict (Requêtes et Ingestion, Autres sources, Kibana), la ligne d’un trou est soulignée dans le code produit, avec la raison du traducteur au survol, et le bandeau compte les blocages (« ✦ 2 blocages »). Aucun envoi : le modèle arrive dans une prochaine version.
-- **API** : les routes `/v1/translate/*`, `/v1/schema/*` rendent `ai_help: { holes }` ; `/v1/inventory/kibana` et `/v1/translate/watcher` rendent `holes`. L’énumération des verdicts ne change pas.
+  - banc de garde : 25 propositions SQL et 7 VRL hostiles, toutes refusées ; banc de masquage : aucune valeur sensible dans une demande capturée ;
+  - client et service contre un faux service de modèle, distant (TLS, jeton) et local : rejeux, délais, redirections refusées, SSE, garde, erreur rendue au modèle, « impossible », cache, `vary`, `POST /v1/ai-help/check`, anti-SSRF, `/healthz` pendant un travail ;
+  - la CI rejoue ces tests avec `clickhouse local` : un trou `more_like_this` y passe de « proposée » à « exécutée » ;
+  - parcours complet dans le navigateur, page servie par le service avec un faux modèle local : jeton saisi dans le panneau, aperçu sans envoi, proposition gardée, valeurs jamais envoyées, acceptation « à vérifier », ni jeton ni proposition dans le stockage, liste Kibana, feuille sur téléphone, aucune erreur CSP ;
+  - budget de poids de la page (`tests/ui/budget.json`).
 
 ### Modifié
 
 - **Agrégation ou pipeline non traduits** : ils ne disparaissent plus du SQL sans marque. Une instruction explicite s’ajoute sous leur titre (« pipeline max_bucket : à reprendre (h1) »), qui lit la CTE `base` et s’arrête sur `throwIf`. Le banc différentiel ne la compare pas : elle s’arrête par construction.
 - Une mesure non traduite reste `NULL`, avec son ancre. Un `script_field` non traduit devient une colonne `NULL` ancrée, au lieu de disparaître.
+- **`passerelle assist ruby|painless`** passe sur le nouveau client, sans changement pour l’utilisateur : `--local-model` reste limité à un modèle de ce poste, joint directement sur la boucle locale.
+- **`assist.model`** est lue comme `ai_help`, avec un avertissement, jusqu’à 2.0. Ses contrôles sont ceux d’`ai_help` : `check-config` ne signale plus une adresse `https://` locale, mais un modèle sans nom.
+- La page servie et `GET /v1/config` ne diffusent rien de la section `ai_help`.
 
 ### Corrigé
 
 - **Titre d’une instruction SQL** : il passe par `chComment`. Un nom d’agrégation qui contenait un saut de ligne sortait du commentaire `--` (constat n° 1 de l’audit de sécurité).
 
-## [1.9.1] - 2026-12-04
+### Mesures
 
-### Sécurité
-
-- **Sans jeton, l’API n’est plus joignable depuis le réseau** (audit de sécurité n° 2). La garde « localhost seulement » ne lisait que l’en-tête `Host`, écrit par le client : elle arrêtait un navigateur (DNS rebinding), pas un client du réseau, qui passait avec `-H 'Host: localhost'`.
-  - `passerelle serve` **refuse de démarrer** sans jeton (`PASSERELLE_TOKEN` ou `server.tokens`) sur une adresse d’écoute qui n’est pas celle de la boucle locale (`0.0.0.0`, `::`, une adresse du réseau), avec le correctif dans le message. Un rechargement (`SIGHUP`, `systemctl reload`) qui retirerait le dernier jeton d’un service ouvert au réseau est refusé de même : la configuration précédente reste en place.
-  - En mode sans jeton, la **connexion elle-même** doit venir de la boucle locale (`127.0.0.0/8`, `::1`), en plus de l’en-tête `Host`.
-  - Le message de démarrage dit ce qui est vrai : « aux seules connexions de la boucle locale ».
-  - **Image conteneur** : elle écoute sur `0.0.0.0` ; elle démarre donc seulement avec un jeton (`-e PASSERELLE_TOKEN=…`, comme l’indiquait déjà le README). La CI vérifie le refus sans jeton, puis le refus d’un appel sans jeton portant `Host: localhost`, puis une traduction avec le jeton.
+- `dist/passerelle.html` : 1 379 616 octets, +30,8 Ko depuis 1.9.0 (trous typés dans le moteur, section AI help de la page Configuration, amorce du bouton). L’amorce elle-même pèse 592 octets, sous le budget de 2 Ko.
+- Interface d’AI help, servie à part et chargée au premier clic : 43,6 Ko (13,1 Ko compressé).
 
 ## [1.9.0] - 2026-11-25
 
