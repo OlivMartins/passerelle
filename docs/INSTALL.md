@@ -1,4 +1,4 @@
-# Passerelle 1.9.0 — Linux x86_64
+# Passerelle 1.9.1 — Linux x86_64
 
 Passerelle traduit les requêtes DSL Elasticsearch en SQL ClickHouse et les pipelines Logstash (Kafka vers Kafka) en configurations Vector. Un seul binaire fournit l’interface web, l’API REST et la ligne de commande. Le moteur Node.js 24 LTS est embarqué : rien d’autre à installer.
 
@@ -34,13 +34,13 @@ SHA256SUMS                     sommes de contrôle
 ## Installation
 
 ```bash
-sha256sum -c passerelle-1.9.0-linux-x86_64.tar.gz.sha256
-tar xzf passerelle-1.9.0-linux-x86_64.tar.gz
-cd passerelle-1.9.0-linux-x86_64
+sha256sum -c passerelle-1.9.1-linux-x86_64.tar.gz.sha256
+tar xzf passerelle-1.9.1-linux-x86_64.tar.gz
+cd passerelle-1.9.1-linux-x86_64
 sudo ./install.sh
 ```
 
-La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.9.0-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
+La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.9.1-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
 
 Le script vérifie l’architecture, la glibc et l’intégrité des fichiers. Il crée ensuite l’utilisateur système `passerelle` et installe `/usr/local/bin/passerelle`, `/etc/passerelle/` et l’unité systemd. Un jeton d’API aléatoire est écrit dans `/etc/passerelle/passerelle.env`, puis le service est démarré.
 
@@ -246,7 +246,7 @@ Chaque traduction porte un `verdict` : `ready` (prête), `review` (à vérifier)
 
 Les corps de requête sont limités à 2 Mio, et à 32 Mio pour `/v1/inventory/kibana`, `/v1/translate/watcher`, `/v1/translate/grafana`, `/v1/translate/ingest`, `/v1/translate/logstash/pipelines`, `/v1/schema/ddl` et `/v1/schema/analyzers`. Au plus deux validations, Vector et SQL confondues, tournent en parallèle.
 
-Un navigateur ne peut pas appeler l’API depuis un autre site : `/v1/*` refuse les requêtes intersites. Sans jeton, cas d’un `passerelle serve` lancé sur un poste, l’API ne répond qu’aux requêtes adressées à `localhost`, `127.0.0.1` ou `[::1]`.
+Un navigateur ne peut pas appeler l’API depuis un autre site : `/v1/*` refuse les requêtes intersites. Sans jeton, cas d’un `passerelle serve` lancé sur un poste, le service n’écoute que sur la boucle locale (il refuse de démarrer sur `0.0.0.0` ou une autre adresse), n’accepte que les connexions de la boucle locale, et ne répond qu’aux requêtes adressées à `localhost`, `127.0.0.1` ou `[::1]`.
 
 ## Ligne de commande (CI, dépôts Git)
 
@@ -401,7 +401,7 @@ server:
 
 Chaque requête donne un span serveur (`POST /v1/translate/dsl`), et chaque appel à ClickHouse (validation SQL) ou à Vector un span enfant. Un en-tête `traceparent` entrant est repris : la trace continue celle de l’appelant, et celui-ci peut demander de ne pas échantillonner. ClickHouse reçoit le `traceparent` de chaque appel, pour relier ses propres traces (`system.opentelemetry_span_log`). La ligne de journal de chaque requête porte son `trace_id`. **Aucun span ne contient de requête, de SQL ni de jeton.** Les spans partent par lots toutes les 5 secondes et à l’arrêt du service ; un collecteur en panne ne gêne pas le service : les échecs sont comptés dans `/metrics` et signalés une fois par minute dans le journal.
 
-Pour changer d’adresse d’écoute, définissez `PASSERELLE_LISTEN=0.0.0.0:8080` dans `passerelle.env`, avec le jeton obligatoire et un pare-feu.
+Pour changer d’adresse d’écoute, définissez `PASSERELLE_LISTEN=0.0.0.0:8080` dans `passerelle.env`, avec le jeton obligatoire et un pare-feu. Sans jeton, le service refuse de démarrer sur une adresse qui n’est pas celle de la boucle locale, et un rechargement (`systemctl reload`) qui retirerait le dernier jeton est refusé.
 
 Désinstallation : `sudo ./install.sh --uninstall`. Ajoutez `--purge` pour effacer aussi `/etc/passerelle` et l’utilisateur.
 

@@ -54,8 +54,10 @@ import {
   opsEnd,
   opsHeaderRef,
   opsInc,
+  opsListenRefusal,
   opsMetricsInit,
   opsNote,
+  opsPeerRefusal,
   opsRender,
   opsRouteOf,
   opsRuntime,
@@ -218,6 +220,10 @@ function crossSiteRefusal(req, rt) {
   const site = req.headers['sec-fetch-site'];
   if (site === 'cross-site' || site === 'same-site') return 'requête intersite refusée';
   if (rt.authRequired) return '';
+  // Sans jeton, la connexion elle-même doit venir de la boucle locale : l’en-tête Host est écrit par le client,
+  // il n’arrête qu’un navigateur (DNS rebinding), pas un client du réseau (audit de sécurité n° 2)
+  const peer = opsPeerRefusal(rt, req);
+  if (peer) return peer;
   const m = /^(\[[^\]]*\]|[^:]*)(?::\d+)?$/.exec(req.headers.host || '');
   const host = m ? m[1].replace(/^\[|\]$/g, '').toLowerCase() : '';
   return isLoopback(host)
@@ -392,13 +398,16 @@ function serve(opts) {
   opsTraceConfigure(ops);
   opsMetricsInit();
   const { host, port } = parseListen(opts.listen || process.env.PASSERELLE_LISTEN || '127.0.0.1:8080');
+  // Sans jeton, le service n’écoute que sur la boucle locale : il refuse de démarrer plutôt que d’ouvrir l’API au réseau
+  const refusal = opsListenRefusal(ops, host, port);
+  if (refusal) throw new Error(refusal);
   const LIMIT = 2 * 1024 * 1024;
   const INVENTORY_LIMIT = 32 * 1024 * 1024;
   configWarnings(cfg).forEach(w => log('warn', w));
   if (!ops.authRequired)
     log(
-      isLoopback(host) ? 'info' : 'warn',
-      'aucun jeton (PASSERELLE_TOKEN, server.tokens) : l’API /v1 est accessible sans authentification, pour les seules requêtes adressées à localhost',
+      'info',
+      'aucun jeton (PASSERELLE_TOKEN, server.tokens) : l’API /v1 est accessible sans authentification, aux seules connexions de la boucle locale',
       { listen: `${host}:${port}` }
     );
   log('info', 'exploitation', {
@@ -767,6 +776,9 @@ function serve(opts) {
       const next = loadConfig(cfgFile);
       const nextUi = buildUI(next);
       const nextOps = opsRuntime(next);
+      // Un rechargement qui retire le dernier jeton d’un service ouvert au réseau est refusé, comme au démarrage
+      const reloadRefusal = opsListenRefusal(nextOps, host, port);
+      if (reloadRefusal) throw new Error(reloadRefusal);
       try {
         opsAuditOpen(nextOps.auditLog);
       } catch (e) {

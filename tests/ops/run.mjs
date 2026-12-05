@@ -127,10 +127,11 @@ function writeConfig(server, extra) {
   );
   return file;
 }
-async function start(server, env, extra) {
+async function start(server, env, extra, host) {
   const port = await freePort();
   const config = typeof server === 'string' ? server : writeConfig(server, extra);
-  const p = spawn(process.execPath, [BIN, 'serve', '--listen', `127.0.0.1:${port}`], {
+  const listen = `${host || '127.0.0.1'}:${port}`;
+  const p = spawn(process.execPath, [BIN, 'serve', '--listen', listen], {
     env: Object.assign({ PATH: process.env.PATH, PASSERELLE_UI: UI, PASSERELLE_CONFIG: config }, env),
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -273,6 +274,39 @@ section('A. Fonctions de l’exploitation (sans serveur)');
     O.opsNormIp('::ffff:1.2.3.4') === '1.2.3.4' && O.opsNormIp('::1') === '::1',
     'une IPv4 écrite en IPv6 est ramenée à l’IPv4'
   );
+  check(
+    ['127.0.0.1', '127.8.9.10', '::1', '::ffff:127.0.0.1'].every(O.opsLoopbackAddr) &&
+      !['10.0.0.1', '0.0.0.0', '::', '192.0.2.2', '::ffff:192.0.2.2', '', undefined, 'localhost'].some(
+        O.opsLoopbackAddr
+      ),
+    'adresse de bouclage : 127.0.0.0/8 et ::1, rien d’autre (ni 0.0.0.0, ni ::, ni un nom)'
+  );
+  check(
+    ['127.0.0.1', '[::1]', '::1', 'localhost', 'LOCALHOST'].every(O.opsLoopbackHost) &&
+      !['0.0.0.0', '::', '[::]', '192.0.2.2', 'passerelle.example'].some(O.opsLoopbackHost),
+    'hôte d’écoute de la boucle locale : adresse de bouclage ou « localhost »'
+  );
+  {
+    const open = { authRequired: false };
+    const locked = { authRequired: true };
+    check(
+      /écoute sur 0\.0\.0\.0:8080 sans jeton : définissez PASSERELLE_TOKEN/.test(
+        O.opsListenRefusal(open, '0.0.0.0', 8080)
+      ) &&
+        /écoute sur \[::\]:8080 sans jeton/.test(O.opsListenRefusal(open, '::', 8080)) &&
+        O.opsListenRefusal(open, '127.0.0.1', 8080) === '' &&
+        O.opsListenRefusal(locked, '0.0.0.0', 8080) === '',
+      'écoute sans jeton hors de la boucle locale : refusée, avec le correctif ; admise avec un jeton ou en local'
+    );
+    check(
+      /n’accepte que les connexions de la boucle locale/.test(
+        O.opsPeerRefusal(open, req('192.0.2.2', { host: 'localhost' }))
+      ) &&
+        O.opsPeerRefusal(open, req('::ffff:127.0.0.1')) === '' &&
+        O.opsPeerRefusal(locked, req('192.0.2.2')) === '',
+      'sans jeton : une connexion qui ne vient pas de la boucle locale est refusée, même avec « Host: localhost »'
+    );
+  }
   for (const bad of ['10.0.0.0/33', 'abc', '10.0.0.0/8/9', 'fd00::/129', '256.1.1.1']) {
     let msg = '';
     try {
@@ -588,6 +622,26 @@ section('B. Configuration refusée ou signalée au démarrage');
     /n’est pas une adresse http:\/\/ ou https:\/\//,
     'serve : un collecteur qui n’est pas en http(s) est refusé'
   );
+  // Audit de sécurité n° 2 : sans jeton, aucune écoute hors de la boucle locale (c’était le défaut de l’image conteneur)
+  for (const listen of ['0.0.0.0:0', '[::]:0']) {
+    const r = cli(['serve', '--listen', listen], { PASSERELLE_UI: UI }, writeConfig({}));
+    check(
+      r.status === 1 &&
+        /sans jeton : définissez PASSERELLE_TOKEN \(ou server\.tokens\), ou écoutez sur la boucle locale/.test(
+          r.stderr
+        ),
+      `serve --listen ${listen} sans jeton : refusé au démarrage, avec le correctif`,
+      `${r.status} ${r.stderr}`
+    );
+  }
+  {
+    const r = cli(['serve'], { PASSERELLE_UI: UI, PASSERELLE_LISTEN: '0.0.0.0:0' }, writeConfig({}));
+    check(
+      r.status === 1 && /sans jeton/.test(r.stderr),
+      'PASSERELLE_LISTEN=0.0.0.0 sans jeton (image conteneur sans -e PASSERELLE_TOKEN) : refusé',
+      `${r.status} ${r.stderr}`
+    );
+  }
 
   const check1 = (server, re, label) => {
     const r = cli(['check-config'], env, writeConfig(server));
@@ -1019,6 +1073,28 @@ section('F. Journal d’audit');
     'configuration invalide au rechargement : refusée, la précédente (et ses jetons) reste en place'
   );
   writeFileSync(dsrv.config, good);
+
+  // Écoute hors de la boucle locale : le rechargement qui retire le dernier jeton est refusé, les jetons restent
+  {
+    const wide = await start(
+      { tokens: [{ name: 'seul', token: '${OPS_T_WIDE}', scopes: ['translate'] }] },
+      { OPS_T_WIDE: 'secret-large-31' },
+      undefined,
+      '0.0.0.0'
+    );
+    writeFileSync(wide.config, J({ clickhouse: { endpoint: CH_URL } }));
+    wide.proc.kill('SIGHUP');
+    const refused = await until(() =>
+      wide.alertes().find(l => l.msg === 'rechargement refusé, configuration précédente conservée')
+    );
+    const after = await request(wide, 'POST', '/v1/translate/dsl', { body: DSL });
+    check(
+      refused && /sans jeton/.test(refused.error) && after.status === 401,
+      'écoute sur 0.0.0.0 : un rechargement sans jeton est refusé, l’API reste protégée',
+      J({ refused, status: after.status })
+    );
+    await stop(wide);
+  }
 
   // Sans fichier, l'audit passe par le journal du service
   const stdoutMode = await start(tokenServer, tokenEnv);
