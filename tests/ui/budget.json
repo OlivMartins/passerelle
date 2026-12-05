@@ -1,4 +1,4 @@
 {
   "max_bytes": 1381072,
-  "reason": "1.12.0 (1 379 024 o) + 2 Ko pour l’amorce d’AI help ; le module est servi à part (/ui/aihelp.js)"
+  "reason": "page avant l’amorce d’AI help (1 379 024 o) + 2 Ko pour l’amorce ; le module est servi à part (/ui/aihelp.js)"
 }
