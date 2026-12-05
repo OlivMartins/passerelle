@@ -1108,6 +1108,72 @@ const CFG_FORM = [
         ['v8', 'disabled']
       ]
     ]
+  },
+  {
+    id: 'aih',
+    title: 'AI help',
+    intro:
+      'Un modèle propose ce que le moteur n’a pas su traduire, Passerelle juge la proposition avant que vous ne l’acceptiez. Le service de modèle est joint par passerelle serve, jamais par cette page. mTLS, en-têtes, proxy, profils, routes et masquage se règlent dans passerelle.yaml.',
+    toggles: [
+      [
+        'ai_help.enabled',
+        'Activer AI help',
+        'Chaque onglet de traduction propose AI help dès qu’un élément est à reprendre.'
+      ]
+    ],
+    fields: [
+      [
+        'ai_help.endpoint',
+        'Endpoint',
+        'text',
+        'https:// pour un service distant ; http://127.0.0.1:11434 pour un modèle local (tests).'
+      ],
+      [
+        'ai_help.api',
+        'Protocole',
+        'select',
+        'openai : vLLM, llama.cpp, LM Studio, LiteLLM. ollama : son API.',
+        ['openai', 'ollama']
+      ],
+      ['ai_help.model', 'Modèle', 'text', 'Le nom exact attendu par le service.'],
+      ['ai_help.model_token', 'Jeton', 'secret', 'Jamais en clair : une variable ${…} ou un fichier.'],
+      ['ai_help.tls.ca_file', 'Autorité de certification', 'text', 'PEM de l’autorité privée du service.'],
+      ['ai_help.context', 'Fenêtre de contexte', 'number', 'En jetons.'],
+      ['ai_help.timeout', 'Délai par appel', 'number', 'En secondes.'],
+      ['ai_help.concurrency', 'Appels simultanés', 'number'],
+      ['ai_help.tokens_per_day', 'Budget de jetons par jour', 'number', '0 : sans limite.'],
+      [
+        'ai_help.data.literals',
+        'Valeurs des requêtes envoyées',
+        'select',
+        'Masquées : remplacées par des paramètres, remises après contrôle.',
+        [
+          ['mask', 'masquées'],
+          ['keep', 'telles quelles']
+        ]
+      ],
+      [
+        'ai_help.auto',
+        'Proposer automatiquement',
+        'select',
+        '',
+        [
+          ['never', 'jamais'],
+          ['on-open', 'à l’ouverture du panneau'],
+          ['always', 'dès qu’un blocage apparaît']
+        ]
+      ],
+      [
+        'ai_help.apply',
+        'Appliquer automatiquement',
+        'select',
+        '',
+        [
+          ['manual', 'jamais : un clic par proposition'],
+          ['confirmed', 'les propositions confirmées par le banc']
+        ]
+      ]
+    ]
   }
 ];
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a ? a[k] : undefined), o);
@@ -1118,7 +1184,7 @@ const setPath = (o, p, v) => {
 };
 function renderConfigForm() {
   $('#cfg-form').innerHTML = CFG_FORM.map(
-    sec => `<section class="form-section"><h2>${sec.title}</h2><p>${sec.intro}</p>
+    sec => `<section class="form-section"${sec.id ? ` id="cfg-${sec.id}"` : ''}><h2>${sec.title}</h2><p>${sec.intro}</p>
     ${sec.toggles ? `<div class="toggles">${sec.toggles.map(([p, t, d]) => `<label class="toggle"><input type="checkbox" data-path="${p}" ${getPath(cfg, p) ? 'checked' : ''}><div><b>${t}</b><span>${d}</span></div></label>`).join('')}</div>` : ''}
     <div class="fields">${sec.fields
       .map(([p, label, type, help, opts]) => {
@@ -1126,8 +1192,11 @@ function renderConfigForm() {
         const id = 'f-' + p.replace(/\W/g, '-');
         const input =
           type === 'select'
-            ? `<select id="${id}" data-path="${p}">${opts.map(o => `<option value="${o}" ${o === val ? 'selected' : ''}>${o || 'repris du pipeline'}</option>`).join('')}</select>`
-            : `<input id="${id}" data-path="${p}" data-type="${type}" value="${esc(type === 'list' ? (val || []).join(', ') : val || '')}" spellcheck="false" placeholder="${p.startsWith('kafka.') ? 'repris du pipeline' : ''}">`;
+            ? `<select id="${id}" data-path="${p}">${opts
+                .map(o => (Array.isArray(o) ? o : [o, o || 'repris du pipeline']))
+                .map(([o, l]) => `<option value="${o}" ${o === val ? 'selected' : ''}>${l}</option>`)
+                .join('')}</select>`
+            : `<input id="${id}" data-path="${p}" data-type="${type}" value="${esc(type === 'list' ? (val || []).join(', ') : type === 'secret' ? val || cfg.ai_help.model_token_file || '' : val === undefined ? '' : val)}" spellcheck="false" ${type === 'number' ? 'inputmode="numeric"' : ''} placeholder="${p.startsWith('kafka.') ? 'repris du pipeline' : type === 'secret' ? '${PASSERELLE_MODEL_TOKEN}' : ''}">`;
         return `<div class="field ${type === 'list' && p.includes('topics') ? 'wide' : ''}"><label for="${id}">${label}</label>${input}${help ? `<span class="help">${esc(help)}</span>` : ''}</div>`;
       })
       .join('')}</div>
@@ -1143,9 +1212,66 @@ function renderConfigForm() {
             )}</div><button class="btn quiet" type="button" data-add-map="${p}" data-a="${a}" data-b="${b}" style="justify-self:start">Ajouter une correspondance</button></div>`
       )
       .join('')}
+    ${sec.id === 'aih' ? aihConfigRow() : ''}
   </section>`
   ).join('');
   renderConfigPreview();
+}
+/*
+ * AI help, section de configuration : « Tester la connexion » appelle le service (mode servi seulement), qui joint SA
+ * configuration et rend son diagnostic. La page ne joint jamais le modèle elle-même, et n’envoie aucune adresse.
+ */
+const AIH = { token: '' }; // jeton de l’utilisateur pour l’API, gardé en mémoire de la page seulement
+const aihConfigRow = () =>
+  SERVER_CFG
+    ? '<div class="aih-testrow"><input type="password" data-role="aih-token" placeholder="Jeton de l’API (portée ai_help)" autocomplete="off" hidden><button class="btn" type="button" data-act="aih-test">Tester la connexion</button><small data-role="aih-said">Le diagnostic est celui du service : sa configuration, pas celle de cette page.</small></div><pre class="aih-diag" data-role="aih-diag" hidden></pre>'
+    : '<p class="help">Fichier HTML autonome : AI help passe par le service (passerelle serve). Configurez ici la section ai_help à exporter.</p>';
+// Appel de l’API d’AI help, avec le jeton de l’utilisateur s’il en a donné un (portée ai_help)
+const aihFetch = (path, init) =>
+  fetch(
+    path,
+    Object.assign({}, init, {
+      headers: Object.assign({}, (init || {}).headers, AIH.token ? { authorization: `Bearer ${AIH.token}` } : {})
+    })
+  );
+async function aihTest() {
+  const box = $('[data-role="aih-diag"]');
+  box.hidden = false;
+  box.textContent = 'Diagnostic en cours…';
+  try {
+    const r = await aihFetch('/v1/ai-help/status?refresh=1');
+    // Le service exige un jeton : il est demandé ici, gardé en mémoire de la page (ni stockage, ni cookie)
+    $('[data-role="aih-token"]').hidden = r.status !== 401;
+    if (r.status === 401) {
+      box.textContent = 'Le service demande un jeton de l’API (portée ai_help) : saisissez-le à gauche.';
+      return;
+    }
+    const s = await r.json();
+    if (!r.ok) throw new Error(s.error || `HTTP ${r.status}`);
+    const mark = { ok: '✓', warn: '!', err: '✗', skip: '·' };
+    const d = s.doctor;
+    box.textContent = !s.enabled
+      ? 'AI help est désactivé dans la configuration du service.'
+      : !s.configured
+        ? `Configuration du service refusée :\n${s.errors.join('\n')}`
+        : d
+          ? d.steps.map(x => `${mark[x.status]} ${x.label.padEnd(13)} ${x.detail}`).join('\n')
+          : 'Diagnostic indisponible.';
+    const mine = `${(() => {
+      try {
+        return new URL(cfg.ai_help.endpoint).host;
+      } catch {
+        return cfg.ai_help.endpoint || '—';
+      }
+    })()}, ${cfg.ai_help.model || '—'}`;
+    const theirs = `${s.profile ? s.profile.host : '—'}, ${s.profile ? s.profile.model : '—'}`;
+    $('[data-role="aih-said"]').textContent =
+      theirs === mine
+        ? `Le service utilise : ${theirs}.`
+        : `Le service utilise : ${theirs}. Cette page exporte : ${mine}.`;
+  } catch (e) {
+    box.textContent = `✗ Service injoignable : ${e.message}`;
+  }
 }
 const mapRow = (k, v, a, b) =>
   `<div class="map-row"><input value="${esc(k)}" aria-label="${a}" placeholder="${a}" spellcheck="false"><span class="arrow" aria-hidden="true">→</span><input value="${esc(v)}" aria-label="${b}" placeholder="${b}" spellcheck="false"><button class="icon-btn" type="button" data-del-map aria-label="Supprimer la correspondance">×</button></div>`;
@@ -1186,7 +1312,15 @@ function configChanged() {
 function importConfig(f) {
   try {
     const parsed = /\.json$/i.test(f.name) ? JSON.parse(f.text) : parseYAMLConfig(f.text);
-    cfg = mergeConfig(DEFAULT_CONFIG, { clickhouse: parsed.clickhouse, kafka: parsed.kafka, vector: parsed.vector });
+    const ai = parsed.ai_help;
+    // Un jeton en clair d’un fichier importé n’est jamais gardé : seulement une référence ${VARIABLE}
+    if (ai && ai.model_token && !/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(ai.model_token)) ai.model_token = '';
+    cfg = mergeConfig(DEFAULT_CONFIG, {
+      clickhouse: parsed.clickhouse,
+      kafka: parsed.kafka,
+      vector: parsed.vector,
+      ai_help: ai
+    });
     store.set(CFG_KEY, cfg);
     renderConfigForm();
     run('dsl');
@@ -2636,8 +2770,30 @@ function setupConfig() {
   const form = $('#cfg-form');
   form.addEventListener('input', e => {
     const el = e.target;
+    if (el.dataset.role === 'aih-token') {
+      AIH.token = el.value.trim();
+      return;
+    }
     if (el.dataset.path) {
       const p = el.dataset.path;
+      // Jeton du modèle : une référence ${VARIABLE} ou un chemin de fichier ; une valeur en clair est refusée sur place,
+      // jamais écrite dans le stockage du navigateur ni dans le YAML exporté
+      if (el.dataset.type === 'secret') {
+        const t = el.value.trim();
+        const ref = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(t);
+        const file = /^\/[^\s]+$/.test(t);
+        const help = el.parentElement.querySelector('.help');
+        help.classList.toggle('bad', !!t && !ref && !file);
+        help.textContent =
+          t && !ref && !file
+            ? 'Refusé : jamais de jeton en clair. Une variable ${PASSERELLE_MODEL_TOKEN} ou un fichier (/run/secrets/…).'
+            : 'Jamais en clair : une variable ${…} ou un fichier.';
+        if (t && !ref && !file) return;
+        cfg.ai_help.model_token = ref ? t : '';
+        cfg.ai_help.model_token_file = file ? t : '';
+        configChanged();
+        return;
+      }
       const v =
         el.type === 'checkbox'
           ? el.checked
@@ -2646,7 +2802,9 @@ function setupConfig() {
                 .split(',')
                 .map(x => x.trim())
                 .filter(Boolean)
-            : el.value.trim();
+            : el.dataset.type === 'number'
+              ? Math.max(0, Number.parseInt(el.value, 10) || 0)
+              : el.value.trim();
       setPath(cfg, p, v);
     } else if (el.closest('[data-map]')) readMaps();
     configChanged();
@@ -2659,6 +2817,7 @@ function setupConfig() {
     }
   });
   form.addEventListener('click', e => {
+    if (e.target.closest('[data-act="aih-test"]')) return aihTest();
     const add = e.target.closest('[data-add-map]');
     if (add) {
       const box = $(`[data-map="${add.dataset.addMap}"]`);

@@ -46,6 +46,7 @@ export function loadConfig(file) {
     elasticsearch: over.elasticsearch,
     verify: over.verify,
     assist: over.assist,
+    ai_help: over.ai_help,
     server: over.server
   });
   opsCheckConfig(cfg.server, file);

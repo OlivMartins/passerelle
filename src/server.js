@@ -2,7 +2,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import { isIP } from 'node:net';
 import path from 'node:path';
 import sea from 'node:sea';
 import { parseArgs as utilParseArgs } from 'node:util';
@@ -71,7 +70,10 @@ import {
 import { loadCfgOrFail, loadConfig } from './node/config.js';
 import { validateVector } from './node/vector.js';
 import { esClient, verifyCommand } from './node/verify.js';
-import { assistCommand, asstLoopback } from './node/assist.js';
+import { assistCommand } from './node/assist.js';
+import { aiHelpCommand } from './node/aihelp/cli.js';
+import { aihCheck } from './node/aihelp/config.js';
+import { aihConfigure, aihHandle } from './node/aihelp/routes.js';
 
 /* ---------- Journalisation JSON (lue par journald) ---------- */
 
@@ -107,24 +109,29 @@ function configWarnings(cfg) {
     w.push(
       'server.identity_header est renseigné sans server.trusted_proxies : l’en-tête sera toujours ignoré, car n’importe quel client peut en écrire un.'
     );
-  const model = cfg.assist.model.endpoint;
-  if (model) {
-    let reason = '';
-    try {
-      const u = new URL(expand(model));
-      const h = u.hostname.replace(/^\[|\]$/g, '');
-      if (u.protocol !== 'http:') reason = `${u.protocol}// n’est pas admis`;
-      else if (u.username || u.password) reason = 'l’adresse porte un identifiant';
-      else if (h !== 'localhost' && !(isIP(h) && asstLoopback(h))) reason = `${h} n’est pas une adresse de bouclage`;
-    } catch {
-      reason = 'adresse illisible';
-    }
-    if (reason)
-      w.push(
-        `assist.model.endpoint : ${reason} ; « passerelle assist --local-model » ne joint un modèle que sur la boucle locale (127.0.0.1, ::1, localhost).`
-      );
-  }
+  // AI help : avertissements de la section ai_help ; ses refus, quand elle est activée, empêchent le démarrage (serve)
+  const aih = aihCheck(cfg);
+  w.push(...aih.warnings);
+  if (!aih.enabled && aih.profiles.get('default').endpoint)
+    w.push(
+      ...aih.errors.map(e => `${e} (AI help est désactivé : ce refus empêchera le démarrage quand il sera activé)`)
+    );
   return w;
+}
+// Refus de la section ai_help quand AI help est activé : le service ne démarre pas, le message donne le correctif
+function aiHelpRefusal(check) {
+  if (!check.enabled || !check.errors.length) return '';
+  return `AI help est activé mais sa configuration est refusée :\n  - ${check.errors.join('\n  - ')}\nCorrigez la section ai_help de passerelle.yaml, ou désactivez-la (ai_help.enabled: false).`;
+}
+// Section ai_help montrée par check-config : un jeton en clair ou un en-tête secret n’y paraît jamais
+function aiHelpShown(a) {
+  const c = clone(a);
+  const hide = v => (v && !ENV_REF.test(v) ? '(en clair, masqué)' : v);
+  c.model_token = hide(c.model_token);
+  for (const k of Object.keys(c.headers || {}))
+    if (!/\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(c.headers[k])) c.headers[k] = '(masqué)';
+  for (const p of Object.values(c.profiles || {})) if (p && p.model_token) p.model_token = hide(p.model_token);
+  return c;
 }
 /* Configuration diffusée (interface, GET /v1/config) : aucun secret en clair */
 function publicConfig(cfg) {
@@ -135,9 +142,11 @@ function publicConfig(cfg) {
   if (c.kafka.password && !ENV_REF.test(c.kafka.password)) c.kafka.password = '${KAFKA_PASSWORD}';
   if (c.elasticsearch.password && !ENV_REF.test(c.elasticsearch.password)) c.elasticsearch.password = '${ES_PASSWORD}';
   if (c.elasticsearch.api_key && !ENV_REF.test(c.elasticsearch.api_key)) c.elasticsearch.api_key = '${ES_API_KEY}';
-  // L’interface est servie sans authentification : ni noms de jetons, ni réseau des proxys, ni chemin du journal d’audit
+  // L’interface est servie sans authentification : ni noms de jetons, ni réseau des proxys, ni chemin du journal d’audit,
+  // ni service de modèle (AI help : son état passe par /v1/ai-help/status, protégé par la portée ai_help)
   delete c.server;
   delete c.assist;
+  delete c.ai_help;
   return c;
 }
 
@@ -401,6 +410,11 @@ function serve(opts) {
   // Sans jeton, le service n’écoute que sur la boucle locale : il refuse de démarrer plutôt que d’ouvrir l’API au réseau
   const refusal = opsListenRefusal(ops, host, port);
   if (refusal) throw new Error(refusal);
+  // AI help : contrôles au démarrage, en échec fermé ; le diagnostic du modèle tourne ensuite en arrière-plan
+  let aih = aihConfigure(cfg);
+  const aihRefused = aiHelpRefusal(aih.check);
+  if (aihRefused) throw new Error(aihRefused);
+  aih.adopt();
   const LIMIT = 2 * 1024 * 1024;
   const INVENTORY_LIMIT = 32 * 1024 * 1024;
   configWarnings(cfg).forEach(w => log('warn', w));
@@ -470,6 +484,7 @@ function serve(opts) {
       if (!url.pathname.startsWith('/v1/')) return json(res, 404, { error: 'ressource inconnue' });
       if (denied(opsScopeOf(url.pathname))) return;
       if (req.method === 'GET' && url.pathname === '/v1/config') return json(res, 200, publicConfig(cfg));
+      if (url.pathname.startsWith('/v1/ai-help/') && (await aihHandle(req, res, url, { json }))) return;
       if (req.method !== 'POST') return json(res, 405, { error: 'méthode non autorisée' });
       // Un export Kibana complet ou un gros tableau de bord dépassent vite 2 Mio : leurs routes acceptent davantage
       const body = await readBody(
@@ -791,6 +806,9 @@ function serve(opts) {
       // Un rechargement qui retire le dernier jeton d’un service ouvert au réseau est refusé, comme au démarrage
       const reloadRefusal = opsListenRefusal(nextOps, host, port);
       if (reloadRefusal) throw new Error(reloadRefusal);
+      const nextAih = aihConfigure(next);
+      const aihReload = aiHelpRefusal(nextAih.check);
+      if (aihReload) throw new Error(aihReload);
       try {
         opsAuditOpen(nextOps.auditLog);
       } catch (e) {
@@ -799,6 +817,8 @@ function serve(opts) {
       cfg = next;
       ui = nextUi;
       ops = nextOps;
+      aih = nextAih;
+      aih.adopt();
       opsTraceConfigure(ops);
       configWarnings(cfg).forEach(w => log('warn', w));
       opsInc('passerelle_config_reloads_total', { result: 'ok' });
@@ -840,7 +860,8 @@ Utilisation :
   passerelle verify pipelines <pipeline.conf|dossier>... --sample FICHIER (--logstash-bin CHEMIN | --reference FICHIER|DOSSIER) [--ecs v8|disabled] [--config FICHIER] [--out DOSSIER] [--no-values] [--strict]
   passerelle assist ruby     <pipeline.conf|dossier>... [--sample FICHIER (--logstash-bin CHEMIN | --reference FICHIER|DOSSIER)] [--local-model] [--ignore CHAMP]... [--out DOSSIER] [--no-values] [--strict]
   passerelle assist painless <pipeline.yml|dossier>... [--sample FICHIER --reference FICHIER] [--local-model] [--ignore CHAMP]... [--out DOSSIER] [--no-values] [--strict]
-  passerelle check-config [--config FICHIER] [--quiet]
+  passerelle ai-help doctor  [--config FICHIER] [--profile NOM] [--strict] [--format json] [--model-endpoint URL] [--model NOM] [--model-token-file FICHIER]
+  passerelle check-config [--config FICHIER] [--quiet] [--strict]
   passerelle version
 
 Variables d’environnement :
@@ -849,6 +870,7 @@ Variables d’environnement :
   PASSERELLE_TOKEN       jeton exigé sur /v1/* et /metrics, toutes portées (Authorization: Bearer …) ; d’autres jetons, à portée, se déclarent dans server.tokens
   PASSERELLE_VECTOR_BIN  binaire Vector pour /v1/validate/vector (vector par défaut)
   CLICKHOUSE_USER, CLICKHOUSE_PASSWORD, KAFKA_USERNAME, KAFKA_PASSWORD, ES_USER, ES_PASSWORD, ES_API_KEY : secrets référencés par la configuration
+  PASSERELLE_MODEL_ENDPOINT, PASSERELLE_MODEL, PASSERELLE_MODEL_TOKEN : AI help, l’emportent sur ai_help.endpoint, model et model_token
 
 Verdict de chaque fichier : prête, à vérifier, à reprendre, non reconnue.
 Codes de sortie : 0 succès, 1 erreur ou fichier non reconnu,
@@ -897,6 +919,9 @@ const OPTIONS = {
   'model-endpoint': { type: 'string' },
   'model-name': { type: 'string' },
   'model-api': { type: 'string' },
+  model: { type: 'string' },
+  'model-token-file': { type: 'string' },
+  profile: { type: 'string' },
   ignore: { type: 'string', multiple: true },
   help: { type: 'boolean', short: 'h' }
 };
@@ -1599,6 +1624,8 @@ function main(argv) {
       return verifyCommand(o);
     case 'assist':
       return assistCommand(o);
+    case 'ai-help':
+      return aiHelpCommand(o);
     case 'check-config': {
       const file = o.config || process.env.PASSERELLE_CONFIG || null;
       let cfg;
@@ -1616,6 +1643,8 @@ function main(argv) {
         if (pub.elasticsearch.endpoint) extra.elasticsearch = pub.elasticsearch;
         if (JSON.stringify(pub.verify) !== JSON.stringify(DEFAULT_CONFIG.verify)) extra.verify = pub.verify;
         if (JSON.stringify(cfg.assist) !== JSON.stringify(DEFAULT_CONFIG.assist)) extra.assist = cfg.assist;
+        if (JSON.stringify(cfg.ai_help) !== JSON.stringify(DEFAULT_CONFIG.ai_help))
+          extra.ai_help = aiHelpShown(cfg.ai_help);
         if (JSON.stringify(cfg.server) !== JSON.stringify(DEFAULT_CONFIG.server)) extra.server = opsShown(cfg.server);
         if (Object.keys(extra).length) process.stdout.write(toYAML(extra) + '\n');
       }
@@ -1625,7 +1654,18 @@ function main(argv) {
       } catch (e) {
         w.push(e.message);
       }
-      w.forEach(x => process.stderr.write(`attention : ${x}\n`));
+      // AI help : un refus est une erreur quand la section est activée ; --strict fait aussi échouer ses avertissements
+      const aih = aihCheck(cfg, { strict: !!o.strict });
+      const errs = aih.errors.filter(e => aih.enabled || (o.strict && /en clair/.test(e)));
+      const fatalWarn = o.strict ? aih.warnings : [];
+      w.forEach(x =>
+        process.stderr.write(`${fatalWarn.includes(x) || errs.includes(x) ? 'erreur' : 'attention'} : ${x}\n`)
+      );
+      errs.filter(x => !w.includes(x)).forEach(x => process.stderr.write(`erreur : ${x}\n`));
+      if (errs.length || fatalWarn.length) {
+        process.stderr.write(`${file || '(valeurs par défaut)'} : configuration refusée (section ai_help).\n`);
+        process.exit(1);
+      }
       process.stderr.write(
         `${file || '(valeurs par défaut)'} : configuration lisible${w.length ? `, ${w.length} avertissement(s)` : ''}.\n`
       );

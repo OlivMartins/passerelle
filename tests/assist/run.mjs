@@ -1350,8 +1350,10 @@ section('E. Configuration, aide et service');
   const CFG = join(TMP, 'modele-distant.yaml');
   writeFileSync(CFG, 'assist:\n  model:\n    endpoint: http://10.0.0.5:11434\n    model: gros\n');
   let r = await cli(['check-config', '--config', CFG]);
+  // assist.model est lu comme ai_help (avertissement jusqu’à 2.0) : http:// hors de la boucle locale y est refusé
   check(
-    /attention : assist\.model\.endpoint : 10\.0\.0\.5 n’est pas une adresse de bouclage/.test(r.stderr) &&
+    /attention : assist\.model est lu comme ai_help/.test(r.stderr) &&
+      /attention : ai_help\.endpoint : http:\/\/ vers 10\.0\.0\.5:11434 enverrait le jeton/.test(r.stderr) &&
       /assist:/.test(r.stdout) &&
       /model: gros/.test(r.stdout),
     'check-config signale une adresse de modèle hors de la boucle locale, et montre la section',
@@ -1360,13 +1362,15 @@ section('E. Configuration, aide et service');
   writeFileSync(CFG, 'assist:\n  model:\n    endpoint: http://localhost:11434\n    model: petit\n');
   r = await cli(['check-config', '--config', CFG]);
   check(
-    !/assist\.model/.test(r.stderr) && /configuration lisible\./.test(r.stderr),
-    'une adresse locale ne donne aucun avertissement',
+    !/boucle locale|enverrait/.test(r.stderr) &&
+      /assist\.model est lu comme ai_help/.test(r.stderr) &&
+      /configuration lisible, 1 avertissement/.test(r.stderr),
+    'une adresse locale ne donne que l’avertissement de la section remplacée',
     r.stderr
   );
   writeFileSync(CFG, 'assist:\n  model:\n    endpoint: https://127.0.0.1:1\n');
   r = await cli(['check-config', '--config', CFG]);
-  check(/https:\/\/ n’est pas admis/.test(r.stderr), 'https est signalé');
+  check(/ai_help\.model est vide/.test(r.stderr), 'un modèle sans nom est signalé');
   writeFileSync(CFG, 'assist:\n  model:\n    endpont: http://127.0.0.1:1\n');
   r = await cli(['check-config', '--config', CFG]);
   check(r.code === 1 && /clé inconnue dans .*assist\.model\.endpont/.test(r.stderr), 'une clé mal écrite est refusée');

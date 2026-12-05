@@ -60,6 +60,50 @@ export const DEFAULT_CONFIG = {
   // (endpoint : http://127.0.0.1:11434 ; api : ollama ou openai, pour un serveur compatible avec /v1/chat/completions) ; timeout en secondes ;
   // max_attempts : essais par cas, la sortie du compilateur de Vector étant rendue au modèle entre deux essais
   assist: { model: { endpoint: '', api: 'ollama', model: '', timeout: 300, max_attempts: 2 } },
+  // AI help (docs/AI-HELP.md) : un modèle de langage propose ce que le moteur n’a pas su produire, Passerelle juge la
+  // proposition. Par défaut, le modèle est un service distant, tiers, joint par le réseau (endpoint https://, model,
+  // model_token) ; http:// et un jeton facultatif ne sont admis que sur la boucle locale (modèle local, tests).
+  // Les secrets sont des références ${VARIABLE} ou un fichier (model_token_file), jamais une valeur en clair.
+  ai_help: {
+    enabled: false,
+    endpoint: '',
+    api: 'openai',
+    model: '',
+    model_token: '',
+    model_token_file: '',
+    auth_header: 'Authorization',
+    auth_scheme: 'Bearer',
+    headers: {},
+    tls: { ca_file: '', crt_file: '', key_file: '', server_name: '' },
+    proxy: '',
+    connect_timeout: 10,
+    timeout: 120,
+    context: 32768,
+    max_output_tokens: 2048,
+    temperature: 0,
+    seed: 7,
+    reasoning: false,
+    structured_output: 'auto',
+    concurrency: 2,
+    requests_per_minute: 0,
+    tokens_per_day: 0,
+    retries: 2,
+    max_attempts: 3,
+    // logs absent : ce domaine enverrait des lignes de journal
+    data: {
+      domains: ['dsl', 'kibana', 'grafana', 'watcher', 'logstash', 'ingest', 'schema', 'analyzers'],
+      literals: 'mask',
+      redact: ['ipv4', 'ipv6', 'email', 'url_credentials', 'jwt', 'api_keys', 'long_secrets'],
+      schema: 'table',
+      max_request_bytes: 32768
+    },
+    audit: { requests: 'digest' },
+    profiles: {},
+    routes: {},
+    auto: 'on-open',
+    apply: 'manual',
+    cache_dir: ''
+  },
   // Exploitation du service (passerelle serve). tokens : [{ name, token: '${VARIABLE}', scopes: [translate, validate, metrics] }] ;
   // trusted_proxies : les reverse proxies dont on croit X-Forwarded-For et l’en-tête d’identité ; audit_log : un fichier, ou le journal du service s’il est vide ;
   // tracing : un collecteur OTLP/HTTP (par exemple http://collecteur:4318/v1/traces), vide : aucune trace
@@ -82,7 +126,10 @@ export const FREE_MAPS = [
   'attributes',
   'attribute_types',
   'analyzers',
-  'headers'
+  'headers',
+  // AI help : profils nommés et routes (emplacement → profil)
+  'profiles',
+  'routes'
 ];
 
 export function mergeConfig(base, over) {

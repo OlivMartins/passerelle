@@ -2,6 +2,25 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.11.0] - 2026-12-04
+
+### Ajouté
+
+- **AI help, deuxième étape : configuration et client du modèle.** Le guide : [docs/AI-HELP.md](docs/AI-HELP.md#configuration).
+  - **Section `ai_help` de `passerelle.yaml`** : endpoint, protocole (`openai` ou `ollama`), modèle, jeton (`${PASSERELLE_MODEL_TOKEN}` ou `model_token_file`), en-tête d’authentification, TLS (autorité privée, mTLS, SNI), proxy, délais, fenêtre de contexte, sortie structurée, quotas, données envoyées, profils nommés et routes. Les variables `PASSERELLE_MODEL_ENDPOINT`, `PASSERELLE_MODEL` et `PASSERELLE_MODEL_TOKEN` l’emportent ; en ligne de commande, `--model-endpoint`, `--model` et `--model-token-file`, sans option qui passerait un jeton en clair.
+  - **Modèle distant par défaut**, en `https://` avec un jeton. **Modèle local admis** (tests) : `http://` et un jeton facultatif, seulement sur la boucle locale.
+  - **Contrôles au démarrage, en échec fermé** : adresse illisible, avec un identifiant ou une chaîne de requête ; `http://` hors de la boucle locale ; aucun jeton vers un service distant ; fichier de jeton illisible ou lisible par d’autres ; certificat client sans clé ; autorité illisible ; `max_output_tokens` ≥ `context` ; route vers un profil absent. Le message donne le correctif. Le service refuse de démarrer, ou de recharger, quand AI help est activé et refusé ; `check-config` sort en code 1, et `--strict` refuse aussi un jeton écrit en clair.
+  - **Client du modèle** (`node:https`, sans dépendance). Le jeton part dans l’en-tête, jamais dans l’adresse, et son fichier est relu à chaque appel. TLS est toujours vérifié. La sortie est contrainte, avec une analyse tolérante en repli. Ollama reçoit `num_ctx` à chaque appel. Délais de connexion et total séparés. Rejeux sur 429, 502, 503, 504 et coupure, avec `Retry-After`. Aucune redirection suivie, réponse plafonnée, jamais de `tools`, fenêtre contrôlée avant l’envoi. Les messages disent quoi faire.
+  - **`passerelle ai-help doctor`** : DNS, TCP, TLS (autorité, jours avant expiration), jeton, présence du modèle, essai complet sur un trou témoin (durée, jetons, débit). Codes de sortie pour la CI, `--strict`, `--format json`. « Modèle local (tests) » est affiché quand c’est le cas.
+  - **`GET /v1/ai-help/status`**, avec la nouvelle **portée de jeton `ai_help`** (`PASSERELLE_TOKEN` la garde, comme toutes les portées). La route rend le diagnostic du service, lancé en arrière-plan au démarrage puis toutes les 5 minutes, les profils (sans secret), la consommation du jour et l’état (vert, ambre, rouge, gris).
+  - **Page Configuration : section « AI help »**, après Vector, rendue comme les autres. Le champ Jeton n’accepte qu’une référence `${…}` ou un chemin de fichier : une valeur en clair est refusée sur place, et n’est écrite ni dans le stockage du navigateur ni dans le YAML exporté. En mode servi, « Tester la connexion » affiche le diagnostic **du service**, et signale quand la page exporte d’autres valeurs que celles du service.
+
+### Modifié
+
+- **`passerelle assist ruby|painless`** passe sur le nouveau client, sans changement pour l’utilisateur : `--local-model` reste limité à un modèle de ce poste, joint directement sur la boucle locale.
+- **`assist.model`** est lue comme `ai_help`, avec un avertissement, jusqu’à 2.0. Ses contrôles sont ceux d’`ai_help` : `check-config` ne signale plus une adresse `https://` locale, mais un modèle sans nom.
+- La page servie et `GET /v1/config` ne diffusent rien de la section `ai_help`.
+
 ## [1.10.0] - 2026-12-04
 
 ### Ajouté

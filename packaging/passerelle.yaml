@@ -61,7 +61,21 @@ vector:
 #   tolerance: 1e-9
 #   examples: 3
 #   timeout: 60
-# Aide aux cas « à reprendre » (passerelle assist) : un modèle local, facultatif, joint seulement avec --local-model
+# AI help : un modèle de langage propose ce que le moteur n'a pas su traduire (docs/AI-HELP.md). Par défaut, un service
+# distant, joint en https avec un jeton ; http:// et un jeton facultatif seulement sur la boucle locale (modèle local, tests).
+# ai_help:
+#   enabled: false
+#   endpoint: https://llm.interne.example/v1
+#   api: openai                       # openai (vLLM, llama.cpp, LM Studio, LiteLLM, fournisseurs) | ollama
+#   model: qwen3-coder-30b
+#   model_token: '${PASSERELLE_MODEL_TOKEN}'   # jamais en clair ; ou model_token_file (secret Docker, LoadCredential systemd)
+#   tls: { ca_file: /etc/passerelle/llm-ca.pem }
+#   context: 32768
+#   timeout: 120
+#   tokens_per_day: 0                 # 0 : sans limite
+#   data: { literals: mask }          # valeurs des requêtes masquées à l'envoi, remises après contrôle
+# Aide aux cas « à reprendre » (passerelle assist) : un modèle local, facultatif, joint seulement avec --local-model.
+# Section remplacée par ai_help (lue jusqu'à 2.0, avec un avertissement) :
 # assist:
 #   model:
 #     endpoint: http://127.0.0.1:11434  # seule la boucle locale est admise (127.0.0.1, ::1, localhost), en http
