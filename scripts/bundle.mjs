@@ -67,6 +67,21 @@ export function bundleUI() {
 }
 
 /*
+ * Le module d’AI help de l’interface (src/ui/aihelp/), chargé à la demande : la page autonome n’en reçoit qu’une amorce.
+ * Il est servi par le service (/ui/aihelp.js), qui l’embarque (import AIH_UI from 'passerelle:aihelp-ui').
+ */
+export function bundleAihUI() {
+  return bundle({
+    entryPoints: ['src/ui/aihelp/index.js'],
+    format: 'iife',
+    platform: 'browser',
+    target: 'esnext',
+    banner: { js: STRICT },
+    loader: { '.css': 'text' }
+  });
+}
+
+/*
  * version : celle de package.json, qui remplace la version écrite en dur dans src/node/common.js.
  * outfile : si donné, le fichier est aussi écrit là.
  */
@@ -85,6 +100,17 @@ export async function bundleServer({ version, outfile } = {}) {
       });
     }
   };
+  const aihUI = await bundleAihUI();
+  const aihPlugin = {
+    name: 'passerelle-aihelp-ui',
+    setup(b) {
+      b.onResolve({ filter: /^passerelle:aihelp-ui$/ }, () => ({ path: 'aihelp-ui', namespace: 'passerelle-aih' }));
+      b.onLoad({ filter: /.*/, namespace: 'passerelle-aih' }, () => ({
+        contents: `export default ${JSON.stringify(aihUI)};`,
+        loader: 'js'
+      }));
+    }
+  };
   const js = await bundle({
     entryPoints: ['src/server.js'],
     format: 'cjs',
@@ -93,7 +119,7 @@ export async function bundleServer({ version, outfile } = {}) {
     // Dans un fichier CommonJS, import.meta.dirname est __dirname : le dossier où le binaire ou le paquet est posé
     define: { 'import.meta.dirname': '__dirname' },
     banner: { js: `${STRICT}\n/* Passerelle — binaire autonome : moteur de traduction + serveur + CLI */` },
-    plugins: [versionPlugin]
+    plugins: [versionPlugin, aihPlugin]
   });
   if (outfile) writeFileSync(outfile, js);
   return js;

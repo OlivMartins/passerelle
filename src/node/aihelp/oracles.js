@@ -1,0 +1,178 @@
+/*
+ * Passerelle — AI help : les épreuves d’une proposition, de la moins chère à la plus probante.
+ *
+ *   Garde        règles du moteur (aihGuard), avant toute compilation
+ *   Compilation  SQL : clickhouse local, tables vides créées depuis le schéma de Passerelle, EXPLAIN PLAN — jamais le
+ *                ClickHouse de production ; VRL : vector validate
+ *   Exécution    SQL : clickhouse local sur un jeu synthétique tiré des types (generateRandom, graine fixe)
+ *   Banc         comparaison avec Elasticsearch (verify) : pas encore jouée par AI help (voir le CHANGELOG)
+ *
+ * Chaque épreuve rend { step, status: ok|err|skip, detail } ; une erreur est rendue au modèle pour l’essai suivant.
+ * clickhouse local est un processus fils (execFile, sans interpréteur de commandes), avec délai et limite de sortie.
+ */
+import { execFile } from 'node:child_process';
+import { aihGuard, AIH_SLOTS, chIdent, toYAML } from '../../engine/index.js';
+import { validateVector } from '../vector.js';
+
+/* ---------- clickhouse local ---------- */
+// PASSERELLE_CLICKHOUSE_LOCAL (ou CLICKHOUSE_LOCAL, comme les bancs du dépôt) : « /chemin/clickhouse local »
+function chLocalCommand() {
+  const raw = process.env.PASSERELLE_CLICKHOUSE_LOCAL || process.env.CLICKHOUSE_LOCAL || '';
+  if (!raw.trim()) return null;
+  const parts = raw.trim().split(/\s+/);
+  return { bin: parts[0], args: parts.slice(1) };
+}
+function chLocal(sql, timeoutMs) {
+  const cmd = chLocalCommand();
+  return new Promise(resolve => {
+    execFile(
+      cmd.bin,
+      cmd.args.concat(['--multiquery', '--max_execution_time', '10', '--query', sql]),
+      { timeout: timeoutMs || 20000, maxBuffer: 1024 * 1024, windowsHide: true },
+      (err, stdout, stderr) => {
+        if (err && err.code === 'ENOENT')
+          return resolve({ ok: false, missing: true, error: `binaire introuvable : ${cmd.bin}` });
+        if (err && err.killed) return resolve({ ok: false, error: 'délai dépassé' });
+        const msg = String(stderr || '').trim();
+        resolve(err ? { ok: false, error: firstError(msg || err.message) } : { ok: true, out: String(stdout) });
+      }
+    );
+  });
+}
+const firstError = msg =>
+  String(msg)
+    .split('\n')
+    .map(l => l.trim())
+    .find(l => /Code: \d+|Exception|Error/i.test(l))
+    ?.replace(/\(version [^)]*\)/, '')
+    .slice(0, 400) || String(msg).slice(0, 400);
+
+// Tables vides depuis le schéma de Passerelle (clickhouse.columns) ; sans schéma, la compilation ne prouve rien
+function ddlFor(table, columns) {
+  const cols = Object.entries(columns || {});
+  if (!table || !cols.length) return null;
+  const [db, name] = String(table).includes('.') ? String(table).split('.') : ['default', table];
+  return {
+    ddl: `CREATE DATABASE IF NOT EXISTS ${chIdent(db)};\nCREATE TABLE ${chIdent(db)}.${chIdent(name)} (${cols.map(([c, t]) => `${chIdent(c)} ${t}`).join(', ')}) ENGINE = Memory;`,
+    structure: cols.map(([c, t]) => `${chIdent(c)} ${t}`).join(', '),
+    full: `${chIdent(db)}.${chIdent(name)}`
+  };
+}
+// Paramètres de modèle restés dans le SQL ({time_from:String}…) : une valeur neutre par type, pour l’épreuve seulement
+const neutral = sql =>
+  String(sql).replace(/\{[A-Za-z_]\w*:([A-Za-z0-9_()]+)\}/g, (m, t) =>
+    /String/.test(t) ? "''" : /Date/.test(t) ? 'now()' : /Int|Float|Decimal/.test(t) ? '0' : 'NULL'
+  );
+// Les autres trous du même texte, neutralisés pour l’épreuve : leur arrêt (throwIf) ne doit pas masquer celle-ci
+export function aihNeutralize(text, holes, keep) {
+  let out = String(text);
+  for (const h of holes || []) {
+    if (!h.marker || h.id === keep) continue;
+    if (h.slot === 'ch.bool') out = out.split(h.marker).join('1');
+    else if (h.slot !== 'ch.statement') out = out.split(h.marker).join('NULL');
+  }
+  return out;
+}
+// Instructions d’un texte SQL rendu par le moteur : « -- titre\nSQL; » séparées par une ligne vide
+const statements = sql =>
+  String(sql)
+    .split(/;\s*\n\n(?=--)/)
+    .map(s => s.replace(/;\s*$/, '').trim())
+    .filter(s => s && !/throwIf\(1, 'Passerelle : /.test(s));
+
+/* ---------- Les épreuves ---------- */
+export function aihOracleGuard(hole, code) {
+  const g = aihGuard(hole.slot, code, { columns: hole.context && hole.context.columns, cte: 'base' });
+  return { step: 'guard', status: g.ok ? 'ok' : 'err', detail: g.ok ? 'règles respectées' : g.errors.join(' ; ') };
+}
+/*
+ * Compilation et exécution d’une proposition SQL. applied : le texte de la traduction où la proposition a remplacé le
+ * marqueur (null pour un trou sans marqueur : la proposition seule, sur la CTE base). Rend [compile, execute].
+ */
+export async function aihOracleSql(hole, code, applied, holes) {
+  const cmd = chLocalCommand();
+  const skip = why => [
+    { step: 'compile', status: 'skip', detail: why },
+    { step: 'execute', status: 'skip', detail: why }
+  ];
+  if (!cmd) return skip('clickhouse local non disponible (PASSERELLE_CLICKHOUSE_LOCAL) : seule la garde a jugé');
+  const ctx = hole.context || {};
+  // Un type de colonne : une table d’essai qui le porte
+  if (hole.slot === 'ch.type') {
+    const t = await chLocal(
+      `CREATE TABLE aih_essai (c ${code}) ENGINE = Memory; INSERT INTO aih_essai SELECT * FROM generateRandom('c ${String(code).replace(/'/g, "\\'")}', 7, 16, 3) LIMIT 50;`
+    );
+    if (t.missing) return skip(t.error);
+    return [
+      t.ok
+        ? { step: 'compile', status: 'ok', detail: 'clickhouse local : table d’essai créée' }
+        : { step: 'compile', status: 'err', detail: t.error },
+      t.ok
+        ? { step: 'execute', status: 'ok', detail: 'valeurs synthétiques insérées' }
+        : { step: 'execute', status: 'skip', detail: 'compilation en échec' }
+    ];
+  }
+  const d = ddlFor(ctx.table, ctx.columns);
+  if (!d) return skip('schéma de la table inconnu (clickhouse.columns) : rien à compiler contre');
+  let list;
+  if (applied) list = statements(neutral(aihNeutralize(applied, holes, hole.id)));
+  else
+    list = [
+      neutral(
+        hole.slot === 'ch.statement'
+          ? `WITH base AS (SELECT * FROM ${d.full}) ${code}`
+          : `SELECT ${hole.slot === 'ch.agg' ? code : `count() FROM ${d.full} WHERE ${code}`}${hole.slot === 'ch.agg' ? ` FROM ${d.full}` : ''}`
+      )
+    ];
+  if (!list.length) return skip('aucune instruction à éprouver');
+  const plan = await chLocal(`${d.ddl}\n${list.map(s => `EXPLAIN PLAN ${s};`).join('\n')}`);
+  if (plan.missing) return skip(plan.error);
+  if (!plan.ok)
+    return [
+      { step: 'compile', status: 'err', detail: plan.error },
+      { step: 'execute', status: 'skip', detail: 'compilation en échec' }
+    ];
+  const compile = {
+    step: 'compile',
+    status: 'ok',
+    detail: `clickhouse local : ${list.length} instruction${list.length > 1 ? 's' : ''}, tables vides`
+  };
+  const run = await chLocal(
+    `${d.ddl}\nINSERT INTO ${d.full} SELECT * FROM generateRandom('${d.structure.replace(/'/g, "\\'")}', 7, 16, 3) LIMIT 200;\n${list.map(s => `SELECT count() FROM (${s});`).join('\n')}`
+  );
+  return [
+    compile,
+    run.ok
+      ? { step: 'execute', status: 'ok', detail: 'jeu synthétique de 200 lignes tiré des types, sans erreur' }
+      : { step: 'execute', status: 'err', detail: run.error }
+  ];
+}
+// Compilation d’une proposition VRL : la configuration où elle a pris la place du commentaire, jugée par vector validate
+export async function aihOracleVrl(hole, applied, config) {
+  if (!applied) return [{ step: 'compile', status: 'skip', detail: 'proposition sans marqueur dans la configuration' }];
+  try {
+    const text = config ? `${toYAML(config)}\n` : applied;
+    const v = await validateVector(text, 'yaml');
+    return [
+      v.valid
+        ? { step: 'compile', status: 'ok', detail: 'vector validate' }
+        : { step: 'compile', status: 'err', detail: firstError(v.output || 'refusée par Vector') },
+      {
+        step: 'execute',
+        status: 'skip',
+        detail: 'rejeu d’un échantillon : passerelle assist --sample, ou verify pipelines'
+      }
+    ];
+  } catch (e) {
+    return [
+      { step: 'compile', status: 'skip', detail: `Vector non disponible (${e.message})` },
+      { step: 'execute', status: 'skip', detail: 'Vector non disponible' }
+    ];
+  }
+}
+export const AIH_BENCH_SKIP = {
+  step: 'replay',
+  status: 'skip',
+  detail: 'banc Elasticsearch / ClickHouse : pas encore joué par AI help'
+};
+export const aihLang = slot => (AIH_SLOTS[slot] || {}).lang || 'sql';

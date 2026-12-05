@@ -266,20 +266,33 @@ const OPS_ROUTES = new Set([
   '/v1/schema/analyzers',
   '/v1/validate/vector',
   '/v1/validate/sql',
-  '/v1/ai-help/status'
+  '/v1/ai-help/status',
+  '/v1/ai-help/preview',
+  '/v1/ai-help/jobs',
+  '/v1/ai-help/explain',
+  '/v1/ai-help/check',
+  '/ui/aihelp.js'
 ]);
 const OPS_METHODS = new Set(['GET', 'POST', 'HEAD', 'PUT', 'DELETE', 'OPTIONS', 'PATCH']);
 const opsLive = { inflight: 0 };
-export const opsRouteOf = pathname =>
-  pathname === '/index.html' ? '/' : OPS_ROUTES.has(pathname) ? pathname : 'autre';
+// Les routes à identifiant (/v1/ai-help/jobs/{id}…) sont comptées sous leur gabarit : l’étiquette reste fermée
+const opsTemplate = pathname =>
+  pathname.replace(/^\/v1\/ai-help\/jobs\/[^/]+(\/events)?$/, (m, ev) => `/v1/ai-help/jobs/{id}${ev || ''}`);
+export const opsRouteOf = pathname => {
+  const p = opsTemplate(pathname);
+  return p === '/index.html' ? '/' : OPS_ROUTES.has(p) || /\{id\}/.test(p) ? p : 'autre';
+};
 // /v1/translate/dsl → translate.dsl ; ce qui n’est pas une route connue → autre
 export const opsActionOf = pathname =>
   pathname === '/metrics'
     ? 'metrics'
     : pathname === '/v1/config'
       ? 'config'
-      : pathname.startsWith('/v1/') && OPS_ROUTES.has(pathname)
-        ? pathname.slice(4).replace(/\//g, '.')
+      : pathname.startsWith('/v1/') && (OPS_ROUTES.has(pathname) || /\{id\}/.test(opsTemplate(pathname)))
+        ? opsTemplate(pathname)
+            .slice(4)
+            .replace(/\/\{id\}/, '')
+            .replace(/\//g, '.')
         : 'autre';
 
 /*
@@ -429,6 +442,10 @@ export function opsAuditOpen(file) {
   opsAuditFd = fd;
   opsAuditFile = file || '';
 }
+// Événement d’audit d’un autre module (AI help : un appel au modèle), écrit comme ceux des requêtes
+export function opsAuditEvent(entry) {
+  opsAudit(entry);
+}
 function opsAudit(entry) {
   opsInc('passerelle_audit_events_total');
   if (opsAuditFd === null) {
@@ -482,11 +499,35 @@ const OPS_METRICS = {
   passerelle_trace_spans_exported_total: ['counter', 'Spans envoyés au collecteur OpenTelemetry.'],
   passerelle_trace_spans_dropped_total: ['counter', 'Spans perdus : file pleine ou export échoué.'],
   passerelle_trace_export_errors_total: ['counter', 'Envois au collecteur OpenTelemetry qui ont échoué.'],
+  passerelle_ai_help_jobs_created_total: ['counter', 'AI help : travaux créés, par domaine.'],
+  passerelle_ai_help_jobs_total: [
+    'counter',
+    'AI help : trous traités, par domaine, emplacement et issue (gardée, compilée, exécutée, refusée, impossible, indisponible).'
+  ],
+  passerelle_ai_help_upstream_seconds: ['histogram', 'AI help : durée des appels au service de modèle, par profil.'],
+  passerelle_ai_help_upstream_errors_total: [
+    'counter',
+    'AI help : appels au modèle en échec, par classe (auth, model, quota, upstream, timeout, tls, connect, format…).'
+  ],
+  passerelle_ai_help_tokens_total: ['counter', 'AI help : jetons consommés, par profil et sens (input, output).'],
+  passerelle_ai_help_budget_remaining: [
+    'gauge',
+    'AI help : jetons restants du budget du jour (tokens_per_day), par profil.'
+  ],
+  passerelle_ai_help_tls_expiry_seconds: [
+    'gauge',
+    'AI help : secondes avant l’expiration du certificat du service de modèle, par profil.'
+  ],
+  passerelle_ai_help_cache_hits_total: ['counter', 'AI help : réponses servies par le cache, sans appel au modèle.'],
+  passerelle_ai_help_accept_total: ['counter', 'AI help : propositions acceptées.'],
   process_start_time_seconds: ['gauge', 'Démarrage du processus, en secondes depuis l’epoch Unix.'],
   process_resident_memory_bytes: ['gauge', 'Mémoire résidente du processus.'],
   process_cpu_seconds_total: ['counter', 'Temps processeur utilisateur et système du processus.']
 };
-// Séries calculées à chaque relevé
+// Séries calculées à chaque relevé ; d’autres modules en inscrivent (opsLiveRegister) sans que ops.js les importe
+export function opsLiveRegister(name, fn) {
+  OPS_LIVE[name] = fn;
+}
 const OPS_LIVE = {
   passerelle_build_info: () => [[opsLabels({ version: VERSION, node: process.version }), 1]],
   passerelle_http_requests_in_flight: () => [['', opsLive.inflight]],
@@ -524,6 +565,8 @@ export function opsObserve(name, labels, seconds) {
 }
 // Les compteurs sans étiquette existent dès le démarrage, à zéro : rate() et les alertes n’attendent pas le premier événement
 const OPS_PLAIN_COUNTERS = [
+  'passerelle_ai_help_cache_hits_total',
+  'passerelle_ai_help_accept_total',
   'passerelle_validation_rejected_total',
   'passerelle_audit_events_total',
   'passerelle_audit_write_errors_total',

@@ -9,10 +9,15 @@
  * Ailleurs, PLAYWRIGHT_FROM désigne un dossier où « playwright » se résout, et PLAYWRIGHT_CHANNEL=chrome lance le Chrome
  * du poste à la place du Chromium de Playwright.
  */
+import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bundleServer } from '../../scripts/bundle.mjs';
+import { fakeModel } from '../aihelp/fake-model.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const page_ = join(ROOT, 'dist', 'passerelle.html');
@@ -184,7 +189,7 @@ await p.waitForTimeout(500);
   const title = holes ? await p.locator('#bench-ls [data-role="out"] .hole').first().getAttribute('title') : '';
   const count = await text('#bench-ls [data-role="verdict"]');
   check(
-    holes === 1 && /À TRADUIRE : filtre ruby.*✦ AI help/.test(tag) && /VRL/.test(title) && /✦ 1 blocage/.test(count),
+    holes === 1 && /À TRADUIRE : filtre ruby.*✦ AI help/.test(tag) && /VRL/.test(title) && /✦ AI help 1/.test(count),
     'AI help : le trou du filtre ruby est souligné (raison au survol) et compté dans le bandeau',
     `${holes} ${tag.slice(0, 120)} ${title} ${count.slice(0, 160)}`
   );
@@ -317,7 +322,7 @@ await p.waitForTimeout(500);
   await p.waitForTimeout(150);
   const kbCount = await text('#kb [data-role="verdict"]');
   check(
-    /✦ [5-9] blocages/.test(kbCount),
+    /✦ AI help [5-9]/.test(kbCount),
     'AI help : Kibana, la vue d’ensemble compte les blocages des deux exports',
     kbCount.slice(0, 200)
   );
@@ -582,6 +587,222 @@ await p.waitForTimeout(300);
     preview2.slice(-400)
   );
 }
+// Poids de la page : AI help ne la fait pas grossir (amorce de 2 Ko au plus, le module est servi à part)
+{
+  const budget = JSON.parse(readFileSync(join(ROOT, 'tests', 'ui', 'budget.json'), 'utf8'));
+  const size = statSync(page_).size;
+  check(
+    size <= budget.max_bytes,
+    `poids de la page : ${size} octets, budget ${budget.max_bytes} (${budget.reason})`,
+    `${size - budget.max_bytes} octets de trop`
+  );
+}
+
+/* ---------- AI help servi : la page du service, un faux modèle sur la boucle locale ---------- */
+{
+  const TMP = mkdtempSync(join(tmpdir(), 'essai-ui-aihelp-'));
+  const BIN = join(TMP, 'passerelle.cjs');
+  await bundleServer({ outfile: BIN });
+  const CODE = 'positionCaseInsensitive(message, {p1:String}) > 0';
+  const fake = await fakeModel({
+    script: (req, body) =>
+      /diagnostic/.test(JSON.stringify(body))
+        ? { content: '{"status":"ok","code":"1","assumptions":[]}' }
+        : { content: JSON.stringify({ status: 'ok', code: CODE, assumptions: ['hypothèse de test'] }) }
+  });
+  const API_TOKEN = 'jeton-aide-ui-5f1e';
+  const yaml = join(TMP, 'passerelle.yaml');
+  writeFileSync(
+    yaml,
+    `clickhouse:
+  columns: { message: String, service: 'LowCardinality(String)', timestamp: 'DateTime64(3)' }
+ai_help:
+  enabled: true
+  endpoint: ${fake.url}
+  model: qwen3-coder-30b
+server:
+  tokens:
+    - { name: aide, token: \${T_AIDE}, scopes: [ai_help] }
+`
+  );
+  const port = await new Promise(r => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => {
+      const n = s.address().port;
+      s.close(() => r(n));
+    });
+  });
+  const srv = spawn(process.execPath, [BIN, 'serve', '--listen', `127.0.0.1:${port}`], {
+    env: { PATH: process.env.PATH, PASSERELLE_UI: page_, PASSERELLE_CONFIG: yaml, T_AIDE: API_TOKEN },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let srvOut = '';
+  srv.stdout.on('data', d => {
+    srvOut += d;
+  });
+  srv.stderr.on('data', d => {
+    srvOut += d;
+  });
+  let up = false;
+  for (let i = 0; i < 100 && !up; i++) {
+    try {
+      up = (await fetch(`http://127.0.0.1:${port}/healthz`)).ok;
+    } catch {
+      await new Promise(r => setTimeout(r, 50));
+    }
+  }
+  check(
+    up,
+    'AI help servi : le service démarre avec un modèle local (boucle locale) et un jeton de portée ai_help',
+    srvOut
+  );
+  const chats = () => fake.seen.filter(x => /chat/.test(x.url) && !/diagnostic/.test(x.raw));
+  const SECRET = 'timeout-confidentiel admin@acme.fr';
+  const MLT = JSON.stringify(
+    { query: { bool: { must: [{ more_like_this: { fields: ['message'], like: SECRET } }] } } },
+    null,
+    2
+  );
+  const ps = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const perrs = [];
+  ps.on('pageerror', e => perrs.push(`pageerror ${e.message}`));
+  // Les 401 sont attendus (le service demande son jeton, que le panneau fait saisir), comme l’icône que le navigateur
+  // demande de lui-même
+  ps.on('console', m => {
+    if (m.type() === 'error' && !/status of 401/.test(m.text()) && !/favicon\.ico$/.test(m.location().url))
+      perrs.push(`console ${m.text()} (${m.location().url})`);
+  });
+  try {
+    await ps.goto(`http://127.0.0.1:${port}/`);
+    await ps.click('[data-view="dsl"]');
+    await ps.fill('#view-dsl textarea', MLT);
+    await ps.waitForTimeout(600);
+    const btn = ps.locator('#view-dsl .aih-btn').first();
+    const label = (await btn.innerText()).replace(/\s+/g, ' ');
+    check(/AI help 1/.test(label), 'AI help servi : more_like_this donne un bouton « ✦ AI help · 1 »', label);
+    const before = await ps.evaluate(() => typeof window.PasserelleAIH);
+    check(
+      before === 'undefined',
+      'AI help servi : le module n’est pas chargé tant que le bouton n’est pas utilisé',
+      before
+    );
+    await btn.click();
+    // Le service demande son jeton : il se saisit dans le panneau, reste en mémoire, la demande reprend
+    await ps.waitForSelector('.aih-drawer .aih-token input', { timeout: 5000 });
+    await ps.fill('.aih-drawer .aih-token input', API_TOKEN);
+    await ps.press('.aih-drawer .aih-token input', 'Enter');
+    await ps.waitForSelector('.aih-drawer [data-role="gate"]', { timeout: 8000 });
+    const sent = await ps.locator('.aih-drawer [data-role="preview"]').first().innerText();
+    check(
+      /\{p1:String\}/.test(sent) && !sent.includes('confidentiel') && !sent.includes('acme.fr') && chats().length === 0,
+      'AI help servi : avant le premier envoi, l’aperçu de ce qui part (masqué) et rien d’envoyé au modèle',
+      `${chats().length} envoi(s) — ${sent.slice(0, 300)}`
+    );
+    await ps.click('.aih-drawer [data-a="send"]');
+    await ps.waitForFunction(
+      () =>
+        /gardée|compilée|exécutée/.test(document.querySelector('.aih-drawer [data-role="state"]')?.textContent || ''),
+      null,
+      { timeout: 15000 }
+    );
+    const card = await ps.evaluate(() => {
+      const c = document.querySelector('.aih-drawer .aih-card');
+      return {
+        state: c.querySelector('[data-role="state"]').textContent,
+        prop: c.querySelector('[data-role="prop"]').textContent,
+        params: c.querySelector('[data-role="params"]').textContent,
+        guard: c.querySelector('[data-step="guard"]').className,
+        accept: !c.querySelector('[data-a="accept"]').disabled
+      };
+    });
+    check(
+      card.guard === 'ok' &&
+        card.accept &&
+        card.prop.includes('timeout-confidentiel') &&
+        /p1 = "timeout-confidentiel/.test(card.params) &&
+        !chats().some(x => x.raw.includes('confidentiel') || x.raw.includes('acme.fr')),
+      `AI help servi : proposition ${card.state}, garde passée, valeurs remises après contrôle, jamais envoyées au modèle`,
+      JSON.stringify(card)
+    );
+    await ps.click('.aih-drawer [data-a="accept"]');
+    await ps.waitForTimeout(500);
+    const v = await ps.locator('#view-dsl [data-role="verdict"]').first().innerText();
+    const out = await ps.locator('#view-dsl [data-role="out"]').first().innerText();
+    const after = (await ps.locator('#view-dsl .aih-btn').first().innerText()).replace(/\s+/g, ' ');
+    check(
+      /À vérifier/.test(v) &&
+        !/Prête/.test(v) &&
+        /✦ AI · (gardée|compilée|exécutée)/.test(out) &&
+        /acceptée/.test(after),
+      'AI help servi : acceptée, la traduction reste « à vérifier » et porte « ✦ AI · gardée »',
+      `${v.slice(0, 160)} || ${after} || ${out.slice(0, 300)}`
+    );
+    const stored = await ps.evaluate(() => JSON.stringify(localStorage) + JSON.stringify(sessionStorage));
+    check(
+      !stored.includes(API_TOKEN) && !stored.includes('confidentiel'),
+      'AI help servi : ni le jeton ni la proposition dans le stockage du navigateur'
+    );
+    // Kibana : le panneau s’ouvre en liste des blocages de l’export, avec ses filtres
+    await ps.keyboard.press('Escape');
+    await ps.click('[data-view="tools"]');
+    await ps.setInputFiles(
+      '#view-tools [data-role="file"]',
+      join(ROOT, 'examples', 'kibana', 'supervision_web.ndjson')
+    );
+    await ps.waitForTimeout(500);
+    await ps.click('#kb .kb-row.overview');
+    await ps.waitForTimeout(200);
+    await ps.click('#kb [data-aih="kibana"]');
+    await ps.waitForSelector('.aih-drawer .aih-sum', { timeout: 5000 });
+    const list = await ps.evaluate(() => ({
+      sum: document.querySelector('.aih-drawer .aih-sum').textContent,
+      filters: document.querySelectorAll('.aih-drawer [data-filter]').length,
+      all: !!document.querySelector('.aih-drawer [data-a="all"]'),
+      gate: !!document.querySelector('.aih-drawer [data-role="gate"]')
+    }));
+    check(
+      /\d+\s*blocages?/.test(list.sum) && list.filters === 4 && list.all && !list.gate,
+      'AI help servi : Kibana, liste des blocages, quatre filtres et « Tout proposer »',
+      JSON.stringify(list)
+    );
+    await ps.keyboard.press('Escape');
+  } catch (e) {
+    check(false, 'AI help servi : parcours complet', `${e.message.split('\n')[0]} — ${srvOut.slice(-400)}`);
+  }
+  // Téléphone : le panneau devient une feuille en bas de l’écran, sans débordement
+  {
+    const pm = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    pm.on('pageerror', e => perrs.push(`pageerror ${e.message}`));
+    await pm.goto(`http://127.0.0.1:${port}/`);
+    await pm.click('[data-view="dsl"]');
+    await pm.fill('#view-dsl textarea', MLT);
+    await pm.waitForTimeout(600);
+    await pm.click('#view-dsl .aih-btn');
+    await pm.waitForSelector('.aih-sheet', { timeout: 5000 }).catch(() => null);
+    const m = await pm.evaluate(() => {
+      const sh = document.querySelector('.aih-sheet');
+      const r = sh && sh.getBoundingClientRect();
+      return {
+        sheet: !!sh,
+        scrim: !!document.querySelector('.aih-scrim'),
+        bottom: r ? Math.round(innerHeight - r.bottom) : null,
+        width: r ? Math.round(r.width) : null,
+        overflow: document.documentElement.scrollWidth - innerWidth
+      };
+    });
+    check(
+      m.sheet && m.scrim && m.bottom === 0 && m.width <= 390 && m.overflow <= 0,
+      'AI help servi : sur téléphone, feuille en bas de l’écran avec voile, sans débordement',
+      JSON.stringify(m)
+    );
+    await pm.close();
+  }
+  check(perrs.length === 0, 'AI help servi : aucune erreur de page ni de console (CSP comprise)', perrs.join(' | '));
+  await ps.close();
+  srv.kill();
+  await fake.close();
+  rmSync(TMP, { recursive: true, force: true });
+}
+
 check(errs.length === 0, 'aucune erreur de page ni de console', errs.join(' | '));
 await browser.close();
 if (failed) {

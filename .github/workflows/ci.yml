@@ -87,7 +87,7 @@ jobs:
   # Sans Elasticsearch : les attributs (Map, JSON) donnent le résultat de la table plate, et ce que Passerelle
   # génère pour ses exemples (schéma, inventaire Kibana) s'exécute sur ClickHouse avec les valeurs attendues
   clickhouse:
-    name: Bancs ClickHouse (attributs, schéma, inventaire Kibana)
+    name: Bancs ClickHouse (attributs, schéma, inventaire Kibana, AI help)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,6 +109,13 @@ jobs:
         env:
           CLICKHOUSE_LOCAL: ${{ github.workspace }}/clickhouse local
         run: npm run test:clickhouse
+      # AI help : une proposition passe de « proposée » à « exécutée » (compilation et exécution par clickhouse local,
+      # sur des tables vides puis un jeu synthétique), contre le faux service de modèle de tests/aihelp
+      - run: npm ci
+      - name: AI help (épreuves par clickhouse local)
+        env:
+          CLICKHOUSE_LOCAL: ${{ github.workspace }}/clickhouse local
+        run: npm run test:ai-help
 
   # Le VRL des pipelines d'ingestion traduits doit compiler : Vector refuse sinon la configuration entière,
   # quel que soit le verdict de Passerelle
