@@ -159,6 +159,9 @@ Toutes les routes demandent un jeton de portée `ai_help`. Aucune ne prend d’a
 | GET | `/v1/ai-help/jobs/{id}/events` | SSE : `stage`, `token`, `check`, `result`, `done` (reprise par `Last-Event-ID`) |
 | DELETE | `/v1/ai-help/jobs/{id}` | annulation |
 | POST | `/v1/ai-help/explain` | explication en texte libre (SSE), jamais de code applicable |
+| POST | `/v1/ai-help/check` | `{ domain, input, options, hole, code }` : éprouve un code modifié à la main (mêmes épreuves, sans appel au modèle) |
+
+`POST /v1/ai-help/jobs` accepte aussi `vary` (entier, 1 à 20) : « Autre proposition ». Le cache est contourné, la graine décalée d’autant et la température portée à 0,4 au moins.
 
 Derrière un reverse proxy, le flux SSE ne doit pas être mis en tampon. Le service envoie `X-Accel-Buffering: no` (nginx), et un commentaire toutes les 15 s.
 
@@ -182,6 +185,32 @@ Codes de sortie : 0 si chaque trou envoyable a une proposition gardée, 2 si au 
   - `passerelle_ai_help_tls_expiry_seconds{profile}` ;
   - `passerelle_ai_help_cache_hits_total`.
 - **Journal d’audit** : une ligne par appel au modèle. Elle donne le jeton appelant, le profil, l’hôte, le domaine, l’emplacement, l’empreinte du trou, la taille et le SHA-256 de la demande, les jetons, la durée et l’issue. Le contenu n’y figure qu’avec `audit.requests: full`.
+
+## Dans l’interface
+
+AI help s’utilise dans la page servie par `passerelle serve`. Le fichier autonome (`dist/passerelle.html`) n’a pas de service derrière lui : son bouton mène à la section AI help de la page Configuration, qui dit comment le démarrer.
+
+### Le bouton et le panneau
+
+- **Le bouton « ✦ AI help · N »** se place dans le bandeau du verdict de chaque onglet de traduction, avec le nombre de trous ouverts et une pastille d’état du modèle (vert : joignable, orange : à vérifier, rouge : en échec, gris : jeton à saisir). Sur un verdict « non reconnue », il propose d’expliquer ou de corriger l’entrée.
+- **Le module est servi à part** (`GET /ui/aihelp.js`, autorisé par son empreinte dans la CSP de la page) et chargé au premier clic : la page ne grossit que de l’amorce, moins de 2 Ko.
+- **Le jeton de l’API** (portée `ai_help`) se saisit dans le panneau quand le service le demande. Il reste en mémoire, jamais dans le stockage du navigateur.
+- **Avant le premier envoi de la session**, le panneau montre ce qui partirait, masqué, et attend « Envoyer au modèle ». Ensuite, avec `auto: on-open`, l’ouverture du panneau lance les propositions.
+- **Une carte par trou** : la source, la proposition, les valeurs remises après contrôle (`p1 = …`), l’échelle des épreuves (Garde, Compilation, Exécution, Banc), la raison d’une épreuve non jouée, les hypothèses du modèle, le nombre d’essais et le modèle. Actions : Accepter (⏎), Autre proposition (R), Modifier (E), Écarter, Expliquer, Voir ce qui part. Les raccourcis se coupent dans le pied du panneau.
+- **Modifier** ouvre la proposition en édition ; le code modifié repasse par les mêmes épreuves (`POST /v1/ai-help/check`).
+- **Kibana** : le panneau s’ouvre sur la liste des blocages de l’export, triée par objets débloqués, avec les filtres Tous, À proposer, À relire, Acceptés et « Tout proposer ».
+- **Sur téléphone**, le panneau devient une feuille en bas de l’écran.
+
+### Une proposition acceptée
+
+- Elle remplace le marqueur dans le code produit. La ligne passe au vert, suivie de son état : `/* ✦ AI · gardée */`.
+- Le verdict reste au mieux « à vérifier » : la remarque du trou passe de « à reprendre » à « à vérifier », et le bandeau dit combien d’éléments viennent d’AI help.
+- Une entrée corrigée (`input.fix`) remplace celle de l’éditeur. C’est ensuite le moteur qui la traduit, jamais le modèle.
+- L’acceptation vaut pour la page ouverte : elle n’est ni stockée ni partagée.
+
+### Page Configuration
+
+La section AI help exporte la section `ai_help` de `passerelle.yaml`. Un jeton en clair y est refusé sur place : seule une référence `${VARIABLE}` est gardée. Servie par le service, la section propose « Tester la connexion ». Le diagnostic décrit la configuration **du service**, à comparer avec celle que la page exporte, et le service n’en prend jamais d’autre.
 
 ## Les trous
 
@@ -249,7 +278,7 @@ WITH base AS (
 SELECT throwIf(1, 'Passerelle : pipeline max_bucket à traduire') /* ✦ AI help h1 */;
 ```
 
-Dans l’interface, la ligne d’un trou est soulignée dans le code produit, avec la raison du traducteur au survol, et le bandeau du verdict compte les blocages.
+Dans l’interface, la ligne d’un trou est soulignée dans le code produit, avec la raison du traducteur au survol, et le bouton « ✦ AI help · N » du bandeau compte les trous ouverts.
 
 ### Par onglet
 

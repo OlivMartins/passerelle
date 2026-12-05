@@ -10,7 +10,7 @@ import { opsLiveRegister } from '../ops.js';
 import { aihChat } from './client.js';
 import { aihCheck, aihShown } from './config.js';
 import { aihDoctor } from './doctor.js';
-import { aihCancel, aihCreateJob, aihJob, aihJobView } from './jobs.js';
+import { aihCancel, aihCreateJob, aihJob, aihJobView, aihJudgeCode } from './jobs.js';
 import { aihPool } from './pool.js';
 
 const DOCTOR_EVERY = 5 * 60 * 1000;
@@ -201,6 +201,16 @@ export async function aihHandle(req, res, url, io) {
     // ?refresh=1 : relance le diagnostic et attend son résultat (bouton « Tester la connexion »)
     if (url.searchParams.get('refresh') === '1' && aihState.check && aihState.check.enabled) await aihRunDoctor();
     io.json(res, 200, aihStatus());
+    return true;
+  }
+  if (p === '/v1/ai-help/check') {
+    if (req.method !== 'POST') {
+      io.json(res, 405, { error: 'méthode non autorisée' });
+      return true;
+    }
+    const chk = ready();
+    const body = parseBody(await io.readBody(req));
+    io.json(res, 200, await aihJudgeCode(body, { cfg: aihState.cfg, check: chk, pool: poolOf() }));
     return true;
   }
   if (p === '/v1/ai-help/jobs' || p === '/v1/ai-help/preview' || p === '/v1/ai-help/explain') {
