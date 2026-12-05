@@ -1338,11 +1338,40 @@ function tq(ctx, q) {
   ctx.filtering = (ctx.filtering || 0) + 1;
   ctx.clauses.push(q);
   try {
-    return clauseSQL(ctx, q);
+    return maskable(ctx, q);
   } finally {
     ctx.filtering--;
     ctx.clauses.pop();
   }
+}
+/*
+ * Évaluation d’AI help (opts.mask : les sortes de clauses à masquer) : la clause est traduite, puis remplacée par un
+ * trou qui porte la traduction attendue (h.expected). Le modèle la remplit, le banc compare au SQL du moteur. Les
+ * comptes et les remarques restent ceux d’une traduction ordinaire ; seule la première clause de chaque sorte est
+ * masquée, pour un trou par cas.
+ */
+function maskable(ctx, q) {
+  const mask = ctx.opts && Array.isArray(ctx.opts.mask) ? ctx.opts.mask : null;
+  const type = isObj(q) ? Object.keys(q)[0] : '';
+  if (!mask || ctx.masking || !mask.includes(type) || (ctx.masked && ctx.masked.has(type))) return clauseSQL(ctx, q);
+  const stats = { ...ctx.stats };
+  ctx.masking = true;
+  let expected;
+  try {
+    expected = clauseSQL(ctx, q);
+  } finally {
+    ctx.masking = false;
+  }
+  if (expected === null || expected === undefined || ctx.stats.ko > stats.ko || ctx.stats.approx > stats.approx) {
+    Object.assign(ctx.stats, stats);
+    return clauseSQL(ctx, q);
+  }
+  Object.assign(ctx.stats, stats);
+  ctx.masked = ctx.masked || new Set();
+  ctx.masked.add(type);
+  const marker = todo(ctx, type, `clause ${type} masquée pour l’évaluation d’AI help`, { kind: type, source: q });
+  ctx.holes.list[ctx.holes.list.length - 1].expected = expected;
+  return marker;
 }
 function clauseSQL(ctx, q) {
   if (!isObj(q) || !Object.keys(q).length) return null;

@@ -128,6 +128,7 @@ function buildArchive() {
   const layout = [
     ['bin/passerelle', join(DIST, 'passerelle'), 0o755],
     ['systemd/passerelle.service', join(ROOT, 'packaging/passerelle.service'), 0o644],
+    ['systemd/ai-help.conf', join(ROOT, 'packaging/ai-help.conf'), 0o644],
     ['etc/passerelle.yaml', join(ROOT, 'packaging/passerelle.yaml'), 0o644],
     ['etc/passerelle.env.example', join(ROOT, 'packaging/passerelle.env.example'), 0o644],
     ['install.sh', join(ROOT, 'packaging/install.sh'), 0o755],

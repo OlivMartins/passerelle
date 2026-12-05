@@ -13,6 +13,7 @@
 import { spawn } from 'node:child_process';
 import {
   chmodSync,
+  chownSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -144,6 +145,22 @@ section('A. Contrôles de la configuration (échec fermé, correctif dans le mes
     ),
     'fichier de jeton lisible par d’autres : refusé, avec le chmod'
   );
+  // Secret Kubernetes monté en 0440 pour le groupe du pod (fsGroup) : admis si ce groupe est celui du service
+  const grp = join(TMP, 'jeton-groupe');
+  writeFileSync(grp, TOKEN);
+  chmodSync(grp, 0o640);
+  check(
+    !/model_token_file/.test(errsOf({ ...REMOTE, model_token_file: grp })),
+    'fichier de jeton lisible par le groupe du service (fsGroup) : admis',
+    errsOf({ ...REMOTE, model_token_file: grp })
+  );
+  if (process.getuid && process.getuid() === 0) {
+    chownSync(grp, 0, 54321);
+    check(
+      /lisible par d’autres que le compte du service \(droits 640\)/.test(errsOf({ ...REMOTE, model_token_file: grp })),
+      'fichier de jeton lisible par un autre groupe : refusé'
+    );
+  }
   check(
     /crt_file sans key_file/.test(errsOf({ ...REMOTE, tls: { crt_file: CERTS.ca } })),
     'tls.crt_file sans key_file : refusé'
@@ -1172,7 +1189,9 @@ section('G. Acceptations versionnées : propose → accept → rejouées sans mo
   writeFileSync(join(W, 'hostile', 'dsl', 'piege.yaml'), hostile);
   r = await at(['dsl2sql', 'requetes/', '--config', 'ci.yaml', '--ai-help', 'hostile/', '--fail-on', 'stale']);
   check(
-    r.code === 1 && /non rempli .*garde : .*fonction refusée : url\(\)/.test(r.stderr) && !r.stdout.includes('attaquant'),
+    r.code === 1 &&
+      /non rempli .*garde : .*fonction refusée : url\(\)/.test(r.stderr) &&
+      !r.stdout.includes('attaquant'),
     'acceptation hostile : refusée par la garde, rien n’est appliqué, --fail-on stale échoue',
     `${r.code} ${r.stderr.slice(0, 300)}`
   );
@@ -1196,6 +1215,114 @@ section('G. Acceptations versionnées : propose → accept → rejouées sans mo
     r.code === 1 && /--fail-on stale s’emploie avec --ai-help/.test(r.stderr),
     '--fail-on stale sans --ai-help : refusé',
     r.stderr
+  );
+  await fake.close();
+}
+
+section('H. Évaluation (ai-help eval) et traces GenAI');
+{
+  // Le faux modèle rend la bonne clause pour un term masqué, une approximation ailleurs
+  const fake = await fakeModel({
+    script: (req, body) => {
+      const last = body.messages.at(-1).content;
+      const code = /"term"/.test(last)
+        ? 'service = {p1:String}'
+        : /scripted_metric/.test(last)
+          ? 'sum(bytes)'
+          : 'positionCaseInsensitive(message, {p1:String}) > 0';
+      return {
+        content: J({ status: 'ok', code, assumptions: ['hypothèse de test'] }),
+        usage: { input: 100, output: 20 }
+      };
+    }
+  });
+  const W = join(TMP, 'eval');
+  mkdirSync(W, { recursive: true });
+  const cfgFile = join(W, 'eval.yaml');
+  writeFileSync(cfgFile, `ai_help:\n  enabled: true\n  endpoint: ${fake.url}\n  model: qwen3-coder-30b\n`);
+  let r = await cli(['ai-help', 'eval', '--config', cfgFile, '--out', join(W, 'rapport')]);
+  const rep = existsSync(join(W, 'rapport', 'ai-help-eval.json'))
+    ? JSON.parse(readFileSync(join(W, 'rapport', 'ai-help-eval.json'), 'utf8'))
+    : null;
+  const term = rep && rep.results.find(x => x.case === 'synthétique-term');
+  const real = rep && rep.results.filter(x => !x.synthetic && x.hole);
+  check(
+    r.code === 0 &&
+      rep &&
+      term &&
+      term.status === 'confirmée' &&
+      real.length >= 4 &&
+      rep.rows.some(x => x.slot === 'ch.bool' && x.guarded > 0 && x.p50_ms !== null) &&
+      readFileSync(join(W, 'rapport', 'ai-help-eval.md'), 'utf8').includes('| Profil | Emplacement |'),
+    'eval : trous réels et synthétiques, term masqué confirmé (même SQL que le moteur), rapport par emplacement',
+    `${r.code} ${rep ? J(rep.summary) : r.stderr.slice(0, 300)}`
+  );
+  r = await cli(['ai-help', 'eval', '--config', cfgFile, '--min-confirmed', '0.9']);
+  check(
+    r.code === 2 && /sous le seuil/.test(r.stderr),
+    'eval --min-confirmed : sous le seuil → code 2',
+    r.stderr.slice(-200)
+  );
+  r = await cli(['ai-help', 'eval', '--config', cfgFile, '--max-tokens', '150']);
+  check(
+    r.code === 0 && /arrêt : budget de 150 jetons/.test(r.stdout),
+    'eval --max-tokens : le budget arrête l’évaluation',
+    r.stdout.slice(0, 300)
+  );
+  // Traces : un span « chat <modèle> » aux conventions GenAI, et les épreuves ; jamais le contenu d’une demande
+  const spans = [];
+  const collector = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', d => {
+      b += d;
+    });
+    req.on('end', () => {
+      try {
+        for (const rs of JSON.parse(b).resourceSpans) for (const ss of rs.scopeSpans) spans.push(...ss.spans);
+      } catch {
+        /* rien */
+      }
+      res.end('{}');
+    });
+  });
+  await new Promise(ok => collector.listen(0, '127.0.0.1', ok));
+  const tcfg = join(W, 'traces.yaml');
+  writeFileSync(
+    tcfg,
+    `clickhouse:\n  columns: { message: String, service: String }\nai_help:\n  enabled: true\n  endpoint: ${fake.url}\n  model: qwen3-coder-30b\nserver:\n  tracing: { endpoint: 'http://127.0.0.1:${collector.address().port}/v1/traces', sample_ratio: 1 }\n`
+  );
+  const s = await serve(tcfg);
+  const SECRET = 'valeur-tres-secrete-42';
+  const job = await (
+    await fetch(`http://127.0.0.1:${s.port}/v1/ai-help/jobs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: J({
+        domain: 'dsl',
+        input: J({ query: { bool: { must: [{ more_like_this: { fields: ['message'], like: SECRET } }] } } })
+      })
+    })
+  ).json();
+  await events(s.port, `/v1/ai-help/jobs/${job.job.id}/events`, '');
+  s.proc.kill('SIGTERM');
+  await new Promise(ok => s.proc.on('exit', ok));
+  collector.close();
+  const attr = (sp, k) => {
+    const a = (sp.attributes || []).find(x => x.key === k);
+    return a ? (a.value.stringValue ?? a.value.intValue ?? a.value.doubleValue) : undefined;
+  };
+  const chat = spans.find(x => x.name === 'chat qwen3-coder-30b');
+  check(
+    chat &&
+      chat.kind === 3 &&
+      attr(chat, 'gen_ai.operation.name') === 'chat' &&
+      attr(chat, 'gen_ai.request.model') === 'qwen3-coder-30b' &&
+      attr(chat, 'server.address') === '127.0.0.1' &&
+      attr(chat, 'gen_ai.usage.input_tokens') !== undefined &&
+      spans.some(x => x.name === 'ai_help.guard') &&
+      !J(spans).includes(SECRET),
+    'traces : span « chat qwen3-coder-30b » (gen_ai.*, server.address, jetons), span de garde, aucun contenu',
+    J(spans.map(x => x.name))
   );
   await fake.close();
 }

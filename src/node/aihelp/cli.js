@@ -6,6 +6,7 @@
  *                              [--dry-run] [--out DOSSIER] [--index MOTIF]
  *   passerelle ai-help accept  <rapport.json|dossier>... --into ai-help/ [--only gardée|compilée|exécutée|confirmée]
  *   passerelle ai-help check   ai-help/ [--fail-on stale|orphan] [--format json]
+ *   passerelle ai-help eval    [--profile NOM]... [--out DOSSIER] [--max-tokens N] [--min-rate 0.6] [--min-confirmed 0.5]
  *
  * Codes de sortie : 0 tout va bien, 1 une étape échoue (ou un refus de configuration), 2 un avertissement avec --strict.
  * Le jeton ne se passe jamais en option (visible dans ps et l’historique) : model_token_file, --model-token-file ou
@@ -19,6 +20,7 @@ import { loadCfgOrFail } from '../config.js';
 import { aihAcceptCommand, aihCheckCommand, aihCliSession } from './accept.js';
 import { aihCheck } from './config.js';
 import { aihDoctor, aihDoctorText } from './doctor.js';
+import { aihEvalCommand } from './eval.js';
 import { aihCreateJob, aihJobView } from './jobs.js';
 import { aihWork } from './pool.js';
 import { aihUsage } from './routes.js';
@@ -27,7 +29,7 @@ async function doctor(o) {
   if (o.format !== undefined && o.format !== 'json')
     fail(`--format attend json pour ai-help doctor, pas « ${o.format} »`);
   const cfg = loadCfgOrFail(o);
-  const d = await aihDoctor({ cfg, profile: o.profile, cli: o, strict: !!o.strict });
+  const d = await aihDoctor({ cfg, profile: [].concat(o.profile || [])[0], cli: o, strict: !!o.strict });
   if (o.format === 'json') process.stdout.write(`${JSON.stringify(d, null, 2)}\n`);
   else process.stdout.write(`${aihDoctorText(d)}\n`);
   if (d.worst === 'err') process.exit(1);
@@ -256,5 +258,6 @@ export function aiHelpCommand(o) {
   if (sub === 'propose') return propose(o).catch(e => fail(e.message));
   if (sub === 'accept') return aihAcceptCommand(o);
   if (sub === 'check') return aihCheckCommand(o, loadCfgOrFail(o), aihUnits);
-  return fail(`sous-commande inconnue : ai-help ${sub || ''}`.trim() + ' (doctor, propose, accept, check)');
+  if (sub === 'eval') return aihEvalCommand(o, loadCfgOrFail(o)).catch(e => fail(e.message));
+  return fail(`sous-commande inconnue : ai-help ${sub || ''}`.trim() + ' (doctor, propose, accept, check, eval)');
 }

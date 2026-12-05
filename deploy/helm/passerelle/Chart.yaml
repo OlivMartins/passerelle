@@ -1,0 +1,9 @@
+apiVersion: v2
+name: passerelle
+description: Passerelle — traduction Elasticsearch/Logstash vers ClickHouse/Vector, avec AI help (désactivé par défaut)
+type: application
+version: 0.1.0
+appVersion: "1.11.0"
+home: https://github.com/OlivMartins/passerelle
+sources:
+  - https://github.com/OlivMartins/passerelle

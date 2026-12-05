@@ -82,7 +82,9 @@ export function aihTranslate(domain, input, options, cfg) {
       : null;
   switch (domain) {
     case 'dsl': {
-      const r = translateDSL(text, cfg, { index: o.index || '' });
+      // mask : l’évaluation d’AI help masque des clauses que le moteur sait traduire (trous « synthétiques »)
+      const mask = Array.isArray(o.mask) ? o.mask.filter(x => typeof x === 'string').slice(0, 16) : undefined;
+      const r = translateDSL(text, cfg, { index: o.index || '', mask });
       return one(r, r.sql);
     }
     case 'logstash': {

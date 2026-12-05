@@ -72,7 +72,7 @@ export function aihAcceptance(hole, proposal, meta) {
       guard: step('guard'),
       compile: step('compile'),
       execute: step('execute'),
-      bench: step('bench')
+      bench: step('replay')
     },
     review: { note: m.note || '' }
   };

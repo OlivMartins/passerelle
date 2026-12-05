@@ -194,6 +194,29 @@ jobs:
           VECTOR_VERSION: 0.59.0
         run: npm run test:pipelines
 
+  helm:
+    name: Chart Helm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      # Helm est fourni par l'image ubuntu-latest des exécuteurs GitHub
+      - name: Vérifier le chart (lint, rendu par défaut, rendu AI help)
+        run: |
+          helm lint deploy/helm/passerelle --set apiToken.existingSecret=passerelle-api
+          if helm template essai deploy/helm/passerelle > /dev/null 2>&1; then
+            echo "::error::le chart se rend sans jeton d'API"; exit 1
+          fi
+          helm template essai deploy/helm/passerelle --set apiToken.existingSecret=passerelle-api > defaut.yaml
+          if grep -q 'ai_help\|kind: NetworkPolicy' defaut.yaml; then echo "::error::AI help activé par défaut"; exit 1; fi
+          helm template essai deploy/helm/passerelle -f deploy/helm/ci-values.yaml > ai.yaml
+          grep -q 'model_token_file: /run/secrets/passerelle-model/model_token' ai.yaml
+          grep -q 'image: "passerelle:.*-ai-help"' ai.yaml
+          grep -q 'kind: NetworkPolicy' ai.yaml
+          grep -q 'cidr: 10.20.0.15/32' ai.yaml
+          if grep -q 'PASSERELLE_MODEL_TOKEN' ai.yaml; then echo "::error::jeton du modèle en variable"; exit 1; fi
+
   image:
     name: Image conteneur
     runs-on: ubuntu-latest
@@ -222,6 +245,12 @@ jobs:
           test "$code" = 401
           curl -fsS -X POST "http://127.0.0.1:8080/v1/translate/dsl?index=logs-*" -H "Authorization: Bearer $TOKEN" \
             --data-binary '{"query":{"term":{"service":"api"}}}' | grep -q '"verdict"'
+      # Variante AI help : clickhouse local et Vector, vérifiés à la construction, joignables par le service
+      - name: Construire la variante AI help et vérifier ses outils d'épreuve
+        run: |
+          docker build --target ai-help -t passerelle:ci-ai-help .
+          docker run --rm --entrypoint sh passerelle:ci-ai-help -c \
+            '$PASSERELLE_CLICKHOUSE_LOCAL --version && $PASSERELLE_VECTOR_BIN --version'
       - name: Journal du conteneur
         if: failure()
         run: docker logs passerelle

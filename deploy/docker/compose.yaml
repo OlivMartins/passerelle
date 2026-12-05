@@ -1,0 +1,39 @@
+# Passerelle et AI help, avec un modèle distant : docker compose up
+#
+#   export PASSERELLE_TOKEN=$(openssl rand -hex 32)          # jeton de l'API (portées : toutes)
+#   export PASSERELLE_MODEL_ENDPOINT=https://llm.interne.example
+#   export PASSERELLE_MODEL=qwen3-coder-30b
+#   install -m 0600 /dev/null model_token && printf '%s' "$JETON_DU_MODELE" > model_token
+#   sudo chown 1000:1000 model_token                         # le compte node de l'image (uid 1000)
+#   docker compose up --build
+#
+# Le jeton du modèle est un secret en fichier (/run/secrets/model_token), jamais une variable d'environnement.
+name: passerelle
+services:
+  passerelle:
+    build:
+      context: ../..
+      target: ai-help
+    image: passerelle:ai-help
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      PASSERELLE_TOKEN: ${PASSERELLE_TOKEN:?jeton de l'API requis (openssl rand -hex 32)}
+      PASSERELLE_MODEL_ENDPOINT: ${PASSERELLE_MODEL_ENDPOINT:?adresse https:// du service de modèle requise}
+      PASSERELLE_MODEL: ${PASSERELLE_MODEL:?nom du modèle requis}
+    secrets:
+      - model_token
+    volumes:
+      - ./passerelle.yaml:/etc/passerelle/passerelle.yaml:ro
+      # Les acceptations du dépôt, rejouées sans modèle sur chaque traduction
+      - ../../ai-help:/etc/passerelle/ai-help:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+secrets:
+  model_token:
+    file: ./model_token

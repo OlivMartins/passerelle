@@ -1,0 +1,72 @@
+# Passerelle sous Kubernetes. Construisez l'image (docker build -t passerelle:1.11.0 ., ou --target ai-help pour la
+# variante AI help) et poussez-la dans votre registre : le dépôt ne publie pas d'image.
+image:
+  repository: passerelle
+  tag: ""               # vide : appVersion du chart
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+replicaCount: 1
+
+# Jeton de l'API (obligatoire : le conteneur écoute sur 0.0.0.0) : un Secret existant, clé PASSERELLE_TOKEN par défaut
+apiToken:
+  existingSecret: ""
+  key: PASSERELLE_TOKEN
+
+# passerelle.yaml, sans secret ni section ai_help (celle-ci se règle plus bas, sous aiHelp)
+config: |
+  clickhouse:
+    database: logs
+    default_table: events
+
+# AI help : un modèle distant, joint en https avec un jeton monté en fichier (jamais en variable d'environnement)
+aiHelp:
+  enabled: false
+  imageTagSuffix: "-ai-help"   # la variante avec clickhouse local et Vector (docker build --target ai-help)
+  endpoint: ""                 # https://llm.interne.example
+  api: openai                  # openai | ollama
+  model: ""                    # qwen3-coder-30b
+  tokenSecret:
+    name: ""                   # Secret qui porte le jeton du modèle
+    key: model_token
+  caSecret:
+    name: ""                   # facultatif : autorité de certification privée du service de modèle
+    key: ca.crt
+  # facultatif : un ConfigMap des acceptations (fichiers YAML du dossier ai-help/), rejouées sans modèle
+  acceptedConfigMap: ""
+  tokensPerDay: 0
+  concurrency: 2
+
+service:
+  type: ClusterIP
+  port: 8080
+
+# Sortie limitée : DNS, et seulement les destinations listées (service du modèle, Elasticsearch, ClickHouse)
+networkPolicy:
+  enabled: false
+  egress:
+    model: []          # - to: [{ ipBlock: { cidr: 10.20.0.15/32 } }]
+                       #   ports: [{ protocol: TCP, port: 443 }]
+    elasticsearch: []
+    clickhouse: []
+  dns: true
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { memory: 1Gi }
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile: { type: RuntimeDefault }
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

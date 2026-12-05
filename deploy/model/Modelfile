@@ -1,0 +1,8 @@
+# Modèle de référence pour AI help (Ollama). Les paramètres sont versionnés ici plutôt que réglés à la main :
+#   ollama create passerelle-qwen3-coder -f Modelfile
+# num_ctx doit couvrir ai_help.context (Ollama tronque sans prévenir au-delà) ; température 0 et graine fixe pour des
+# propositions reproductibles (le cache d'AI help s'appuie dessus).
+FROM qwen3-coder:30b
+PARAMETER num_ctx 32768
+PARAMETER temperature 0
+PARAMETER seed 7

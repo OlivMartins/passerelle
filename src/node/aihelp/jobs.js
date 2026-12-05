@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { aihApply, aihBind, aihEngineConfig, aihUnboundParams, assistRuby } from '../../engine/index.js';
 import { expand, HttpError, log } from '../common.js';
-import { opsAuditEvent, opsInc, opsObserve } from '../ops.js';
+import { opsAuditEvent, opsInc, opsObserve, opsWithSpan } from '../ops.js';
 import { aihChat } from './client.js';
 import { aihShown } from './config.js';
 import { AIH_BENCH_SKIP, aihLang, aihOracleGuard, aihOracleSql, aihOracleVrl } from './oracles.js';
@@ -242,6 +242,8 @@ async function run(job, ctx) {
 }
 function profileFor(ctx, slot) {
   const chk = ctx.check;
+  // L’évaluation (CLI) impose un profil nommé ; le service suit les routes
+  if (ctx.profile) return chk.profiles.get(ctx.profile) || chk.profiles.get('default');
   const name = (chk.profiles.get('default') && ctx.cfg.ai_help.routes && ctx.cfg.ai_help.routes[slot]) || 'default';
   return chk.profiles.get(name) || chk.profiles.get('default');
 }
@@ -312,12 +314,42 @@ async function runHole(job, it, ctx) {
         const pv = job.vary
           ? Object.assign({}, p, { seed: p.seed + job.vary, temperature: Math.max(p.temperature, 0.4) })
           : p;
-        res = await aihChat(pv, {
-          messages,
-          schema: it.req.schema,
-          signal: job.abort.signal,
-          onToken: t => emit(job, 'token', { hole: h.id, text: t })
-        });
+        // Trace OpenTelemetry selon les conventions GenAI : le modèle, l’hôte, les jetons ; jamais le contenu
+        const shown = aihShown(pv);
+        const [addr, port] = shown.host.split(/:(?=\d+$)/);
+        res = await opsWithSpan(
+          `chat ${pv.model}`,
+          3,
+          {
+            'gen_ai.operation.name': 'chat',
+            'gen_ai.system': pv.api === 'ollama' ? 'ollama' : 'openai',
+            'gen_ai.provider.name': pv.api === 'ollama' ? 'ollama' : 'openai',
+            'gen_ai.request.model': pv.model,
+            'gen_ai.request.temperature': pv.temperature,
+            'gen_ai.request.seed': pv.seed,
+            'gen_ai.request.max_tokens': pv.max_output_tokens,
+            'server.address': addr,
+            'server.port': port ? Number(port) : undefined,
+            'passerelle.ai_help.profile': p.name,
+            'passerelle.ai_help.slot': h.slot,
+            'passerelle.ai_help.attempt': n
+          },
+          async span => {
+            const out = await aihChat(pv, {
+              messages,
+              schema: it.req.schema,
+              signal: job.abort.signal,
+              onToken: t => emit(job, 'token', { hole: h.id, text: t })
+            });
+            if (span)
+              Object.assign(span.attrs, {
+                'gen_ai.response.model': out.model,
+                'gen_ai.usage.input_tokens': out.usage.input,
+                'gen_ai.usage.output_tokens': out.usage.output
+              });
+            return out;
+          }
+        );
       } catch (e) {
         opsInc('passerelle_ai_help_upstream_errors_total', { class: e.cls || 'autre' });
         audit(ctx, job, h, p, it.req, null, Date.now() - t0, `erreur ${e.cls || ''}`.trim(), messages);
@@ -399,7 +431,17 @@ async function judge(job, it, ctx, rawCode, meta, p, lang) {
     return c.status !== 'err';
   };
   const code = String(rawCode).trim();
-  if (!check(aihOracleGuard(h, code))) {
+  const guard = await opsWithSpan(
+    'ai_help.guard',
+    1,
+    { 'passerelle.ai_help.step': 'guard', 'passerelle.ai_help.slot': h.slot },
+    async span => {
+      const g = aihOracleGuard(h, code);
+      if (span) span.attrs['passerelle.ai_help.outcome'] = g.status;
+      return g;
+    }
+  );
+  if (!check(guard)) {
     attempt.error = attempt.checks.at(-1).detail;
     return false;
   }

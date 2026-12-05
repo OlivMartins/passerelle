@@ -1,0 +1,17 @@
+# Modèle local pour les tests d'AI help : Ollama sur la boucle locale (127.0.0.1:11434), en http, sans jeton.
+#   docker compose up -d
+#   docker compose exec ollama ollama pull qwen3-coder:30b
+#   docker compose exec ollama ollama create passerelle-qwen3-coder -f /modelfile/Modelfile
+#   npm run test:ai-help:local      # le banc d'AI help contre ce modèle (« ignoré » s'il n'est pas joignable)
+# Ce cas n'affaiblit pas le cas distant : http:// et un jeton facultatif ne sont admis que sur la boucle locale.
+name: passerelle-modele-local
+services:
+  ollama:
+    image: ollama/ollama:0.12.3
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - modeles:/root/.ollama
+      - ../Modelfile:/modelfile/Modelfile:ro
+volumes:
+  modeles: {}

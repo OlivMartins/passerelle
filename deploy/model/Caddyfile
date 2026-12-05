@@ -1,0 +1,12 @@
+# Le service de modèle, derrière un proxy TLS qui exige un jeton (Authorization: Bearer …). Passerelle s'y connecte en
+# https://{$MODEL_HOST} avec ai_help.model_token_file ; Ollama n'écoute que sur le réseau interne de la composition.
+{$MODEL_HOST} {
+	tls {$TLS_CERT} {$TLS_KEY}
+	@jeton header Authorization "Bearer {$MODEL_TOKEN}"
+	handle @jeton {
+		reverse_proxy ollama:11434 {
+			flush_interval -1
+		}
+	}
+	respond "jeton refusé" 401
+}

@@ -1,0 +1,8 @@
+# AI help contre le modèle local de deploy/model/local (tests) : http:// admis parce que la boucle locale
+ai_help:
+  enabled: true
+  endpoint: http://127.0.0.1:11434
+  api: ollama
+  model: passerelle-qwen3-coder
+  context: 32768
+  timeout: 300

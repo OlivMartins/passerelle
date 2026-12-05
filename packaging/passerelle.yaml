@@ -69,11 +69,14 @@ vector:
 #   api: openai                       # openai (vLLM, llama.cpp, LM Studio, LiteLLM, fournisseurs) | ollama
 #   model: qwen3-coder-30b
 #   model_token: '${PASSERELLE_MODEL_TOKEN}'   # jamais en clair ; ou model_token_file (secret Docker, LoadCredential systemd)
+#   # model_token_file: ${CREDENTIALS_DIRECTORY}/model_token   # avec /usr/local/share/doc/passerelle/ai-help.conf
+#   # cache_dir: ${CACHE_DIRECTORY}
 #   tls: { ca_file: /etc/passerelle/llm-ca.pem }
 #   context: 32768
 #   timeout: 120
 #   tokens_per_day: 0                 # 0 : sans limite
 #   data: { literals: mask }          # valeurs des requêtes masquées à l'envoi, remises après contrôle
+#   accepted_dir: /etc/passerelle/ai-help   # propositions acceptées, rejouées sans modèle sur chaque traduction
 # Aide aux cas « à reprendre » (passerelle assist) : un modèle local, facultatif, joint seulement avec --local-model.
 # Section remplacée par ai_help (lue jusqu'à 2.0, avec un avertissement) :
 # assist:

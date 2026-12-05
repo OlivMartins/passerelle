@@ -955,6 +955,7 @@ Utilisation :
   passerelle ai-help propose <dsl|kibana|grafana|watcher|logstash|ingest|logs|schema|analyzers> <entrées>... [--config FICHIER] [--dry-run] [--index MOTIF] [--out DOSSIER] [--ai-help ai-help/]
   passerelle ai-help accept  <rapport.ai-help.json|dossier>... --into ai-help/ [--only gardée|compilée|exécutée|confirmée]
   passerelle ai-help check   ai-help/ [--config FICHIER] [--fail-on stale|orphan] [--format json]
+  passerelle ai-help eval    [--config FICHIER] [--profile NOM]... [--out DOSSIER] [--max-tokens N] [--min-rate 0.6] [--min-confirmed 0.5]
   passerelle check-config [--config FICHIER] [--quiet] [--strict]
   passerelle version
 
@@ -1021,7 +1022,10 @@ const OPTIONS = {
   'model-api': { type: 'string' },
   model: { type: 'string' },
   'model-token-file': { type: 'string' },
-  profile: { type: 'string' },
+  profile: { type: 'string', multiple: true },
+  'max-tokens': { type: 'string' },
+  'min-rate': { type: 'string' },
+  'min-confirmed': { type: 'string' },
   'dry-run': { type: 'boolean' },
   replay: { type: 'boolean' },
   ignore: { type: 'string', multiple: true },

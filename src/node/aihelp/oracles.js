@@ -12,6 +12,7 @@
  */
 import { execFile } from 'node:child_process';
 import { aihGuard, AIH_SLOTS, chIdent, toYAML } from '../../engine/index.js';
+import { opsWithSpan } from '../ops.js';
 import { validateVector } from '../vector.js';
 
 /* ---------- clickhouse local ---------- */
@@ -125,7 +126,15 @@ export async function aihOracleSql(hole, code, applied, holes) {
       )
     ];
   if (!list.length) return skip('aucune instruction à éprouver');
-  const plan = await chLocal(`${d.ddl}\n${list.map(s => `EXPLAIN PLAN ${s};`).join('\n')}`);
+  // Un span par épreuve (traces OpenTelemetry), sans le SQL : l’emplacement, l’étape et l’issue
+  const attrs = step => ({
+    'passerelle.ai_help.step': step,
+    'passerelle.ai_help.slot': hole.slot,
+    'db.system': 'clickhouse'
+  });
+  const plan = await opsWithSpan('ai_help.compile', 1, attrs('compile'), () =>
+    chLocal(`${d.ddl}\n${list.map(s => `EXPLAIN PLAN ${s};`).join('\n')}`)
+  );
   if (plan.missing) return skip(plan.error);
   if (!plan.ok)
     return [
@@ -137,8 +146,10 @@ export async function aihOracleSql(hole, code, applied, holes) {
     status: 'ok',
     detail: `clickhouse local : ${list.length} instruction${list.length > 1 ? 's' : ''}, tables vides`
   };
-  const run = await chLocal(
-    `${d.ddl}\nINSERT INTO ${d.full} SELECT * FROM generateRandom('${d.structure.replace(/'/g, "\\'")}', 7, 16, 3) LIMIT 200;\n${list.map(s => `SELECT count() FROM (${s});`).join('\n')}`
+  const run = await opsWithSpan('ai_help.execute', 1, attrs('execute'), () =>
+    chLocal(
+      `${d.ddl}\nINSERT INTO ${d.full} SELECT * FROM generateRandom('${d.structure.replace(/'/g, "\\'")}', 7, 16, 3) LIMIT 200;\n${list.map(s => `SELECT count() FROM (${s});`).join('\n')}`
+    )
   );
   return [
     compile,
@@ -176,3 +187,54 @@ export const AIH_BENCH_SKIP = {
   detail: 'banc Elasticsearch / ClickHouse : pas encore joué par AI help'
 };
 export const aihLang = slot => (AIH_SLOTS[slot] || {}).lang || 'sql';
+
+/*
+ * Évaluation : une proposition (déjà reliée à ses valeurs) contre la traduction du moteur, pour un trou synthétique
+ * (ch.bool). Les deux conditions sont jugées ligne à ligne sur un jeu synthétique tiré des types, enrichi des valeurs
+ * citées par la source (sans elles, une égalité serait fausse partout, des deux côtés). Rend
+ * { state: confirmée|différente|non comparée, detail }.
+ */
+export async function aihCompareSql(hole, proposal, expected, literals) {
+  const ctx = hole.context || {};
+  const norm = x =>
+    String(x)
+      .replace(/\s+/g, ' ')
+      .replace(/^\((.*)\)$/, '$1')
+      .trim();
+  if (norm(proposal) === norm(expected)) return { state: 'confirmée', detail: 'même SQL que le moteur' };
+  const cmd = chLocalCommand();
+  const d = ddlFor(ctx.table, ctx.columns);
+  if (!cmd || !d || hole.slot !== 'ch.bool')
+    return {
+      state: 'non comparée',
+      detail: !cmd ? 'clickhouse local non disponible' : !d ? 'schéma inconnu' : `emplacement ${hole.slot}`
+    };
+  const cols = Object.entries(ctx.columns);
+  const str = cols.filter(([, t]) => /String/.test(t)).map(([c]) => c);
+  const num = cols.filter(([, t]) => /Int|Float|Decimal/.test(t) && !/Array/.test(t)).map(([c]) => c);
+  const q = v => `'${String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  const rows = [];
+  for (const v of (literals || []).slice(0, 12)) {
+    if (typeof v === 'number' || /^-?\d+(\.\d+)?$/.test(String(v)))
+      for (const c of num)
+        for (const n of [Number(v) - 1, Number(v), Number(v) + 1]) rows.push(`(${chIdent(c)}) VALUES (${n})`);
+    else for (const c of str) rows.push(`(${chIdent(c)}) VALUES (${q(v)})`);
+  }
+  const sql = [
+    d.ddl,
+    `INSERT INTO ${d.full} SELECT * FROM generateRandom('${d.structure.replace(/'/g, "\\'")}', 7, 16, 3) LIMIT 300;`,
+    ...rows.slice(0, 400).map(r => `INSERT INTO ${d.full} ${r};`),
+    `SELECT count(), countIf(ifNull(toUInt8(${expected}), 2) != ifNull(toUInt8(${proposal}), 2)) FROM ${d.full} FORMAT TSV;`
+  ].join('\n');
+  const r = await opsWithSpan(
+    'ai_help.bench',
+    1,
+    { 'passerelle.ai_help.step': 'bench', 'db.system': 'clickhouse' },
+    () => chLocal(sql)
+  );
+  if (!r.ok) return { state: 'non comparée', detail: r.error };
+  const [n, diff] = r.out.trim().split('\n').pop().split('\t').map(Number);
+  return diff === 0
+    ? { state: 'confirmée', detail: `même résultat que le moteur sur ${n} lignes synthétiques` }
+    : { state: 'différente', detail: `${diff} ligne(s) sur ${n} jugées autrement que par le moteur` };
+}

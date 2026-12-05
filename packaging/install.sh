@@ -94,6 +94,8 @@ for f in LICENSE NOTICE THIRD_PARTY_LICENSES/nodejs.txt; do
   if [ -f "$HERE/$f" ]; then install -m 0644 "$HERE/$f" "$DOC/$(basename "$f")"; fi
 done
 install -m 0644 "$HERE/systemd/passerelle.service" "$UNIT"
+# AI help : la surcharge systemd (jeton par LoadCredential, cache) reste un exemple, à installer une fois le modèle prêt
+if [ -f "$HERE/systemd/ai-help.conf" ]; then install -m 0644 "$HERE/systemd/ai-help.conf" "$DOC/ai-help.conf"; fi
 
 "$BIN" check-config --quiet --config "$ETC/passerelle.yaml" 2>/dev/null || { "$BIN" check-config --quiet --config "$ETC/passerelle.yaml" || true; die "la configuration $ETC/passerelle.yaml est invalide"; }
 
