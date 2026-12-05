@@ -1317,11 +1317,16 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
   const textLayers = ds.textBased && isObj(ds.textBased.layers) ? Object.values(ds.textBased.layers).filter(isObj) : [];
   if (textLayers.length || (isObj(st.query) && st.query.esql !== undefined)) {
     const q = (textLayers[0] && textLayers[0].query && textLayers[0].query.esql) || (st.query && st.query.esql) || '';
-    base.issues.push({
-      kind: 'todo',
-      label: 'Lens en ES|QL',
-      detail: `Une visualisation ES|QL se réécrit en SQL ClickHouse : la traduction automatique lit KQL, Lucene et le DSL.${q ? ` Requête : ${q}` : ''}`
-    });
+    base.issues.push(
+      Object.assign(
+        {
+          kind: 'todo',
+          label: 'Lens en ES|QL',
+          detail: `Une visualisation ES|QL se réécrit en SQL ClickHouse : la traduction automatique lit KQL, Lucene et le DSL.${q ? ` Requête : ${q}` : ''}`
+        },
+        q ? textQuery(base, 'esql', q, '') : {}
+      )
+    );
     return out;
   }
   if (!formBased || !isObj(formBased.layers) || !Object.keys(formBased.layers).length) {
@@ -2237,11 +2242,17 @@ function analyzeSearch(o, ctx, opts) {
     base.issues = e.issues;
     const src = searchSourceOf(o, ta, opts.prefix, ctx.views, e.issues);
     if (ta.isTextBasedQuery || (isObj(src.query) && src.query.esql !== undefined)) {
-      e.issues.push({
-        kind: 'todo',
-        label: 'recherche ES|QL',
-        detail: `Une recherche ES|QL se réécrit en SQL ClickHouse.${isObj(src.query) && src.query.esql ? ` Requête : ${src.query.esql}` : ''}`
-      });
+      const q = isObj(src.query) && src.query.esql ? String(src.query.esql) : '';
+      e.issues.push(
+        Object.assign(
+          {
+            kind: 'todo',
+            label: 'recherche ES|QL',
+            detail: `Une recherche ES|QL se réécrit en SQL ClickHouse.${q ? ` Requête : ${q}` : ''}`
+          },
+          q ? textQuery(ctx, 'esql', q, '') : {}
+        )
+      );
       continue;
     }
     const env = envFor(base, src.view);
@@ -2498,13 +2509,32 @@ function analyzeSecurityRule(o, ctx) {
         label: 'seuil de cardinalité',
         detail: 'Le seuil porte sur un nombre de valeurs distinctes : HAVING uniqExact(…) à écrire.'
       });
-  } else
-    e.issues.push({
+  } else {
+    const issue = {
       kind: 'todo',
       label: `règle de détection ${t}`,
       detail: `${{ eql: 'Une séquence EQL', esql: 'Une requête ES|QL', machine_learning: 'Une détection par apprentissage automatique', threat_match: 'Une correspondance avec des indicateurs de menace', new_terms: 'Une détection de nouvelles valeurs' }[t] || 'Ce type de règle'} se réécrit dans l’outil cible.${a.query ? ` Requête : ${String(a.query).slice(0, 300)}` : ''}`
-    });
+    };
+    // AI help : une requête ES|QL ou EQL devient un trou ch.statement, sur la table de ses index (un SELECT sur base)
+    if ((t === 'eql' || t === 'esql') && a.query)
+      Object.assign(issue, textQuery(ctx, t, a.query, [].concat(a.index || []).join(',')));
+    e.issues.push(issue);
+  }
   return [e];
+}
+// L’index d’une requête ES|QL : FROM motif[, motif] | …
+const esqlIndex = q => {
+  const m = /^\s*FROM\s+([^|\s]+(?:\s*,\s*[^|\s]+)*)/i.exec(String(q));
+  return m ? m[1].replace(/\s+/g, '') : '';
+};
+/*
+ * AI help : la source d’un trou ES|QL ou EQL (le code de la requête, ses littéraux masqués à l’envoi) et la table de ses
+ * index, lue par la CTE base du contrat ch.statement. Rend { source, table }, à joindre au blocage de l’objet.
+ */
+function textQuery(ctx, language, code, index) {
+  const idx = index || (language === 'esql' ? esqlIndex(code) : '');
+  const { table } = resolveTable({ cfg: ctx.cfg, notes: { add() {} } }, idx);
+  return { source: { language, code: String(code), index: idx }, table };
 }
 /*
  * Panneaux de tableau de bord. Depuis Kibana 9.4, 21 types de panneaux changent de nom (embeddable/common/bwc/
@@ -2966,7 +2996,7 @@ export function kibanaInventory(text, cfg, opts) {
   );
   const inv = summarize(read, entries, ignored, cfg, opts);
   // AI help : un trou partagé par plusieurs objets ne se traite qu’une fois ; tri par nombre d’objets débloqués
-  inv.holes = aihEntryHoles('kibana', entries);
+  inv.holes = aihEntryHoles('kibana', entries, cfg);
   return inv;
 }
 function scoreEntry(x) {

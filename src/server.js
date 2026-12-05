@@ -75,6 +75,7 @@ import { esClient, verifyCommand } from './node/verify.js';
 import { assistCommand } from './node/assist.js';
 import { aiHelpCommand } from './node/aihelp/cli.js';
 import { aihCliApply, aihCliEnd, aihCliSession, aihLoadAcceptances } from './node/aihelp/accept.js';
+import { mcpServe } from './node/mcp.js';
 import { aihCheck } from './node/aihelp/config.js';
 import { aihConfigure, aihHandle, aihStop } from './node/aihelp/routes.js';
 import { aihWorkerMain } from './node/aihelp/pool.js';
@@ -952,10 +953,11 @@ Utilisation :
   passerelle assist ruby     <pipeline.conf|dossier>... [--sample FICHIER (--logstash-bin CHEMIN | --reference FICHIER|DOSSIER)] [--local-model] [--ignore CHAMP]... [--out DOSSIER] [--no-values] [--strict]
   passerelle assist painless <pipeline.yml|dossier>... [--sample FICHIER --reference FICHIER] [--local-model] [--ignore CHAMP]... [--out DOSSIER] [--no-values] [--strict]
   passerelle ai-help doctor  [--config FICHIER] [--profile NOM] [--strict] [--format json] [--model-endpoint URL] [--model NOM] [--model-token-file FICHIER]
-  passerelle ai-help propose <dsl|kibana|grafana|watcher|logstash|ingest|logs|schema|analyzers> <entrées>... [--config FICHIER] [--dry-run] [--index MOTIF] [--out DOSSIER] [--ai-help ai-help/]
+  passerelle ai-help propose <dsl|kibana|grafana|watcher|logstash|ingest|logs|schema|analyzers> <entrées>... [--config FICHIER] [--dry-run] [--index MOTIF] [--out DOSSIER] [--ai-help ai-help/] [--consent lignes]
   passerelle ai-help accept  <rapport.ai-help.json|dossier>... --into ai-help/ [--only gardée|compilée|exécutée|confirmée]
   passerelle ai-help check   ai-help/ [--config FICHIER] [--fail-on stale|orphan] [--format json]
   passerelle ai-help eval    [--config FICHIER] [--profile NOM]... [--out DOSSIER] [--max-tokens N] [--min-rate 0.6] [--min-confirmed 0.5]
+  passerelle mcp         [--config FICHIER]   serveur MCP (stdio) : outils passerelle_holes et passerelle_check_proposal
   passerelle check-config [--config FICHIER] [--quiet] [--strict]
   passerelle version
 
@@ -1026,6 +1028,7 @@ const OPTIONS = {
   'max-tokens': { type: 'string' },
   'min-rate': { type: 'string' },
   'min-confirmed': { type: 'string' },
+  consent: { type: 'string' },
   'dry-run': { type: 'boolean' },
   replay: { type: 'boolean' },
   ignore: { type: 'string', multiple: true },
@@ -1764,6 +1767,9 @@ function main(argv) {
       return assistCommand(o);
     case 'ai-help':
       return aiHelpCommand(o);
+    // Serveur MCP sur l’entrée et la sortie standard : les trous et l’épreuve des propositions, sans modèle
+    case 'mcp':
+      return mcpServe(loadCfgOrFail(o));
     case 'check-config': {
       const file = o.config || process.env.PASSERELLE_CONFIG || null;
       let cfg;

@@ -26,14 +26,19 @@ try {
   });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
 } catch (e) {
-  process.stdout.write(`ignoré : aucun modèle local joignable sur ${endpoint} (${e.cause ? e.cause.code || e.cause.message : e.message})\n`);
+  process.stdout.write(
+    `ignoré : aucun modèle local joignable sur ${endpoint} (${e.cause ? e.cause.code || e.cause.message : e.message})\n`
+  );
   process.exit(0);
 }
 const TMP = mkdtempSync(join(tmpdir(), 'aih-local-'));
 const BIN = join(TMP, 'passerelle.cjs');
 await bundleServer({ outfile: BIN });
 const cfg = join(TMP, 'passerelle.yaml');
-writeFileSync(cfg, `ai_help:\n  enabled: true\n  endpoint: ${endpoint}\n  api: ${api}\n  model: ${model}\n  timeout: 300\n`);
+writeFileSync(
+  cfg,
+  `ai_help:\n  enabled: true\n  endpoint: ${endpoint}\n  api: ${api}\n  model: ${model}\n  timeout: 300\n`
+);
 const run = args => spawnSync(process.execPath, [BIN, ...args], { stdio: 'inherit', env: process.env });
 const doc = run(['ai-help', 'doctor', '--config', cfg]);
 if (doc.status === 1) {

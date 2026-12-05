@@ -10,7 +10,7 @@ import { opsLiveRegister } from '../ops.js';
 import { aihChat } from './client.js';
 import { aihCheck, aihShown } from './config.js';
 import { aihDoctor } from './doctor.js';
-import { aihCancel, aihCreateJob, aihJob, aihJobView, aihJudgeCode } from './jobs.js';
+import { aihCancel, aihConsent, aihCreateJob, aihJob, aihJobView, aihJudgeCode } from './jobs.js';
 import { aihPool } from './pool.js';
 
 const DOCTOR_EVERY = 5 * 60 * 1000;
@@ -236,6 +236,8 @@ export async function aihHandle(req, res, url, io) {
     const def = chk.profiles.get('default');
     if (!def.data.domains.includes(body.domain))
       throw new HttpError(403, `domaine « ${body.domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`);
+    // L’aperçu n’envoie rien : il montre justement ce que le consentement couvrirait ; l’explication, elle, envoie
+    if (p === '/v1/ai-help/explain') aihConsent(body);
     const prep = await poolOf().run({
       op: 'prepare',
       domain: String(body.domain || ''),

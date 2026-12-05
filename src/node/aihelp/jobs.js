@@ -12,12 +12,20 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { aihApply, aihBind, aihEngineConfig, aihUnboundParams, assistRuby } from '../../engine/index.js';
+import {
+  aihApply,
+  aihBind,
+  aihEngineConfig,
+  aihUnboundParams,
+  assistRuby,
+  DEFAULT_CONFIG
+} from '../../engine/index.js';
 import { expand, HttpError, log } from '../common.js';
 import { opsAuditEvent, opsInc, opsObserve, opsWithSpan } from '../ops.js';
 import { aihChat } from './client.js';
 import { aihShown } from './config.js';
 import { AIH_BENCH_SKIP, aihLang, aihOracleGuard, aihOracleSql, aihOracleVrl } from './oracles.js';
+import { aihWork } from './pool.js';
 
 const JOBS = new Map();
 const MAX_JOBS = 200;
@@ -140,6 +148,17 @@ export function aihJobView(job) {
   };
 }
 export const aihJob = id => JOBS.get(id) || null;
+/*
+ * Log vers Vector : un trou vrl.parse enverrait des lignes de journal (masquées). Il faut deux accords : l’exploitant
+ * met « logs » dans ai_help.data.domains, et l’utilisateur consent à chaque demande (consent: "lignes").
+ */
+export function aihConsent(b) {
+  if (b && b.domain === 'logs' && b.consent !== 'lignes')
+    throw new HttpError(
+      403,
+      'Log vers Vector : les lignes non reconnues partiraient vers le modèle (masquées : adresses, courriels, secrets remplacés). Renvoyez la demande avec consent: "lignes" si l’utilisateur y consent.'
+    );
+}
 function sweep() {
   const now = Date.now();
   for (const [id, j] of JOBS) if (j.state !== 'running' && now - j.created > JOB_TTL) JOBS.delete(id);
@@ -164,6 +183,7 @@ export async function aihCreateJob(body, ctx) {
     );
   if (!def.data.domains.includes(b.domain))
     throw new HttpError(403, `domaine « ${b.domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`);
+  aihConsent(b);
   if (typeof b.input !== 'string' || !b.input.trim()) throw new HttpError(400, 'input attendu : le texte à traduire');
   // Règle anti-SSRF : aucune adresse de modèle ne vient de la requête ; seule la configuration du service compte
   const cfg = aihEngineConfig(ctx.cfg, b.engine_config);
@@ -240,11 +260,13 @@ async function run(job, ctx) {
     emit(job, 'done', { state: 'done' });
   }
 }
-function profileFor(ctx, slot) {
+// Le profil d’un trou : la route de sa sorte (esql, eql…), sinon celle de son emplacement, sinon le profil par défaut
+function profileFor(ctx, slot, kind) {
   const chk = ctx.check;
   // L’évaluation (CLI) impose un profil nommé ; le service suit les routes
   if (ctx.profile) return chk.profiles.get(ctx.profile) || chk.profiles.get('default');
-  const name = (chk.profiles.get('default') && ctx.cfg.ai_help.routes && ctx.cfg.ai_help.routes[slot]) || 'default';
+  const routes = (chk.profiles.get('default') && ctx.cfg.ai_help.routes) || {};
+  const name = (kind && routes[kind]) || routes[slot] || 'default';
   return chk.profiles.get(name) || chk.profiles.get('default');
 }
 
@@ -267,7 +289,7 @@ async function runHole(job, it, ctx) {
     it.why = it.req.error;
     return;
   }
-  const p = profileFor(ctx, h.slot);
+  const p = profileFor(ctx, h.slot, h.kind);
   const lang = aihLang(h.slot);
   // Règles d’abord, quand elles savent (sous-ensemble de Ruby) : aucun appel au modèle
   if (h.assist === 'rules' && h.kind === 'ruby' && typeof h.source === 'string') {
@@ -550,6 +572,65 @@ export async function aihJudgeCode(body, ctx) {
     why: ok ? '' : attempt.error,
     proposal: it.proposal,
     checks: attempt.checks
+  };
+}
+
+/*
+ * Éprouver un code proposé hors du service (outil MCP passerelle_check_proposal) : les mêmes épreuves que pour une
+ * proposition du modèle, sans modèle ni configuration ai_help. Le code peut porter ses valeurs, ou les paramètres
+ * {pN:String} de la source masquée (passerelle_holes), reliés après la garde. Rend { status, why, proposal, checks, hole }.
+ */
+export async function aihProve(b, cfg, data) {
+  const d = Object.assign({}, DEFAULT_CONFIG.ai_help.data, data || {});
+  const prep = aihWork({
+    op: 'prepare',
+    domain: String(b.domain || ''),
+    input: String(b.input || ''),
+    options: b.options || {},
+    cfg,
+    ai: { literals: d.literals, redact: d.redact, schema: d.schema, max_request_bytes: d.max_request_bytes }
+  });
+  const h = prep.holes.find(x => x.id === String(b.hole));
+  if (!h) return { status: 'refusée', why: `trou inconnu dans cette traduction : ${b.hole}`, checks: [], hole: null };
+  if (h.slot === 'input.fix' || typeof b.code !== 'string' || !b.code.trim())
+    return {
+      status: 'refusée',
+      why: h.slot === 'input.fix' ? 'une entrée corrigée se traduit, elle ne s’éprouve pas' : 'code attendu',
+      checks: [],
+      hole: h
+    };
+  const placeholders = aihUnboundParams(b.code).length > 0;
+  const job = {
+    id: 'mcp',
+    domain: b.domain,
+    masking: placeholders ? { literals: d.literals, redact: d.redact } : { literals: 'keep', redact: [] },
+    events: [],
+    listeners: new Set(),
+    allHoles: prep.holes
+  };
+  const it = {
+    hole: h,
+    req: prep.requests[h.id] || { params: {}, redactions: {} },
+    text: prep.texts[h.id] || null,
+    status: 'en attente',
+    attempts: []
+  };
+  const attempt = { n: 1, checks: [], code: b.code };
+  const ok = await judge(
+    job,
+    it,
+    {},
+    b.code,
+    { assumptions: [], origin: { source: 'mcp' }, attempt },
+    null,
+    aihLang(h.slot)
+  );
+  return {
+    status: ok ? it.status : 'refusée',
+    why: ok ? '' : attempt.error,
+    proposal: it.proposal,
+    checks: attempt.checks,
+    hole: h
   };
 }
 

@@ -18,6 +18,7 @@ transforms:
       .resources = object(.resources) ?? {}
       # Format non reconnu : la ligne reste dans .message. À compléter avec parse_regex ou parse_grok.
       .attributes."log.parse.error" = "format non reconnu par Passerelle"
+      # À REPRENDRE : lignes non reconnues — ✦ AI help h1
 sinks:
   sortie:
     type: console

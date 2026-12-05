@@ -19,6 +19,8 @@ const ui = {
   filter: 'all',
   detail: null,
   previewSeen: false,
+  // Log vers Vector : accord de l’utilisateur pour envoyer des lignes de journal (masquées), pour cette page
+  consent: false,
   pending: null,
   btn: null
 };
@@ -406,8 +408,9 @@ async function open(b) {
     );
     return;
   }
-  // Avant le premier envoi de la session : ce qui part, masqué, sans rien envoyer
-  if (!ui.previewSeen && !ctx.list) {
+  // Avant le premier envoi de la session : ce qui part, masqué, sans rien envoyer. Log vers Vector : les lignes de
+  // journal ne partent qu’avec l’accord explicite de l’utilisateur, demandé à chaque fois
+  if ((!ui.previewSeen || (ctx.domain === 'logs' && !ui.consent)) && !ctx.list) {
     const first = ctx.holes.find(h => h.assist === 'model');
     if (first) await preview(ui.cards.get(first.id), true);
     return;
@@ -443,6 +446,7 @@ async function run(cards, vary) {
     holes: cards.map(c => c.hole.id)
   };
   if (vary) body.vary = vary;
+  if (ctx.domain === 'logs' && ui.consent) body.consent = 'lignes';
   try {
     const j = await apiJSON('/v1/ai-help/jobs', { method: 'POST', body: JSON.stringify(body) });
     say('Demande envoyée au modèle');
@@ -548,11 +552,18 @@ async function preview(c, gate) {
     pre.textContent = r
       ? `${r.bytes} octets, valeurs ${j.literals === 'mask' ? 'masquées' : 'telles quelles'} (${r.parameters.join(', ') || 'aucune'})\n\n${r.messages.map(m => `[${m.role}]\n${m.content}`).join('\n\n')}`
       : 'Rien ne part pour ce trou.';
-    if (gate)
+    if (gate) {
+      const logs = ui.ctx.domain === 'logs';
       $('.aih-body', ui.panel).insertAdjacentHTML(
         'afterbegin',
-        '<div class="aih-note" data-role="gate">Premier envoi de la session : voici ce qui partirait vers le modèle (« Voir ce qui part »). <button class="btn primary" type="button" data-a="send">Envoyer au modèle</button></div>'
+        `<div class="aih-note" data-role="gate">${logs ? 'Log vers Vector : les lignes non reconnues partiraient vers le modèle, masquées (adresses, courriels, secrets remplacés). <label><input type="checkbox" data-role="consent"> J’accepte de les envoyer</label> ' : 'Premier envoi de la session : voici ce qui partirait vers le modèle (« Voir ce qui part »). '}<button class="btn primary" type="button" data-a="send"${logs ? ' disabled' : ''}>Envoyer au modèle</button></div>`
       );
+      const box = $('[data-role="consent"]', ui.panel);
+      if (box)
+        box.addEventListener('change', () => {
+          $('[data-a="send"]', ui.panel).disabled = !box.checked;
+        });
+    }
   } catch (e) {
     if (e.status === 401) ui.pending = () => preview(c, gate);
     pre.textContent = `Aperçu indisponible : ${e.message}`;
@@ -686,7 +697,8 @@ async function explain(c) {
           input: ctx.input,
           options: ctx.options,
           engine_config: engineConfig(),
-          hole: c.hole.id
+          hole: c.hole.id,
+          consent: ctx.domain === 'logs' && ui.consent ? 'lignes' : undefined
         })
       },
       (type, d) => {
@@ -721,6 +733,9 @@ function onClick(e) {
   }
   if (a === 'send') {
     const g = $('[data-role="gate"]', ui.panel);
+    const box = g && $('[data-role="consent"]', g);
+    if (box && !box.checked) return;
+    if (box) ui.consent = true;
     if (g) g.remove();
     // L’aperçu a servi : il se replie, « Voir ce qui part » le rouvre
     ui.panel.querySelectorAll('[data-role="preview"]').forEach(x => {

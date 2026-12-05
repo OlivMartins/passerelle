@@ -3,7 +3,7 @@
  *
  *   passerelle ai-help doctor  [--profile NOM] [--strict] [--format json]
  *   passerelle ai-help propose <dsl|kibana|grafana|watcher|logstash|ingest|logs|schema|analyzers> <entrées>...
- *                              [--dry-run] [--out DOSSIER] [--index MOTIF]
+ *                              [--dry-run] [--out DOSSIER] [--index MOTIF] [--ai-help ai-help/] [--consent lignes]
  *   passerelle ai-help accept  <rapport.json|dossier>... --into ai-help/ [--only gardée|compilée|exécutée|confirmée]
  *   passerelle ai-help check   ai-help/ [--fail-on stale|orphan] [--format json]
  *   passerelle ai-help eval    [--profile NOM]... [--out DOSSIER] [--max-tokens N] [--min-rate 0.6] [--min-confirmed 0.5]
@@ -166,6 +166,10 @@ async function propose(o) {
   if (!o['dry-run'] && chk.errors.length) fail(`configuration ai_help refusée :\n  - ${chk.errors.join('\n  - ')}`);
   if (!def.data.domains.includes(domain))
     fail(`domaine « ${domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`);
+  if (domain === 'logs' && !o['dry-run'] && o.consent !== 'lignes')
+    fail(
+      'Log vers Vector : les lignes non reconnues partiraient vers le modèle (masquées). Voyez-les avec --dry-run, puis ajoutez --consent lignes.'
+    );
   const units = aihUnits(domain, o._);
   if (!units.length) fail('aucun fichier correspondant trouvé');
   if (o.out) outDir(o.out);
@@ -222,7 +226,7 @@ async function propose(o) {
       holes = open.map(h => h.id);
     }
     const job = await aihCreateJob(
-      { domain, input, options, holes },
+      { domain, input, options, holes, consent: o.consent },
       {
         cfg,
         check: Object.assign({}, chk, { enabled: true }),

@@ -233,11 +233,13 @@ export function aihFill(r, acceptances) {
         const e = r.entries.find(x => x.key === o.object);
         if (!e) continue;
         e.queries = e.queries || [];
+        const ctx2 = h.context || {};
         e.queries.push({
           title: `${h.kind} : proposition AI help (${h.id})`,
           verdict: 'review',
           notes: [{ level: 'warn', title: 'Proposition AI help acceptée, à vérifier', detail: h.reason }],
-          sql: `${bound.trim()} /* ✦ ${label} */`,
+          // La CTE base que le contrat ch.statement promet : la table des index de l’objet
+          sql: `${ctx2.table ? `WITH base AS (\n    SELECT *\n    FROM ${ctx2.table}\n)\n` : ''}${bound.trim()} /* ✦ ${label} */`,
           holes: []
         });
         seen.n++;

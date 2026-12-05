@@ -112,12 +112,10 @@ export function aihTranslate(domain, input, options, cfg) {
       return one(r, r.yaml);
     }
     case 'logs': {
-      const r = logToVRL(text, cfg, {
-        name: o.name || 'journal',
-        convention: o.convention,
-        timezone: o.timezone,
-        format: o.format
-      });
+      // Les options absentes gardent leur valeur par défaut (une clé undefined l’écraserait : « format inconnu »)
+      const lo = { name: o.name || 'journal' };
+      for (const k of ['convention', 'timezone', 'format']) if (typeof o[k] === 'string' && o[k]) lo[k] = o[k];
+      const r = logToVRL(text, cfg, lo);
       return one(r, r.yaml);
     }
     case 'schema':

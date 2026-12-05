@@ -639,6 +639,8 @@ ai_help:
   enabled: true
   endpoint: ${fake.url}
   model: qwen3-coder-30b
+  data:
+    domains: [dsl, kibana, logs]
 server:
   tokens:
     - { name: aide, token: \${T_AIDE}, scopes: [ai_help] }
@@ -800,7 +802,7 @@ server:
         cliLine.includes("'timeout-confidentiel admin@acme.fr'") &&
         uiText.includes(cliLine),
       'AI help servi : « Exporter ai-help/ », rejoué par la CLI sans modèle, donne la même ligne que l’interface',
-      `${accName || Object.keys(files).join(",")} ${cliOut.code} ${cliLine}`
+      `${accName || Object.keys(files).join(',')} ${cliOut.code} ${cliLine}`
     );
     // Kibana : le panneau s’ouvre en liste des blocages de l’export, avec ses filtres
     await ps.keyboard.press('Escape');
@@ -824,6 +826,21 @@ server:
       /\d+\s*blocages?/.test(list.sum) && list.filters === 4 && list.all && !list.gate,
       'AI help servi : Kibana, liste des blocages, quatre filtres et « Tout proposer »',
       JSON.stringify(list)
+    );
+    await ps.keyboard.press('Escape');
+    // Log vers Vector : les lignes ne partent qu’avec l’accord explicite de l’utilisateur (case à cocher)
+    await ps.click('[data-view="logs"]');
+    await ps.fill('#view-logs textarea', 'ZQ|42|x=1|BLOB alpha\nZQ|43|x=2|BLOB beta\nZQ|44|x=3|BLOB gamma');
+    await ps.waitForTimeout(600);
+    await ps.click('#view-logs .aih-btn');
+    await ps.waitForSelector('.aih-drawer [data-role="consent"]', { timeout: 5000 });
+    const sendOff = await ps.evaluate(() => document.querySelector('.aih-drawer [data-a="send"]').disabled);
+    await ps.check('.aih-drawer [data-role="consent"]');
+    const sendOn = await ps.evaluate(() => !document.querySelector('.aih-drawer [data-a="send"]').disabled);
+    check(
+      sendOff && sendOn,
+      'AI help servi : Log vers Vector, « Envoyer au modèle » attend la case « J’accepte de les envoyer »',
+      `${sendOff} ${sendOn}`
     );
     await ps.keyboard.press('Escape');
   } catch (e) {

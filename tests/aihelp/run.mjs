@@ -1327,6 +1327,192 @@ section('H. Évaluation (ai-help eval) et traces GenAI');
   await fake.close();
 }
 
+section('I. Options : MCP, Log vers Vector avec consentement, ES|QL et EQL vers un profil « raisonnement »');
+{
+  // Serveur MCP sans SDK : JSON-RPC 2.0, un message par ligne
+  const MLT_IN = J({ query: { bool: { must: [{ more_like_this: { fields: ['message'], like: 'délai dépassé' } }] } } });
+  const msgs = [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {} } },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'passerelle_holes', arguments: { domain: 'dsl', input: MLT_IN } }
+    },
+    {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'passerelle_check_proposal',
+        arguments: {
+          domain: 'dsl',
+          input: MLT_IN,
+          hole: 'h1',
+          code: 'positionCaseInsensitive(message, {p1:String}) > 0',
+          source: 'requetes/mlt.json'
+        }
+      }
+    },
+    {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: {
+        name: 'passerelle_check_proposal',
+        arguments: {
+          domain: 'dsl',
+          input: MLT_IN,
+          hole: 'h1',
+          code: "message IN (SELECT c1 FROM url('http://x/y', CSV, 'c1 String'))"
+        }
+      }
+    },
+    { jsonrpc: '2.0', id: 6, method: 'inconnue' }
+  ];
+  const out = await new Promise(resolve => {
+    const p = spawn(process.execPath, [BIN, 'mcp'], {
+      env: { PATH: process.env.PATH },
+      stdio: ['pipe', 'pipe', 'pipe']
+    });
+    let o = '';
+    p.stdout.on('data', d => {
+      o += d;
+    });
+    p.on('exit', () => resolve(o));
+    p.stdin.write(`${msgs.map(m => J(m)).join('\n')}\nceci n’est pas du JSON\n`);
+    p.stdin.end();
+  });
+  const res = out
+    .split('\n')
+    .filter(Boolean)
+    .map(l => JSON.parse(l));
+  const byId = id => res.find(r => r.id === id);
+  const holes = byId(3) && byId(3).result.structuredContent;
+  const good = byId(4) && byId(4).result.structuredContent;
+  const bad = byId(5) && byId(5).result.structuredContent;
+  check(
+    byId(1) &&
+      byId(1).result.serverInfo.name === 'passerelle' &&
+      byId(1).result.capabilities.tools &&
+      byId(2)
+        .result.tools.map(t => t.name)
+        .join(',') === 'passerelle_holes,passerelle_check_proposal' &&
+      !res.some(r => r.id === undefined && !r.error),
+    'MCP : initialize, tools/list (passerelle_holes, passerelle_check_proposal), notification sans réponse',
+    out.slice(0, 300)
+  );
+  check(
+    holes &&
+      holes.holes[0].slot === 'ch.bool' &&
+      J(holes.holes[0].masked).includes('{p1:String}') &&
+      holes.holes[0].contract &&
+      good.status === 'gardée' &&
+      good.code.includes("'délai dépassé'") &&
+      /ai-help\/dsl\/requetes\/mlt\.json\/more_like_this-[0-9a-f]{12}\.yaml$/.test(good.acceptance.path) &&
+      aihReadAcceptance(yamlLoad(good.acceptance.yaml)).ok,
+    'MCP : passerelle_holes (contrat, source masquée) puis passerelle_check_proposal → gardée, acceptance YAML pour ai-help/',
+    J(good).slice(0, 300)
+  );
+  check(
+    bad &&
+      bad.status === 'refusée' &&
+      /url\(\)/.test(bad.why) &&
+      !bad.acceptance &&
+      byId(6).error.code === -32601 &&
+      res.some(r => r.error && r.error.code === -32700),
+    'MCP : une proposition hostile est refusée par la garde ; méthode inconnue -32601, JSON illisible -32700',
+    J(bad)
+  );
+
+  // Un faux modèle qui répond selon la sorte du trou, et dit quel modèle (profil) il a servi
+  const seenModels = {};
+  const fake = await fakeModel({
+    script: (req, body) => {
+      const last = body.messages.at(-1).content;
+      const kind = (/Sorte : (\S+)/.exec(last) || [])[1] || '';
+      seenModels[kind] = body.model;
+      const code =
+        kind === 'eql'
+          ? 'SELECT `user.name`, count() AS n FROM base GROUP BY `user.name`'
+          : /vrl\.parse/.test(last)
+            ? "parsed, err = parse_regex(.message, r'^ZQ\\|(?P<n>\\d+)')\nif err == null { .n = parsed.n; del(.error); .tags = [] }"
+            : 'positionCaseInsensitive(message, {p1:String}) > 0';
+      return { content: J({ status: 'ok', code, assumptions: ['hypothèse de test'] }) };
+    }
+  });
+  const W = join(TMP, 'options');
+  mkdirSync(W, { recursive: true });
+  const cfgFile = join(W, 'options.yaml');
+  writeFileSync(
+    cfgFile,
+    `clickhouse:
+  columns: { '@timestamp': 'DateTime64(3)', 'user.name': String, 'event.category': String, 'event.outcome': String, 'url.path': String }
+ai_help:
+  enabled: true
+  endpoint: ${fake.url}
+  model: modele-courant
+  data:
+    domains: [dsl, kibana, logs]
+  profiles:
+    raisonnement: { model: modele-raisonnement, reasoning: true, timeout: 300 }
+  routes: { esql: raisonnement, eql: raisonnement }
+`
+  );
+  const s = await serve(cfgFile);
+  const post = async body =>
+    fetch(`http://127.0.0.1:${s.port}/v1/ai-help/jobs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: J(body)
+    });
+  const LOGS = 'ZQ|42|x=1|BLOB alpha\nZQ|43|x=2|BLOB beta\nZQ|44|x=3|BLOB gamma';
+  let r = await post({ domain: 'logs', input: LOGS, options: { convention: 'ecs' } });
+  const refusal = await r.json();
+  check(
+    r.status === 403 && /consent: "lignes"/.test(refusal.error),
+    'Log vers Vector : sans consentement explicite, aucune ligne ne part (403)',
+    J(refusal)
+  );
+  r = await post({ domain: 'logs', input: LOGS, options: { convention: 'ecs' }, consent: 'lignes' });
+  let job = await r.json();
+  let ev = await events(s.port, `/v1/ai-help/jobs/${job.job.id}/events`, '');
+  const lr = ev.find(e => e.type === 'result');
+  check(
+    r.status === 202 &&
+      lr &&
+      ['gardée', 'compilée'].includes(lr.data.status) &&
+      lr.data.proposal.applied.includes('parse_regex') &&
+      lr.data.proposal.applied.includes('# ✦ AI · h1 (proposition, à vérifier)'),
+    'Log vers Vector : avec consent: "lignes", le trou vrl.parse est rempli après la marque d’échec',
+    J(lr && lr.data).slice(0, 300)
+  );
+  // ES|QL et EQL : trous ch.statement sur la table des index, servis par le profil « raisonnement »
+  const KB = readFileSync(join(ROOT, 'examples', 'kibana', 'regles_detection.ndjson'), 'utf8');
+  r = await post({ domain: 'kibana', input: KB });
+  job = await r.json();
+  ev = await events(s.port, `/v1/ai-help/jobs/${job.job.id}/events`, '');
+  const eqlId = job.job.holes.find(h => h.kind === 'eql');
+  const eql = eqlId && ev.filter(e => e.type === 'result').find(e => e.data.hole === eqlId.id);
+  check(
+    eql && ['gardée', 'compilée', 'exécutée'].includes(eql.data.status) && seenModels.eql === 'modele-raisonnement',
+    'EQL : un SELECT sur la CTE base, gardé, servi par le profil « raisonnement » (routes.eql)',
+    `${J(seenModels)} ${J(eql && eql.data).slice(0, 200)}`
+  );
+  s.proc.kill('SIGTERM');
+  r = await cli(['ai-help', 'propose', 'logs', join(W, 'x.log'), '--config', cfgFile]);
+  writeFileSync(join(W, 'x.log'), LOGS);
+  r = await cli(['ai-help', 'propose', 'logs', join(W, 'x.log'), '--config', cfgFile]);
+  check(
+    r.code === 1 && /--consent lignes/.test(r.stderr),
+    'propose logs : sans --consent lignes, refusé (avec --dry-run pour voir)',
+    r.stderr
+  );
+  await fake.close();
+}
+
 rmSync(TMP, { recursive: true, force: true });
 process.stdout.write(`\n${failures ? `${failures} échec(s)` : 'tout est vert'}\n`);
 process.exit(failures ? 1 : 0);
