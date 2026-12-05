@@ -499,7 +499,8 @@ function serve(opts) {
             lists: r.lists,
             notes: r.notes,
             coverage: coverage(r.stats),
-            summary: r.sentence
+            summary: r.sentence,
+            ai_help: { holes: r.holes }
           });
         }
         case '/v1/translate/logstash': {
@@ -515,7 +516,8 @@ function serve(opts) {
             coverage: coverage(r.stats),
             topology: r.graph,
             env: r.env,
-            summary: r.sentence
+            summary: r.sentence,
+            ai_help: { holes: r.holes }
           });
         }
         case '/v1/translate/logstash/pipelines': {
@@ -561,7 +563,8 @@ function serve(opts) {
             topology: r.graph,
             env: r.env,
             summary: r.sentence,
-            pipelines: r.pipelines
+            pipelines: r.pipelines,
+            ai_help: { holes: r.holes }
           });
         }
         case '/v1/translate/ingest': {
@@ -592,7 +595,8 @@ function serve(opts) {
             coverage: coverage(r.stats),
             topology: r.graph,
             summary: r.sentence,
-            pipelines: r.pipelines.map(({ vrl, ...p }) => p)
+            pipelines: r.pipelines.map(({ vrl, ...p }) => p),
+            ai_help: { holes: r.holes }
           });
         }
         case '/v1/translate/log': {
@@ -621,7 +625,8 @@ function serve(opts) {
             tests: r.tests,
             notes: r.notes,
             coverage: coverage(r.stats),
-            summary: r.sentence
+            summary: r.sentence,
+            ai_help: { holes: r.holes }
           });
         }
         case '/v1/inventory/kibana': {
@@ -682,7 +687,13 @@ function serve(opts) {
             });
           if (url.searchParams.get('format') === 'md')
             return send(res, 200, grafanaReportMarkdown(r), { 'content-type': 'text/markdown; charset=utf-8' });
-          return json(res, 200, { verdict: r.verdict, summary: r.summary, report: r.report, dashboard: r.dashboard });
+          return json(res, 200, {
+            verdict: r.verdict,
+            summary: r.summary,
+            report: r.report,
+            dashboard: r.dashboard,
+            ai_help: { holes: r.holes }
+          });
         }
         case '/v1/schema/ddl': {
           // Corps : un mapping, un modèle d'index ou une réponse d'API (texte ou JSON), ou JSON { "files": { "nom": "contenu" } }
@@ -712,7 +723,8 @@ function serve(opts) {
             tables: r.tables.map(t => ({ table: t.table, error: t.error || null })),
             notes: r.notes,
             coverage: coverage(r.stats),
-            summary: r.sentence
+            summary: r.sentence,
+            ai_help: { holes: r.holes }
           });
         }
         case '/v1/schema/analyzers': {
@@ -725,7 +737,7 @@ function serve(opts) {
           const rep = anReport(r.tables, sp.get('text') || undefined, sp.get('field') || undefined);
           if (sp.get('format') === 'md')
             return send(res, 200, rep.markdown, { 'content-type': 'text/markdown; charset=utf-8' });
-          return json(res, 200, { verdict: rep.verdict, plans: rep.plans });
+          return json(res, 200, { verdict: rep.verdict, plans: rep.plans, ai_help: { holes: rep.holes } });
         }
         case '/v1/validate/vector':
           return json(res, 200, await limited(() => validateVector(body, url.searchParams.get('format') || 'yaml')));

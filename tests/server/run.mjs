@@ -304,6 +304,21 @@ try {
     'traduction DSL : verdict et paramètres renvoyés',
     r.body.slice(0, 200)
   );
+  // AI help : les trous de la traduction accompagnent le verdict, sans en changer l’énumération
+  r = await request(prod, 'POST', '/v1/translate/dsl', {
+    body: JSON.stringify({ query: { more_like_this: { fields: ['message'], like: 'timeout' } } }),
+    headers: auth
+  });
+  check(
+    r.status === 200 &&
+      r.json.verdict === 'todo' &&
+      r.json.ai_help.holes.length === 1 &&
+      r.json.ai_help.holes[0].kind === 'more_like_this' &&
+      r.json.ai_help.holes[0].slot === 'ch.bool' &&
+      r.json.sql.includes(r.json.ai_help.holes[0].marker),
+    'traduction DSL : ai_help.holes rend le trou, son emplacement et son marqueur',
+    r.body.slice(0, 300)
+  );
   r = await request(prod, 'POST', '/v1/translate/dsl', {
     body: JSON.stringify({ query: { bool: { filtre: [] } } }),
     headers: auth

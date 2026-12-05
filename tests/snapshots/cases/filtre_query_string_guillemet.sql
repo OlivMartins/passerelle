@@ -5,4 +5,4 @@
 SELECT
     count() AS total
 FROM logs.events
-WHERE throwIf(1, 'Passerelle : query_string à traduire');
+WHERE throwIf(1, 'Passerelle : query_string à traduire') /* ✦ AI help h1 */;

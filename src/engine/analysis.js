@@ -1,6 +1,7 @@
 /* Passerelle — moteur partie 8 : analyseurs personnalisés d’Elasticsearch (aperçu et plan ClickHouse) */
 import { chIdent, chStr, escRe } from './base.js';
 import { esTokens } from './dsl.js';
+import { aihHolesFromNotes } from './aihelp/holes.js';
 
 /*
  * Un champ text est découpé en mots par son analyseur : caractères filtrés (char_filter), découpage (tokenizer),
@@ -1048,5 +1049,19 @@ export function anReport(tables, sample, only) {
         );
     }
   }
-  return { plans, markdown: L.join('\n'), verdict };
+  // AI help : un analyseur ou un filtre sans équivalent devient un trou ch.expr (expression de normalisation) ;
+  // ce qui demande un dictionnaire ou une langue reste une explication
+  const holes = aihHolesFromNotes(
+    'analyzers',
+    plans.flatMap(p => p.notes || []),
+    {
+      slot: 'ch.expr',
+      kind: n => n.title.replace(/ non traduit$/, ''),
+      assist: n =>
+        /langue|stemmer|dictionnaire|synonym|hunspell|rétrospection|anticipation/i.test(`${n.title} ${n.detail}`)
+          ? 'explain'
+          : 'model'
+    }
+  );
+  return { plans, markdown: L.join('\n'), verdict, holes };
 }

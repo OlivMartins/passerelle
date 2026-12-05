@@ -248,6 +248,9 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
   const add = list => diffs.push(...list);
   for (const s of t.statements) {
     const q = await io.sql(s.sql);
+    // Instruction-trou d’AI help (agrégation ou pipeline non traduits, « … : à reprendre (h2) ») : elle s’arrête par
+    // construction sur le message de Passerelle. Ce n’est pas une erreur de ClickHouse, et rien n’est à comparer.
+    if (q.error && /: à reprendre \(h\d+\)$/.test(s.title) && /Passerelle : .* à traduire/.test(q.error)) continue;
     if (q.error) {
       failed = true;
       diffs.push({

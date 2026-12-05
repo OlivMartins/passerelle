@@ -28,3 +28,12 @@ WHERE service IN (SELECT svc FROM top_svc)
 GROUP BY svc, h
 ORDER BY svc_doc_count DESC, svc, doc_count DESC, h ASC
 LIMIT 3 BY svc;
+
+-- pipeline max_bucket : à reprendre (h1)
+WITH base AS (
+    SELECT
+        *
+    FROM logs.events
+    WHERE status >= 400
+)
+SELECT throwIf(1, 'Passerelle : pipeline max_bucket à traduire') /* ✦ AI help h1 */;

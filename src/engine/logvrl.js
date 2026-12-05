@@ -16,6 +16,7 @@
  */
 import { isObj, makeNotes, segName, vq, vraw } from './base.js';
 import { toTOML, toYAML } from './logstash.js';
+import { aihHoles } from './aihelp/holes.js';
 
 /* ---------- Valeurs typées : VRL distingue entier et flottant, JavaScript non ---------- */
 export class LogFloat {
@@ -2095,8 +2096,30 @@ export function logToVRL(text, cfg, options) {
     tests: tests.length,
     notes: notes.list,
     stats: { ok: stats.ok, approx: stats.approx, ko: stats.ko },
+    holes: logHoles(stats, predicted, fmt, transform),
     sentence
   };
+}
+/*
+ * AI help : les lignes qu’aucun format ne lit forment un trou vrl.parse (un bloc qui découpe .message). Il enverrait des
+ * lignes de journal au modèle : la configuration d’AI help l’exclut par défaut (ai_help.data.domains, sans « logs »).
+ */
+function logHoles(stats, predicted, fmt, transform) {
+  if (!stats.ko) return [];
+  const holes = aihHoles('logs');
+  const lines = predicted.filter(p => !p.ok).map(p => p.text);
+  const h = holes.add({
+    kind: fmt.id === 'none' ? 'format inconnu' : `lignes hors du format ${fmt.id}`,
+    slot: 'vrl.parse',
+    assist: 'model',
+    source: lines.slice(0, 20).join('\n'),
+    reason: `${stats.ko} ligne${stats.ko > 1 ? 's' : ''} non reconnue${stats.ko > 1 ? 's' : ''}`,
+    title: fmt.id === 'none' ? 'format non reconnu' : 'lignes non reconnues',
+    context: { table: '', columns: {}, cte: '', neighbours: transform || '' },
+    marker: ''
+  });
+  h.keep = true;
+  return holes.finish('');
 }
 function predictNone(conv) {
   return conv === 'otel'

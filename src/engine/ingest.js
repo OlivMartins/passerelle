@@ -2,6 +2,7 @@
 import { dissectRegex, isObj, makeNotes, P_ANG, P_TYPES, ptokens, segName, verdictOf, vq, vraw } from './base.js';
 import { compName, isoParse, joda2strf, lsList, uniq, vectorDocument } from './logstash.js';
 import { clickhouseOutput } from './sink.js';
+import { aihHoles, AIH_ANCHOR } from './aihelp/holes.js';
 
 // VRL ne lit pas la notation 1e18 : le flottant est écrit en décimal
 // Plafond de lignes recopiées pour un groupe de fonctions récursives : au-delà, Vector consomme des gigaoctets à compiler
@@ -1458,7 +1459,29 @@ class IngestGen {
     this.t.stats.ko++;
     this.t.todo = true;
     this.note('err', `${where} non traduit`, why, code);
-    this.comment(`À REPRENDRE : ${why}`);
+    const flat = String(why).replace(/[\r\n]+/g, ' ');
+    // Tri : un script ou un processeur sans équivalent, le modèle peut proposer ; une option absente ou refusée par
+    // Elasticsearch, c’est l’entrée qui est fausse (none) ; un pipeline appelé absent des fichiers, une explication
+    const painless = !!code || /painless|script/i.test(`${where} ${why}`);
+    const assist = painless
+      ? 'model'
+      : /absente|obligatoire|refuse|inconnu|attendu|sans ouverture|non fermée|une seule clé/i.test(flat)
+        ? 'none'
+        : /pipeline «/.test(flat)
+          ? 'explain'
+          : 'model';
+    const h = this.t.holes
+      ? this.t.holes.add({
+          kind: painless ? 'painless' : String(where).replace(/^.*\]\s*/, '') || String(where),
+          slot: 'vrl.block',
+          assist,
+          source: code || where,
+          reason: flat,
+          title: `${where}${this.t.pipeline ? ` (${this.t.pipeline})` : ''}`,
+          marker: id => `# À REPRENDRE : ${flat} · ${AIH_ANCHOR} ${id}`
+        })
+      : null;
+    this.comment(h ? h.marker.slice(2) : `À REPRENDRE : ${why}`);
     if (code)
       String(code)
         .split('\n')
@@ -6191,9 +6214,13 @@ export function translateIngest(inputs, cfg, opts) {
   const enrich = {};
   const stats = { ok: 0, approx: 0, ko: 0 };
   const used = new Set(['agent_in', 'aiguillage', 'bilan', 'sortie', 'echecs']);
+  // AI help : un script ou un processeur non traduit devient un trou (bloc VRL), ancré dans son commentaire « À REPRENDRE »
+  const holes = aihHoles('ingest');
   for (const name of tops) {
     const pn = makeNotes();
     const t = {
+      holes,
+      pipeline: name,
       notes: pn,
       stats: { ok: 0, approx: 0, ko: 0 },
       defs,
@@ -6421,6 +6448,7 @@ export function translateIngest(inputs, cfg, opts) {
     stats,
     graph,
     pipelines,
+    holes: holes.finish(doc.yaml),
     env: [...v.env],
     sentence: `${pipelines.length} pipeline${pipelines.length > 1 ? 's' : ''} traduit${pipelines.length > 1 ? 's' : ''} en VRL${defs.size > pipelines.length ? `, ${defs.size - pipelines.length} appelé${defs.size - pipelines.length > 1 ? 's' : ''} en place` : ''}.`
   };

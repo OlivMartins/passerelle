@@ -2,6 +2,29 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.10.0] - 2026-12-04
+
+### Ajouté
+
+- **AI help, première étape : les trous typés, dans les neuf bancs, sans modèle.** Chaque élément « à reprendre » d’une traduction devient un **trou** : sa sorte, l’emplacement à remplir (`ch.bool`, `ch.expr`, `ch.agg`, `ch.statement`, `ch.type`, `vrl.block`, `vrl.parse`, `input.fix`), un tri (`model`, `rules`, `explain`, `none`), le fragment d’origine, la raison du traducteur, le contexte strictement nécessaire (la table et ses seules colonnes, la CTE `base`) et une empreinte SHA-256 stable. Le guide : [docs/AI-HELP.md](docs/AI-HELP.md).
+  - **Requêtes** : clauses non traduites, agrégations et pipelines sans équivalent, `script_fields`, tris scriptés, champs runtime. Le banc DSL compte 16 cas à reprendre, et chacun a un trou par élément à reprendre.
+  - **Ingestion** : Painless et processeurs sans équivalent (Elasticsearch), filtres `ruby` et plugins sans équivalent (Logstash), avec le tri `rules` quand le sous-ensemble de Ruby de `passerelle assist` sait lire le filtre.
+  - **Autres sources** : Kibana (ES|QL, EQL, décalage temporel ; Vega et Maps en explication seulement), Watcher (conditions et transformations en script ; entrées `http` et chaînées en explication), Grafana, Schéma (`percolator`, `join`… → type ClickHouse), Analyseurs.
+  - **Log vers Vector** : les lignes qu’aucun format ne lit (`vrl.parse`), exclues par défaut de ce qui partira vers le modèle.
+  - Un trou partagé par plusieurs objets (Kibana, Watcher, Grafana) ne se compte qu’une fois ; la liste est triée par nombre d’objets débloqués.
+- **Ancres dans le code produit** : le marqueur d’un trou (`throwIf(1, …)`, commentaire `# À TRADUIRE`, `# À REPRENDRE`) est suivi de son ancre `✦ AI help hN`. Une proposition remplacera ce texte exact, jamais un texte retrouvé par expression régulière. `passerelle assist` lit toujours ces commentaires.
+- **Interface** : dans les trois rendus de verdict (Requêtes et Ingestion, Autres sources, Kibana), la ligne d’un trou est soulignée dans le code produit, avec la raison du traducteur au survol, et le bandeau compte les blocages (« ✦ 2 blocages »). Aucun envoi : le modèle arrive dans une prochaine version.
+- **API** : les routes `/v1/translate/*`, `/v1/schema/*` rendent `ai_help: { holes }` ; `/v1/inventory/kibana` et `/v1/translate/watcher` rendent `holes`. L’énumération des verdicts ne change pas.
+
+### Modifié
+
+- **Agrégation ou pipeline non traduits** : ils ne disparaissent plus du SQL sans marque. Une instruction explicite s’ajoute sous leur titre (« pipeline max_bucket : à reprendre (h1) »), qui lit la CTE `base` et s’arrête sur `throwIf`. Le banc différentiel ne la compare pas : elle s’arrête par construction.
+- Une mesure non traduite reste `NULL`, avec son ancre. Un `script_field` non traduit devient une colonne `NULL` ancrée, au lieu de disparaître.
+
+### Corrigé
+
+- **Titre d’une instruction SQL** : il passe par `chComment`. Un nom d’agrégation qui contenait un saut de ligne sortait du commentaire `--` (constat n° 1 de l’audit de sécurité).
+
 ## [1.9.1] - 2026-12-04
 
 ### Sécurité

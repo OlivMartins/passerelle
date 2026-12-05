@@ -1294,8 +1294,10 @@ export function assistRuby(code, opts) {
 /* ====================================================================== */
 /* Les cas : ce qu’une traduction laisse « à reprendre »                  */
 /* ====================================================================== */
-const ASSIST_HEAD_RUBY = /^(\s*)# À TRADUIRE : filtre (\w+), ligne (\d+) du pipeline Logstash$/;
-const ASSIST_HEAD_SCRIPT = /^(\s*)# À REPRENDRE : (.*)$/;
+// L’ancre d’AI help (« · ✦ AI help h3 ») peut suivre l’en-tête : elle ne fait pas partie de la raison
+const ASSIST_HEAD_RUBY =
+  /^(\s*)# À TRADUIRE : filtre (\w+), ligne (\d+) du pipeline Logstash(?: · ✦ AI help [\w-]*h\d+)?$/;
+const ASSIST_HEAD_SCRIPT = /^(\s*)# À REPRENDRE : (.*?)(?: · ✦ AI help [\w-]*h\d+)?$/;
 const ASSIST_CODE_LINE = /^\s*#   (.*)$/;
 // Vector interpole $VAR dans tout le fichier : la traduction écrit chaque $ du VRL (et de ses commentaires) $$
 const assistUndollar = x => String(x).replace(/\$\$/g, '$');
@@ -1635,4 +1637,22 @@ ${props ? `<h2>Propositions</h2>${props}` : ''}
 <p class="muted">${rep.values_hidden ? 'Les valeurs des données sont masquées : le rapport ne contient que des comptes et le code des propositions.' : 'Ce rapport peut citer des valeurs des données comparées. Relancez avec --no-values avant de le partager hors de l’organisation.'}</p>
 </main></body></html>
 `;
+}
+
+/*
+ * AI help : tri des trous qu’un traducteur laisse au modèle, quand des règles savent les remplir. Un filtre ruby que
+ * ce sous-ensemble de Ruby lit passe en « rules ». Appelé par le service et la ligne de commande (l’interface n’embarque
+ * pas les règles). Rend les trous, modifiés en place.
+ */
+export function assistTriage(holes, opts) {
+  const ns = !opts || opts.ns !== false;
+  for (const h of holes || []) {
+    if (h.kind !== 'ruby' || h.assist !== 'model' || typeof h.source !== 'string') continue;
+    try {
+      if (!assistRuby(h.source, { ns, tag: '1' }).error) h.assist = 'rules';
+    } catch {
+      /* règles en échec : le modèle reste proposé */
+    }
+  }
+  return holes;
 }

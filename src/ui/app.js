@@ -38,6 +38,28 @@ const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const verdictLabel = v => VERDICTS[v].charAt(0).toUpperCase() + VERDICTS[v].slice(1);
+/*
+ * AI help : les trous d’une traduction (moteur, aihelp/holes.js). La ligne d’un trou est soulignée dans le code produit,
+ * avec la raison du traducteur au survol ; le bandeau du verdict compte les trous.
+ */
+const holeLines = (html, holes) => {
+  if (!holes || !holes.length) return html;
+  const byId = new Map(holes.map(h => [h.id, h]));
+  return html
+    .split('\n')
+    .map(line => {
+      const m = /✦ AI help ([\w-]*h\d+)/.exec(line);
+      const h = m && byId.get(m[1]);
+      return h
+        ? `<span class="hole" data-hole="${h.id}" title="${esc(h.reason)}">${line}<span class="hole-tag">✦ AI help</span></span>`
+        : line;
+    })
+    .join('\n');
+};
+const holeCount = holes =>
+  holes && holes.length
+    ? `<span class="aih-count" data-holes="${holes.length}" title="Éléments que la traduction n’a pas su produire"><b>✦</b> ${holes.length} blocage${holes.length > 1 ? 's' : ''}</span>`
+    : '';
 const ICON_COPY =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M11 5V3.5A1 1 0 0 0 10 2.5H3.5a1 1 0 0 0-1 1V10a1 1 0 0 0 1 1H5"/></svg>';
 const store = {
@@ -517,7 +539,7 @@ function render(kind) {
     // Le verdict d’abord : il dit si la sortie part telle quelle ; le pourcentage compte des clauses
     const okWord = BENCH[kind].ok || ['direct', 'directs'];
     v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${verdict}"><i></i>${verdictLabel(verdict)}</span><span class="score">${coverage(r.stats).percent} %</span><span class="score-label">${BENCH[kind].score || 'traduit automatiquement'}</span>
-      <span class="counts"><span><i class="c-ok"></i>${ok} ${okWord[ok > 1 ? 1 : 0]}</span><span><i class="c-approx"></i>${approx} à vérifier</span><span><i class="c-ko"></i>${ko} à reprendre</span></span></div>
+      <span class="counts"><span><i class="c-ok"></i>${ok} ${okWord[ok > 1 ? 1 : 0]}</span><span><i class="c-approx"></i>${approx} à vérifier</span><span><i class="c-ko"></i>${ko} à reprendre</span>${holeCount(r.holes)}</span></div>
       <div class="gauge" role="img" aria-label="${ok} éléments traduits directement, ${approx} à vérifier, ${ko} à reprendre"><span class="c-ok" style="width:${(100 * ok) / total}%"></span><span class="c-approx" style="width:${(100 * approx) / total}%"></span><span class="c-ko" style="width:${(100 * ko) / total}%"></span></div>
       <p class="sentence">${esc(r.sentence || '')}</p>`;
   }
@@ -549,11 +571,11 @@ function render(kind) {
     out.innerHTML = r.statements
       .map(
         (s, i) =>
-          `<div class="stmt"><div class="stmt-head"><span>${esc(s.title)}</span><button class="icon-btn" type="button" data-copy-stmt="${i}" title="Copier cette requête" aria-label="Copier cette requête">${ICON_COPY}</button></div><pre class="code">${hl(s.sql + ';', 'sql')}</pre></div>`
+          `<div class="stmt"><div class="stmt-head"><span>${esc(s.title)}</span><button class="icon-btn" type="button" data-copy-stmt="${i}" title="Copier cette requête" aria-label="Copier cette requête">${ICON_COPY}</button></div><pre class="code">${holeLines(hl(s.sql + ';', 'sql'), r.holes)}</pre></div>`
       )
       .join('');
   else if (tab === 'config')
-    out.innerHTML = `<div class="stmt"><div class="stmt-head"><span>vector.${cfg.vector.format}</span><div class="seg" role="group" aria-label="Format">${['yaml', 'toml'].map(f => `<button type="button" data-format="${f}" aria-pressed="${cfg.vector.format === f}">${f.toUpperCase()}</button>`).join('')}</div></div><pre class="code">${hl(r[cfg.vector.format], cfg.vector.format)}</pre></div>`;
+    out.innerHTML = `<div class="stmt"><div class="stmt-head"><span>vector.${cfg.vector.format}</span><div class="seg" role="group" aria-label="Format">${['yaml', 'toml'].map(f => `<button type="button" data-format="${f}" aria-pressed="${cfg.vector.format === f}">${f.toUpperCase()}</button>`).join('')}</div></div><pre class="code">${holeLines(hl(r[cfg.vector.format], cfg.vector.format), r.holes)}</pre></div>`;
   else if (tab === 'notes') out.innerHTML = notesHTML(r.notes);
   else if (tab === 'vrl')
     out.innerHTML = `<div class="stmt"><div class="stmt-head"><span>${esc(r.transform)}.vrl</span><button class="icon-btn" type="button" data-copy-raw="${esc(r.vrl)}" title="Copier le VRL" aria-label="Copier le VRL">${ICON_COPY}</button></div><pre class="code">${hl(r.vrl, 'vrl')}</pre></div>`;
@@ -1455,6 +1477,7 @@ const TOOLS = {
       const md = grafanaReportMarkdown(r);
       const json = JSON.stringify(r.dashboard, null, 2);
       return {
+        holes: r.holes,
         verdict: r.verdict,
         counts: { ok: v.ready, approx: v.review, ko: v.todo + (v.unrecognized || 0) },
         sentence: `${r.summary.panels} panneau${r.summary.panels > 1 ? 'x' : ''} converti${r.summary.panels > 1 ? 's' : ''} pour le plugin ClickHouse.`,
@@ -1486,6 +1509,7 @@ const TOOLS = {
       const sqlFiles = watcherSQLFiles(rep);
       const sql = sqlFiles.map(f => f.content).join('\n') || '-- aucune requête traduite';
       return {
+        holes: rep.holes,
         verdict: s.watches ? worstOf(Object.keys(b).filter(k => b[k])) : 'ready',
         counts: { ok: b.ready, approx: b.review, ko: b.todo + b.unrecognized },
         sentence: `${nb(s.watches, 'watch à migrer', 'watches à migrer')}, ${nb(s.conditions, 'condition traduite', 'conditions traduites')} en décision SQL.${s.skipped ? ` ${nb(s.skipped, 'watch de Stack Monitoring', 'watches de Stack Monitoring')}, sans objet.` : ''}`,
@@ -1526,6 +1550,7 @@ const TOOLS = {
       if (r.error) return { error: r.error };
       if (r.empty) return { error: 'Aucun mapping lisible.' };
       return {
+        holes: r.holes,
         verdict: verdictOf(r),
         counts: r.stats,
         sentence: `${r.tables.length} table${r.tables.length > 1 ? 's' : ''} ClickHouse à créer.`,
@@ -1563,6 +1588,7 @@ const TOOLS = {
         .map(p => `-- ${p.plan.table} · ${p.plan.field} · analyseur ${p.plan.name}\n${p.plan.ddl.join('\n')}`)
         .join('\n\n');
       return {
+        holes: rep.holes,
         verdict: rep.verdict,
         counts: {
           ok: ps.filter(v => v === 'ready').length,
@@ -1666,7 +1692,7 @@ function renderTools() {
   const total = ok + approx + ko || 1;
   v.hidden = false;
   v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${r.verdict}"><i></i>${verdictLabel(r.verdict)}</span>
-    <span class="counts"><span><i class="c-ok"></i>${ok} prêt${ok > 1 ? 's' : ''}</span><span><i class="c-approx"></i>${approx} à vérifier</span><span><i class="c-ko"></i>${ko} à reprendre</span></span></div>
+    <span class="counts"><span><i class="c-ok"></i>${ok} prêt${ok > 1 ? 's' : ''}</span><span><i class="c-approx"></i>${approx} à vérifier</span><span><i class="c-ko"></i>${ko} à reprendre</span>${holeCount(r.holes)}</span></div>
     <div class="gauge" role="img" aria-label="${ok} prêts, ${approx} à vérifier, ${ko} à reprendre"><span class="c-ok" style="width:${(100 * ok) / total}%"></span><span class="c-approx" style="width:${(100 * approx) / total}%"></span><span class="c-ko" style="width:${(100 * ko) / total}%"></span></div>
     <p class="sentence">${esc(r.sentence)}</p>`;
   const cur = r.tabs.find(x => x[0] === st.tab[st.tool]) || r.tabs[0];
@@ -1680,7 +1706,9 @@ function renderTools() {
     .join('');
   const [, , kind, body] = cur;
   out.innerHTML =
-    kind === 'md' ? mdHTML(body) : `<pre class="code">${kind === 'text' ? esc(body) : hl(body, kind)}</pre>`;
+    kind === 'md'
+      ? mdHTML(body)
+      : `<pre class="code">${kind === 'text' ? esc(body) : holeLines(hl(body, kind), r.holes)}</pre>`;
 }
 function setupTools() {
   const view = $('#view-tools');
@@ -2048,7 +2076,7 @@ function renderKbOut(view) {
   const [one, many] = sel.noun;
   const ready = n => `${n} ${n > 1 ? many : one} prêt${one === 'requête' ? 'e' : ''}${n > 1 ? 's' : ''}`;
   v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${sel.verdict}"><i></i>${verdictLabel(sel.verdict)}</span>
-    ${c ? `<span class="counts"><span><i class="c-ok"></i>${ready(c.ok)}</span><span><i class="c-approx"></i>${c.approx} à vérifier</span><span><i class="c-ko"></i>${c.ko} à reprendre</span></span>` : ''}</div>
+    ${c ? `<span class="counts"><span><i class="c-ok"></i>${ready(c.ok)}</span><span><i class="c-approx"></i>${c.approx} à vérifier</span><span><i class="c-ko"></i>${c.ko} à reprendre</span>${holeCount(kbHoles(sel))}</span>` : ''}</div>
     ${c ? `<div class="gauge" role="img" aria-label="${ready(c.ok)}, ${c.approx} à vérifier, ${c.ko} à reprendre"><span class="c-ok" style="width:${(100 * c.ok) / total}%"></span><span class="c-approx" style="width:${(100 * c.approx) / total}%"></span><span class="c-ko" style="width:${(100 * c.ko) / total}%"></span></div>` : ''}
     <p class="kb-meta"><b>${esc(sel.overview ? sel.title : sel.x.title)}</b>${sel.meta ? ` · ${esc(sel.meta)}` : ''}</p>
     <p class="sentence">${esc(sel.sentence)}</p>${kbIssuesLine(sel)}`;
@@ -2070,6 +2098,14 @@ function renderKbOut(view) {
   else if (st.tab === 'synth') out.innerHTML = mdHTML(kbSynthesisMD(st.inv));
 }
 // Ce qui pèse sur l’objet lui-même, hors de ses requêtes : le verdict peut être plus sévère que celui des requêtes
+// AI help : les trous de la sélection (tous ceux de l’inventaire en vue d’ensemble, sinon ceux de l’objet et de ses panneaux)
+function kbHoles(sel) {
+  const inv = S.kibana.inv;
+  if (!inv || !inv.holes) return [];
+  if (sel.overview) return inv.holes;
+  const keys = new Set([sel.x.key, ...(sel.x.children || [])]);
+  return inv.holes.filter(h => h.objects.some(k => keys.has(k)));
+}
 function kbIssuesLine(sel) {
   if (sel.overview) return '';
   const part = (kind, label) => {
@@ -2111,7 +2147,7 @@ function kbQueriesHTML(sel, what) {
         parts.push(`<div class="stmt">${head}<pre class="code">${hl(kbConsole(q), 'json')}</pre></div>`);
       else
         parts.push(
-          `<div class="stmt">${head}${q.sql ? `<pre class="code">${hl(q.sql, 'sql')}</pre>` : `<p class="kb-none err">${esc(q.error || 'La traduction n’a pas produit de SQL.')}</p>`}</div>`
+          `<div class="stmt">${head}${q.sql ? `<pre class="code">${holeLines(hl(q.sql, 'sql'), q.holes)}</pre>` : `<p class="kb-none err">${esc(q.error || 'La traduction n’a pas produit de SQL.')}</p>`}</div>`
         );
     }
   }

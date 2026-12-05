@@ -8,7 +8,7 @@
  *   node scripts/test.mjs --update   réécrit les instantanés après un changement voulu
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync } from 'node:fs';
-import { join, dirname, sep } from 'node:path';
+import { join, dirname, posix, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CASES } from '../tests/differential/cases.mjs';
 import { INDEX, configOverride } from '../tests/differential/dataset.mjs';
@@ -2739,13 +2739,18 @@ check(
 // comme du reste du DSL)
 {
   const dir = join(ROOT, 'src/engine');
-  const files = readdirSync(dir).filter(f => f.endsWith('.js') && f !== 'index.js');
+  // Les sous-dossiers du moteur (aihelp/) en font partie : un import y est relatif au fichier, et ne sort pas de src/engine
+  const files = readdirSync(dir, { recursive: true })
+    .map(f => f.split(sep).join('/'))
+    .filter(f => f.endsWith('.js') && f !== 'index.js');
   const deps = new Map();
   const foreign = [];
   for (const f of files) {
     const targets = [];
+    const here = f.includes('/') ? f.slice(0, f.lastIndexOf('/') + 1) : '';
     for (const m of readFileSync(join(dir, f), 'utf8').matchAll(/^(?:import|export)\b[^;]*?\bfrom '([^']+)';/gm)) {
-      if (/^\.\/[\w-]+\.js$/.test(m[1])) targets.push(m[1].slice(2));
+      const rel = /^\.\.?\/[\w./-]+\.js$/.test(m[1]) ? posix.normalize(here + m[1]) : null;
+      if (rel && !rel.startsWith('..')) targets.push(rel);
       else foreign.push(`${f} → ${m[1]}`);
     }
     deps.set(f, [...new Set(targets)]);
@@ -2789,6 +2794,256 @@ check(
   const facade = readFileSync(join(dir, 'index.js'), 'utf8');
   const unexported = files.filter(f => !facade.includes(`'./${f}'`));
   check(!unexported.length, 'moteur : la façade src/engine/index.js réexporte chaque module', unexported.join(', '));
+}
+
+/* ---------- AI help : trous typés (src/engine/aihelp) ---------- */
+// Chaque élément « à reprendre » d’une traduction devient un trou typé, ou reçoit un tri justifié (explain, none)
+{
+  const C = E.DEFAULT_CONFIG;
+  check(
+    E.aihSha256('abc') === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' &&
+      E.aihSha256('') === 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    'AI help : SHA-256 du moteur conforme aux vecteurs de FIPS 180-4'
+  );
+  // Banc DSL : chaque cas « à reprendre » a autant de trous que d’éléments à reprendre
+  let todoCases = 0;
+  const unmatched = [];
+  const badSlot = [];
+  for (const c of CASES) {
+    const r = E.translateDSL(JSON.stringify(c.dsl), c.config ? E.mergeConfig(C, c.config) : C, { index: 'logs-*' });
+    if (r.error || !r.stats.ko) continue;
+    todoCases++;
+    if (r.holes.length !== r.stats.ko) unmatched.push(`${c.id} (${r.holes.length}/${r.stats.ko})`);
+    for (const h of r.holes)
+      if (!E.AIH_SLOTS[h.slot] || !E.AIH_ASSIST.includes(h.assist) || !r.sql.includes(h.marker)) badSlot.push(c.id);
+  }
+  check(
+    todoCases >= 16 && !unmatched.length,
+    `AI help : banc DSL, ${todoCases} cas à reprendre, un trou par élément à reprendre`,
+    unmatched.join(', ')
+  );
+  check(
+    !badSlot.length,
+    'AI help : chaque trou a un emplacement, un tri, et son marqueur dans le SQL',
+    badSlot.join(', ')
+  );
+
+  const MLT = {
+    query: {
+      bool: { must: [{ more_like_this: { fields: ['message'], like: 'timeout' } }, { term: { service: 'api' } }] }
+    }
+  };
+  const t1 = E.translateDSL(JSON.stringify(MLT), C, { index: 'logs-*' });
+  const h1 = t1.holes[0];
+  check(
+    t1.holes.length === 1 &&
+      h1.kind === 'more_like_this' &&
+      h1.slot === 'ch.bool' &&
+      h1.assist === 'model' &&
+      h1.context.table === 'logs.events' &&
+      h1.source.more_like_this.like === 'timeout' &&
+      /^throwIf\(1, 'Passerelle : more_like_this à traduire'\) \/\* ✦ AI help h1 \*\/$/.test(h1.marker) &&
+      /^sha256:[0-9a-f]{64}$/.test(h1.fingerprint),
+    'AI help : more_like_this → trou ch.bool, source, table, marqueur ancré, empreinte',
+    JSON.stringify(h1)
+  );
+  // Empreinte : stable d’une exécution à l’autre, insensible à la mise en forme, sensible au schéma de la table
+  const spaced = `{\n  "query" : ${JSON.stringify(MLT.query, null, 4)}\n}`;
+  const t2 = E.translateDSL(spaced, C, { index: 'logs-*' });
+  const schema = E.mergeConfig(C, {
+    clickhouse: { columns: { message: 'String', service: 'LowCardinality(String)' } }
+  });
+  const t3 = E.translateDSL(JSON.stringify(MLT), schema, { index: 'logs-*' });
+  check(
+    E.translateDSL(JSON.stringify(MLT), C, { index: 'logs-*' }).holes[0].fingerprint === h1.fingerprint &&
+      t2.holes[0].fingerprint === h1.fingerprint &&
+      t3.holes[0].fingerprint !== h1.fingerprint &&
+      t3.holes[0].context.columns.message === 'String',
+    'AI help : empreinte stable, insensible à la mise en forme, changée par le schéma de la table'
+  );
+  // Une proposition s’applique par remplacement exact du marqueur : plus aucun arrêt dans le SQL
+  const applied = t1.sql.split(h1.marker).join("(positionCaseInsensitive(message, 'timeout') > 0)");
+  check(
+    !/throwIf|AI help/.test(applied) && applied.split('positionCaseInsensitive').length - 1 === t1.statements.length,
+    'AI help : le marqueur se remplace à l’identique, dans chaque instruction qui le porte'
+  );
+  // Forme silencieuse : un pipeline non traduit devient une instruction-trou explicite, qui lit la CTE base
+  const deep = {
+    size: 0,
+    query: { range: { status: { gte: 400 } } },
+    aggs: {
+      svc: { terms: { field: 'service' }, aggs: { h: { terms: { field: 'host' } } } },
+      mx: { max_bucket: { buckets_path: 'svc>_count' } }
+    }
+  };
+  const t4 = E.translateDSL(JSON.stringify(deep), C, { index: 'logs-*' });
+  const st = t4.statements.find(x => /à reprendre \(h1\)$/.test(x.title));
+  check(
+    t4.holes.length === 1 &&
+      t4.holes[0].slot === 'ch.statement' &&
+      st &&
+      /^WITH base AS \(/.test(st.sql) &&
+      st.sql.includes(t4.holes[0].marker) &&
+      /^base AS \(/.test(t4.holes[0].context.cte) &&
+      /status >= 400/.test(t4.holes[0].context.cte),
+    'AI help : pipeline non traduit → instruction-trou sous son titre, avec la CTE base du contrat ch.statement',
+    st && st.sql
+  );
+  // Les textes d’une requête n’échappent pas du commentaire ni du littéral
+  const evil = { size: 0, aggs: { 'x */ DROP\nTABLE t --': { foo_inconnu: {} } } };
+  const t5 = E.translateDSL(JSON.stringify(evil), C, { index: 'logs-*' });
+  check(
+    !t5.error &&
+      t5.sql.split('\n').every(l => !/^\s*TABLE t/.test(l)) &&
+      t5.holes.every(h => !/\n/.test(h.marker) && t5.sql.includes(h.marker)),
+    'AI help : un nom d’agrégation hostile ne sort ni du titre (commentaire --) ni du marqueur',
+    t5.sql
+  );
+  // Tri : query_string invalide → none ; terms lookup → explain ; scripted_metric → ch.agg (NULL ancré)
+  const tri = (q, kind) => E.translateDSL(JSON.stringify(q), C, { index: 'logs-*' }).holes.find(h => h.kind === kind);
+  const qs = tri({ query: { query_string: { query: 'a AND (' } } }, 'query_string');
+  const tl = tri({ query: { terms: { user: { index: 'u', id: '1', path: 'p' } } } }, 'terms');
+  const sm = tri({ size: 0, aggs: { m: { scripted_metric: { map_script: 'x' } } } }, 'scripted_metric');
+  check(
+    qs &&
+      qs.assist === 'none' &&
+      tl &&
+      tl.assist === 'explain' &&
+      sm &&
+      sm.slot === 'ch.agg' &&
+      /^NULL \/\*/.test(sm.marker),
+    'AI help : tri des trous DSL (query_string invalide : none ; terms lookup : explain ; scripted_metric : ch.agg)'
+  );
+
+  // Logstash : un filtre ruby → bloc VRL, « rules » quand le sous-ensemble de Ruby le lit ; assist le retrouve encore
+  const ls = E.translateLogstash(rd('examples/logstash/batch.conf'), C);
+  const rb = ls.holes[0];
+  const before = rb.assist;
+  E.assistTriage(ls.holes);
+  check(
+    ls.holes.length === ls.stats.ko &&
+      rb.kind === 'ruby' &&
+      rb.slot === 'vrl.block' &&
+      before === 'model' &&
+      rb.assist === 'rules' &&
+      ls.yaml.includes(rb.marker) &&
+      E.assistCases(ls.config).length === 1,
+    'AI help : filtre ruby → trou vrl.block, « rules » après assistTriage, ancré dans « À TRADUIRE », toujours lu par passerelle assist',
+    JSON.stringify(rb)
+  );
+  const unknownRuby = E.translateLogstash(
+    "input { stdin {} }\nfilter { ruby { code => \"require 'net/http'; event.set('x', Net::HTTP.get(URI('http://a')))\" } }\noutput { stdout {} }",
+    C
+  );
+  E.assistTriage(unknownRuby.holes);
+  check(
+    unknownRuby.holes.length === 1 && unknownRuby.holes[0].assist === 'model',
+    'AI help : un Ruby hors des règles → le modèle peut proposer'
+  );
+  // Ingestion : un script Painless → bloc VRL ; une option absente → none (c’est l’entrée qui est fausse)
+  const painless = E.translateIngest(
+    [
+      {
+        name: 'p',
+        text: JSON.stringify({
+          processors: [{ script: { source: 'def x = new java.net.URL(\"http://a\"); ctx.y = x.openStream().read();' } }]
+        })
+      }
+    ],
+    C
+  );
+  const noField = E.translateIngest([{ name: 'p', text: JSON.stringify({ processors: [{ lowercase: {} }] }) }], C);
+  check(
+    painless.holes.length >= 1 &&
+      painless.holes.every(h => h.slot === 'vrl.block' && h.kind === 'painless' && h.assist === 'model') &&
+      painless.yaml.includes(painless.holes[0].marker) &&
+      noField.holes.length === 1 &&
+      noField.holes[0].assist === 'none',
+    'AI help : ingestion, Painless → vrl.block (modèle) ; option absente → none',
+    JSON.stringify(painless.holes.concat(noField.holes).map(h => [h.kind, h.assist]))
+  );
+
+  // Kibana : ES|QL et décalage temporel → le modèle ; Vega et Maps → explication ; trous réunis et triés par objets
+  const kb = E.kibanaInventory(rd('examples/kibana/supervision_web.ndjson'), C, {});
+  const byKind = k => kb.holes.find(h => h.kind === k);
+  check(
+    byKind('esql') &&
+      byKind('esql').assist === 'model' &&
+      byKind('time_shift') &&
+      byKind('time_shift').assist === 'model' &&
+      byKind('vega') &&
+      byKind('vega').assist === 'explain' &&
+      byKind('maps') &&
+      byKind('maps').assist === 'explain' &&
+      kb.holes.every((h, i) => h.id === `h${i + 1}` && h.objects.length >= 1) &&
+      kb.holes.every((h, i, a) => i === 0 || a[i - 1].objects.length >= h.objects.length),
+    'AI help : Kibana, ES|QL et time shift (modèle), Vega et Maps (explication), tri par objets débloqués',
+    kb.holes.map(h => `${h.kind}/${h.assist}/${h.objects.length}`).join(' ')
+  );
+  const eql = E.kibanaInventory(rd('examples/kibana/regles_detection.ndjson'), C, {});
+  check(
+    eql.holes.some(h => h.kind === 'eql' && h.assist === 'model'),
+    'AI help : règle EQL → le modèle peut proposer'
+  );
+  // Un trou partagé par plusieurs objets se traite une fois
+  const shared = E.aihEntryHoles('kibana', [
+    {
+      key: 'a',
+      title: 'A',
+      queries: [],
+      issues: [{ kind: 'todo', label: 'Lens en ES|QL', detail: 'FROM logs | STATS count()' }]
+    },
+    {
+      key: 'b',
+      title: 'B',
+      queries: [],
+      issues: [{ kind: 'todo', label: 'Lens en ES|QL', detail: 'FROM logs | STATS count()' }]
+    },
+    { key: 'c', title: 'C', queries: [], issues: [{ kind: 'todo', label: 'carte (Maps)', detail: 'calque' }] }
+  ]);
+  check(
+    shared.length === 2 &&
+      shared[0].kind === 'esql' &&
+      shared[0].objects.join() === 'a,b' &&
+      shared[0].occurrences.length === 2,
+    'AI help : un trou partagé par deux objets n’apparaît qu’une fois, en tête de liste'
+  );
+  // Watcher : entrée http et entrée chaînée → explication
+  const wt = E.watcherTranslate(rd('examples/watcher/watches.json'), C, {});
+  check(
+    wt.holes.some(h => h.kind === 'input_http' && h.assist === 'explain') &&
+      wt.holes.some(h => h.kind === 'input_chain' && h.assist === 'explain'),
+    'AI help : Watcher, entrée http et entrée chaînée → explication seulement',
+    wt.holes.map(h => `${h.kind}/${h.assist}`).join(' ')
+  );
+  // Grafana : les trous du DSL de chaque requête de panneau, et ses blocages propres
+  const gf = E.grafanaDashboard(rd('examples/grafana/supervision_es.json'), C, { index: 'logs-*' });
+  check(Array.isArray(gf.holes) && gf.holes.every(h => h.domain === 'grafana'), 'AI help : Grafana rend ses trous');
+  // Schéma : un type sans équivalent direct → ch.type
+  const sc = E.schemaFromElastic(
+    JSON.stringify({ mappings: { properties: { q: { type: 'percolator' }, k: { type: 'keyword' } } } }),
+    C,
+    {}
+  );
+  check(
+    sc.holes.length === 1 &&
+      sc.holes[0].kind === 'percolator' &&
+      sc.holes[0].slot === 'ch.type' &&
+      sc.holes[0].assist === 'model',
+    'AI help : schéma, percolator → trou ch.type'
+  );
+  // Log vers Vector : des lignes qu’aucun format ne lit → vrl.parse
+  const lg = E.logToVRL('blabla ### zz\n@@ 12 @@ xx\n', C, {});
+  check(
+    lg.holes.length === 1 && lg.holes[0].slot === 'vrl.parse' && lg.holes[0].domain === 'logs',
+    'AI help : Log vers Vector, format inconnu → trou vrl.parse'
+  );
+  // Entrée illisible (non reconnue) → input.fix, jamais appliquée sans clic
+  const bad = E.aihInputHole('dsl', '{"query": {"term": ', 'JSON invalide');
+  check(
+    bad.length === 1 && bad[0].slot === 'input.fix' && bad[0].assist === 'model',
+    'AI help : entrée non reconnue → trou input.fix'
+  );
 }
 
 /* ---------- Watches Elasticsearch ---------- */

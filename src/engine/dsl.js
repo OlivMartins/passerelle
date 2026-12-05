@@ -30,6 +30,7 @@ import {
   tzArg,
   zoneOf
 } from './base.js';
+import { aihHoles, aihSqlNull, aihSqlStop, aihTableColumns } from './aihelp/holes.js';
 import { applyStrictIssues, checkDSL } from './dsl-strict.js';
 import {
   bindGrafana,
@@ -184,7 +185,11 @@ export function makeDslCtx(cfg) {
     // Listes de valeurs sorties du SQL (clickhouse.lists.threshold), par nom
     lists: new Map(),
     // Modèles remplacés par des marqueurs (dsl-params.js)
-    params: []
+    params: [],
+    // AI help : trous de la traduction, et pile des clauses en cours (la source d’un trou de condition)
+    holes: aihHoles('dsl'),
+    clauses: [],
+    holeStatements: []
   };
   ctx.mapField = f => mapField(ctx, f);
   ctx.kindOf = f => {
@@ -480,13 +485,40 @@ function groupColumn(ctx, field) {
 function hasTok(f, t) {
   return `hasToken(lowerUTF8(${f}), ${chStr(t)})`;
 }
-function todo(ctx, what, detail) {
+/*
+ * Élément à reprendre. Une clause non traduite ne doit pas laisser un SQL qui s’exécute et renvoie un résultat faux
+ * (dans un must_not, l’ancien « 1 » écartait toutes les lignes) : throwIf arrête la requête avec un message explicite,
+ * y compris sous EXPLAIN. Chaque élément devient aussi un trou d’AI help (aihelp/holes.js), dont l’ancre suit le marqueur.
+ *   spec.slot    ch.bool (dans une clause, par défaut), ch.expr, ch.agg, ch.statement
+ *   spec.emit    expr : rend le throwIf ancré ; null : rend un NULL ancré (mesure, champ calculé) ;
+ *                statement : rien n’est rendu ici, une instruction-trou explicite s’ajoute sous son titre
+ *   spec.kind    la sorte (more_like_this, scripted_metric…) ; spec.source : le fragment d’origine ; spec.assist : le tri
+ */
+function todo(ctx, what, detail, spec) {
   ctx.stats.ko++;
   ctx.notes.add('err', `${what} non traduit`, detail);
-  // Une clause non traduite ne doit pas laisser un SQL qui s’exécute et renvoie un résultat faux
-  // (dans un must_not, l’ancien « 1 » écartait toutes les lignes) : throwIf arrête la requête
-  // avec un message explicite, y compris sous EXPLAIN.
-  return `throwIf(1, ${chStr(`Passerelle : ${what} à traduire`)})`;
+  const s = spec || {};
+  const clause = ctx.clauses.length ? ctx.clauses[ctx.clauses.length - 1] : null;
+  const emit = s.emit || 'expr';
+  const slot = s.slot || (emit === 'statement' ? 'ch.statement' : clause ? 'ch.bool' : 'ch.expr');
+  const kind = s.kind || (clause && slot === 'ch.bool' ? Object.keys(clause)[0] : what);
+  const h = ctx.holes.add({
+    kind,
+    slot,
+    assist: s.assist || 'model',
+    source: s.source !== undefined ? s.source : clause,
+    reason: detail || `${what} non traduit`,
+    title: what,
+    marker: id =>
+      emit === 'null'
+        ? aihSqlNull(what, id)
+        : emit === 'statement'
+          ? `SELECT ${aihSqlStop(what, id)}`
+          : aihSqlStop(what, id)
+  });
+  if (emit === 'statement')
+    ctx.holeStatements.push({ title: chComment(`${what} : à reprendre (${h.id})`), sql: h.marker, hole: h });
+  return emit === 'statement' ? '' : h.marker;
 }
 function fieldEntry(body) {
   const k = Object.keys(body).find(x => !['boost', '_name', 'queryName'].includes(x));
@@ -1299,10 +1331,12 @@ function matchClause(ctx, field, o, type) {
 function tq(ctx, q) {
   // « filtering » signale à mapField qu’un champ est lu depuis une clause de requête
   ctx.filtering = (ctx.filtering || 0) + 1;
+  ctx.clauses.push(q);
   try {
     return clauseSQL(ctx, q);
   } finally {
     ctx.filtering--;
+    ctx.clauses.pop();
   }
 }
 function clauseSQL(ctx, q) {
@@ -1355,7 +1389,8 @@ function clauseSQL(ctx, q) {
         return todo(
           ctx,
           'terms lookup',
-          'La recherche de termes dans un autre index demande une sous-requête ClickHouse (IN (SELECT …)) écrite à la main.'
+          'La recherche de termes dans un autre index demande une sous-requête ClickHouse (IN (SELECT …)) écrite à la main.',
+          { assist: 'explain' }
         );
       H(ctx, 'filters', `${field} ∈ {${vals.slice(0, 4).join(', ')}${vals.length > 4 ? '…' : ''}}`);
       const sources = runtimeFilter(ctx, field, vals);
@@ -1623,7 +1658,7 @@ function clauseSQL(ctx, q) {
           ? simpleQueryParse(body.query, body.default_operator)
           : luceneParse(body.query, body.default_operator);
       } catch (e) {
-        return todo(ctx, 'query_string', `${e.message} — requête : ${body.query}`);
+        return todo(ctx, 'query_string', `${e.message} — requête : ${body.query}`, { assist: 'none' });
       }
       if (ast === null) {
         ctx.stats.ok++;
@@ -1709,7 +1744,8 @@ function clauseSQL(ctx, q) {
         return todo(
           ctx,
           'geo_distance',
-          `« ${field} » est un attribut (${gt.column}) : une position n’y est pas un Point ClickHouse. Rangez-la dans une colonne Point (lon, lat) ou dans deux colonnes, et adaptez la requête.`
+          `« ${field} » est un attribut (${gt.column}) : une position n’y est pas un Point ClickHouse. Rangez-la dans une colonne Point (lon, lat) ou dans deux colonnes, et adaptez la requête.`,
+          { assist: 'explain' }
         );
       const f = mapField(ctx, field);
       ctx.stats.approx++;
@@ -1800,7 +1836,7 @@ function luceneLeaf(ctx, field, tok) {
   if (tok.t === 'regex') return tq(ctx, { regexp: { [field]: tok.v } });
   if (tok.t === 'range') {
     const m = /^\s*(\S+)\s+TO\s+(\S+)\s*$/i.exec(tok.v);
-    if (!m) return todo(ctx, 'intervalle Lucene', tok.v);
+    if (!m) return todo(ctx, 'intervalle Lucene', tok.v, { assist: 'none' });
     const spec = {};
     const num = x => (/^-?\d+(\.\d+)?$/.test(x) ? Number(x) : x);
     if (m[1] !== '*') spec[tok.lo ? 'gte' : 'gt'] = num(m[1]);
@@ -2228,9 +2264,15 @@ function metricDef(ctx, name, type, body, parent) {
         }
       ];
     }
-    default:
-      todo(ctx, `agrégation ${type}`, `« ${name} » (${type}) n’a pas d’équivalent automatique.`);
-      return [{ alias: A, render: () => `NULL /* à traduire : ${chComment(type)} */` }];
+    default: {
+      const m = todo(ctx, `agrégation ${type}`, `« ${name} » (${type}) n’a pas d’équivalent automatique.`, {
+        slot: 'ch.agg',
+        emit: 'null',
+        kind: type,
+        source: { [name]: { [type]: body } }
+      });
+      return [{ alias: A, render: () => m }];
+    }
   }
 }
 /*
@@ -2859,7 +2901,11 @@ function buildLevel(ctx, name, def) {
       break;
     }
     default:
-      todo(ctx, `agrégation ${type}`, `« ${name} » (${type}) n’a pas d’équivalent automatique.`);
+      todo(ctx, `agrégation ${type}`, `« ${name} » (${type}) n’a pas d’équivalent automatique.`, {
+        emit: 'statement',
+        kind: type,
+        source: { [name]: def }
+      });
   }
   // Elasticsearch ne lit _count sur un sous-filtre que dans un pipeline (HTTP 400 dans un tri) : le nombre de documents
   // d’un filtre s’y écrit f ou f.doc_count. La traduction refuse comme lui et indique l’écriture valide.
@@ -3234,9 +3280,18 @@ function aggQuery(ctx, env, path) {
         }
         select.push(`${e} AS ${aliasOf(p.name)}`);
         ctx.stats.ok++;
-      } else todo(ctx, `pipeline ${p.type}`, `« ${p.name} » n’a pas d’équivalent automatique.`);
+      } else
+        todo(ctx, `pipeline ${p.type}`, `« ${p.name} » n’a pas d’équivalent automatique.`, {
+          emit: 'statement',
+          kind: p.type,
+          source: { [p.name]: { [p.type]: p.body } }
+        });
     } catch (e) {
-      todo(ctx, `pipeline ${p.name}`, e.message);
+      todo(ctx, `pipeline ${p.name}`, e.message, {
+        emit: 'statement',
+        kind: p.type,
+        source: { [p.name]: { [p.type]: p.body } }
+      });
     }
   }
   order.push(...levelOrder(ctx, L));
@@ -3289,7 +3344,8 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
       todo(
         ctx,
         `agrégation ${name}`,
-        'Une agrégation global ne peut être définie qu’au premier niveau des agrégations.'
+        'Une agrégation global ne peut être définie qu’au premier niveau des agrégations.',
+        { emit: 'statement', kind: 'global', assist: 'none', source: { [name]: def } }
       );
       continue;
     }
@@ -3299,7 +3355,7 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
     try {
       L = buildLevel(ctx, name, def);
     } catch (e) {
-      todo(ctx, `agrégation ${name}`, e.message);
+      todo(ctx, `agrégation ${name}`, e.message, { emit: 'statement', kind: t, source: { [name]: def } });
       continue;
     }
     const path = parentPath.concat([L]);
@@ -3313,7 +3369,7 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
           keyAlias: L.keys.length ? L.keys[L.keys.length - 1].alias : null
         });
       } catch (e) {
-        todo(ctx, `agrégation ${name}`, e.message);
+        todo(ctx, `agrégation ${name}`, e.message, { emit: 'statement', kind: t, source: { [name]: def } });
       }
     }
     if (L.topHits)
@@ -3324,7 +3380,11 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
             sql: topHitsQuery(ctx, env, path, th)
           });
         } catch (e) {
-          todo(ctx, `agrégation ${th.name}`, e.message);
+          todo(ctx, `agrégation ${th.name}`, e.message, {
+            emit: 'statement',
+            kind: 'top_hits',
+            source: { [th.name]: th.def || th.body || null }
+          });
         }
       });
     const kidAggs = {};
@@ -3397,7 +3457,11 @@ function rootAggs(ctx, env, aggs) {
     const [aggName, metric] = bp.split('>');
     const target = out.find(q => q.path && q.path.length === 1 && q.path[0] === aggName);
     if (!target || bp.split('>').length > 2) {
-      todo(ctx, `pipeline ${s.type}`, `buckets_path « ${bp} » trop profond pour une traduction automatique.`);
+      todo(ctx, `pipeline ${s.type}`, `buckets_path « ${bp} » trop profond pour une traduction automatique.`, {
+        emit: 'statement',
+        kind: s.type,
+        source: { [s.name]: { [s.type]: s.body } }
+      });
       continue;
     }
     const m = metric ? aliasOf(metric.replace(/\..*$/, '')) : 'doc_count';
@@ -3493,7 +3557,12 @@ function selectList(ctx, dsl) {
       cols.push(`${r.sql} AS ${aliasOf(n)}`);
       ctx.stats.ok++;
     } catch (e) {
-      todo(ctx, `script_field ${n}`, e.message);
+      const m = todo(ctx, `script_field ${n}`, e.message, {
+        emit: 'null',
+        kind: 'script_fields',
+        source: { [n]: sf }
+      });
+      cols.push(`${m} AS ${aliasOf(n)}`);
     }
   }
   if (!cols.length || cols[0] === '*') {
@@ -3540,12 +3609,18 @@ function sortList(ctx, sort) {
         out.keys.push({ expr: r.sql, desc: dir === 'desc', index: arr.indexOf(s), field: null });
         ctx.stats.ok++;
       } catch (e) {
-        todo(ctx, 'tri scripté', e.message);
+        const m = todo(ctx, 'tri scripté', e.message, { emit: 'null', kind: 'script_sort', source: s });
+        out.push(`${m} ${dir.toUpperCase()}`);
       }
       continue;
     }
     if (f === '_geo_distance') {
-      todo(ctx, 'tri _geo_distance', 'Utilisez ORDER BY geoDistance(lon, lat, x, y).');
+      const m = todo(ctx, 'tri _geo_distance', 'Utilisez ORDER BY geoDistance(lon, lat, x, y).', {
+        emit: 'null',
+        kind: '_geo_distance',
+        source: s
+      });
+      out.push(m);
       continue;
     }
     let e = mapField(ctx, f);
@@ -3853,9 +3928,16 @@ function translateRequest(input, cfg, opts, columns) {
       ctx.stats.ok++;
       H(ctx, 'runtime', name);
     } catch (e) {
-      r.sql = `NULL /* à traduire : ${e.message.replace(/\*\//g, '')} */`;
       ctx.stats.ko++;
       ctx.notes.add('err', `Champ runtime « ${name} » non traduit`, `Painless : ${e.message}.`, src);
+      r.sql = ctx.holes.add({
+        kind: 'runtime_mappings',
+        slot: 'ch.expr',
+        source: { [name]: def },
+        reason: `Painless : ${e.message}.`,
+        title: `champ runtime ${name}`,
+        marker: id => aihSqlNull(`champ runtime ${name}`, id)
+      }).marker;
     }
     r.busy = false;
   }
@@ -3913,6 +3995,10 @@ function translateRequest(input, cfg, opts, columns) {
   }
   if (!statements.length)
     statements.push({ title: 'Comptage', sql: sqlSelect({ select: ['count() AS count'], from: table, where }) });
+  // AI help : une construction non traduite qui ne laissait aucun SQL (agrégation, pipeline) devient une instruction-trou
+  // explicite sous son titre. Elle lit la CTE base (le filtre commun), comme le demandera le contrat ch.statement.
+  const baseCte = `base AS (\n${sqlSelect({ select: ['*'], from: table, where }, '    ')}\n)`;
+  for (const hs of ctx.holeStatements) statements.push({ title: hs.title, sql: `WITH ${baseCte}\n${hs.sql}` });
   // Conseils
   if (ctx.dateFields.size) {
     const tf = [...ctx.dateFields][0];
@@ -3980,7 +4066,8 @@ function translateRequest(input, cfg, opts, columns) {
   const finish = s =>
     restoreTemplates(grafana ? bindGrafana(s, ctx.params, opts.variables) : bindParams(s, ctx.params), ctx.params);
   const statementsOut = statements.map(s => ({ title: s.title, sql: finish(withClause(ctx, s.sql)) }));
-  const sql = statementsOut.map(s => `-- ${s.title}\n${s.sql};`).join('\n\n');
+  // Le titre d’une instruction vient de la requête (nom d’agrégation) : il ne doit pas sortir de son commentaire
+  const sql = statementsOut.map(s => `-- ${chComment(s.title)}\n${s.sql};`).join('\n\n');
   const params = (grafana ? grafanaParamsInSQL : paramsInSQL)(
     statementsOut.map(s => s.sql),
     ctx.params
@@ -4082,9 +4169,16 @@ function translateRequest(input, cfg, opts, columns) {
   ctx.notes.list.sort((a, b) => order[a.level] - order[b.level]);
   // Textes affichés : le marqueur d’un modèle redevient le modèle d’origine
   const human = restoreDeep(ctx.human, ctx.params);
+  // Trous d’AI help : ceux dont le marqueur figure dans le SQL rendu, avec la table et ses seules colonnes
+  const columnsOfTable = aihTableColumns(ctx.cfg, table);
+  const holes = ctx.holes.finish(sql, h => {
+    h.source = restoreDeep(h.source, ctx.params);
+    return { table, columns: columnsOfTable, cte: h.slot === 'ch.statement' ? finish(baseCte) : '' };
+  });
   return {
     sql,
     statements: statementsOut,
+    holes,
     lists,
     notes: restoreDeep(ctx.notes.list, ctx.params),
     stats: ctx.stats,

@@ -1,6 +1,7 @@
 /* Passerelle — moteur : watches Elasticsearch (Watcher) → SQL ClickHouse et rapport de migration */
 import { chStr, coverage, escRe, isObj, verdictOf } from './base.js';
 import { preprocessDSL, rawAlias, translateDSL } from './dsl.js';
+import { aihEntryHoles } from './aihelp/collect.js';
 import {
   addQuery,
   blockerLabel,
@@ -1541,6 +1542,8 @@ export function watcherTranslate(text, cfg, opts) {
   const actions = {};
   for (const x of live) for (const a of x.actions) actions[a.label] = (actions[a.label] || 0) + 1;
   return {
+    // AI help : trous des watches (conditions et transformations en script, requêtes non traduites)
+    holes: aihEntryHoles('watcher', live),
     source: { watches: entries.length, errors, origin: opts.origin || null },
     summary: {
       watches: live.length,

@@ -31,7 +31,7 @@ transforms:
     inputs: [stdin_in_init]
     source: |
       # fingerprint
-      # À TRADUIRE : filtre fingerprint, ligne 3 du pipeline Logstash
+      # À TRADUIRE : filtre fingerprint, ligne 3 du pipeline Logstash · ✦ AI help h1
       # @timestamp venu du document : lu comme par Logstash ; illisible, rangé dans _@timestamp
       if exists(."@timestamp") && !is_timestamp(."@timestamp") {
         iso = replace(string(."@timestamp") ?? "", ",", ".")
