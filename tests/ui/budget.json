@@ -1,4 +1,4 @@
 {
-  "max_bytes": 1434000,
-  "reason": "1.11.0 (1 383 545 o) + 48 Ko : l’accueil (barre bornée, phrases proposées et aiguillage local du moteur intent.js, styles) ; le recours à AI help depuis l’accueil n’ajoute que l’appel à /v1/ai-help/intent, le module d’AI help reste servi à part (/ui/aihelp.js)"
+  "max_bytes": 1435000,
+  "reason": "1.10.0 (1 379 616 o) + 55 Ko : l’accueil (barre bornée, phrases proposées, aiguillage local du moteur intent.js, styles : 49 Ko), l’amorce d’AI help et sa part dans le moteur (4 Ko) ; le module d’AI help reste servi à part (/ui/aihelp.js)"
 }

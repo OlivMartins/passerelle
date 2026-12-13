@@ -2,7 +2,11 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [1.11.0] - 2026-12-13
+
+**Une page d’accueil qui mène à la bonne section.** L’interface s’ouvre sur « Que voulez-vous migrer ? » et une barre de recherche courte : on y dit en quelques mots ce qu’on veut faire, ou on choisit l’une des phrases qu’elle propose, et Entrée ouvre la section et l’onglet qui conviennent. L’aiguillage est local ; AI help n’est consulté que sur demande, et seule la phrase part.
+
+**AI help, suite et fin du plan : acceptations versionnées, déploiement et évaluation, options.** Une proposition acceptée s’écrit dans le dossier `ai-help/` du dépôt et se rejoue **sans modèle**, garde comprise : la génération dépend du modèle, l’application jamais. Le guide : [docs/AI-HELP.md](docs/AI-HELP.md).
 
 ### Ajouté
 
@@ -14,17 +18,6 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
   - les exemples sous la barre, et la carte de toutes les sections ;
   - Ctrl+K (ou /) y ramène ; l’adresse suit la section (`#dsl`, `#tools`…), et le bouton Précédent du navigateur revient à l’accueil.
 - **AI help depuis l’accueil**, quand l’aiguillage local hésite et sur demande seulement : `POST /v1/ai-help/intent` (portée `ai_help`). Ne part que la phrase, masquée, avec la même borne et les mêmes caractères que la barre (sinon 413 ou 400) ; le modèle choisit dans la liste fermée des sections, et toute autre réponse est refusée. Voir [docs/AI-HELP.md](docs/AI-HELP.md#laccueil).
-
-### Modifié
-
-- La page s’ouvre sur l’accueil, et non plus sur la dernière section visitée. Une adresse qui désigne une section (`passerelle.html#logs`) l’ouvre directement ; l’outil choisi dans Ingestion et Autres sources reste mémorisé.
-
-## [1.11.0] - 2026-12-05
-
-**AI help, suite et fin du plan : acceptations versionnées, déploiement et évaluation, options.** Une proposition acceptée s’écrit dans le dossier `ai-help/` du dépôt et se rejoue **sans modèle**, garde comprise : la génération dépend du modèle, l’application jamais. Le guide : [docs/AI-HELP.md](docs/AI-HELP.md).
-
-### Ajouté
-
 - **Acceptations versionnées** ([le dossier ai-help/](docs/AI-HELP.md#acceptations-versionnées--le-dossier-ai-help)) :
   - un fichier YAML par proposition acceptée (`passerelle.ai-help/v1`), appliqué au trou de même empreinte. La garde est rejouée, et les valeurs reviennent de la source, masquée comme à l’envoi : elles ne sont jamais recopiées dans le fichier ;
   - `passerelle ai-help accept <rapports> --into ai-help/ [--only …]` et `passerelle ai-help check ai-help/ [--fail-on stale,orphan]` (applicable, périmée, orpheline, refusée) ;
@@ -47,6 +40,7 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ### Modifié
 
+- La page s’ouvre sur l’accueil, et non plus sur la dernière section visitée. Une adresse qui désigne une section (`passerelle.html#logs`) l’ouvre directement ; l’outil choisi dans Ingestion et Autres sources reste mémorisé.
 - **Une requête qu’Elasticsearch refuserait est « non reconnue »** : chemin de tri inconnu ou invalide, `query_string` mal formée, `global` imbriquée, intervalle, sens ou mode inconnus. AI help y propose de corriger l’entrée (`input.fix`), plus de remplir une traduction. Sur le banc DSL, les cas « à reprendre » passent de 16 à 2 (`more_like_this`, pipeline au chemin profond) ; les 14 autres sont refusés par Elasticsearch lui-même.
 - **`ai-help propose` découvre les entrées comme les commandes de traduction** : mêmes extensions par banc ; `passerelle.yaml` et `ai-help/` écartés en parcourant un dossier (pour toutes les commandes) ; un `pipelines.yml` traduit d’un bloc avec les fichiers qu’il désigne, au lieu de fragments `conf.d` traduits un par un et d’un `pipelines.yml` pris pour une entrée illisible ; les pipelines d’ingestion, documents de schéma, exports Kibana et watches d’un dossier lus ensemble. Les rapports de `--out` sont nommés d’après le chemin de l’entrée.
 - `model_token_file` lisible par le groupe du service est admis (secret Kubernetes monté en `0440` avec `fsGroup`) ; lisible par un autre groupe ou par tous, il reste refusé.
@@ -55,11 +49,13 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 ### Corrigé
 
 - La retraduction d’AI help pour Log vers Vector écrasait les options par défaut par des valeurs absentes : le journal devenait « non reconnu » (« format inconnu »).
+- Interface, écran peu haut (portable en 800 px) : la colonne de navigation se resserre et garde le choix du thème visible ; elle défile au besoin. L’encart d’environnement (ClickHouse, Kafka, source) ne déborde plus de la colonne.
 
 ### Mesures
 
-- `dist/passerelle.html` : 1 383 545 octets, +3,9 Ko depuis 1.10.0 (budget porté à 1.10.0 + 4 Ko) : l’amorce, et la part du moteur pour les trous synthétiques de l’évaluation, les sources ES|QL et EQL et l’ancre des journaux.
+- `dist/passerelle.html` : 1 432 716 octets, +53,1 Ko depuis 1.10.0 (budget porté à 1.10.0 + 55 Ko) : l’accueil, 49,2 Ko (barre, phrases proposées et aiguillage local du moteur, styles) ; l’amorce d’AI help et la part du moteur pour les trous synthétiques de l’évaluation, les sources ES|QL et EQL et l’ancre des journaux, 3,9 Ko.
 - Banc DSL : 243 prêtes, 89 à vérifier, 2 à reprendre, 16 non reconnues.
+- Images du README régénérées depuis l’interface de cette version, en thème clair et sombre : le GIF de démonstration commence sur l’accueil, et l’image de l’accueil s’ajoute. `npm run demo` produit aussi les images fixes (accueil, Lecture, Remarques, topologie d’un pipeline Logstash), jusqu’ici faites à la main.
 
 ## [1.10.0] - 2026-12-05
 
@@ -651,6 +647,9 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.11.0]: https://github.com/OlivMartins/passerelle/compare/v1.10.0...v1.11.0
+[1.10.0]: https://github.com/OlivMartins/passerelle/compare/v1.9.0...v1.10.0
+[1.9.0]: https://github.com/OlivMartins/passerelle/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/OlivMartins/passerelle/compare/v1.7.4...v1.8.0
 [1.7.4]: https://github.com/OlivMartins/passerelle/compare/v1.7.3...v1.7.4
 [1.7.3]: https://github.com/OlivMartins/passerelle/compare/v1.7.2...v1.7.3

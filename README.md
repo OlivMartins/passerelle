@@ -31,7 +31,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.gif">
-  <img src="docs/assets/demo-light.gif" width="100%" alt="Démonstration : un fichier de requête déposé dans Passerelle est traduit instantanément en SQL ClickHouse, avec remarques d’optimisation et lecture en langage clair ; puis, dans « Log vers Vector », un journal Java déposé devient un pipeline VRL, ses champs et l’événement produit, trace de pile comprise ; dans « Ingestion », la topologie d’un pipeline Logstash traduit pour Vector ; et, dans « Autres sources », un export Kibana dont chaque panneau donne ses requêtes SQL">
+  <img src="docs/assets/demo-light.gif" width="100%" alt="Démonstration : sur l’accueil, quelques mots tapés dans la barre font proposer « Traduire une requête Elasticsearch en SQL », et Entrée ouvre la section Requêtes ; un fichier de requête déposé y est traduit instantanément en SQL ClickHouse, avec remarques d’optimisation et lecture en langage clair ; puis, dans « Log vers Vector », un journal Java déposé devient un pipeline VRL, ses champs et l’événement produit, trace de pile comprise ; dans « Ingestion », la topologie d’un pipeline Logstash traduit pour Vector ; et, dans « Autres sources », un export Kibana dont chaque panneau donne ses requêtes SQL">
 </picture>
 
 <br>
@@ -67,6 +67,18 @@ L’API soumet le SQL à `EXPLAIN` sur votre ClickHouse et compile la configurat
 </td>
 </tr>
 </table>
+
+## Une barre pour commencer
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/accueil-dark.png">
+  <img src="docs/assets/accueil-light.png" width="100%" alt="Accueil : la question « Que voulez-vous migrer ? » et une barre de recherche ; la demande « Je veux traduire mon Dashboard kibana en requête SQL » y fait proposer des phrases, la première menant à Autres sources › Kibana, onglet SQL, avec ce qu’il faudra fournir">
+</picture>
+
+L’interface s’ouvre sur une question : « Que voulez-vous migrer ? ». Dites-le en quelques mots, ou choisissez l’une des phrases que la barre propose pendant la frappe. Entrée ouvre la section et l’onglet qui conviennent, et dit ce qu’il vous faudra fournir. Un fichier déposé sur l’accueil va à la section que désigne son contenu.
+
+- **Courte et sûre** : une ligne, 100 caractères au plus, lettres, chiffres et ponctuation simple. Un contenu collé n’entre pas dans la barre : reconnu, il s’ouvre dans sa section.
+- **Locale** : l’aiguillage se fait dans votre navigateur, y compris dans le fichier autonome. Avec le service, AI help peut être consulté quand aucune section ne se détache : seule la phrase part, et le modèle ne peut répondre que par une section de la liste.
 
 ## Avant, après
 
@@ -569,7 +581,7 @@ npm run test:logs        # rejoue chaque échantillon de journal dans Vector (ve
 npm run build:ui         # dist/passerelle.html : l’interface autonome
 npm run build:server     # interface et dist/passerelle.cjs, sans binaire (image conteneur)
 npm run build            # interface, binaire Linux x86_64 et archive de release
-npm run demo             # GIF de démonstration du README, clair et sombre (Playwright et ffmpeg)
+npm run demo             # images du README : GIF de démonstration et images fixes, clair et sombre (Playwright et ffmpeg)
 npm run demo:ai-help     # GIF d’AI help, avec un modèle scripté
 npm run test:ai-help:local   # banc d’AI help contre un modèle local (deploy/model/local), « ignoré » sans lui
 ```
