@@ -11,11 +11,12 @@
 <body>
 <div class="app">
   <nav class="rail" aria-label="Sections">
-    <div class="brand">
+    <div class="brand" data-home role="link" tabindex="0" title="Accueil">
       <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="8" fill="var(--ink)"/><path d="M6 22h22" stroke="var(--signal)" stroke-width="2.4" stroke-linecap="round"/><path d="M8 22c3-7 6-10 9-10s6 3 9 10" fill="none" stroke="var(--panel)" stroke-width="2" stroke-linecap="round"/><path d="M11.5 22v-4.6M17 22v-10M22.5 22v-4.6" stroke="var(--panel)" stroke-width="1.6" stroke-linecap="round"/></svg>
       <div>Passerelle<small>Elastic vers ClickHouse et Vector</small></div>
     </div>
     <div class="nav">
+      <button class="nav-item" data-view="home"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 9.2 10 3.8l6.5 5.4"/><path d="M5.5 8v8.2h9V8"/><path d="M8.6 16.2v-4h2.8v4"/></svg><div><b>Accueil</b><small>Dites ce que vous voulez faire</small></div></button>
       <button class="nav-item" data-view="dsl"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3 17 17"/></svg><div><b>Requêtes</b><small>DSL vers SQL ClickHouse</small></div></button>
       <button class="nav-item" data-view="logs"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5h9M3 8.5h6M3 12.5h8M3 16.5h5"/><path d="m13.5 11 3 3-3 3"/></svg><div><b><span class="nav-long">Log vers Vector</span><span class="nav-short" aria-hidden="true">Logs</span></b><small>Échantillon vers pipeline VRL</small></div></button>
       <button class="nav-item" data-view="ingest"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h14l-5.2 6.2V16l-3.6-1.6v-4.2z"/></svg><div><b>Ingestion</b><small>Elasticsearch, Logstash vers Vector</small></div></button>
@@ -34,6 +35,30 @@
 
   <main>
     <div class="mobile-brand"><svg width="26" height="26" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="8" fill="var(--ink)"/><path d="M6 22h22" stroke="var(--signal)" stroke-width="2.4" stroke-linecap="round"/><path d="M8 22c3-7 6-10 9-10s6 3 9 10" fill="none" stroke="var(--panel)" stroke-width="2" stroke-linecap="round"/></svg>Passerelle</div>
+
+    <!-- Accueil : une barre de recherche. La demande, le contenu collé ou le fichier déposé mènent à la bonne section -->
+    <section class="view scroll" id="view-home" hidden>
+      <div class="home">
+        <svg class="home-mark" width="52" height="52" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="8" fill="var(--ink)"/><path d="M6 22h22" stroke="var(--signal)" stroke-width="2.4" stroke-linecap="round"/><path d="M8 22c3-7 6-10 9-10s6 3 9 10" fill="none" stroke="var(--panel)" stroke-width="2" stroke-linecap="round"/><path d="M11.5 22v-4.6M17 22v-10M22.5 22v-4.6" stroke="var(--panel)" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <h1 class="home-title">Que voulez-vous migrer&nbsp;?</h1>
+        <p class="home-sub">Dites-le avec vos mots, collez une requête, un pipeline ou des lignes de journal, ou déposez un fichier&nbsp;: Passerelle ouvre la bonne section.</p>
+        <div class="ask" id="ask" role="combobox" aria-haspopup="listbox" aria-owns="ask-list" aria-expanded="false">
+          <div class="ask-box">
+            <svg class="ask-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3 17 17"/></svg>
+            <textarea id="ask-input" rows="1" spellcheck="false" autocomplete="off" aria-autocomplete="list" aria-controls="ask-list" aria-label="Que voulez-vous faire ?" placeholder="Traduire mon tableau de bord Kibana en SQL"></textarea>
+            <button class="ask-btn" type="button" data-act="ask-open" title="Ouvrir un fichier" aria-label="Ouvrir un fichier"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 9.6-5.7 5.7a3.6 3.6 0 0 1-5.1-5.1l6-6a2.4 2.4 0 0 1 3.4 3.4l-6 6a1.2 1.2 0 0 1-1.7-1.7l5.4-5.4"/></svg></button>
+            <input type="file" multiple hidden id="ask-file">
+            <button class="ask-go" type="button" data-act="ask-go" title="Y aller (Entrée)" aria-label="Y aller"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button>
+          </div>
+          <ul class="ask-list" id="ask-list" role="listbox" aria-label="Sections proposées" hidden></ul>
+          <div class="drop-veil"><div>Déposer pour ouvrir<small>Chaque fichier va à la section que désigne son contenu</small></div></div>
+        </div>
+        <form class="ask-token" id="ask-token" hidden><input type="password" autocomplete="off" placeholder="Jeton de l’API Passerelle (portée ai_help)" aria-label="Jeton de l’API"><button class="btn" type="submit">Valider</button></form>
+        <div class="ask-chips" data-role="ask-chips" aria-label="Exemples de demandes"></div>
+        <div class="home-map" data-role="home-map"></div>
+        <p class="home-foot"><kbd>Ctrl</kbd> <kbd>K</kbd> ou <kbd>/</kbd> ramènent ici depuis n’importe quelle section. L’aiguillage se fait dans votre navigateur&nbsp;; ✦&nbsp;AI help n’est sollicité que si vous le demandez, et seule votre phrase part.</p>
+      </div>
+    </section>
 
     <!-- Requêtes DSL -->
     <section class="view" id="view-dsl" data-kind="dsl" hidden>

@@ -2,6 +2,22 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Ajouté
+
+- **Accueil : une barre de recherche qui mène à la bonne section.** La page s’ouvre sur « Que voulez-vous migrer ? ». On y écrit ce qu’on veut faire (« traduire mon tableau de bord Kibana en SQL », « mon pipeline Logstash en VRL », « mon fichier de log, avec un rendu »), on y colle une requête, un pipeline, un export ou des lignes de journal, ou on y dépose un fichier :
+  - les propositions s’affichent pendant la frappe, avec les mots reconnus, la section et l’onglet d’arrivée, et ce qu’il faudra fournir. Entrée ouvre la première, les flèches choisissent ;
+  - un contenu collé est reconnu sans modèle et s’ouvre traduit dans son banc ;
+  - l’aiguillage est local, dans le moteur (`intentRoute`, `intentSniff`), et tourne aussi dans le fichier autonome. Il tolère les fautes de frappe et lit le sens de la phrase : « en SQL » est la cible, « Kibana » la source ;
+  - les exemples sous la barre, et la carte de toutes les sections ;
+  - Ctrl+K (ou /) y ramène ; l’adresse suit la section (`#dsl`, `#tools`…), et le bouton Précédent du navigateur revient à l’accueil.
+- **AI help depuis l’accueil**, quand l’aiguillage local hésite et sur demande seulement : `POST /v1/ai-help/intent` (portée `ai_help`). Ne part que la phrase, masquée et bornée à 300 caractères ; le modèle choisit dans la liste fermée des sections, et toute autre réponse est refusée. Voir [docs/AI-HELP.md](docs/AI-HELP.md#laccueil).
+
+### Modifié
+
+- La page s’ouvre sur l’accueil, et non plus sur la dernière section visitée. Une adresse qui désigne une section (`passerelle.html#logs`) l’ouvre directement ; l’outil choisi dans Ingestion et Autres sources reste mémorisé.
+
 ## [1.11.0] - 2026-12-05
 
 **AI help, suite et fin du plan : acceptations versionnées, déploiement et évaluation, options.** Une proposition acceptée s’écrit dans le dossier `ai-help/` du dépôt et se rejoue **sans modèle**, garde comprise : la génération dépend du modèle, l’application jamais. Le guide : [docs/AI-HELP.md](docs/AI-HELP.md).

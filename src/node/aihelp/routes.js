@@ -10,6 +10,7 @@ import { opsLiveRegister } from '../ops.js';
 import { aihChat } from './client.js';
 import { aihCheck, aihShown } from './config.js';
 import { aihDoctor } from './doctor.js';
+import { aihRouteIntent } from './intent.js';
 import { aihCancel, aihConsent, aihCreateJob, aihJob, aihJobView, aihJudgeCode } from './jobs.js';
 import { aihPool } from './pool.js';
 
@@ -296,6 +297,32 @@ export async function aihHandle(req, res, url, io) {
     } catch (e) {
       res.end(`event: error\ndata: ${JSON.stringify({ error: e.message })}\n\n`);
     }
+    return true;
+  }
+  // Accueil : quelle section traite cette demande ? La phrase seule, masquée ; une destination de la liste fermée
+  if (p === '/v1/ai-help/intent') {
+    if (req.method !== 'POST') {
+      io.json(res, 405, { error: 'méthode non autorisée' });
+      return true;
+    }
+    const chk = ready();
+    const body = parseBody(await io.readBody(req));
+    // La page a fermé la connexion avant la réponse : l’appel au modèle est abandonné
+    const ac = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) ac.abort();
+    });
+    io.json(
+      res,
+      200,
+      await aihRouteIntent(body, {
+        check: chk,
+        usage: aihUsage,
+        caller: io.rq ? io.rq.token : null,
+        auditRequests: chk.profiles.get('default').audit.requests,
+        signal: ac.signal
+      })
+    );
     return true;
   }
   if (m) {

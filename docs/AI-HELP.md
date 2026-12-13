@@ -162,6 +162,7 @@ Toutes les routes demandent un jeton de portée `ai_help`. Aucune ne prend d’a
 | DELETE | `/v1/ai-help/jobs/{id}` | annulation |
 | POST | `/v1/ai-help/explain` | explication en texte libre (SSE), jamais de code applicable |
 | POST | `/v1/ai-help/check` | `{ domain, input, options, hole, code }` : éprouve un code modifié à la main (mêmes épreuves, sans appel au modèle) |
+| POST | `/v1/ai-help/intent` | `{ text }` : la section de l’interface qui traite une demande de l’accueil → `{ destination, confidence, reason, local }` (voir [L’accueil](#laccueil)) |
 
 `POST /v1/ai-help/jobs` accepte aussi `vary` (entier, 1 à 20) : « Autre proposition ». Le cache est contourné, la graine décalée d’autant et la température portée à 0,4 au moins.
 
@@ -210,6 +211,17 @@ AI help s’utilise dans la page servie par `passerelle serve`. Le fichier auton
 - Une entrée corrigée (`input.fix`) remplace celle de l’éditeur. C’est ensuite le moteur qui la traduit, jamais le modèle.
 - L’application est celle du moteur (`aihFill`), la même que la CLI et l’API : garde rejouée, valeurs reprises de l’entrée.
 - **« Exporter ai-help/ »**, dans le pied du panneau, télécharge les acceptations de la page en archive : le dossier `ai-help/` à verser au dépôt (voir [Acceptations versionnées](#acceptations-versionnées--le-dossier-ai-help)). Rien n’est gardé dans le navigateur.
+
+### L’accueil
+
+La page s’ouvre sur une barre de recherche : l’utilisateur dit ce qu’il veut faire, colle un contenu ou dépose un fichier, et la page ouvre la bonne section. L’aiguillage est **local** (`src/engine/intent.js`) : vocabulaire pondéré, fautes de frappe, sens de la phrase (« en SQL » désigne la cible, « Kibana » la source), et reconnaissance des contenus collés (requête, pipeline, export, lignes de journal). Il tourne aussi dans le fichier autonome.
+
+Quand il hésite, la page servie propose **« Demander à AI help »**, sur action de l’utilisateur seulement :
+
+- ne part que la phrase tapée, 300 caractères au plus, masquée selon `ai_help.data.redact`. Un contenu collé n’est jamais envoyé : le service le refuse (400) et la page l’aiguille sans modèle ;
+- le modèle choisit dans l’**énumération fermée** des destinations, ou `none`. Toute autre réponse est refusée (502) : pas de chat libre ;
+- la proposition s’affiche avec sa raison et sa confiance, et n’est suivie qu’après Entrée ou un clic ;
+- quota (`requests_per_minute`), budget du jour (`tokens_per_day`), métriques et journal d’audit (`action: ai-help.intent`) sont ceux des travaux.
 
 ### Page Configuration
 

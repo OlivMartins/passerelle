@@ -1,4 +1,4 @@
 {
-  "max_bytes": 1383712,
-  "reason": "1.10.0 (1 379 616 o) + 4 Ko : l’amorce d’AI help, et sa part dans le moteur (trous synthétiques de l’évaluation, sources ES|QL et EQL, ancre des journaux) ; le module de l’interface est servi à part (/ui/aihelp.js)"
+  "max_bytes": 1427000,
+  "reason": "1.11.0 (1 383 545 o) + 42 Ko : l’accueil (barre de recherche, aiguillage local du moteur intent.js, styles) ; le recours à AI help depuis l’accueil n’ajoute que l’appel à /v1/ai-help/intent, le module d’AI help reste servi à part (/ui/aihelp.js)"
 }

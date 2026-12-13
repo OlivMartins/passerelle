@@ -6,6 +6,9 @@ import {
   DEFAULT_CONFIG,
   grafanaDashboard,
   grafanaReportMarkdown,
+  INTENT_EXAMPLES,
+  intentDestination,
+  intentRoute,
   inventoryCSV,
   inventoryHTML,
   inventoryMarkdown,
@@ -416,12 +419,12 @@ const BENCH = {
 };
 let downloads = null;
 
-function toast(msg) {
+function toast(msg, ms = 2600) {
   const t = $('#toast');
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toast.h);
-  toast.h = setTimeout(() => t.classList.remove('show'), 2600);
+  toast.h = setTimeout(() => t.classList.remove('show'), ms);
 }
 async function copyText(text, what) {
   let ok = false;
@@ -990,8 +993,9 @@ function handleFiles(files) {
 }
 let dragDepth = 0;
 const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-// La zone de dépôt de la vue ouverte : dans « Autres sources », celle du banc affiché (Kibana ou générique)
-const dropPane = () => $$(`#view-${S.view} .pane-in`).find(p => !p.closest('[hidden]'));
+// La zone de dépôt de la vue ouverte : dans « Autres sources », celle du banc affiché (Kibana ou générique) ; sur
+// l’accueil, la barre
+const dropPane = () => $$(`#view-${S.view} .pane-in, #view-${S.view} .ask`).find(p => !p.closest('[hidden]'));
 window.addEventListener('dragenter', e => {
   if (!hasFiles(e)) return;
   e.preventDefault();
@@ -2540,6 +2544,296 @@ function setupKibana() {
   runKibana();
 }
 
+/* ---------- Accueil : une barre, la bonne section ---------- */
+/*
+ * La demande (« traduire mon tableau de bord Kibana en SQL »), le contenu collé (requête, pipeline, journal) ou le
+ * fichier déposé mènent à la section qui les traite. L’aiguillage est local (moteur, intent.js) ; en mode servi,
+ * AI help peut être consulté quand il hésite, sur demande seulement, et seule la phrase part (POST /v1/ai-help/intent).
+ */
+const ASK = { route: intentRoute(''), text: '', sel: 0, opts: [], ai: null };
+const HOME_GROUPS = [
+  ['Requêtes et tableaux de bord', ['dsl', 'kibana', 'grafana', 'watcher']],
+  ['Journaux et pipelines', ['logs', 'ingest-ls', 'ingest-es']],
+  ['Schéma et recherche', ['schema', 'analyzers']],
+  ['Mise en place', ['config', 'config-ai', 'api', 'arch']]
+];
+// Le contenu collé ouvre un onglet dans le banc de sa section ; les autres outils reçoivent le texte tel quel
+const ASK_BENCH = { dsl: 'dsl', logs: 'logs', 'ingest-ls': 'ls', 'ingest-es': 'ingest' };
+// L’icône d’une destination : celle de sa section dans la navigation
+const askIcon = id => {
+  const s = $(`.nav-item[data-view="${intentDestination(id).to.view}"] svg`);
+  return s ? s.outerHTML : '';
+};
+const askTabLabel = (id, tab) => {
+  const kind = ASK_BENCH[id] || (id === 'kibana' ? 'kibana' : '');
+  const list = kind === 'kibana' ? KB_TABS.object : TABS[kind] || [];
+  const t = list.find(x => x[0] === tab);
+  return t ? t[1] : '';
+};
+function askOptions() {
+  const r = ASK.route;
+  const opts = [];
+  const ai = ASK.ai && ASK.ai.text === ASK.text ? ASK.ai : null;
+  if (ai && ai.dest) opts.push({ dest: ai.dest, ai });
+  if (r.input === 'content') opts.push({ dest: r.content.id, content: r.content });
+  for (const x of r.results.slice(0, 4))
+    if (r.input === 'sentence' && !opts.some(o => o.dest === x.id))
+      opts.push({ dest: x.id, tab: x.tab, terms: x.terms });
+  // AI help, quand l’aiguillage local hésite : en mode servi seulement (le navigateur ne joint jamais le modèle)
+  if (SERVER_CFG && r.input === 'sentence' && !r.confident && ASK.text.length >= 4 && !(ai && (ai.done || ai.busy)))
+    opts.push({ askAI: true });
+  if (ai && (ai.busy || ai.error || (ai.done && !ai.dest))) opts.push({ aiState: ai });
+  return opts;
+}
+function askOptionHTML(o, i) {
+  const sel = i === ASK.sel;
+  const attrs = `class="ask-opt${o.ai || o.askAI || o.aiState ? ' ai' : ''}${o.content ? ' content' : ''}" role="option" id="ask-opt-${i}" aria-selected="${sel}" data-i="${i}"`;
+  if (o.askAI)
+    return `<li ${attrs}><span class="ask-opt-ico">✦</span><span><b>Demander à AI help</b><small>Aucune section ne se détache : le modèle d’AI help choisit parmi elles. Seule votre phrase part, masquée.</small></span><span class="ask-side"><kbd>↵</kbd></span></li>`;
+  if (o.aiState) {
+    const a = o.aiState;
+    const body = a.busy
+      ? '<b>AI help réfléchit…</b><small>Le modèle choisit parmi les sections de Passerelle.</small>'
+      : a.error
+        ? `<b>AI help n’a pas pu répondre</b><small>${esc(a.error)}</small>`
+        : `<b>AI help ne voit pas de section pour cette demande</b><small>${esc(a.reason || 'Reformulez, ou parcourez les sections ci-dessous.')}</small>`;
+    return `<li class="ask-opt ai" role="presentation" data-i="${i}"><span class="ask-opt-ico">${a.busy ? '<span class="ask-spin"></span>' : '✦'}</span><span>${body}</span><span></span></li>`;
+  }
+  const d = intentDestination(o.dest);
+  const tab = o.tab ? askTabLabel(o.dest, o.tab) : '';
+  const title = o.content
+    ? `<span class="ask-tag">${esc(o.content.label)}</span>${esc(d.title)}`
+    : o.ai
+      ? `<span class="ask-tag ai">✦ AI help</span>${esc(d.title)}`
+      : esc(d.title);
+  const sub = [d.path, tab && `onglet ${tab}`].filter(Boolean).join(' · ');
+  const extra = o.content
+    ? 'Le contenu collé s’ouvre dans la section, traduit.'
+    : o.ai
+      ? `${o.ai.reason ? `${o.ai.reason} · ` : ''}confiance ${Math.round(o.ai.confidence * 100)} %`
+      : d.needs
+        ? `Il vous faudra ${d.needs}.`
+        : '';
+  const why = (o.terms || [])
+    .slice(0, 3)
+    .map(t => `<i>${esc(t)}</i>`)
+    .join('');
+  return `<li ${attrs}><span class="ask-opt-ico">${askIcon(o.dest)}</span><span><b>${title}</b><small>${esc(sub)}</small>${extra ? `<small class="need">${esc(extra)}</small>` : ''}</span><span class="ask-side">${why ? `<span class="ask-why" title="Mots reconnus">${why}</span>` : ''}<kbd>↵</kbd></span></li>`;
+}
+function renderAsk() {
+  const box = $('#ask');
+  const list = $('#ask-list');
+  const input = $('#ask-input');
+  ASK.opts = askOptions();
+  if (ASK.sel >= ASK.opts.length) ASK.sel = 0;
+  const open = !!ASK.text.trim() && document.activeElement === input;
+  let html = ASK.opts.map(askOptionHTML).join('');
+  if (!ASK.opts.length && ASK.route.input === 'sentence')
+    html = `<li class="ask-none" role="presentation"><b>Aucune section ne correspond à cette demande.</b> Essayez avec le nom de ce que vous migrez : requête, tableau de bord Kibana, journal, pipeline Logstash, mappings, alertes… ou parcourez les sections ci-dessous.</li>`;
+  list.innerHTML = html;
+  list.hidden = !open || !html;
+  box.setAttribute('aria-expanded', String(!list.hidden));
+  const cur = ASK.opts[ASK.sel];
+  if (cur && !cur.aiState && !list.hidden) input.setAttribute('aria-activedescendant', `ask-opt-${ASK.sel}`);
+  else input.removeAttribute('aria-activedescendant');
+  input.classList.toggle('is-content', ASK.route.input === 'content');
+}
+function askInput() {
+  const input = $('#ask-input');
+  ASK.text = input.value;
+  ASK.route = intentRoute(ASK.text);
+  ASK.sel = 0;
+  // La barre grandit avec un contenu collé, jusqu’à une hauteur bornée (CSS)
+  input.style.height = 'auto';
+  input.style.height = `${input.scrollHeight}px`;
+  renderAsk();
+}
+// Ouvre une destination : l’outil ou le banc, le contenu apporté, l’onglet demandé ; sinon, ce qu’il faudra fournir
+function askGo(id, o = {}) {
+  const d = intentDestination(id);
+  if (!d) return;
+  const { view, tool, ingestTool, anchor } = d.to;
+  if (ingestTool && S.ingestTool !== ingestTool) $(`#view-ingest [data-ingest="${ingestTool}"]`).click();
+  if (tool && S.tools.tool !== tool) $(`#view-tools [data-tool="${tool}"]`).click();
+  if (o.text) {
+    if (ASK_BENCH[id]) addFiles(ASK_BENCH[id], [{ name: BENCH[ASK_BENCH[id]].file, text: o.text }]);
+    else if (id === 'kibana') addKibanaFiles([{ name: 'export.ndjson', text: o.text }]);
+    else if (tool) {
+      S.tools.texts[tool] = o.text;
+      S.tools.ed.value = o.text;
+      runTool();
+    }
+  }
+  const kind = ASK_BENCH[id];
+  if (o.tab && kind && TABS[kind].some(t => t[0] === o.tab)) {
+    S[kind].tab = o.tab;
+    render(kind);
+  } else if (o.tab && id === 'kibana') {
+    S.kibana.tab = o.tab;
+    renderKibana();
+  }
+  show(view);
+  if (anchor) $(`#${anchor}`).scrollIntoView({ block: 'start' });
+  const pane = anchor ? $(`#${anchor}`) : dropPane();
+  if (pane) {
+    pane.classList.remove('arrive');
+    void pane.offsetWidth;
+    pane.classList.add('arrive');
+  }
+  toast(
+    o.text ? `${d.path} : contenu ouvert et traduit` : d.needs ? `${d.path} : il vous faudra ${d.needs}.` : d.path,
+    o.text || !d.needs ? 2600 : 6500
+  );
+}
+async function askAI() {
+  const text = ASK.text.trim();
+  ASK.ai = { text: ASK.text, busy: true };
+  renderAsk();
+  const done = patch => {
+    if (ASK.ai && ASK.ai.text === ASK.text) ASK.ai = Object.assign({ text: ASK.text, done: true }, patch);
+    ASK.sel = 0;
+    renderAsk();
+  };
+  try {
+    const r = await fetch('/v1/ai-help/intent', {
+      method: 'POST',
+      headers: Object.assign(
+        { 'content-type': 'application/json' },
+        AIH.token ? { authorization: `Bearer ${AIH.token}` } : {}
+      ),
+      body: JSON.stringify({ text })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) {
+      // Le jeton de portée ai_help se saisit une fois, comme dans le panneau d’AI help, et reste en mémoire seulement
+      const form = $('#ask-token');
+      form.hidden = false;
+      $('input', form).focus();
+      return done({ error: 'le service demande un jeton de l’API (portée ai_help) : saisissez-le sous la barre.' });
+    }
+    if (r.status === 503)
+      return done({ error: `${j.error || 'AI help est désactivé'} — voir Configuration › AI help.` });
+    if (!r.ok) return done({ error: j.error || `HTTP ${r.status}` });
+    // Le service a déjà contrôlé la réponse ; une destination que la page ne connaît pas vaut « aucune »
+    done({
+      dest: intentDestination(j.destination) ? j.destination : null,
+      confidence: Number(j.confidence) || 0,
+      reason: String(j.reason || '')
+    });
+  } catch (e) {
+    done({ error: e.message });
+  }
+}
+function askActivate(i) {
+  const o = ASK.opts[i === undefined ? ASK.sel : i];
+  if (!o || o.aiState) return;
+  if (o.askAI) {
+    askAI();
+    return;
+  }
+  askGo(o.dest, { text: o.content ? ASK.text : '', tab: o.tab });
+}
+function setupHome() {
+  const input = $('#ask-input');
+  const list = $('#ask-list');
+  $('[data-role="ask-chips"]').innerHTML = INTENT_EXAMPLES.map(
+    q => `<button class="ask-chip" type="button" data-ask="${esc(q)}">${esc(q)}</button>`
+  ).join('');
+  $('[data-role="home-map"]').innerHTML = HOME_GROUPS.map(
+    ([title, ids]) =>
+      `<div><h2>${esc(title)}</h2>${ids
+        .map(intentDestination)
+        .map(d => `<button type="button" data-go="${d.id}">${esc(d.title)}<small>${esc(d.path)}</small></button>`)
+        .join('')}</div>`
+  ).join('');
+  // Exemples qui défilent dans la barre vide
+  let ph = 0;
+  setInterval(() => {
+    if (S.view !== 'home' || input.value) return;
+    ph = (ph + 1) % INTENT_EXAMPLES.length;
+    input.placeholder = INTENT_EXAMPLES[ph];
+  }, 3800);
+  input.addEventListener('input', askInput);
+  input.addEventListener('focus', renderAsk);
+  input.addEventListener('blur', () => setTimeout(renderAsk, 150));
+  input.addEventListener('keydown', e => {
+    const n = ASK.opts.length;
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n && !list.hidden) {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      // Les lignes d’état d’AI help ne se choisissent pas
+      for (let k = 0; k < n; k++) {
+        ASK.sel = (ASK.sel + step + n) % n;
+        if (!ASK.opts[ASK.sel].aiState) break;
+      }
+      renderAsk();
+      const cur = $(`#ask-opt-${ASK.sel}`);
+      if (cur) cur.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      askActivate();
+    } else if (e.key === 'Escape') {
+      if (!list.hidden) list.hidden = true;
+      else {
+        input.value = '';
+        askInput();
+      }
+      $('#ask').setAttribute('aria-expanded', 'false');
+    }
+  });
+  // mousedown : le choix se fait avant que la barre ne perde le focus
+  list.addEventListener('mousedown', e => {
+    const li = e.target.closest('[data-i]');
+    if (!li) return;
+    e.preventDefault();
+    ASK.sel = +li.dataset.i;
+    askActivate();
+  });
+  $('[data-act="ask-go"]').addEventListener('click', () => {
+    if (!ASK.text.trim()) {
+      input.focus();
+      return;
+    }
+    if (!ASK.opts.length) ASK.opts = askOptions();
+    askActivate();
+  });
+  $('#ask-token').addEventListener('submit', e => {
+    e.preventDefault();
+    const field = $('#ask-token input');
+    AIH.token = field.value.trim();
+    field.value = '';
+    $('#ask-token').hidden = true;
+    input.focus();
+    if (AIH.token) askAI();
+  });
+  const fi = $('#ask-file');
+  $('[data-act="ask-open"]').addEventListener('click', () => fi.click());
+  fi.addEventListener('change', async () => {
+    const files = await readFiles(fi.files);
+    if (files.length) handleFiles(files);
+    fi.value = '';
+  });
+  $('#view-home').addEventListener('click', e => {
+    const chip = e.target.closest('[data-ask]');
+    const go = e.target.closest('[data-go]');
+    if (chip) {
+      input.value = chip.dataset.ask;
+      input.focus();
+      askInput();
+    } else if (go) askGo(go.dataset.go);
+  });
+  // Ctrl+K (ou Cmd+K), ou « / » hors d’un champ : retour à l’accueil, la barre prête
+  document.addEventListener('keydown', e => {
+    const field = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+    if (((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) || (e.key === '/' && !field && !e.ctrlKey)) {
+      e.preventDefault();
+      show('home');
+      input.focus();
+      input.select();
+    }
+  });
+}
+
 // Ce que le module d’AI help lit et appelle dans la page (src/ui/aihelp/) : l’état, la configuration, les rendus
 const APP = {
   S,
@@ -2560,13 +2854,27 @@ const APP = {
   zip: makeZip,
   save: saveFile
 };
-function show(view) {
+const VIEWS = ['home', 'dsl', 'logs', 'ingest', 'tools', 'config', 'api', 'arch'];
+// history : 'push' (défaut), 'replace' ou 'none'. L’adresse suit la section (#dsl, #tools…) : le bouton Précédent du
+// navigateur ramène à l’accueil après un aiguillage, et un lien peut ouvrir une section précise
+function show(view, history = 'push') {
   S.view = view;
   store.set('view', view);
   $$('.view').forEach(v => (v.hidden = v.id !== `view-${view}`));
   $$('.nav-item').forEach(b =>
     b.getAttribute('data-view') === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')
   );
+  if (history !== 'none' && location.hash !== `#${view}`)
+    try {
+      window.history[history === 'replace' ? 'replaceState' : 'pushState'](null, '', `#${view}`);
+    } catch {
+      /* adresse non modifiable (aperçu dans un cadre) */
+    }
+  // Accueil : la barre prête, sauf sur écran tactile (le clavier virtuel couvrirait la page)
+  if (view === 'home') {
+    renderAsk();
+    if (matchMedia('(pointer: fine)').matches) $('#ask-input').focus({ preventScroll: true });
+  }
   if (view === 'api') renderAPI();
   if (view === 'arch') renderArch();
   if (view === 'ingest') renderIngest();
@@ -2877,6 +3185,18 @@ document.addEventListener('click', e => {
   if (c) copyText(c.getAttribute('data-copy-raw'), 'Code');
 });
 $$('.nav-item').forEach(b => b.addEventListener('click', () => show(b.getAttribute('data-view'))));
+// La marque mène à l’accueil, au clic comme au clavier
+$('.brand').addEventListener('click', () => show('home'));
+$('.brand').addEventListener('keydown', e => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    show('home');
+  }
+});
+window.addEventListener('popstate', () => {
+  const v = location.hash.slice(1);
+  show(VIEWS.includes(v) ? v : 'home', 'none');
+});
 window.addEventListener('resize', () => {
   const k = S.view === 'ingest' ? S.ingestTool : S.view;
   if ((k === 'ls' || k === 'ingest') && S[k].tab === 'flow' && S[k].res && S[k].res.graph)
@@ -2893,6 +3213,7 @@ setupIngest();
 setupKibana();
 setupTools();
 setupConfig();
+setupHome();
 run('dsl');
 run('ls');
 run('ingest');
@@ -2910,7 +3231,11 @@ if (S.view === 'ls') {
   store.set('ingest-tool', 'ls');
   renderIngest();
 }
-show(['dsl', 'logs', 'ingest', 'tools', 'config', 'api', 'arch'].includes(S.view) ? S.view : 'dsl');
+// L’arrivée se fait sur l’accueil, sauf adresse qui désigne une section (#dsl, #tools…)
+{
+  const v = location.hash.slice(1);
+  show(VIEWS.includes(v) ? v : 'home', 'replace');
+}
 // Téléchargement classique par le navigateur (page servie par le binaire ou ouverte en local)
 downloads = {
   save: async ({ filename, data }) => {

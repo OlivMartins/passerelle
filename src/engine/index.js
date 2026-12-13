@@ -20,6 +20,7 @@ export * from './ingest.js';
 export * from './equivalence.js';
 export * from './replay.js';
 export * from './logvrl.js';
+export * from './intent.js';
 export * from './aihelp/holes.js';
 export * from './aihelp/collect.js';
 export * from './aihelp/request.js';

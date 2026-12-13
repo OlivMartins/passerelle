@@ -271,6 +271,7 @@ const OPS_ROUTES = new Set([
   '/v1/ai-help/jobs',
   '/v1/ai-help/explain',
   '/v1/ai-help/check',
+  '/v1/ai-help/intent',
   '/ui/aihelp.js'
 ]);
 const OPS_METHODS = new Set(['GET', 'POST', 'HEAD', 'PUT', 'DELETE', 'OPTIONS', 'PATCH']);
