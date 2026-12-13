@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /*
  * Images du README, rejouables à chaque version, en thème clair et sombre :
- *   - le GIF de démonstration (docs/assets/demo-*.gif) : l’accueil, puis Requêtes, Log vers Vector, Ingestion et
- *     Autres sources ;
- *   - les images fixes (--only stills) : l’accueil et ses phrases proposées (accueil-*.png), les onglets Lecture et
+ *   - le GIF de démonstration (docs/assets/demo-*.gif) : un lot déposé sur l’accueil, puis Requêtes, Log vers Vector,
+ *     Ingestion et Autres sources ;
+ *   - les images fixes (--only stills) : l’accueil (accueil-*.png), un lot de fichiers (lot-*.png), les onglets Lecture et
  *     Remarques de la requête d’« Avant, après » (lecture-*.png, remarques-*.png), la topologie d’un pipeline
  *     Logstash (pipelines-*.png).
  * Le GIF d’AI help a son propre script (scripts/demo-ai-help.mjs), qui demande le service.
@@ -130,7 +130,9 @@ async function record(theme) {
     await shot(hold);
   };
   // Dépôt d’un fichier : le voile de la zone de dépôt, puis la traduction
+  // Dépôt d’un fichier (name, text) ou de plusieurs (label, [[name, text]…])
   const drop = async (sel, name, text, hold = 1600) => {
+    const list = Array.isArray(text) ? text : [[name, text]];
     await move(at.x, at.y, name, 1);
     const c = await center(sel);
     await page.evaluate(() => {
@@ -140,14 +142,11 @@ async function record(theme) {
     });
     await move(c.x, c.y, name, 7);
     await shot(400);
-    await page.evaluate(
-      ([name, text]) => {
-        const dt = new DataTransfer();
-        dt.items.add(new File([text], name, { type: 'text/plain' }));
-        window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
-      },
-      [name, text]
-    );
+    await page.evaluate(list => {
+      const dt = new DataTransfer();
+      for (const [n, t] of list) dt.items.add(new File([t], n, { type: 'text/plain' }));
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }, list);
     await pointer(c.x, c.y);
     await page.waitForTimeout(500);
     await shot(hold);
@@ -157,26 +156,13 @@ async function record(theme) {
     await page.waitForTimeout(150);
   };
 
-  // 0. Accueil : quelques mots dans la barre, des phrases proposées, Entrée ouvre la section
+  // 0. Accueil : les fichiers d’une migration déposés d’un coup, un lot, un verdict par fichier ; « Ouvrir » mène à l’un
   await pointer(at.x, at.y);
-  await shot(1400);
-  {
-    const c = await center('#ask-input');
-    await move(c.x - 260, c.y);
-    await page.click('#ask-input');
-    const words = 'traduire ma requête elastic';
-    for (let i = 2; i <= words.length; i += 2) {
-      await page.fill('#ask-input', words.slice(0, i));
-      await page.waitForTimeout(40);
-      await shot(70);
-    }
-    await page.fill('#ask-input', words);
-    await page.waitForTimeout(150);
-    await shot(2200);
-    await page.keyboard.press('Enter');
-    await page.waitForTimeout(400);
-    await shot(1600);
-  }
+  await shot(1600);
+  await drop('#home-drop', 'migration · 6 fichiers', LOT_FILES, 600);
+  await page.waitForTimeout(400);
+  await shot(2600);
+  await click('#view-lot tr:has-text("requetes/erreurs_5xx.json") [data-lot-open]', 1400);
 
   // 1. Requêtes : une requête déposée, traduite, ses remarques et sa lecture
   await page.click('[data-view="dsl"]');
@@ -277,6 +263,16 @@ function gif(frames, file) {
   }
 }
 
+// Une migration en miniature, pour le lot : les exemples de l’interface, rangés comme dans un dépôt
+const LOT_FILES = [
+  ['migration/requetes/erreurs_5xx.json', rd('examples/dsl/erreurs_5xx.json')],
+  ['migration/requetes/recherche_texte.json', rd('examples/dsl/recherche_texte.json')],
+  ['migration/kibana/supervision_web.ndjson', rd('examples/kibana/supervision_web.ndjson')],
+  ['migration/logstash/routage.conf', rd('examples/logstash/routage.conf')],
+  ['migration/journaux/nginx_acces.log', rd('examples/logs/nginx_acces.log')],
+  ['migration/mappings.txt', rd('examples/schema/logs_app.txt')]
+];
+
 // La requête d’« Avant, après » du README : celle des images Lecture et Remarques
 const BEFORE = (() => {
   const m = /\*\*Ce que vous déposez :\*\*\s*```json\n([\s\S]*?)```/.exec(rd('README.md'));
@@ -308,12 +304,20 @@ async function stills(theme) {
     await page.screenshot(Object.assign({ path: file, type: 'png' }, opts || {}));
     out.push(file);
   };
-  // Accueil : une demande en langage courant, et les phrases que la barre propose
-  await page.click('#ask-input');
-  await page.keyboard.type('Je veux traduire mon Dashboard kibana en requête SQL');
-  await page.waitForTimeout(250);
+  // Accueil : tel qu’il s’ouvre, le dépôt au centre et la barre en recours
+  await page.mouse.move(1270, 790);
+  await page.locator('#ask-input').blur();
+  await page.waitForTimeout(200);
   await save('accueil');
-  await page.keyboard.press('Escape');
+  // Lot : les fichiers d’une migration déposés d’un coup, un verdict par fichier (et un fichier écarté)
+  await page.evaluate(list => {
+    const dt = new DataTransfer();
+    for (const [n, t] of list) dt.items.add(new File([t], n, { type: 'text/plain' }));
+    dt.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0])], 'migration/capture.png'));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, LOT_FILES);
+  await page.waitForTimeout(800);
+  await save('lot');
   // Requêtes : la requête d’« Avant, après », ses onglets Lecture et Remarques
   await page.click('[data-view="dsl"]');
   await page.locator('#view-dsl [data-act="clear"]').click();

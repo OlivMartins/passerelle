@@ -31,7 +31,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.gif">
-  <img src="docs/assets/demo-light.gif" width="100%" alt="Démonstration : sur l’accueil, quelques mots tapés dans la barre font proposer « Traduire une requête Elasticsearch en SQL », et Entrée ouvre la section Requêtes ; un fichier de requête déposé y est traduit instantanément en SQL ClickHouse, avec remarques d’optimisation et lecture en langage clair ; puis, dans « Log vers Vector », un journal Java déposé devient un pipeline VRL, ses champs et l’événement produit, trace de pile comprise ; dans « Ingestion », la topologie d’un pipeline Logstash traduit pour Vector ; et, dans « Autres sources », un export Kibana dont chaque panneau donne ses requêtes SQL">
+  <img src="docs/assets/demo-light.gif" width="100%" alt="Démonstration : sur l’accueil, les six fichiers d’une migration déposés d’un coup donnent un lot, un verdict par fichier, et « Ouvrir » mène à l’un d’eux ; dans Requêtes, un fichier de requête déposé est traduit instantanément en SQL ClickHouse, avec remarques d’optimisation et lecture en langage clair ; puis, dans « Log vers Vector », un journal Java déposé devient un pipeline VRL, ses champs et l’événement produit, trace de pile comprise ; dans « Ingestion », la topologie d’un pipeline Logstash traduit pour Vector ; et, dans « Autres sources », un export Kibana dont chaque panneau donne ses requêtes SQL">
 </picture>
 
 <br>
@@ -68,17 +68,25 @@ L’API soumet le SQL à `EXPLAIN` sur votre ClickHouse et compile la configurat
 </tr>
 </table>
 
-## Une barre pour commencer
+## Commencer : déposez vos fichiers
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/accueil-dark.png">
-  <img src="docs/assets/accueil-light.png" width="100%" alt="Accueil : la question « Que voulez-vous migrer ? » et une barre de recherche ; la demande « Je veux traduire mon Dashboard kibana en requête SQL » y fait proposer des phrases, la première menant à Autres sources › Kibana, onglet SQL, avec ce qu’il faudra fournir">
+  <img src="docs/assets/accueil-light.png" width="100%" alt="Accueil : la question « Que voulez-vous migrer ? », une grande zone de dépôt avec « Choisir des fichiers » et « Choisir un dossier », puis, en recours, une barre de recherche et des exemples de demandes">
 </picture>
 
-L’interface s’ouvre sur une question : « Que voulez-vous migrer ? ». Dites-le en quelques mots, ou choisissez l’une des phrases que la barre propose pendant la frappe. Entrée ouvre la section et l’onglet qui conviennent, et dit ce qu’il vous faudra fournir. Un fichier déposé sur l’accueil va à la section que désigne son contenu.
+L’interface s’ouvre sur une question : « Que voulez-vous migrer ? ». Déposez vos fichiers, ou choisissez-les : Passerelle reconnaît chacun par son contenu, l’ouvre dans la bonne section et le traduit. Il reste un clic pour copier ou télécharger le résultat, soit trois clics depuis l’accueil au plus.
 
-- **Courte et sûre** : une ligne, 100 caractères au plus, lettres, chiffres et ponctuation simple. Un contenu collé n’entre pas dans la barre : reconnu, il s’ouvre dans sa section.
-- **Locale** : l’aiguillage se fait dans votre navigateur, y compris dans le fichier autonome. Avec le service, AI help peut être consulté quand aucune section ne se détache : seule la phrase part, et le modèle ne peut répondre que par une section de la liste.
+- **Un dossier entier, un seul résultat** : une migration se dépose d’un coup (requêtes, export Kibana, pipelines, journaux, mappings). La vue Lot donne un verdict par fichier, ouvre chacun dans sa section, et réunit tout dans une archive : un dossier par section et un rapport.
+- **Coller suffit** : un Ctrl+V n’importe où sur la page, hors d’un champ, ouvre le contenu reconnu dans sa section.
+- **Ou dites-le** : quand vous ne savez pas quoi fournir, une barre courte (100 caractères) propose des phrases toutes faites ; Entrée ouvre la section et l’onglet qui conviennent, et dit ce qu’il faudra. Avec le service, AI help peut être consulté quand aucune section ne se détache : seule la phrase part, et le modèle ne répond que par une section de la liste.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lot-dark.png">
+  <img src="docs/assets/lot-light.png" width="100%" alt="Vue Lot : « Lot « migration » : 7 fichiers », un verdict par fichier (requêtes, journal nginx, pipeline Logstash, export Kibana, mappings), une image écartée car binaire, et le bouton « Télécharger tout (.zip) »">
+</picture>
+
+**Ce qui entre est borné.** Tout est traduit dans votre navigateur : rien ne part vers un serveur ni vers un modèle, et rien n’est gardé dans le navigateur. La page ne lit que du texte (archives, images et exécutables sont écartés), 200 fichiers et 64 Mio au plus, 32 Mio par fichier. Dans un dossier, `.git`, `node_modules` et les fichiers cachés sont ignorés, et seules les extensions connues sont lues. Un `passerelle.yaml` trouvé dans un lot n’est jamais importé : la configuration se change sur sa page. Les noms de fichiers sont affichés comme du texte et nettoyés avant d’entrer dans l’archive.
 
 ## Avant, après
 
@@ -452,7 +460,7 @@ Le nom par défaut est l’empreinte du contenu de la liste : la même liste dan
 
 ### Dans le navigateur, sans rien installer
 
-Téléchargez [`passerelle.html`](https://github.com/OlivMartins/passerelle/releases/latest/download/passerelle.html) et ouvrez-le. L’interface complète fonctionne hors ligne, sans serveur, et rien ne quitte votre poste. Elle s’ouvre sur une barre de recherche : dites en quelques mots ce que vous voulez migrer, ou choisissez une phrase proposée (« Traduire mon tableau de bord Kibana en SQL »), ou déposez un fichier, et la bonne section s’ouvre.
+Téléchargez [`passerelle.html`](https://github.com/OlivMartins/passerelle/releases/latest/download/passerelle.html) et ouvrez-le. L’interface complète fonctionne hors ligne, sans serveur, et rien ne quitte votre poste. Déposez-y vos fichiers, ou un dossier entier : chacun s’ouvre traduit dans sa section.
 
 ### Sur un serveur Linux
 
@@ -522,6 +530,7 @@ Tout est détaillé dans le [guide d’installation](docs/INSTALL.md#jetons-à-p
 ## Sécurité et confidentialité
 
 - **Vos requêtes restent chez vous.** L’interface traduit dans le navigateur, hors ligne, sans police ni script externe ni télémétrie.
+- **Fichiers bornés.** Ce que l’on dépose, choisit ou colle est lu dans des bornes (texte seulement, 32 Mio par fichier, 200 fichiers et 64 Mio par dépôt ; `.git`, `node_modules` et fichiers cachés ignorés dans un dossier), jamais gardé dans le navigateur ni envoyé à un modèle. Un `passerelle.yaml` trouvé dans un dossier n’est pas importé.
 - **Service durci.** Utilisateur dédié sans privilège, système de fichiers en lecture seule, filtre seccomp vérifié sur les appels système réellement utilisés. Score `systemd-analyze security` : 1.2, « OK ».
 - **API sobre.** Jetons comparés en temps constant et limités à une portée, journal d’audit sans contenu de requête, requêtes intersites refusées, politique CSP stricte, corps limités à 2 Mio. La validation SQL n’accepte qu’un `SELECT` sur les tables de la configuration, vérifiées par `EXPLAIN AST` avant toute exécution, en `readonly`. Le compte ClickHouse conseillé est décrit dans le [guide d’installation](docs/INSTALL.md#compte-clickhouse-de-validation).
 - **Lecture seule chez vous.** `passerelle verify` n’envoie à Elasticsearch que des `_search` et à ClickHouse que des `SELECT` en `readonly`, et `--no-values` garde les données du client hors du rapport.

@@ -1,0 +1,144 @@
+/*
+ * Passerelle — fichiers apportés à la page : bornes, tri, noms sûrs, rapport d’un lot.
+ *
+ * Les fichiers déposés, choisis (un à un ou par dossier) ou collés sont traduits dans le navigateur : rien ne part
+ * vers le service ni vers un modèle. Ces règles protègent la page elle-même et ce qu’elle produit :
+ *   - bornes de nombre et de taille, pour qu’un dossier géant ou un fichier énorme ne bloque pas l’onglet ;
+ *   - fichiers binaires refusés (archives, images, exécutables) : la page ne lit que du texte ;
+ *   - dans un dossier, les dossiers cachés (.git…) et de dépendances sont écartés, et seules les extensions connues
+ *     sont lues ;
+ *   - noms nettoyés avant d’entrer dans une archive (pas de « .. », de chemin absolu ni de caractère de contrôle) ;
+ *   - rapport en Markdown, noms échappés.
+ * Pur : ni API du navigateur, ni de Node.
+ */
+
+export const BATCH_LIMITS = {
+  // Fichiers lus pour un dépôt, un choix ou un dossier
+  files: 200,
+  // Un fichier : la borne des routes du service qui acceptent le plus (exports Kibana)
+  fileBytes: 32 * 1024 * 1024,
+  // L’ensemble d’un dépôt
+  totalBytes: 64 * 1024 * 1024,
+  // Un collage hors d’un champ
+  pasteBytes: 5 * 1024 * 1024,
+  // Profondeur d’un dossier parcouru
+  depth: 8
+};
+// Extensions lues dans un dossier (un fichier choisi un à un est lu quelle que soit son extension, s’il est du texte)
+export const BATCH_EXTENSIONS = ['json', 'ndjson', 'txt', 'es', 'conf', 'cfg', 'logstash', 'yml', 'yaml', 'log', 'out'];
+const SKIP_DIR = /^(?:\.|node_modules$|__pycache__$|vendor$|dist$|build$)/;
+// Un dossier qu’on ne parcourt pas : caché (.git…) ou de dépendances
+export const batchSkipDir = name => SKIP_DIR.test(String(name || ''));
+
+// Sections de la page, et dossier de chacune dans l’archive d’un lot
+export const BATCH_SECTIONS = {
+  dsl: { dir: 'requetes', label: 'Requêtes' },
+  logs: { dir: 'journaux', label: 'Log vers Vector' },
+  ls: { dir: 'logstash', label: 'Ingestion › Logstash' },
+  ingest: { dir: 'ingestion', label: 'Ingestion › Elasticsearch' },
+  kibana: { dir: 'kibana', label: 'Autres sources › Kibana' },
+  grafana: { dir: 'grafana', label: 'Autres sources › Grafana' },
+  watcher: { dir: 'watcher', label: 'Autres sources › Watcher' },
+  schema: { dir: 'schema', label: 'Autres sources › Schéma' },
+  analyzers: { dir: 'analyseurs', label: 'Autres sources › Analyseurs' }
+};
+
+const pretty = n => (n >= 1024 * 1024 ? `${Math.round(n / (1024 * 1024))} Mio` : `${Math.round(n / 1024)} Kio`);
+
+/*
+ * Un fichier avant lecture : rend la raison de l’écarter, ou '' pour le lire.
+ * path : chemin relatif (dossier) ou nom ; size : octets ; folder : vient d’un dossier parcouru.
+ */
+export function batchSkip(path, size, folder) {
+  const parts = String(path || '')
+    .split(/[\\/]+/)
+    .filter(Boolean);
+  const name = parts[parts.length - 1] || '';
+  if (folder && parts.slice(0, -1).some(batchSkipDir)) return 'dossier caché ou de dépendances';
+  if (folder && name.startsWith('.')) return 'fichier caché';
+  if (folder && !BATCH_EXTENSIONS.includes((/\.([^.]+)$/.exec(name) || [])[1]?.toLowerCase()))
+    return 'extension non lue dans un dossier';
+  if (size > BATCH_LIMITS.fileBytes)
+    return `trop volumineux (${pretty(size)}, ${pretty(BATCH_LIMITS.fileBytes)} au plus)`;
+  if (!size) return 'vide';
+  return '';
+}
+
+// Début d’un fichier : binaire s’il contient un octet nul, ou trop d’octets de contrôle pour du texte
+export function batchBinary(bytes) {
+  const b = bytes || [];
+  let ctrl = 0;
+  for (let i = 0; i < b.length; i++) {
+    const c = b[i];
+    if (c === 0) return true;
+    if (c < 9 || (c > 13 && c < 32) || c === 127) ctrl++;
+  }
+  return b.length > 0 && ctrl / b.length > 0.1;
+}
+
+/*
+ * Nom sûr pour une archive : segments réduits à lettres, chiffres, point, tiret et soulignement ; ni « .. », ni « . »,
+ * ni chemin absolu ; 120 caractères au plus. Rend 'fichier' si rien ne reste.
+ */
+export function batchSafeName(path) {
+  const out = String(path || '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .split(/[\\/]+/)
+    .map(p => p.replace(/[^\w.-]+/g, '_').replace(/^\.+/, ''))
+    .filter(p => p && p !== '_')
+    .join('/');
+  return out.slice(-120).replace(/^\/+/, '') || 'fichier';
+}
+// Noms uniques dans une archive : « a.sql », « a-2.sql »…
+export function batchUnique(files) {
+  const seen = new Set();
+  return files.map(f => {
+    let name = f.name;
+    for (let n = 2; seen.has(name); n++) name = f.name.replace(/(\.[^./]+)?$/, m => `-${n}${m}`);
+    seen.add(name);
+    return Object.assign({}, f, { name });
+  });
+}
+
+const VERDICT_LABEL = {
+  ready: 'prêt',
+  review: 'à vérifier',
+  todo: 'à reprendre',
+  unrecognized: 'non reconnu',
+  skipped: 'écarté'
+};
+// Une cellule de tableau Markdown : ni barre, ni retour à la ligne, ni balise
+const cell = s =>
+  String(s === undefined || s === null ? '' : s)
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/[|\\`]/g, c => `\\${c}`)
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+/*
+ * Rapport d’un lot. rows : [{ name, kind, verdict, reason }] (kind absent pour un fichier écarté).
+ * Rend { counts, markdown }.
+ */
+export function batchReport(rows, meta) {
+  const counts = { ready: 0, review: 0, todo: 0, unrecognized: 0, skipped: 0 };
+  rows.forEach(r => {
+    counts[r.kind ? r.verdict : 'skipped']++;
+  });
+  const lines = [
+    `# Lot traduit par Passerelle${meta && meta.version ? ` ${meta.version}` : ''}`,
+    '',
+    `${rows.length} fichier${rows.length > 1 ? 's' : ''} : ${counts.ready} prêt${counts.ready > 1 ? 's' : ''}, ${counts.review} à vérifier, ${counts.todo} à reprendre, ${counts.unrecognized} non reconnu${counts.unrecognized > 1 ? 's' : ''}, ${counts.skipped} écarté${counts.skipped > 1 ? 's' : ''}.`,
+    '',
+    'Chaque section a son dossier dans cette archive, avec ses traductions et ses remarques. Un verdict « à vérifier » ou « à reprendre » renvoie aux remarques de la section.',
+    '',
+    '| Fichier | Section | Verdict | Détail |',
+    '|---|---|---|---|'
+  ];
+  for (const r of rows)
+    lines.push(
+      `| ${cell(r.name)} | ${cell(r.kind ? BATCH_SECTIONS[r.kind].label : '—')} | ${cell(VERDICT_LABEL[r.kind ? r.verdict : 'skipped'])} | ${cell(r.reason || (r.kind ? `${BATCH_SECTIONS[r.kind].dir}/` : ''))} |`
+    );
+  lines.push('', 'Traduction faite dans le navigateur : aucun de ces fichiers n’a quitté le poste.', '');
+  return { counts, markdown: lines.join('\n') };
+}

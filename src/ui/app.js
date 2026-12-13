@@ -1,6 +1,14 @@
 /* Passerelle — interface */
 import {
   anReport,
+  BATCH_LIMITS,
+  BATCH_SECTIONS,
+  batchBinary,
+  batchReport,
+  batchSafeName,
+  batchSkip,
+  batchSkipDir,
+  batchUnique,
   configToYAML,
   coverage,
   DEFAULT_CONFIG,
@@ -833,9 +841,9 @@ function notesMD(title, list) {
     .join('\n')
     .replace(/^/, `# ${title}\n\n`);
 }
-function exportKind(kind) {
-  const st = S[kind];
-  const results = st.files.map(f => ({ name: f.name, r: translate(kind, f) })).filter(x => !x.r.empty);
+// Les fichiers de l’archive d’un banc, pour les fichiers donnés (le banc entier, ou ceux d’un lot)
+function kindFiles(kind, list) {
+  const results = list.map(f => ({ name: f.name, r: translate(kind, f) })).filter(x => !x.r.empty);
   const files = [];
   if (kind === 'logs') {
     const fmt = cfg.vector.format;
@@ -851,8 +859,7 @@ function exportKind(kind) {
       });
     });
     files.push({ name: 'NOTES.md', content: notesMD('Remarques : journaux vers pipelines VRL', results) });
-    saveFile(BENCH[kind].zip, makeZip(files));
-    return;
+    return files;
   }
   if (kind === 'dsl') {
     results.forEach(({ name, r }) => {
@@ -888,22 +895,71 @@ function exportKind(kind) {
     });
   }
   files.push({ name: 'passerelle.yaml', content: configToYAML(cfg) });
-  saveFile(BENCH[kind].zip, makeZip(files));
+  return files;
+}
+function exportKind(kind) {
+  saveFile(BENCH[kind].zip, makeZip(kindFiles(kind, S[kind].files)));
 }
 
 /* ---------- Fichiers et glisser-déposer ---------- */
-function readFiles(list) {
-  return Promise.all(
-    [...list].map(
-      f =>
-        new Promise(res => {
-          const fr = new FileReader();
-          fr.onload = () => res({ name: f.name, text: String(fr.result) });
-          fr.onerror = () => res(null);
-          fr.readAsText(f);
-        })
-    )
-  ).then(x => x.filter(Boolean));
+/*
+ * Tout fichier apporté à la page (déposé, choisi un à un ou par dossier) est lu ici, dans les bornes du moteur
+ * (batch.js) : nombre, taille, texte seulement, dossiers cachés et de dépendances écartés. Il est traduit dans le
+ * navigateur : rien ne part vers le service ni vers un modèle, et rien n’est gardé dans le stockage du navigateur.
+ */
+const readAs = (f, how) =>
+  new Promise(res => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result);
+    fr.onerror = () => res(null);
+    if (how === 'text') fr.readAsText(f);
+    else fr.readAsArrayBuffer(f.slice(0, 8192));
+  });
+/*
+ * Lit des fichiers dans les bornes. items : des File, ou des { file, path } (path : chemin relatif dans un dossier).
+ * Rend { files: [{ name, text }], refused: [{ name, reason }] }.
+ */
+async function takeFiles(items, folder) {
+  const files = [];
+  const refused = [];
+  let total = 0;
+  for (const it of [...items]) {
+    const file = it.file || it;
+    const name = it.path || file.webkitRelativePath || file.name;
+    let reason = files.length >= BATCH_LIMITS.files ? `au-delà de ${BATCH_LIMITS.files} fichiers` : '';
+    reason = reason || batchSkip(name, file.size, folder);
+    if (!reason && total + file.size > BATCH_LIMITS.totalBytes)
+      reason = `au-delà de ${Math.round(BATCH_LIMITS.totalBytes / 1048576)} Mio pour l’ensemble`;
+    if (!reason) {
+      const head = await readAs(file, 'head');
+      if (!head || batchBinary(new Uint8Array(head))) reason = 'binaire : seuls les fichiers texte sont lus';
+    }
+    const text = reason ? null : await readAs(file, 'text');
+    if (!reason && typeof text !== 'string') reason = 'illisible';
+    if (reason) refused.push({ name, reason });
+    else {
+      total += file.size;
+      files.push({ name, text });
+    }
+  }
+  return { files, refused };
+}
+// Les fichiers écartés, dits en un message (le nom passe par textContent)
+function sayRefused(refused) {
+  if (!refused.length) return;
+  const r = refused[0];
+  toast(
+    refused.length === 1
+      ? `${r.name} écarté : ${r.reason}.`
+      : `${refused.length} fichiers écartés, dont ${r.name} : ${r.reason}.`,
+    6500
+  );
+}
+// Lecture pour les boutons « Ouvrir des fichiers » des sections : les mêmes bornes
+async function readFiles(list) {
+  const { files, refused } = await takeFiles(list, false);
+  sayRefused(refused);
+  return files;
 }
 function addFiles(kind, files) {
   const st = S[kind];
@@ -916,55 +972,67 @@ function addFiles(kind, files) {
   st.ed.value = st.files[st.active].text;
   run(kind, true);
 }
-async function handleDrop(fileList) {
-  handleFiles(await readFiles(fileList));
+// Destination d’un contenu reconnu (moteur, intentSniff) : la section qui le lit
+const SNIFF_KIND = {
+  dsl: 'dsl',
+  logs: 'logs',
+  'ingest-ls': 'ls',
+  'ingest-es': 'ingest',
+  kibana: 'kibana',
+  grafana: 'grafana',
+  watcher: 'watcher',
+  schema: 'schema',
+  analyzers: 'analyzers'
+};
+// Chaque fichier va où son contenu le désigne : export Kibana, tableau Grafana, pipeline d’ingestion, pipeline Logstash, requête DSL
+function fileKind(f) {
+  const grafana = /"panels"\s*:|"rows"\s*:/.test(f.text) && /"(?:datasource|targets)"/.test(f.text);
+  // Un export Kibana (.ndjson, ou une première ligne qui est un objet sauvegardé ou une règle de détection)
+  // va à l’outil Kibana de la vue « autres sources », d’où qu’il soit déposé
+  const firstLine = (/^\s*(\{.*)$/m.exec(f.text) || [])[1] || '';
+  const savedObject =
+    /"attributes"\s*:/.test(firstLine) && /"type"\s*:\s*"/.test(firstLine) && /"id"\s*:/.test(firstLine);
+  const detectionRule = /"rule_id"\s*:/.test(firstLine) && /"(?:severity|risk_score)"\s*:/.test(firstLine);
+  // Un journal (.log), ou tout fichier texte déposé dans « Log vers Vector », va à l’analyse de journaux
+  if (
+    !savedObject &&
+    !detectionRule &&
+    (/\.(log|out)$/i.test(f.name) || (S.view === 'logs' && !/\.(conf|cfg|ya?ml)$/i.test(f.name)))
+  )
+    return 'logs';
+  if (/\.ndjson$/i.test(f.name) || savedObject || detectionRule) return 'kibana';
+  // Des watches (console, export _query/watches, définition) vont à l’outil Watcher, d’où qu’elles soient déposées
+  if (
+    /^[ \t]*(?:PUT|POST)[ \t]+\/?_watcher\/watch\//m.test(f.text) ||
+    /"watches"\s*:\s*\[/.test(f.text) ||
+    (/"trigger"\s*:/.test(f.text) && /"input"\s*:/.test(f.text) && /"(?:condition|actions)"\s*:/.test(f.text))
+  )
+    return 'watcher';
+  // Dans la vue « autres sources », un fichier .json ou .txt va à l’outil choisi (schéma, analyseurs), sauf un tableau Grafana reconnu ;
+  // l’outil Kibana ne lit que les exports reconnus plus haut : tout autre fichier va où son contenu l’envoie
+  if (S.view === 'tools' && !TOOLS[S.tools.tool].bench && /\.(json|txt|es)$/i.test(f.name) && !grafana) return 'tools';
+  if (/\.(conf|cfg|logstash)$/i.test(f.name)) return 'ls';
+  if (grafana) return 'grafana';
+  if (/^\s*[{[]?\s*"?(?:processors|description)"?\s*:/m.test(f.text) && /"?processors"?\s*:/.test(f.text))
+    return 'ingest';
+  if (/\.ya?ml$/i.test(f.name)) return 'ingest';
+  if (S.view === 'ingest' && S.ingestTool === 'ls' && !/\.json$/i.test(f.name)) return 'ls';
+  // Sinon, ce que le contenu désigne (mappings, analyseurs, journal sans extension .log…), une requête par défaut
+  const s = intentSniff(f.text);
+  return (s && SNIFF_KIND[s.id]) || 'dsl';
 }
+const isConfigFile = f => /passerelle.*\.(ya?ml|json)$/i.test(f.name);
 function handleFiles(files) {
-  const cfgFile = files.find(
-    f => /passerelle.*\.(ya?ml|json)$/i.test(f.name) || (S.view === 'config' && /\.(ya?ml|json)$/i.test(f.name))
-  );
+  const cfgFile = files.find(f => isConfigFile(f) || (S.view === 'config' && /\.(ya?ml|json)$/i.test(f.name)));
   if (cfgFile) {
     importConfig(cfgFile);
     return;
   }
-  // Chaque fichier va où son contenu le désigne : export Kibana, tableau Grafana, pipeline d’ingestion, pipeline Logstash, requête DSL
-  const kindOf = f => {
-    const grafana = /"panels"\s*:|"rows"\s*:/.test(f.text) && /"(?:datasource|targets)"/.test(f.text);
-    // Un export Kibana (.ndjson, ou une première ligne qui est un objet sauvegardé ou une règle de détection)
-    // va à l’outil Kibana de la vue « autres sources », d’où qu’il soit déposé
-    const firstLine = (/^\s*(\{.*)$/m.exec(f.text) || [])[1] || '';
-    const savedObject =
-      /"attributes"\s*:/.test(firstLine) && /"type"\s*:\s*"/.test(firstLine) && /"id"\s*:/.test(firstLine);
-    const detectionRule = /"rule_id"\s*:/.test(firstLine) && /"(?:severity|risk_score)"\s*:/.test(firstLine);
-    // Un journal (.log), ou tout fichier texte déposé dans « Log vers Vector », va à l’analyse de journaux
-    if (
-      !savedObject &&
-      !detectionRule &&
-      (/\.(log|out)$/i.test(f.name) || (S.view === 'logs' && !/\.(conf|cfg|ya?ml)$/i.test(f.name)))
-    )
-      return 'logs';
-    if (/\.ndjson$/i.test(f.name) || savedObject || detectionRule) return 'kibana';
-    // Des watches (console, export _query/watches, définition) vont à l’outil Watcher, d’où qu’elles soient déposées
-    if (
-      /^[ \t]*(?:PUT|POST)[ \t]+\/?_watcher\/watch\//m.test(f.text) ||
-      /"watches"\s*:\s*\[/.test(f.text) ||
-      (/"trigger"\s*:/.test(f.text) && /"input"\s*:/.test(f.text) && /"(?:condition|actions)"\s*:/.test(f.text))
-    )
-      return 'watcher';
-    // Dans la vue « autres sources », un fichier .json ou .txt va à l’outil choisi (schéma, analyseurs), sauf un tableau Grafana reconnu ;
-    // l’outil Kibana ne lit que les exports reconnus plus haut : tout autre fichier va où son contenu l’envoie
-    if (S.view === 'tools' && !TOOLS[S.tools.tool].bench && /\.(json|txt|es)$/i.test(f.name) && !grafana)
-      return 'tools';
-    if (/\.(conf|cfg|logstash)$/i.test(f.name)) return 'ls';
-    if (grafana) return 'grafana';
-    if (/^\s*[{\[]?\s*"?(?:processors|description)"?\s*:/m.test(f.text) && /"?processors"?\s*:/.test(f.text))
-      return 'ingest';
-    if (/\.ya?ml$/i.test(f.name)) return 'ingest';
-    if (S.view === 'ingest' && S.ingestTool === 'ls' && !/\.json$/i.test(f.name)) return 'ls';
-    return 'dsl';
-  };
   const groups = {};
-  files.forEach(f => (groups[kindOf(f)] = groups[kindOf(f)] || []).push(f));
+  files.forEach(f => {
+    const k = fileKind(f);
+    (groups[k] = groups[k] || []).push(f);
+  });
   let last = null;
   for (const [k, list] of Object.entries(groups)) {
     if (k === 'tools') {
@@ -976,7 +1044,7 @@ function handleFiles(files) {
       addKibanaFiles(list);
       S.tools.tool = 'kibana';
       last = 'tools';
-    } else if (k === 'grafana' || k === 'watcher') {
+    } else if (TOOLS[k]) {
       S.tools.tool = k;
       S.tools.texts[k] = list[0].text;
       S.tools.ed && (S.tools.ed.value = list[0].text);
@@ -995,11 +1063,91 @@ function handleFiles(files) {
   if (last) show(last);
   toast(`${files.length} fichier${files.length > 1 ? 's' : ''} ajouté${files.length > 1 ? 's' : ''}`);
 }
+/*
+ * Des fichiers lus : un dossier, ou des fichiers de plusieurs sections, forment un lot (une synthèse, une archive) ;
+ * sinon, ils s’ouvrent dans leur section.
+ */
+function routeFiles(files, refused, folder) {
+  if (!files.length) {
+    if (refused.length) sayRefused(refused);
+    else toast('Aucun fichier lu.');
+    return;
+  }
+  const kinds = new Set(files.filter(f => !isConfigFile(f)).map(fileKind));
+  if (folder || kinds.size > 1) {
+    openLot(files, refused);
+    return;
+  }
+  sayRefused(refused);
+  handleFiles(files);
+}
+async function bringFiles(items, folder) {
+  const { files, refused } = await takeFiles(items, folder);
+  routeFiles(files, refused, folder);
+}
+/*
+ * Un dépôt : des fichiers, ou un dossier parcouru dans la limite de profondeur et de nombre. Les entrées se lisent
+ * pendant l’événement ; le parcours, ensuite.
+ */
+function handleDrop(dt) {
+  const entries = [...(dt.items || [])]
+    .map(i => (i.kind === 'file' && i.webkitGetAsEntry ? i.webkitGetAsEntry() : null))
+    .filter(Boolean);
+  const plain = [...dt.files];
+  if (!entries.some(e => e.isDirectory)) {
+    bringFiles(plain, false);
+    return;
+  }
+  const items = [];
+  const walk = async (entry, depth) => {
+    if (items.length > BATCH_LIMITS.files || depth > BATCH_LIMITS.depth) return;
+    if (entry.isFile) {
+      const file = await new Promise(res => entry.file(res, () => res(null)));
+      if (file) items.push({ file, path: entry.fullPath.replace(/^\/+/, '') });
+    } else if (entry.isDirectory && !(depth > 0 && batchSkipDir(entry.name))) {
+      const reader = entry.createReader();
+      for (;;) {
+        const batch = await new Promise(res => reader.readEntries(res, () => res([])));
+        if (!batch.length) break;
+        for (const e of batch) await walk(e, depth + 1);
+      }
+    }
+  };
+  (async () => {
+    for (const e of entries) await walk(e, 0);
+    bringFiles(items, true);
+  })();
+}
+/*
+ * Coller n’importe où (hors d’un champ, où le collage reste celui du champ) : un contenu reconnu s’ouvre dans sa
+ * section, traduit ; un contenu non reconnu n’est ni ouvert ni gardé. Seul un Ctrl+V de l’utilisateur lit le
+ * presse-papiers.
+ */
+document.addEventListener('paste', e => {
+  const t = e.target;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return;
+  const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+  if (!text.trim()) return;
+  e.preventDefault();
+  if (text.length > BATCH_LIMITS.pasteBytes) {
+    toast(`Contenu trop volumineux pour un collage : déposez plutôt le fichier.`, 5000);
+    return;
+  }
+  const s = intentSniff(text);
+  if (!s) {
+    toast(
+      'Contenu non reconnu : rien n’a été ouvert. Déposez le fichier, ou collez-le dans l’éditeur d’une section.',
+      6000
+    );
+    return;
+  }
+  askGo(s.id, { text });
+});
 let dragDepth = 0;
 const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
 // La zone de dépôt de la vue ouverte : dans « Autres sources », celle du banc affiché (Kibana ou générique) ; sur
-// l’accueil, la barre
-const dropPane = () => $$(`#view-${S.view} .pane-in, #view-${S.view} .ask`).find(p => !p.closest('[hidden]'));
+// l’accueil, la carte de dépôt
+const dropPane = () => $$(`#view-${S.view} .pane-in, #view-${S.view} .home-drop`).find(p => !p.closest('[hidden]'));
 window.addEventListener('dragenter', e => {
   if (!hasFiles(e)) return;
   e.preventDefault();
@@ -1020,7 +1168,7 @@ window.addEventListener('drop', e => {
   e.preventDefault();
   dragDepth = 0;
   $$('.dragging').forEach(x => x.classList.remove('dragging'));
-  handleDrop(e.dataTransfer.files);
+  handleDrop(e.dataTransfer);
 });
 
 /* ---------- Configuration ---------- */
@@ -2851,13 +2999,19 @@ function setupHome() {
     input.focus();
     if (AIH.token) askAI();
   });
-  const fi = $('#ask-file');
-  $('[data-act="ask-open"]').addEventListener('click', () => fi.click());
-  fi.addEventListener('change', async () => {
-    const files = await readFiles(fi.files);
-    if (files.length) handleFiles(files);
-    fi.value = '';
-  });
+  // L’action principale de l’accueil : des fichiers, ou un dossier (un lot)
+  for (const [act, id, folder] of [
+    ['home-files', '#home-files', false],
+    ['home-folder', '#home-folder', true]
+  ]) {
+    const fi = $(id);
+    $(`[data-act="${act}"]`).addEventListener('click', () => fi.click());
+    fi.addEventListener('change', async () => {
+      const items = [...fi.files];
+      fi.value = '';
+      if (items.length) await bringFiles(items, folder);
+    });
+  }
   $('#view-home').addEventListener('click', e => {
     const chip = e.target.closest('[data-ask]');
     const go = e.target.closest('[data-go]');
@@ -2876,6 +3030,153 @@ function setupHome() {
       input.focus();
       input.select();
     }
+  });
+}
+
+/* ---------- Lot : plusieurs fichiers, une synthèse, une archive ---------- */
+/*
+ * Un dossier, ou des fichiers de plusieurs sections : chaque fichier va aussi dans sa section (« Ouvrir » y mène,
+ * traduit), et la vue Lot donne un verdict par fichier et une seule archive, un dossier par section et un rapport.
+ * Un passerelle.yaml dans un lot n’est pas importé : la configuration se change sur sa page, explicitement.
+ */
+const LOT = { rows: [], root: '' };
+function lotVerdict(kind, f) {
+  try {
+    if (BENCH[kind]) return verdictOf(translate(kind, f));
+    if (kind === 'kibana') {
+      const inv = kibanaInventory([f.text], cfg, { names: [f.name] });
+      return inv.entries.length ? worstOf(inv.entries.map(e => e.verdict)) : 'unrecognized';
+    }
+    const r = TOOLS[kind].run(f.text);
+    return r.error ? 'unrecognized' : r.verdict || 'review';
+  } catch {
+    return 'unrecognized';
+  }
+}
+function openLot(all, refusedAll) {
+  // Un dossier : son nom en titre, retiré des chemins (affichage et archive)
+  const tops = new Set(all.concat(refusedAll).map(f => (/^([^/]+)\//.exec(f.name) || [])[1] || ''));
+  const root = tops.size === 1 ? [...tops][0] : '';
+  const strip = n => (root ? n.slice(root.length + 1) : n);
+  const files = all.map(f => ({ name: strip(f.name), text: f.text }));
+  const refused = refusedAll.map(f => ({ name: strip(f.name), reason: f.reason }));
+  const rows = [];
+  const groups = {};
+  for (const f of files) {
+    if (isConfigFile(f)) {
+      rows.push({ name: f.name, reason: 'configuration : à importer depuis la page Configuration' });
+      continue;
+    }
+    let k = fileKind(f);
+    if (k === 'tools') k = S.tools.tool;
+    (groups[k] = groups[k] || []).push(f);
+    rows.push({ name: f.name, kind: k, file: f });
+  }
+  // Chaque fichier entre aussi dans sa section ; un outil d’« Autres sources » ne garde que le dernier
+  for (const [k, list] of Object.entries(groups)) {
+    if (BENCH[k]) addFiles(k, list);
+    else if (k === 'kibana') addKibanaFiles(list);
+    else S.tools.texts[k] = list[list.length - 1].text;
+  }
+  for (const r of rows) if (r.kind) r.verdict = lotVerdict(r.kind, r.file);
+  refused.forEach(x => rows.push({ name: x.name, reason: x.reason }));
+  // Par section, dans l’ordre de la page, puis par nom ; les fichiers écartés à la fin
+  const order = Object.keys(BATCH_SECTIONS);
+  const rank = r => (r.kind ? order.indexOf(r.kind) : order.length);
+  rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'fr'));
+  LOT.rows = rows;
+  LOT.root = root;
+  renderLot();
+  show('lot');
+}
+function renderLot() {
+  const view = $('#view-lot');
+  const { counts } = batchReport(LOT.rows);
+  const n = LOT.rows.length;
+  $('[data-role="lot-title"]', view).textContent = LOT.root
+    ? `Lot « ${LOT.root} » : ${n} fichier${n > 1 ? 's' : ''}`
+    : `Lot de ${n} fichier${n > 1 ? 's' : ''}`;
+  $('[data-role="lot-sub"]', view).textContent =
+    `${counts.ready} prêt${counts.ready > 1 ? 's' : ''}, ${counts.review} à vérifier, ${counts.todo} à reprendre, ${counts.unrecognized} non reconnu${counts.unrecognized > 1 ? 's' : ''}, ${counts.skipped} écarté${counts.skipped > 1 ? 's' : ''}. Chaque fichier est aussi ouvert dans sa section ; l’archive réunit tout, un dossier par section et un rapport.`;
+  const total = n - counts.skipped || 1;
+  $('[data-role="lot-gauge"]', view).innerHTML =
+    `<span class="c-ok" style="width:${(100 * counts.ready) / total}%"></span><span class="c-approx" style="width:${(100 * counts.review) / total}%"></span><span class="c-ko" style="width:${(100 * (counts.todo + counts.unrecognized)) / total}%"></span>`;
+  $('[data-role="lot-rows"]', view).innerHTML = LOT.rows
+    .map((r, i) =>
+      r.kind
+        ? `<tr><td class="mono">${esc(r.name)}</td><td>${esc(BATCH_SECTIONS[r.kind].label)}</td><td><span class="verdict-chip v-${r.verdict}"><i></i>${verdictLabel(r.verdict)}</span></td><td><button class="btn quiet" type="button" data-lot-open="${i}">Ouvrir</button></td></tr>`
+        : `<tr class="skipped"><td class="mono">${esc(r.name)}</td><td colspan="2">Écarté : ${esc(r.reason)}</td><td></td></tr>`
+    )
+    .join('');
+  $('[data-act="lot-zip"]', view).disabled = !LOT.rows.some(r => r.kind);
+}
+// Ouvre un fichier du lot dans sa section
+function lotOpen(i) {
+  const r = LOT.rows[i];
+  if (!r || !r.kind) return;
+  const k = r.kind;
+  if (BENCH[k]) {
+    const st = S[k];
+    const at = st.files.findIndex(f => f.name === r.file.name && f.text === r.file.text);
+    if (at >= 0) st.active = at;
+    st.ed.value = st.files[st.active].text;
+    run(k);
+    if (k === 'ls' || k === 'ingest') $(`#view-ingest [data-ingest="${k}"]`).click();
+    show(k === 'ls' || k === 'ingest' ? 'ingest' : k);
+    return;
+  }
+  if (k !== 'kibana') S.tools.texts[k] = r.file.text;
+  // Le sélecteur d’« Autres sources » relit le texte de l’outil et le traduit
+  if (S.tools.tool === k && k !== 'kibana') {
+    S.tools.ed.value = r.file.text;
+    runTool();
+  } else $(`#view-tools [data-tool="${k}"]`).click();
+  show('tools');
+}
+// L’archive du lot : un dossier par section (ses traductions, ses remarques), le rapport, la configuration
+function lotZip() {
+  const files = [];
+  const kinds = [...new Set(LOT.rows.filter(r => r.kind).map(r => r.kind))];
+  for (const k of kinds) {
+    const list = LOT.rows.filter(r => r.kind === k).map(r => r.file);
+    const dir = BATCH_SECTIONS[k].dir;
+    let part = [];
+    if (BENCH[k]) part = kindFiles(k, list);
+    else if (k === 'kibana') {
+      const inv = kibanaInventory(
+        list.map(f => f.text),
+        cfg,
+        { names: list.map(f => f.name) }
+      );
+      part = inventorySQLFiles(inv)
+        .map(f => ({ name: `sql/${f.name}`, content: f.content }))
+        .concat([
+          { name: 'inventaire/inventaire.md', content: inventoryMarkdown(inv) },
+          { name: 'inventaire/inventaire.html', content: inventoryHTML(inv, 'Inventaire Kibana') }
+        ]);
+    } else
+      for (const f of list) {
+        const r = TOOLS[k].run(f.text);
+        (r.files || []).forEach(x =>
+          part.push({ name: `${base(f.name)}/${x.name.replace(/^[^/]+\//, '')}`, content: x.content })
+        );
+      }
+    part
+      .filter(x => x.name !== 'passerelle.yaml')
+      .forEach(x => files.push({ name: batchSafeName(`${dir}/${x.name}`), content: x.content }));
+  }
+  files.push({ name: 'RAPPORT.md', content: batchReport(LOT.rows).markdown });
+  files.push({ name: 'passerelle.yaml', content: configToYAML(cfg) });
+  saveFile('passerelle-lot.zip', makeZip(batchUnique(files)));
+}
+function setupLot() {
+  const view = $('#view-lot');
+  view.addEventListener('click', e => {
+    const b = e.target.closest('[data-lot-open],[data-act]');
+    if (!b) return;
+    if (b.dataset.lotOpen !== undefined) lotOpen(+b.dataset.lotOpen);
+    else if (b.dataset.act === 'lot-zip') lotZip();
+    else if (b.dataset.act === 'lot-home') show('home');
   });
 }
 
@@ -2899,10 +3200,12 @@ const APP = {
   zip: makeZip,
   save: saveFile
 };
-const VIEWS = ['home', 'dsl', 'logs', 'ingest', 'tools', 'config', 'api', 'arch'];
+const VIEWS = ['home', 'dsl', 'logs', 'ingest', 'tools', 'config', 'api', 'arch', 'lot'];
 // history : 'push' (défaut), 'replace' ou 'none'. L’adresse suit la section (#dsl, #tools…) : le bouton Précédent du
 // navigateur ramène à l’accueil après un aiguillage, et un lien peut ouvrir une section précise
 function show(view, history = 'push') {
+  // Un lot n’existe que le temps de la session : une adresse #lot sans lot mène à l’accueil
+  if (view === 'lot' && !LOT.rows.length) view = 'home';
   S.view = view;
   store.set('view', view);
   $$('.view').forEach(v => (v.hidden = v.id !== `view-${view}`));
@@ -3259,6 +3562,7 @@ setupKibana();
 setupTools();
 setupConfig();
 setupHome();
+setupLot();
 run('dsl');
 run('ls');
 run('ingest');

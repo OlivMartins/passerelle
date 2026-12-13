@@ -401,7 +401,19 @@ select.btn { padding-right: 30px; appearance: none; background-image: linear-gra
 .home { width: 100%; max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; align-items: center; text-align: center; }
 .home-mark { margin-bottom: 18px; flex: none; }
 .home-title { margin: 0; font-size: 34px; line-height: 1.1; letter-spacing: -0.02em; font-weight: 750; }
-.home-sub { margin: 10px 0 26px; color: var(--ink-2); max-width: 60ch; }
+.home-sub { margin: 10px 0 24px; color: var(--ink-2); max-width: 60ch; }
+/* Dépôt : l’action principale de l’accueil */
+.home-drop { position: relative; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 24px 20px; border: 2px dashed var(--line); border-radius: 18px; background: var(--panel); }
+.home-drop:hover { border-color: var(--ink-3); }
+.home-drop .drop-veil { border-radius: 18px; }
+.home-drop-ico { width: 34px; height: 34px; color: var(--ink-2); margin-bottom: 4px; }
+.home-drop > b { font-size: 18px; font-weight: 650; }
+.home-drop > span { color: var(--ink-2); font-size: 14px; max-width: 62ch; }
+.home-drop > small { color: var(--ink-3); font-size: 12.5px; max-width: 70ch; }
+.home-drop-act { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin: 12px 0 6px; }
+.home-drop-act .btn { height: 40px; padding: 0 18px; font-size: 15px; }
+.home-or { display: flex; align-items: center; gap: 14px; width: 100%; margin: 26px 0 14px; color: var(--ink-3); font-size: 13.5px; }
+.home-or::before, .home-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .ask { position: relative; width: 100%; text-align: left; z-index: 4; }
 .ask-box { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 27px; box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 6%, transparent), 0 10px 26px -14px color-mix(in srgb, var(--ink) 30%, transparent); transition: border-color 120ms ease; }
 .ask-box:focus-within, .ask.open .ask-box { border-color: var(--ink-3); }
@@ -412,9 +424,7 @@ select.btn { padding-right: 30px; appearance: none; background-image: linear-gra
 .ask-count { flex: none; font: 12px var(--mono); color: var(--ink-3); padding: 0 4px; }
 .ask-opt .ask-phrase { font-weight: 450; }
 .ask-opt .ask-phrase b { display: inline; font-weight: 700; }
-.ask-btn, .ask-go { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 0; background: none; color: var(--ink-2); cursor: pointer; }
-.ask-btn:hover { background: var(--line-2); color: var(--ink); }
-.ask-btn svg { width: 19px; height: 19px; }
+.ask-go { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 0; background: none; color: var(--ink-2); cursor: pointer; }
 .ask-go { background: var(--signal); color: var(--signal-ink); }
 .ask-go:hover { filter: brightness(0.95); }
 .ask-go svg { width: 16px; height: 16px; }
@@ -444,8 +454,6 @@ kbd { display: inline-block; font: 600 11px/1 var(--mono); padding: 3px 6px; bor
 .ask-sep { height: 1px; background: var(--line-2); margin: 5px 10px; }
 .ask-spin { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: ask-spin 0.8s linear infinite; }
 @keyframes ask-spin { to { transform: rotate(360deg); } }
-.ask .drop-veil { border-radius: 27px; }
-.ask.dragging .drop-veil { display: grid; }
 .ask-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px; }
 .ask-chip { border: 1px solid var(--line); background: none; border-radius: 999px; padding: 6px 13px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; }
 .ask-chip:hover { background: var(--panel); color: var(--ink); border-color: var(--ink-3); }
@@ -473,3 +481,30 @@ kbd { display: inline-block; font: 600 11px/1 var(--mono); padding: 3px 6px; bor
 @media (prefers-reduced-motion: reduce) { .arrive { animation: none; } .ask-spin { animation-duration: 2.4s; } }
 .ask-token { display: flex; gap: 8px; margin-top: 12px; width: 100%; max-width: 460px; }
 .ask-token input { flex: 1; height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+
+/* ---------- Lot : un verdict par fichier, une archive ---------- */
+.lot-gauge { flex: none; }
+.lot-pane { flex: none; overflow-x: auto; }
+.lot-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.lot-table th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); font-weight: 650; padding: 12px 14px 8px; border-bottom: 1px solid var(--line-2); }
+.lot-table td { padding: 9px 14px; border-bottom: 1px solid var(--line-2); vertical-align: middle; }
+.lot-table tr:last-child td { border-bottom: 0; }
+.lot-table td.mono { font-size: 12.5px; word-break: break-all; }
+.lot-table td:last-child { text-align: right; width: 1%; white-space: nowrap; }
+.lot-table .verdict-chip { font-size: 12px; padding: 2px 9px; white-space: nowrap; }
+.lot-table tr.skipped td { color: var(--ink-3); }
+.lot-hint { margin: 0; color: var(--ink-3); font-size: 12.5px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Téléphone : une carte par fichier (nom, section, verdict, « Ouvrir ») */
+@media (max-width: 900px) {
+  .lot-table thead { display: none; }
+  .lot-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 11px 14px; border-bottom: 1px solid var(--line-2); align-items: center; }
+  .lot-table tr:last-child { border-bottom: 0; }
+  .lot-table td { padding: 0; border: 0; }
+  .lot-table td.mono, .lot-table tr.skipped td[colspan] { grid-column: 1 / -1; }
+  .lot-table td:nth-child(2) { color: var(--ink-2); font-size: 13px; }
+  .lot-table td:last-child:not(:empty) { grid-column: 2; grid-row: 2 / span 2; }
+  .lot-table tr.skipped td:last-child { display: none; }
+}
+/* Téléphone et tablette : pas de choix de dossier (les navigateurs mobiles ne l’offrent pas) */
+@media (pointer: coarse) { .home-drop [data-act="home-folder"] { display: none; } }

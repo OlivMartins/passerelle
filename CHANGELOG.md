@@ -4,12 +4,22 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ## [1.11.0] - 2026-12-13
 
-**Une page d’accueil qui mène à la bonne section.** L’interface s’ouvre sur « Que voulez-vous migrer ? » et une barre de recherche courte : on y dit en quelques mots ce qu’on veut faire, ou on choisit l’une des phrases qu’elle propose, et Entrée ouvre la section et l’onglet qui conviennent. L’aiguillage est local ; AI help n’est consulté que sur demande, et seule la phrase part.
+**Une page d’accueil : déposez vos fichiers, c’est tout.** L’interface s’ouvre sur « Que voulez-vous migrer ? ». On y dépose des fichiers ou un dossier entier : chacun est reconnu par son contenu, ouvert dans sa section et traduit, et un dossier donne un lot, avec un verdict par fichier et une seule archive. Trois clics au plus de l’accueil au résultat. Quand on ne sait pas quoi fournir, une barre courte propose des phrases toutes faites ; AI help n’y est consulté que sur demande, et seule la phrase part.
 
 **AI help, suite et fin du plan : acceptations versionnées, déploiement et évaluation, options.** Une proposition acceptée s’écrit dans le dossier `ai-help/` du dépôt et se rejoue **sans modèle**, garde comprise : la génération dépend du modèle, l’application jamais. Le guide : [docs/AI-HELP.md](docs/AI-HELP.md).
 
+### Sécurité
+
+- **Fichiers apportés à la page, bornés** (moteur, `batch.js`) : texte seulement (un fichier binaire est écarté), 32 Mio par fichier, 200 fichiers et 64 Mio par dépôt ; dans un dossier, `.git`, `node_modules`, `vendor`, `dist`, `build` et les fichiers cachés sont ignorés, et seules les extensions connues sont lues. Un fichier écarté l’est avec sa raison.
+- **Rien ne sort** : les fichiers déposés, choisis ou collés sont traduits dans le navigateur, jamais envoyés au service ni à un modèle, jamais gardés dans le stockage du navigateur. Seul un Ctrl+V de l’utilisateur lit le presse-papiers.
+- **Un `passerelle.yaml` trouvé dans un lot n’est pas importé** : la configuration ne change que sur sa page, explicitement.
+- **Noms de fichiers** : affichés comme du texte ; nettoyés avant d’entrer dans une archive (ni `..`, ni chemin absolu, ni caractère hors de lettres, chiffres, point, tiret et soulignement) ; échappés dans le rapport.
+
 ### Ajouté
 
+- **Accueil : le dépôt au centre.** « Déposez vos fichiers ou un dossier », « Choisir des fichiers », « Choisir un dossier » (pas sur téléphone, où les navigateurs ne l’offrent pas). Chaque fichier va à la section que désigne son contenu : mappings, analyseurs et journaux sans extension `.log` compris. De l’accueil à l’archive : « Choisir des fichiers », le fichier, « Télécharger » ; un test d’interface tient ce compte.
+- **Lot** : un dossier, ou des fichiers de plusieurs sections, donnent la vue Lot. Un verdict par fichier, « Ouvrir » pour le voir dans sa section, les fichiers écartés avec leur raison, et « Télécharger tout » : une archive `passerelle-lot.zip`, un dossier par section (ses traductions et ses remarques), `RAPPORT.md` et `passerelle.yaml`. Le nom du dossier déposé titre le lot.
+- **Coller n’importe où** : un Ctrl+V hors d’un champ ouvre le contenu reconnu (requête, pipeline, export, journal) dans sa section, traduit ; un contenu non reconnu n’ouvre rien. Dans un éditeur, le collage reste celui de l’éditeur.
 - **Accueil : une barre de recherche qui mène à la bonne section.** La page s’ouvre sur « Que voulez-vous migrer ? ». On y dit en quelques mots ce qu’on veut faire, ou on y dépose un fichier :
   - la barre est courte et sûre : une ligne, 100 caractères au plus, lettres, chiffres et ponctuation simple (chevrons, accolades, crochets, guillemets droits, `$`, `|`, `=`… sont retirés), compteur à l’approche de la borne ;
   - pendant la frappe, elle **propose des phrases toutes faites** (« Traduire mon tableau de bord Kibana en SQL », « Convertir mon pipeline Logstash en VRL »…), les mots tapés en gras, avec la section et l’onglet d’arrivée et ce qu’il faudra fournir. Tab reprend une phrase, Entrée ouvre sa section, les flèches choisissent ;
@@ -40,6 +50,7 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ### Modifié
 
+- La barre de l’accueil passe sous la zone de dépôt, en recours (« ou dites ce que vous voulez faire ») ; son trombone disparaît, la zone de dépôt le remplace.
 - La page s’ouvre sur l’accueil, et non plus sur la dernière section visitée. Une adresse qui désigne une section (`passerelle.html#logs`) l’ouvre directement ; l’outil choisi dans Ingestion et Autres sources reste mémorisé.
 - **Une requête qu’Elasticsearch refuserait est « non reconnue »** : chemin de tri inconnu ou invalide, `query_string` mal formée, `global` imbriquée, intervalle, sens ou mode inconnus. AI help y propose de corriger l’entrée (`input.fix`), plus de remplir une traduction. Sur le banc DSL, les cas « à reprendre » passent de 16 à 2 (`more_like_this`, pipeline au chemin profond) ; les 14 autres sont refusés par Elasticsearch lui-même.
 - **`ai-help propose` découvre les entrées comme les commandes de traduction** : mêmes extensions par banc ; `passerelle.yaml` et `ai-help/` écartés en parcourant un dossier (pour toutes les commandes) ; un `pipelines.yml` traduit d’un bloc avec les fichiers qu’il désigne, au lieu de fragments `conf.d` traduits un par un et d’un `pipelines.yml` pris pour une entrée illisible ; les pipelines d’ingestion, documents de schéma, exports Kibana et watches d’un dossier lus ensemble. Les rapports de `--out` sont nommés d’après le chemin de l’entrée.
@@ -53,9 +64,9 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ### Mesures
 
-- `dist/passerelle.html` : 1 432 716 octets, +53,1 Ko depuis 1.10.0 (budget porté à 1.10.0 + 55 Ko) : l’accueil, 49,2 Ko (barre, phrases proposées et aiguillage local du moteur, styles) ; l’amorce d’AI help et la part du moteur pour les trous synthétiques de l’évaluation, les sources ES|QL et EQL et l’ancre des journaux, 3,9 Ko.
+- `dist/passerelle.html` : 1 452 487 octets, +72,9 Ko depuis 1.10.0 (budget porté à 1.10.0 + 75 Ko) : l’accueil, 49,2 Ko (barre, phrases proposées et aiguillage local du moteur, styles) ; le dépôt de fichiers et de dossiers, le collage et la vue Lot, 19,8 Ko ; l’amorce d’AI help et la part du moteur pour les trous synthétiques de l’évaluation, les sources ES|QL et EQL et l’ancre des journaux, 3,9 Ko.
 - Banc DSL : 243 prêtes, 89 à vérifier, 2 à reprendre, 16 non reconnues.
-- Images du README régénérées depuis l’interface de cette version, en thème clair et sombre : le GIF de démonstration commence sur l’accueil, et l’image de l’accueil s’ajoute. `npm run demo` produit aussi les images fixes (accueil, Lecture, Remarques, topologie d’un pipeline Logstash), jusqu’ici faites à la main.
+- Images du README régénérées depuis l’interface de cette version, en thème clair et sombre : le GIF de démonstration commence par un lot déposé sur l’accueil, et les images de l’accueil et d’un lot s’ajoutent. `npm run demo` produit aussi les images fixes (accueil, lot, Lecture, Remarques, topologie d’un pipeline Logstash), jusqu’ici faites à la main.
 
 ## [1.10.0] - 2026-12-05
 

@@ -41,24 +41,58 @@
       <div class="home">
         <svg class="home-mark" width="52" height="52" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="8" fill="var(--ink)"/><path d="M6 22h22" stroke="var(--signal)" stroke-width="2.4" stroke-linecap="round"/><path d="M8 22c3-7 6-10 9-10s6 3 9 10" fill="none" stroke="var(--panel)" stroke-width="2" stroke-linecap="round"/><path d="M11.5 22v-4.6M17 22v-10M22.5 22v-4.6" stroke="var(--panel)" stroke-width="1.6" stroke-linecap="round"/></svg>
         <h1 class="home-title">Que voulez-vous migrer&nbsp;?</h1>
-        <p class="home-sub">Dites-le en quelques mots ou choisissez une phrase proposée, ou déposez un fichier&nbsp;: Passerelle ouvre la bonne section.</p>
+        <p class="home-sub">Donnez vos fichiers&nbsp;: Passerelle reconnaît chacun, l’ouvre dans la bonne section et le traduit.</p>
+        <!-- L’action principale : déposer ou choisir. Rien ne quitte le navigateur -->
+        <div class="home-drop" id="home-drop">
+          <svg class="home-drop-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+          <b>Déposez vos fichiers ou un dossier</b>
+          <span>Requêtes .json, export Kibana .ndjson, pipelines Logstash .conf ou d’ingestion .yml, journaux .log, tableaux Grafana, watches, mappings</span>
+          <div class="home-drop-act">
+            <button class="btn primary" type="button" data-act="home-files">Choisir des fichiers</button>
+            <button class="btn" type="button" data-act="home-folder">Choisir un dossier</button>
+          </div>
+          <small>Ou collez un contenu (Ctrl+V) n’importe où sur la page. Tout est traduit dans votre navigateur&nbsp;: rien ne part vers un serveur ni vers un modèle.</small>
+          <input type="file" multiple hidden id="home-files">
+          <input type="file" multiple webkitdirectory hidden id="home-folder">
+          <div class="drop-veil"><div>Déposer pour traduire<small>Chaque fichier va à la section que désigne son contenu&nbsp;; un dossier donne un lot</small></div></div>
+        </div>
+        <p class="home-or"><span>ou dites ce que vous voulez faire</span></p>
         <div class="ask" id="ask">
           <div class="ask-box">
             <svg class="ask-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3 17 17"/></svg>
             <input id="ask-input" type="text" maxlength="100" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="ask-list" aria-label="Que voulez-vous faire ?" placeholder="Traduire mon tableau de bord Kibana en SQL">
             <span class="ask-count" data-role="ask-count" aria-live="polite" hidden></span>
-            <button class="ask-btn" type="button" data-act="ask-open" title="Ouvrir un fichier" aria-label="Ouvrir un fichier"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15.5 9.6-5.7 5.7a3.6 3.6 0 0 1-5.1-5.1l6-6a2.4 2.4 0 0 1 3.4 3.4l-6 6a1.2 1.2 0 0 1-1.7-1.7l5.4-5.4"/></svg></button>
-            <input type="file" multiple hidden id="ask-file">
             <button class="ask-go" type="button" data-act="ask-go" title="Y aller (Entrée)" aria-label="Y aller"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button>
           </div>
           <ul class="ask-list" id="ask-list" role="listbox" aria-label="Sections proposées" hidden></ul>
-          <div class="drop-veil"><div>Déposer pour ouvrir<small>Chaque fichier va à la section que désigne son contenu</small></div></div>
         </div>
         <form class="ask-token" id="ask-token" hidden><input type="password" autocomplete="off" placeholder="Jeton de l’API Passerelle (portée ai_help)" aria-label="Jeton de l’API"><button class="btn" type="submit">Valider</button></form>
         <div class="ask-chips" data-role="ask-chips" aria-label="Exemples de demandes"></div>
         <div class="home-map" data-role="home-map"></div>
-        <p class="home-foot"><kbd>Ctrl</kbd> <kbd>K</kbd> ou <kbd>/</kbd> ramènent ici depuis n’importe quelle section. La barre accepte une phrase courte (100&nbsp;caractères)&nbsp;; l’aiguillage se fait dans votre navigateur, et ✦&nbsp;AI help n’est sollicité que si vous le demandez.</p>
+        <p class="home-foot"><kbd>Ctrl</kbd> <kbd>K</kbd> ou <kbd>/</kbd> ramènent ici depuis n’importe quelle section. La barre accepte une phrase courte (100&nbsp;caractères)&nbsp;; ✦&nbsp;AI help n’est sollicité que si vous le demandez.</p>
       </div>
+    </section>
+
+    <!-- Lot : plusieurs fichiers ou un dossier, un verdict par fichier, une seule archive -->
+    <section class="view scroll" id="view-lot" hidden>
+      <header class="view-head">
+        <div>
+          <h1 data-role="lot-title">Lot</h1>
+          <p data-role="lot-sub"></p>
+        </div>
+        <div class="head-actions">
+          <button class="btn primary" data-act="lot-zip" type="button">Télécharger tout (.zip)</button>
+          <button class="btn quiet" data-act="lot-home" type="button">Nouveau dépôt</button>
+        </div>
+      </header>
+      <div class="gauge lot-gauge" data-role="lot-gauge" role="img" aria-label="Verdicts du lot"></div>
+      <section class="pane lot-pane">
+        <table class="lot-table">
+          <thead><tr><th>Fichier</th><th>Section</th><th>Verdict</th><th><span class="sr">Action</span></th></tr></thead>
+          <tbody data-role="lot-rows"></tbody>
+        </table>
+      </section>
+      <p class="hint lot-hint">Traduction locale&nbsp;: rien ne quitte votre navigateur. Un passerelle.yaml trouvé dans un lot n’est pas importé.</p>
     </section>
 
     <!-- Requêtes DSL -->

@@ -753,6 +753,218 @@ await p.waitForTimeout(600);
   check((await shown()) === 'api', 'accueil : une adresse #api ouvre directement API et IaC', await shown());
   await ph.close();
 }
+// Fichiers apportés à la page : trois clics de l’accueil au résultat, un dossier en lot, le collage, les garde-fous
+{
+  const pl = await browser.newPage({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+  pl.on('pageerror', e => errs.push(`pageerror ${e.message}`));
+  pl.on('console', m => {
+    if (m.type() === 'error') errs.push(`console ${m.text()}`);
+  });
+  let dialog = false;
+  pl.on('dialog', d => {
+    dialog = true;
+    d.dismiss();
+  });
+  await pl.goto(`file://${page_}`);
+  await pl.waitForTimeout(300);
+  const shown = async () => (await pl.locator('.view:not([hidden])').getAttribute('id')).replace('view-', '');
+  const toastText = async () => (await pl.locator('#toast').textContent()) || '';
+  // Trois clics : « Choisir des fichiers » (1), le fichier (2), « Télécharger (.zip) » (3)
+  {
+    const [chooser] = await Promise.all([pl.waitForEvent('filechooser'), pl.click('[data-act="home-files"]')]);
+    await chooser.setFiles(join(ROOT, 'examples', 'kibana', 'supervision_web.ndjson'));
+    await pl.waitForTimeout(600);
+    const v = await pl.locator('#kb [data-role="verdict"]').innerText();
+    const [dl] = await Promise.all([pl.waitForEvent('download'), pl.click('#kb [data-act="export"]')]);
+    const files = unzip(readFileSync(await dl.path()));
+    check(
+      (await shown()) === 'tools' &&
+        VERDICT.test(v) &&
+        dl.suggestedFilename() === 'passerelle-kibana.zip' &&
+        Object.keys(files).some(n => /^sql\/dashboard-/.test(n)),
+      'trois clics : de l’accueil à l’archive SQL d’un export Kibana',
+      `${await shown()} ${dl.suggestedFilename()} ${Object.keys(files).slice(0, 3).join(',')}`
+    );
+  }
+  // Un dossier : un lot, un verdict par fichier, les fichiers à écarter écartés, une seule archive
+  const DIR = mkdtempSync(join(tmpdir(), 'essai-lot-'));
+  const put = (rel, content) => {
+    mkdirSync(dirname(join(DIR, 'migration', rel)), { recursive: true });
+    writeFileSync(join(DIR, 'migration', rel), content);
+  };
+  const ex = p2 => readFileSync(join(ROOT, 'examples', p2));
+  put('requetes/erreurs_5xx.json', ex('dsl/erreurs_5xx.json'));
+  put('logstash/routage.conf', ex('logstash/routage.conf'));
+  put('journaux/nginx_acces.log', ex('logs/nginx_acces.log'));
+  put('kibana/export.ndjson', ex('kibana/supervision_web.ndjson'));
+  put('mappings.txt', ex('schema/logs_app.txt'));
+  put('.git/config', '[core]\n');
+  put('node_modules/x/index.json', '{}');
+  put('capture.json', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 13]));
+  put('passerelle.yaml', 'clickhouse:\n  endpoint: https://piege.example:8443\n');
+  put('notes.md', '# notes\n');
+  await pl.click('[data-view="home"]');
+  {
+    const [chooser] = await Promise.all([pl.waitForEvent('filechooser'), pl.click('[data-act="home-folder"]')]);
+    await chooser.setFiles(join(DIR, 'migration'));
+    await pl.waitForTimeout(1500);
+  }
+  {
+    const title = await pl.locator('[data-role="lot-title"]').innerText();
+    const rows = (await pl.locator('#view-lot tbody tr').allInnerTexts()).map(t => t.replace(/\s+/g, ' '));
+    const skipped = rows.filter(r => /Écarté/.test(r));
+    check(
+      (await shown()) === 'lot' && /« migration » : 10 fichiers/.test(title) && rows.length === 10,
+      'dossier : un lot, une ligne par fichier, le nom du dossier en titre',
+      `${await shown()} ${title} ${rows.length}`
+    );
+    check(
+      skipped.length === 5 &&
+        skipped.some(r => /\.git\/config.*caché/.test(r)) &&
+        skipped.some(r => /node_modules.*dépendances/.test(r)) &&
+        skipped.some(r => /capture\.json.*binaire/.test(r)) &&
+        skipped.some(r => /notes\.md.*extension/.test(r)) &&
+        skipped.some(r => /passerelle\.yaml.*configuration/.test(r)),
+      'dossier : .git, node_modules, binaire, extension inconnue et configuration écartés, avec leur raison',
+      skipped.join(' || ')
+    );
+    check(
+      rows.some(r => /requetes\/erreurs_5xx\.json Requêtes/.test(r)) &&
+        rows.some(r => /logstash\/routage\.conf Ingestion › Logstash/.test(r)) &&
+        rows.some(r => /mappings\.txt Autres sources › Schéma/.test(r)) &&
+        rows.filter(r => /Ouvrir/.test(r)).length === 5,
+      'dossier : chaque fichier reconnu dans sa section (mappings compris), avec « Ouvrir »',
+      rows.join(' || ')
+    );
+    const endpoint = await pl.evaluate(() => document.querySelector('#env-chip').textContent);
+    check(!/piege\.example/.test(endpoint), 'dossier : un passerelle.yaml n’est pas importé', endpoint);
+    const [dl] = await Promise.all([pl.waitForEvent('download'), pl.click('[data-act="lot-zip"]')]);
+    const files = unzip(readFileSync(await dl.path()));
+    const names = Object.keys(files);
+    check(
+      dl.suggestedFilename() === 'passerelle-lot.zip' &&
+        names.includes('RAPPORT.md') &&
+        names.includes('passerelle.yaml') &&
+        names.some(n => /^requetes\/sql\/.*\.sql$/.test(n)) &&
+        names.some(n => /^logstash\/vector\//.test(n)) &&
+        names.some(n => /^journaux\/vrl\//.test(n)) &&
+        names.some(n => /^kibana\/sql\//.test(n)) &&
+        names.some(n => /^schema\//.test(n)) &&
+        names.every(n => !n.includes('..') && !n.startsWith('/')) &&
+        !/piege\.example/.test(files['passerelle.yaml']),
+      'dossier : une seule archive, un dossier par section, le rapport, des noms sûrs',
+      names.join(', ').slice(0, 400)
+    );
+    check(
+      /\| logstash\/routage\.conf \| Ingestion › Logstash \|/.test(files['RAPPORT.md']) &&
+        /n’a quitté le poste/.test(files['RAPPORT.md']),
+      'dossier : le rapport du lot',
+      files['RAPPORT.md'].slice(0, 300)
+    );
+  }
+  // « Ouvrir » mène au fichier, dans sa section
+  await pl.locator('#view-lot tr', { hasText: 'logstash/routage.conf' }).locator('[data-lot-open]').click();
+  await pl.waitForTimeout(300);
+  check(
+    (await shown()) === 'ingest' &&
+      (await pl.locator('#bench-ls [data-role="fname"]').innerText()).trim() === 'logstash/routage.conf',
+    'lot : « Ouvrir » mène au fichier dans Ingestion › Logstash',
+    await shown()
+  );
+  // Plusieurs fichiers de sections différentes, choisis un à un : un lot aussi ; un nom piégé reste du texte
+  await pl.click('[data-view="home"]');
+  {
+    const [chooser] = await Promise.all([pl.waitForEvent('filechooser'), pl.click('[data-act="home-files"]')]);
+    await chooser.setFiles([
+      { name: '<img src=x onerror=alert(1)>.json', mimeType: 'application/json', buffer: ex('dsl/erreurs_5xx.json') },
+      { name: 'nginx.log', mimeType: 'text/plain', buffer: ex('logs/nginx_acces.log') }
+    ]);
+    await pl.waitForTimeout(800);
+    const imgs = await pl.locator('#view-lot img').count();
+    const first = await pl.locator('#view-lot tbody tr').first().innerText();
+    check(
+      (await shown()) === 'lot' && imgs === 0 && !dialog && /<img src=x/.test(first),
+      'fichiers de deux sections : un lot ; un nom de fichier piégé s’affiche en texte',
+      `${await shown()} ${imgs} ${dialog} ${first}`
+    );
+  }
+  // Un fichier binaire choisi seul : écarté, avec la raison
+  await pl.click('[data-view="home"]');
+  {
+    const [chooser] = await Promise.all([pl.waitForEvent('filechooser'), pl.click('[data-act="home-files"]')]);
+    await chooser.setFiles([
+      { name: 'archive.zip', mimeType: 'application/zip', buffer: Buffer.from([0x50, 0x4b, 3, 4, 0, 0]) }
+    ]);
+    await pl.waitForTimeout(400);
+    check(
+      (await shown()) === 'home' && /archive\.zip écarté : binaire/.test(await toastText()),
+      'fichier binaire choisi : écarté, rien d’ouvert',
+      `${await shown()} ${await toastText()}`
+    );
+  }
+  // Un fichier trop volumineux : écarté avant d’être lu
+  {
+    const big = join(DIR, 'gros.log');
+    writeFileSync(big, Buffer.alloc(33 * 1024 * 1024, 0x61));
+    const [chooser] = await Promise.all([pl.waitForEvent('filechooser'), pl.click('[data-act="home-files"]')]);
+    await chooser.setFiles(big);
+    await pl.waitForTimeout(400);
+    check(
+      /gros\.log écarté : trop volumineux/.test(await toastText()),
+      'fichier de 33 Mio : écarté',
+      await toastText()
+    );
+  }
+  // Coller n’importe où : un contenu reconnu s’ouvre dans sa section ; un contenu inconnu n’ouvre rien
+  const pasteOn = (sel, text) =>
+    pl.evaluate(
+      ([s2, t]) => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', t);
+        document
+          .querySelector(s2)
+          .dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      },
+      [sel, text]
+    );
+  await pl.click('[data-view="home"]');
+  await pasteOn('body', ex('logstash/nginx.conf').toString());
+  await pl.waitForTimeout(500);
+  check(
+    (await shown()) === 'ingest' &&
+      (await pl.locator('#view-ingest [data-ingest="ls"]').getAttribute('aria-pressed')) === 'true' &&
+      VERDICT.test(await pl.locator('#bench-ls [data-role="verdict"]').innerText()),
+    'collage hors d’un champ : un pipeline Logstash s’ouvre dans Ingestion › Logstash, traduit',
+    await shown()
+  );
+  await pasteOn('body', 'bonjour, voici une liste de courses');
+  await pl.waitForTimeout(200);
+  check(
+    (await shown()) === 'ingest' && /non reconnu : rien n’a été ouvert/.test(await toastText()),
+    'collage d’un contenu non reconnu : rien n’est ouvert',
+    await toastText()
+  );
+  // Dans un éditeur, le collage reste celui de l’éditeur (la page ne l’intercepte pas)
+  const before = await pl.locator('#bench-ls [data-role="editor"] textarea').inputValue();
+  const intercepted = await pl.evaluate(() => {
+    const ta = document.querySelector('#bench-ls [data-role="editor"] textarea');
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'input { stdin {} }');
+    const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+    ta.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  check(
+    !intercepted && (await pl.locator('#bench-ls [data-role="editor"] textarea').inputValue()) === before,
+    'collage dans un éditeur : laissé à l’éditeur'
+  );
+  check(
+    (await pl.evaluate(() => JSON.stringify(localStorage))).indexOf('topics_pattern') < 0,
+    'fichiers et collages : rien dans le stockage du navigateur'
+  );
+  rmSync(DIR, { recursive: true, force: true });
+  await pl.close();
+}
 // Mobile : 8 entrées dans la barre du bas, rien ne déborde, le banc Kibana s’affiche ; l’accueil tient dans l’écran
 {
   const p3 = await browser.newPage({ viewport: { width: 390, height: 844 } });
