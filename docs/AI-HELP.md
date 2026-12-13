@@ -214,11 +214,11 @@ AI help s’utilise dans la page servie par `passerelle serve`. Le fichier auton
 
 ### L’accueil
 
-La page s’ouvre sur une barre de recherche : l’utilisateur dit ce qu’il veut faire, colle un contenu ou dépose un fichier, et la page ouvre la bonne section. L’aiguillage est **local** (`src/engine/intent.js`) : vocabulaire pondéré, fautes de frappe, sens de la phrase (« en SQL » désigne la cible, « Kibana » la source), et reconnaissance des contenus collés (requête, pipeline, export, lignes de journal). Il tourne aussi dans le fichier autonome.
+La page s’ouvre sur une barre de recherche courte : une ligne, 100 caractères au plus, lettres, chiffres et ponctuation simple. Elle propose des phrases toutes faites, chacune liée à sa section, et aiguille aussi une phrase libre. L’aiguillage est **local** (`src/engine/intent.js`) : vocabulaire pondéré, fautes de frappe, sens de la phrase (« en SQL » désigne la cible, « Kibana » la source). Un contenu collé n’entre pas dans la barre : reconnu, il peut s’ouvrir dans son banc. Tout cela tourne aussi dans le fichier autonome.
 
-Quand il hésite, la page servie propose **« Demander à AI help »**, sur action de l’utilisateur seulement :
+Quand l’aiguillage hésite, la page servie propose **« Demander à AI help »**, sur action de l’utilisateur seulement :
 
-- ne part que la phrase tapée, 300 caractères au plus, masquée selon `ai_help.data.redact`. Un contenu collé n’est jamais envoyé : le service le refuse (400) et la page l’aiguille sans modèle ;
+- ne part que la phrase, masquée selon `ai_help.data.redact`, avec la borne et les caractères de la barre : au-delà, 413 ; un caractère que la barre retire (chevrons, accolades, guillemets droits…), 400. Un contenu reconnu (requête, pipeline, journal) est refusé (400) et n’est jamais envoyé ;
 - le modèle choisit dans l’**énumération fermée** des destinations, ou `none`. Toute autre réponse est refusée (502) : pas de chat libre ;
 - la proposition s’affiche avec sa raison et sa confiance, et n’est suivie qu’après Entrée ou un clic ;
 - quota (`requests_per_minute`), budget du jour (`tokens_per_day`), métriques et journal d’audit (`action: ai-help.intent`) sont ceux des travaux.

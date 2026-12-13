@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /*
- * Tests de l’aiguillage de l’accueil (src/engine/intent.js) : des demandes en langage courant, avec ou sans fautes,
- * mènent à la bonne section ; chaque exemple de l’interface, collé tel quel, est reconnu comme contenu ; la réponse
- * du modèle d’AI help est bornée à la liste des destinations.
+ * Tests de l’aiguillage de l’accueil (src/engine/intent.js) : la barre est bornée et nettoyée ; elle propose des
+ * phrases toutes faites, chacune menant à sa section ; des demandes en langage courant, avec ou sans fautes, mènent à
+ * la bonne section ; chaque exemple de l’interface, collé tel quel, est reconnu comme contenu ; la réponse du modèle
+ * d’AI help est bornée à la liste des destinations.
  *   node tests/intent/run.mjs
  */
 import { readFileSync } from 'node:fs';
@@ -12,10 +13,13 @@ import {
   INTENT_EXAMPLES,
   INTENT_IDS,
   INTENT_MAX_CHARS,
+  INTENT_PHRASES,
+  intentClean,
   intentModelAnswer,
   intentModelRequest,
   intentRoute,
-  intentSniff
+  intentSniff,
+  intentSuggest
 } from '../../src/engine/index.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -106,6 +110,69 @@ for (const q of INTENT_EXAMPLES) {
   check(r.input === 'sentence' && r.confident, `exemple de l’accueil : « ${q} »`, brief(r));
 }
 
+// La barre : bornée, et réduite aux lettres, chiffres et ponctuation simple
+{
+  const dirty = '<script>alert(1)</script> {"query": 1} $(rm -rf) `x` | a = b \\ ~ ^ [k]\nGET _search';
+  const c = intentClean(dirty);
+  check(
+    !/[<>{}[\]"$`|=\\~^\n]/.test(c) && /script/.test(c) && /GET _search/.test(c),
+    'barre : chevrons, accolades, crochets, guillemets droits, $, `, |, =, \\ retirés ; retours à la ligne en espaces',
+    c
+  );
+  check(intentClean('x'.repeat(500)).length === INTENT_MAX_CHARS, `barre : ${INTENT_MAX_CHARS} caractères au plus`);
+  check(
+    intentClean('Traduire mon tableau de bord « Kibana » en SQL, d’abord !') ===
+      'Traduire mon tableau de bord « Kibana » en SQL, d’abord !',
+    'barre : une phrase ordinaire (accents, apostrophe typographique, guillemets français) passe intacte'
+  );
+}
+// Phrases proposées : chacune mène à sa section par l’aiguillage libre aussi, et chacune tient dans la barre
+for (const p of INTENT_PHRASES) {
+  const r = intentRoute(p.text);
+  check(
+    top(r) === p.id && intentClean(p.text) === p.text && INTENT_IDS.includes(p.id),
+    `phrase proposée : « ${p.text} » → ${p.id}`,
+    brief(r)
+  );
+}
+check(
+  INTENT_EXAMPLES.length >= 4 && INTENT_EXAMPLES.every(q => INTENT_PHRASES.some(p => p.text === q)),
+  'les exemples sous la barre sont des phrases du catalogue'
+);
+check(
+  INTENT_IDS.every(id => INTENT_PHRASES.some(p => p.id === id)),
+  'chaque destination a au moins une phrase proposée'
+);
+// Pendant la frappe : quelques lettres suffisent, les mots tapés sont marqués, la section désignée vient d’abord
+{
+  const sug = q => intentSuggest(q);
+  const t = sug('trad');
+  check(
+    t.length >= 3 && t.length <= 5 && t.every(x => x.parts.some(p => p.hit && /^trad/i.test(p.t))),
+    '« trad » : des phrases en « Traduire… », le mot tapé marqué',
+    t.map(x => x.text).join(' | ')
+  );
+  const k = sug('Je veux traduire mon Dashboard kibana en requête SQL');
+  check(
+    k[0] && k[0].id === 'kibana' && k[0].tab === 'sql',
+    'une phrase libre : la phrase proposée en premier mène à Kibana, onglet SQL',
+    k.map(x => `${x.text} → ${x.id}`).join(' | ')
+  );
+  const l = sug('logsatsh');
+  check(l[0] && l[0].id === 'ingest-ls', '« logsatsh » : les phrases de Logstash', l.map(x => x.text).join(' | '));
+  const e = sug(INTENT_EXAMPLES[2]);
+  check(
+    e[0] && e[0].text === INTENT_EXAMPLES[2],
+    'une phrase reprise telle quelle vient en premier',
+    e[0] && e[0].text
+  );
+  check(!sug('').length && !sug('écrans de supervision').length, 'barre vide, ou mots inconnus : aucune phrase');
+  const joined = sug('pipeline')[0]
+    .parts.map(p => p.t)
+    .join('');
+  check(joined === sug('pipeline')[0].text, 'découpe pour l’affichage : le texte de la phrase, à l’identique', joined);
+}
+
 // Contenus collés : chaque exemple de l’interface est reconnu et mène à son banc
 const KIND = {
   dsl: 'dsl',
@@ -148,6 +215,7 @@ for (const q of ['je veux traduire mon log du 2026-05-01 10:00:00', 'Traduire mo
 
 // Recours au modèle : la liste fermée des destinations, la phrase seule et bornée
 {
+  check(INTENT_MAX_CHARS === 100, 'barre et service : 100 caractères au plus');
   const req = intentModelRequest(`${'a'.repeat(INTENT_MAX_CHARS)}SECRET`);
   check(
     req.messages[1].content.length === INTENT_MAX_CHARS && !req.messages[1].content.includes('SECRET'),

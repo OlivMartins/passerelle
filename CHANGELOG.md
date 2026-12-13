@@ -6,13 +6,14 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ### Ajouté
 
-- **Accueil : une barre de recherche qui mène à la bonne section.** La page s’ouvre sur « Que voulez-vous migrer ? ». On y écrit ce qu’on veut faire (« traduire mon tableau de bord Kibana en SQL », « mon pipeline Logstash en VRL », « mon fichier de log, avec un rendu »), on y colle une requête, un pipeline, un export ou des lignes de journal, ou on y dépose un fichier :
-  - les propositions s’affichent pendant la frappe, avec les mots reconnus, la section et l’onglet d’arrivée, et ce qu’il faudra fournir. Entrée ouvre la première, les flèches choisissent ;
-  - un contenu collé est reconnu sans modèle et s’ouvre traduit dans son banc ;
-  - l’aiguillage est local, dans le moteur (`intentRoute`, `intentSniff`), et tourne aussi dans le fichier autonome. Il tolère les fautes de frappe et lit le sens de la phrase : « en SQL » est la cible, « Kibana » la source ;
+- **Accueil : une barre de recherche qui mène à la bonne section.** La page s’ouvre sur « Que voulez-vous migrer ? ». On y dit en quelques mots ce qu’on veut faire, ou on y dépose un fichier :
+  - la barre est courte et sûre : une ligne, 100 caractères au plus, lettres, chiffres et ponctuation simple (chevrons, accolades, crochets, guillemets droits, `$`, `|`, `=`… sont retirés), compteur à l’approche de la borne ;
+  - pendant la frappe, elle **propose des phrases toutes faites** (« Traduire mon tableau de bord Kibana en SQL », « Convertir mon pipeline Logstash en VRL »…), les mots tapés en gras, avec la section et l’onglet d’arrivée et ce qu’il faudra fournir. Tab reprend une phrase, Entrée ouvre sa section, les flèches choisissent ;
+  - une phrase libre est aussi aiguillée, dans le moteur (`intentRoute`, `intentSuggest`), y compris dans le fichier autonome. Il tolère les fautes de frappe et lit le sens de la phrase : « en SQL » est la cible, « Kibana » la source ;
+  - un contenu collé (requête, pipeline, export, journal) n’entre pas dans la barre : reconnu sans modèle (`intentSniff`), il peut s’ouvrir dans son banc ; un long texte non reconnu est refusé, avec le chemin pour déposer le fichier ;
   - les exemples sous la barre, et la carte de toutes les sections ;
   - Ctrl+K (ou /) y ramène ; l’adresse suit la section (`#dsl`, `#tools`…), et le bouton Précédent du navigateur revient à l’accueil.
-- **AI help depuis l’accueil**, quand l’aiguillage local hésite et sur demande seulement : `POST /v1/ai-help/intent` (portée `ai_help`). Ne part que la phrase, masquée et bornée à 300 caractères ; le modèle choisit dans la liste fermée des sections, et toute autre réponse est refusée. Voir [docs/AI-HELP.md](docs/AI-HELP.md#laccueil).
+- **AI help depuis l’accueil**, quand l’aiguillage local hésite et sur demande seulement : `POST /v1/ai-help/intent` (portée `ai_help`). Ne part que la phrase, masquée, avec la même borne et les mêmes caractères que la barre (sinon 413 ou 400) ; le modèle choisit dans la liste fermée des sections, et toute autre réponse est refusée. Voir [docs/AI-HELP.md](docs/AI-HELP.md#laccueil).
 
 ### Modifié
 

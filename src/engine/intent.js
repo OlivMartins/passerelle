@@ -1,17 +1,33 @@
 /*
  * Passerelle — accueil : aiguillage d’une demande vers la section qui la traite.
  *
- * Deux entrées possibles dans la barre de l’accueil :
- *   - une phrase en langage courant (« je veux traduire mon tableau de bord Kibana en SQL ») : intentRoute la classe
- *     par mots-clés pondérés, expressions, fautes de frappe et sens de la phrase (« en SQL » désigne la cible, pas la
- *     source) ;
- *   - un contenu collé (requête, pipeline, export, lignes de journal) : intentSniff le reconnaît et la page l’ouvre
- *     directement dans le bon banc, traduit.
+ * La barre de l’accueil est courte (INTENT_MAX_CHARS) et n’admet que des lettres, des chiffres et une ponctuation
+ * simple (intentClean) : elle sert à dire ce qu’on veut faire, pas à transporter un contenu. Pendant la frappe, elle
+ * propose des phrases toutes faites (intentSuggest, catalogue INTENT_PHRASES), chacune liée à sa section ; une phrase
+ * libre est aussi aiguillée (intentRoute) par mots-clés pondérés, expressions, fautes de frappe et sens de la phrase
+ * (« en SQL » désigne la cible, pas la source). Un contenu collé (requête, pipeline, export, journal) n’entre pas dans
+ * la barre : intentSniff le reconnaît, et la page propose de l’ouvrir dans son banc.
  *
  * Pur et local : aucun appel réseau, le même code tourne dans le navigateur (page autonome comprise) et dans le
- * service. Quand l’aiguillage local hésite, le service peut demander au modèle d’AI help (intentModelRequest) ; sa
- * réponse est bornée à l’énumération fermée des destinations (intentModelAnswer) : pas de chat libre.
+ * service. Quand l’aiguillage local hésite, le service peut demander au modèle d’AI help (intentModelRequest) ; la
+ * phrase y part bornée et nettoyée, et la réponse est limitée à l’énumération fermée des destinations
+ * (intentModelAnswer) : pas de chat libre.
  */
+
+// Longueur de la barre : de quoi écrire une demande, pas de quoi coller un contenu. Le service applique la même borne
+export const INTENT_MAX_CHARS = 100;
+/*
+ * Ce que la barre admet : lettres, chiffres, espaces et une ponctuation simple. Le reste (chevrons, accolades,
+ * crochets, guillemets droits, $, =, |, \, `…) est retiré, les retours à la ligne deviennent des espaces, la longueur
+ * est bornée. @ reste, pour que le masquage reconnaisse une adresse e-mail glissée dans la phrase. Le service refuse
+ * une phrase qui ne serait pas déjà propre.
+ */
+export const intentClean = s =>
+  String(s || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[^\p{L}\p{N} .,;:!?'’()«»\-_/+&#%@]/gu, '')
+    .replace(/ {2,}/g, ' ')
+    .slice(0, INTENT_MAX_CHARS);
 
 /*
  * Destinations : to désigne la vue (et l’outil) de l’interface ; needs, ce que l’utilisateur devra fournir.
@@ -113,15 +129,53 @@ export const INTENT_DESTINATIONS = [
 export const INTENT_IDS = INTENT_DESTINATIONS.map(d => d.id);
 export const intentDestination = id => INTENT_DESTINATIONS.find(d => d.id === id) || null;
 
-// Exemples proposés sous la barre de l’accueil (et rejoués par les tests)
-export const INTENT_EXAMPLES = [
-  'Traduire mon tableau de bord Kibana en SQL',
-  'Convertir mon pipeline Logstash en VRL',
-  'Créer une transformation Vector depuis mon fichier de log, avec un rendu',
-  'Créer les tables ClickHouse à partir de mes mappings',
-  'Reprendre mes alertes Watcher',
-  'Automatiser les traductions dans ma CI'
+/*
+ * Phrases proposées pendant la frappe : chacune mène à sa section (et à un onglet). Les tests vérifient que
+ * l’aiguillage libre (intentRoute) mène chaque phrase au même endroit. Les premières de la liste marquées ex servent
+ * aussi d’exemples sous la barre.
+ */
+export const INTENT_PHRASES = [
+  { text: 'Traduire mon tableau de bord Kibana en SQL', id: 'kibana', tab: 'sql', ex: true },
+  { text: 'Convertir mon pipeline Logstash en VRL', id: 'ingest-ls', ex: true },
+  {
+    text: 'Créer une transformation Vector depuis mon fichier de log, avec un rendu',
+    id: 'logs',
+    tab: 'preview',
+    ex: true
+  },
+  { text: 'Créer les tables ClickHouse à partir de mes mappings', id: 'schema', ex: true },
+  { text: 'Reprendre mes alertes Watcher', id: 'watcher', ex: true },
+  { text: 'Automatiser les traductions dans ma CI', id: 'api', ex: true },
+  { text: 'Traduire une requête Elasticsearch en SQL', id: 'dsl' },
+  { text: 'Traduire une requête de la console Kibana en SQL', id: 'dsl' },
+  { text: 'Comprendre la traduction de ma requête DSL', id: 'dsl', tab: 'anatomy' },
+  { text: 'Valider ma requête DSL traduite sur ClickHouse', id: 'dsl', tab: 'validate' },
+  { text: 'Inventorier mon export Kibana', id: 'kibana' },
+  { text: 'Traduire mes visualisations Lens en SQL', id: 'kibana', tab: 'sql' },
+  { text: 'Reprendre mes règles de détection Kibana', id: 'kibana' },
+  { text: 'Écrire le pipeline Vector de mon fichier de log', id: 'logs' },
+  { text: 'Voir le rendu de mes logs découpés par Vector', id: 'logs', tab: 'preview' },
+  { text: 'Découper mes logs nginx en champs', id: 'logs', tab: 'fields' },
+  { text: 'Parser mes logs Java avec leurs traces de pile', id: 'logs' },
+  { text: 'Traduire ma configuration Logstash pour Vector', id: 'ingest-ls' },
+  { text: 'Voir la topologie de mon pipeline Logstash', id: 'ingest-ls', tab: 'flow' },
+  { text: 'Traduire mon pipeline d’ingestion Elasticsearch en VRL', id: 'ingest-es' },
+  { text: 'Convertir mes processeurs d’ingestion pour Vector', id: 'ingest-es' },
+  { text: 'Reprendre mon tableau de bord Grafana sur ClickHouse', id: 'grafana' },
+  { text: 'Traduire mes watches Elasticsearch', id: 'watcher' },
+  { text: 'Traduire mon modèle d’index en tables ClickHouse', id: 'schema' },
+  { text: 'Reprendre ma recherche plein texte', id: 'analyzers' },
+  { text: 'Traduire mes analyseurs et synonymes', id: 'analyzers' },
+  { text: 'Configurer ClickHouse, Kafka et Vector', id: 'config' },
+  { text: 'Importer mon fichier passerelle.yaml', id: 'config' },
+  { text: 'Brancher le modèle d’AI help', id: 'config-ai' },
+  { text: 'Configurer mon modèle Qwen ou Ollama', id: 'config-ai' },
+  { text: 'Appeler l’API de Passerelle avec curl', id: 'api' },
+  { text: 'Utiliser la ligne de commande', id: 'api' },
+  { text: 'Préparer l’architecture cible et la bascule', id: 'arch' },
+  { text: 'Planifier la double ingestion', id: 'arch' }
 ];
+export const INTENT_EXAMPLES = INTENT_PHRASES.filter(p => p.ex).map(p => p.text);
 
 /*
  * Vocabulaire : « poids terme|terme ; poids … » par destination. Les termes sont écrits sans accents ni majuscules,
@@ -432,9 +486,62 @@ export function intentRoute(text) {
   return { input: 'sentence', content: null, results, confident };
 }
 
+/*
+ * Phrases à proposer pendant la frappe : rend [{ text, id, tab, parts }] (parts : le texte découpé, les mots tapés
+ * marqués hit), au plus n. Une phrase vient si un mot tapé commence l’un de ses mots (ou en est proche), ou si sa
+ * section est celle que désigne l’aiguillage libre. Barre vide : rien (les exemples sont sous la barre).
+ */
+export function intentSuggest(text, n = 5) {
+  // Mots vides écartés, sauf le dernier, en cours de frappe (« traduire » propose les phrases en « Traduire… »)
+  const typed = tokens(intentClean(text)).filter((t, i, all) => !STOP.has(t.raw) || i === all.length - 1);
+  if (!typed.length) return [];
+  const route = intentRoute(text);
+  const top = route.input === 'sentence' && route.results[0];
+  const rank = new Map(route.results.map((r, i) => [r.id, i]));
+  const exact = fold(intentClean(text).trim());
+  const scored = INTENT_PHRASES.map((p, order) => {
+    const words = tokens(p.text);
+    let score = 0;
+    const hits = new Set();
+    typed.forEach((t, i) => {
+      const last = i === typed.length - 1;
+      let best = 0;
+      words.forEach((w, j) => {
+        let s = 0;
+        if (w.raw === t.raw || w.w === t.w) s = 1.2;
+        else if (t.raw.length >= 2 && w.raw.startsWith(t.raw)) s = last ? 1 : 0.8;
+        else if (t.raw.length >= 5 && distance(t.w, w.w, 1) <= 1) s = 0.6;
+        if (s) hits.add(j);
+        best = Math.max(best, s);
+      });
+      score += best;
+    });
+    // La section que désigne l’aiguillage libre : ses phrases d’abord
+    if (top && p.id === top.id) score += route.confident ? 1.5 : 0.8;
+    else if (rank.has(p.id)) score += 0.3;
+    if (fold(p.text) === exact) score += 5;
+    return { p, order, score, hits };
+  })
+    .filter(x => x.hits.size || (top && x.p.id === top.id && route.confident))
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .slice(0, n);
+  return scored.map(({ p, hits }) => {
+    // Découpe du texte d’origine, mot à mot comme tokens() : les mots tapés (ou presque) sont marqués
+    const parts = [];
+    let at = 0;
+    let k = 0;
+    for (const m of p.text.matchAll(/[\p{L}\p{N}_]+(?:[./-][\p{L}\p{N}_]+)*/gu)) {
+      if (m.index > at) parts.push({ t: p.text.slice(at, m.index) });
+      parts.push({ t: m[0], hit: hits.has(k++) });
+      at = m.index + m[0].length;
+    }
+    if (at < p.text.length) parts.push({ t: p.text.slice(at) });
+    return { text: p.text, id: p.id, tab: p.tab || null, parts };
+  });
+}
+
 /* ---------- Recours au modèle d’AI help ---------- */
 export const INTENT_PROMPT_VERSION = 1;
-export const INTENT_MAX_CHARS = 300;
 // La demande au modèle : la phrase seule (jamais un contenu collé), et la liste fermée des destinations
 export function intentModelRequest(text) {
   const list = INTENT_DESTINATIONS.map(d => `- ${d.id} : ${d.title} (${d.path})`).join('\n');

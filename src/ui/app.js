@@ -7,8 +7,12 @@ import {
   grafanaDashboard,
   grafanaReportMarkdown,
   INTENT_EXAMPLES,
+  INTENT_MAX_CHARS,
+  intentClean,
   intentDestination,
   intentRoute,
+  intentSniff,
+  intentSuggest,
   inventoryCSV,
   inventoryHTML,
   inventoryMarkdown,
@@ -2546,18 +2550,21 @@ function setupKibana() {
 
 /* ---------- Accueil : une barre, la bonne section ---------- */
 /*
- * La demande (« traduire mon tableau de bord Kibana en SQL »), le contenu collé (requête, pipeline, journal) ou le
- * fichier déposé mènent à la section qui les traite. L’aiguillage est local (moteur, intent.js) ; en mode servi,
- * AI help peut être consulté quand il hésite, sur demande seulement, et seule la phrase part (POST /v1/ai-help/intent).
+ * La barre sert à dire ce qu’on veut faire : une ligne, INTENT_MAX_CHARS caractères au plus, lettres, chiffres et
+ * ponctuation simple (moteur, intentClean). Pendant la frappe, elle propose des phrases toutes faites (intentSuggest),
+ * chacune liée à sa section ; Tab en reprend une, Entrée ouvre sa section. Un contenu collé (requête, pipeline,
+ * journal) n’entre pas dans la barre : reconnu (intentSniff), il peut s’ouvrir dans son banc ; un fichier se dépose.
+ * En mode servi, AI help peut être consulté quand l’aiguillage hésite, sur demande seulement, et seule la phrase part
+ * (POST /v1/ai-help/intent).
  */
-const ASK = { route: intentRoute(''), text: '', sel: 0, opts: [], ai: null };
+const ASK = { text: '', route: intentRoute(''), phrases: [], pasted: null, sel: 0, opts: [], ai: null };
 const HOME_GROUPS = [
   ['Requêtes et tableaux de bord', ['dsl', 'kibana', 'grafana', 'watcher']],
   ['Journaux et pipelines', ['logs', 'ingest-ls', 'ingest-es']],
   ['Schéma et recherche', ['schema', 'analyzers']],
   ['Mise en place', ['config', 'config-ai', 'api', 'arch']]
 ];
-// Le contenu collé ouvre un onglet dans le banc de sa section ; les autres outils reçoivent le texte tel quel
+// Le contenu collé s’ouvre dans le banc de sa section ; les autres outils reçoivent le texte tel quel
 const ASK_BENCH = { dsl: 'dsl', logs: 'logs', 'ingest-ls': 'ls', 'ingest-es': 'ingest' };
 // L’icône d’une destination : celle de sa section dans la navigation
 const askIcon = id => {
@@ -2571,23 +2578,26 @@ const askTabLabel = (id, tab) => {
   return t ? t[1] : '';
 };
 function askOptions() {
-  const r = ASK.route;
   const opts = [];
+  if (ASK.pasted) {
+    if (ASK.pasted.sniff) opts.push({ pasted: ASK.pasted, dest: ASK.pasted.sniff.id });
+    return opts;
+  }
+  const r = ASK.route;
   const ai = ASK.ai && ASK.ai.text === ASK.text ? ASK.ai : null;
   if (ai && ai.dest) opts.push({ dest: ai.dest, ai });
-  if (r.input === 'content') opts.push({ dest: r.content.id, content: r.content });
-  for (const x of r.results.slice(0, 4))
-    if (r.input === 'sentence' && !opts.some(o => o.dest === x.id))
-      opts.push({ dest: x.id, tab: x.tab, terms: x.terms });
+  for (const ph of ASK.phrases) opts.push({ phrase: ph, dest: ph.id, tab: ph.tab });
+  // Sans phrase proposée, les sections que désigne l’aiguillage libre
+  if (!ASK.phrases.length)
+    for (const x of r.results.slice(0, 4)) if (!opts.some(o => o.dest === x.id)) opts.push({ dest: x.id, tab: x.tab });
   // AI help, quand l’aiguillage local hésite : en mode servi seulement (le navigateur ne joint jamais le modèle)
-  if (SERVER_CFG && r.input === 'sentence' && !r.confident && ASK.text.length >= 4 && !(ai && (ai.done || ai.busy)))
+  if (SERVER_CFG && !r.confident && ASK.text.trim().length >= 4 && !(ai && (ai.done || ai.busy)))
     opts.push({ askAI: true });
   if (ai && (ai.busy || ai.error || (ai.done && !ai.dest))) opts.push({ aiState: ai });
   return opts;
 }
 function askOptionHTML(o, i) {
-  const sel = i === ASK.sel;
-  const attrs = `class="ask-opt${o.ai || o.askAI || o.aiState ? ' ai' : ''}${o.content ? ' content' : ''}" role="option" id="ask-opt-${i}" aria-selected="${sel}" data-i="${i}"`;
+  const attrs = `class="ask-opt${o.ai || o.askAI || o.aiState ? ' ai' : ''}${o.pasted ? ' content' : ''}" role="option" id="ask-opt-${i}" aria-selected="${i === ASK.sel}" data-i="${i}"`;
   if (o.askAI)
     return `<li ${attrs}><span class="ask-opt-ico">✦</span><span><b>Demander à AI help</b><small>Aucune section ne se détache : le modèle d’AI help choisit parmi elles. Seule votre phrase part, masquée.</small></span><span class="ask-side"><kbd>↵</kbd></span></li>`;
   if (o.aiState) {
@@ -2596,56 +2606,76 @@ function askOptionHTML(o, i) {
       ? '<b>AI help réfléchit…</b><small>Le modèle choisit parmi les sections de Passerelle.</small>'
       : a.error
         ? `<b>AI help n’a pas pu répondre</b><small>${esc(a.error)}</small>`
-        : `<b>AI help ne voit pas de section pour cette demande</b><small>${esc(a.reason || 'Reformulez, ou parcourez les sections ci-dessous.')}</small>`;
+        : `<b>AI help ne voit pas de section pour cette demande</b><small>${esc(a.reason || 'Choisissez une phrase proposée, ou parcourez les sections ci-dessous.')}</small>`;
     return `<li class="ask-opt ai" role="presentation" data-i="${i}"><span class="ask-opt-ico">${a.busy ? '<span class="ask-spin"></span>' : '✦'}</span><span>${body}</span><span></span></li>`;
   }
   const d = intentDestination(o.dest);
   const tab = o.tab ? askTabLabel(o.dest, o.tab) : '';
-  const title = o.content
-    ? `<span class="ask-tag">${esc(o.content.label)}</span>${esc(d.title)}`
-    : o.ai
-      ? `<span class="ask-tag ai">✦ AI help</span>${esc(d.title)}`
-      : esc(d.title);
-  const sub = [d.path, tab && `onglet ${tab}`].filter(Boolean).join(' · ');
-  const extra = o.content
-    ? 'Le contenu collé s’ouvre dans la section, traduit.'
-    : o.ai
-      ? `${o.ai.reason ? `${o.ai.reason} · ` : ''}confiance ${Math.round(o.ai.confidence * 100)} %`
-      : d.needs
-        ? `Il vous faudra ${d.needs}.`
-        : '';
-  const why = (o.terms || [])
-    .slice(0, 3)
-    .map(t => `<i>${esc(t)}</i>`)
-    .join('');
-  return `<li ${attrs}><span class="ask-opt-ico">${askIcon(o.dest)}</span><span><b>${title}</b><small>${esc(sub)}</small>${extra ? `<small class="need">${esc(extra)}</small>` : ''}</span><span class="ask-side">${why ? `<span class="ask-why" title="Mots reconnus">${why}</span>` : ''}<kbd>↵</kbd></span></li>`;
+  let title;
+  let extra;
+  if (o.pasted) {
+    title = `<span class="ask-tag">${esc(o.pasted.sniff.label)}</span>Ouvrir dans ${esc(d.path)}`;
+    extra = `Non collé dans la barre : ${o.pasted.lines} ligne${o.pasted.lines > 1 ? 's' : ''} vont directement dans la section, traduites dans votre navigateur.`;
+  } else if (o.phrase) {
+    // La phrase proposée, les mots tapés en gras
+    title = `<span class="ask-phrase">${o.phrase.parts.map(p => (p.hit ? `<b>${esc(p.t)}</b>` : esc(p.t))).join('')}</span>`;
+    extra = d.needs ? `Il vous faudra ${d.needs}.` : '';
+  } else if (o.ai) {
+    title = `<span class="ask-tag ai">✦ AI help</span>${esc(d.title)}`;
+    extra = `${o.ai.reason ? `${o.ai.reason} · ` : ''}confiance ${Math.round(o.ai.confidence * 100)} %`;
+  } else {
+    title = esc(d.title);
+    extra = d.needs ? `Il vous faudra ${d.needs}.` : '';
+  }
+  const sub = `${o.phrase ? '→ ' : ''}${[d.path, tab && `onglet ${tab}`].filter(Boolean).join(' · ')}`;
+  return `<li ${attrs}><span class="ask-opt-ico">${askIcon(o.dest)}</span><span><b>${title}</b><small>${esc(sub)}</small>${extra ? `<small class="need">${esc(extra)}</small>` : ''}</span><span class="ask-side">${o.phrase ? '<kbd title="Reprendre la phrase">Tab</kbd>' : ''}<kbd>↵</kbd></span></li>`;
 }
 function renderAsk() {
-  const box = $('#ask');
   const list = $('#ask-list');
   const input = $('#ask-input');
   ASK.opts = askOptions();
   if (ASK.sel >= ASK.opts.length) ASK.sel = 0;
-  const open = !!ASK.text.trim() && document.activeElement === input;
+  const open = (!!ASK.text.trim() || !!ASK.pasted) && document.activeElement === input;
   let html = ASK.opts.map(askOptionHTML).join('');
-  if (!ASK.opts.length && ASK.route.input === 'sentence')
-    html = `<li class="ask-none" role="presentation"><b>Aucune section ne correspond à cette demande.</b> Essayez avec le nom de ce que vous migrez : requête, tableau de bord Kibana, journal, pipeline Logstash, mappings, alertes… ou parcourez les sections ci-dessous.</li>`;
+  if (ASK.pasted && !ASK.pasted.sniff)
+    html = `<li class="ask-none" role="presentation"><b>Trop long pour la barre</b> (${INTENT_MAX_CHARS} caractères au plus) : elle sert à dire ce que vous voulez faire. Pour un fichier, déposez-le ici ou ouvrez-le avec le trombone : il ira dans sa section.</li>`;
+  else if (!ASK.opts.length && ASK.text.trim())
+    html = `<li class="ask-none" role="presentation"><b>Aucune phrase ne correspond.</b> Essayez avec ce que vous migrez : requête, tableau de bord, Kibana, journal, Logstash, mappings, alertes… ou parcourez les sections ci-dessous.</li>`;
   list.innerHTML = html;
   list.hidden = !open || !html;
-  box.setAttribute('aria-expanded', String(!list.hidden));
+  input.setAttribute('aria-expanded', String(!list.hidden));
+  $('#ask').classList.toggle('open', !list.hidden);
   const cur = ASK.opts[ASK.sel];
   if (cur && !cur.aiState && !list.hidden) input.setAttribute('aria-activedescendant', `ask-opt-${ASK.sel}`);
   else input.removeAttribute('aria-activedescendant');
-  input.classList.toggle('is-content', ASK.route.input === 'content');
+  // Compteur, quand la borne approche
+  const n = ASK.text.length;
+  const count = $('[data-role="ask-count"]');
+  count.hidden = n < INTENT_MAX_CHARS * 0.7;
+  count.textContent = `${n} / ${INTENT_MAX_CHARS}`;
 }
 function askInput() {
   const input = $('#ask-input');
-  ASK.text = input.value;
-  ASK.route = intentRoute(ASK.text);
+  // Seuls lettres, chiffres et ponctuation simple restent, dans la borne (le service applique la même règle)
+  const clean = intentClean(input.value);
+  if (clean !== input.value) input.value = clean;
+  ASK.text = clean;
+  ASK.pasted = null;
+  ASK.route = intentRoute(clean);
+  ASK.phrases = intentSuggest(clean);
   ASK.sel = 0;
-  // La barre grandit avec un contenu collé, jusqu’à une hauteur bornée (CSS)
-  input.style.height = 'auto';
-  input.style.height = `${input.scrollHeight}px`;
+  renderAsk();
+}
+// Collage : une phrase courte entre (nettoyée) ; un contenu n’entre pas, la page propose de l’ouvrir dans sa section
+function askPaste(e) {
+  const t = (e.clipboardData && e.clipboardData.getData('text')) || '';
+  const input = $('#ask-input');
+  const room = INTENT_MAX_CHARS - input.value.length + (input.selectionEnd - input.selectionStart);
+  if (!/[\r\n]/.test(t.trim()) && t.length <= room) return;
+  e.preventDefault();
+  const sniff = intentSniff(t);
+  ASK.pasted = { sniff, text: sniff ? t : '', lines: t.split(/\r?\n/).filter(l => l.trim()).length };
+  ASK.sel = 0;
   renderAsk();
 }
 // Ouvre une destination : l’outil ou le banc, le contenu apporté, l’onglet demandé ; sinon, ce qu’il faudra fournir
@@ -2731,11 +2761,17 @@ function askActivate(i) {
     askAI();
     return;
   }
-  askGo(o.dest, { text: o.content ? ASK.text : '', tab: o.tab });
+  const text = o.pasted ? o.pasted.text : '';
+  if (o.pasted) {
+    ASK.pasted = null;
+    renderAsk();
+  }
+  askGo(o.dest, { text, tab: o.tab });
 }
 function setupHome() {
   const input = $('#ask-input');
   const list = $('#ask-list');
+  input.maxLength = INTENT_MAX_CHARS;
   $('[data-role="ask-chips"]').innerHTML = INTENT_EXAMPLES.map(
     q => `<button class="ask-chip" type="button" data-ask="${esc(q)}">${esc(q)}</button>`
   ).join('');
@@ -2754,10 +2790,12 @@ function setupHome() {
     input.placeholder = INTENT_EXAMPLES[ph];
   }, 3800);
   input.addEventListener('input', askInput);
+  input.addEventListener('paste', askPaste);
   input.addEventListener('focus', renderAsk);
   input.addEventListener('blur', () => setTimeout(renderAsk, 150));
   input.addEventListener('keydown', e => {
     const n = ASK.opts.length;
+    const cur = ASK.opts[ASK.sel];
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n && !list.hidden) {
       e.preventDefault();
       const step = e.key === 'ArrowDown' ? 1 : -1;
@@ -2767,18 +2805,25 @@ function setupHome() {
         if (!ASK.opts[ASK.sel].aiState) break;
       }
       renderAsk();
-      const cur = $(`#ask-opt-${ASK.sel}`);
-      if (cur) cur.scrollIntoView({ block: 'nearest' });
-    } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      const li = $(`#ask-opt-${ASK.sel}`);
+      if (li) li.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Tab' && !e.shiftKey && cur && cur.phrase && !list.hidden && input.value !== cur.phrase.text) {
+      // Tab reprend la phrase proposée dans la barre, comme une complétion
+      e.preventDefault();
+      input.value = cur.phrase.text;
+      askInput();
+    } else if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
       askActivate();
     } else if (e.key === 'Escape') {
-      if (!list.hidden) list.hidden = true;
-      else {
+      if (!list.hidden) {
+        list.hidden = true;
+        input.setAttribute('aria-expanded', 'false');
+        $('#ask').classList.remove('open');
+      } else {
         input.value = '';
         askInput();
       }
-      $('#ask').setAttribute('aria-expanded', 'false');
     }
   });
   // mousedown : le choix se fait avant que la barre ne perde le focus
@@ -2790,7 +2835,7 @@ function setupHome() {
     askActivate();
   });
   $('[data-act="ask-go"]').addEventListener('click', () => {
-    if (!ASK.text.trim()) {
+    if (!ASK.text.trim() && !ASK.pasted) {
       input.focus();
       return;
     }

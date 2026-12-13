@@ -440,7 +440,7 @@ Le nom par défaut est l’empreinte du contenu de la liste : la même liste dan
 
 ### Dans le navigateur, sans rien installer
 
-Téléchargez [`passerelle.html`](https://github.com/OlivMartins/passerelle/releases/latest/download/passerelle.html) et ouvrez-le. L’interface complète fonctionne hors ligne, sans serveur, et rien ne quitte votre poste. Elle s’ouvre sur une barre de recherche : dites ce que vous voulez migrer (« mon tableau de bord Kibana en SQL »), collez une requête, un pipeline ou des lignes de journal, ou déposez un fichier, et la bonne section s’ouvre.
+Téléchargez [`passerelle.html`](https://github.com/OlivMartins/passerelle/releases/latest/download/passerelle.html) et ouvrez-le. L’interface complète fonctionne hors ligne, sans serveur, et rien ne quitte votre poste. Elle s’ouvre sur une barre de recherche : dites en quelques mots ce que vous voulez migrer, ou choisissez une phrase proposée (« Traduire mon tableau de bord Kibana en SQL »), ou déposez un fichier, et la bonne section s’ouvre.
 
 ### Sur un serveur Linux
 

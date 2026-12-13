@@ -553,15 +553,20 @@ await p.waitForTimeout(600);
       `${await shown()} ${cur} ${hash} ${chips}`
     );
   }
-  // « Je veux traduire mon Dashboard kibana en requête SQL » : Kibana d’abord, onglet SQL, puis Entrée
+  // « Je veux traduire mon Dashboard kibana en requête SQL » : la phrase de Kibana d’abord, onglet SQL, puis Entrée
   await ask('Je veux traduire mon Dashboard kibana en requête SQL');
   {
     const o = await opts();
-    const expanded = await ph.locator('#ask').getAttribute('aria-expanded');
+    const expanded = await ph.locator('#ask-input').getAttribute('aria-expanded');
+    const bold = await ph.locator('#ask-opt-0 .ask-phrase b').allInnerTexts();
     check(
-      expanded === 'true' && /tableaux de bord Kibana/.test(o[0]) && /onglet SQL/.test(o[0]) && /dashboard/.test(o[0]),
-      'accueil : « Dashboard kibana en requête SQL » propose Kibana d’abord, onglet SQL, avec les mots reconnus',
-      o.join(' || ')
+      expanded === 'true' &&
+        /^Traduire mon tableau de bord Kibana en SQL/.test(o[0]) &&
+        /onglet SQL/.test(o[0]) &&
+        bold.includes('Kibana') &&
+        bold.includes('SQL'),
+      'accueil : « Dashboard kibana en requête SQL » propose d’abord la phrase de Kibana, onglet SQL, mots tapés en gras',
+      `${o.join(' || ')} [${bold.join(',')}]`
     );
   }
   await ph.keyboard.press('Enter');
@@ -592,17 +597,61 @@ await p.waitForTimeout(600);
       `${await shown()} ${sel}`
     );
   }
-  // Un pipeline Logstash collé dans la barre : reconnu sans modèle, ouvert dans Ingestion › Logstash, traduit
+  // La barre est bornée : 100 caractères, lettres, chiffres et ponctuation simple
   await ph.goBack();
   await ph.waitForTimeout(300);
-  await ask(readFileSync(join(ROOT, 'examples', 'logstash', 'routage.conf'), 'utf8'));
+  await ask('');
+  await ph.keyboard.type('a'.repeat(130));
+  {
+    const v = await ph.inputValue('#ask-input');
+    const count = await ph.locator('[data-role="ask-count"]').innerText();
+    check(
+      v.length === 100 && /100 \/ 100/.test(count),
+      'accueil : la barre s’arrête à 100 caractères, compteur affiché',
+      `${v.length} ${count}`
+    );
+  }
+  await ask('');
+  await ph.keyboard.type('<b>{"query": 1}</b> $x | y');
+  {
+    const v = await ph.inputValue('#ask-input');
+    check(
+      !/[<>{}"$|]/.test(v),
+      'accueil : chevrons, accolades, guillemets droits, $ et | n’entrent pas dans la barre',
+      v
+    );
+  }
+  // Tab reprend la phrase proposée
+  await ask('trad');
+  await ph.keyboard.press('Tab');
+  {
+    const v = await ph.inputValue('#ask-input');
+    check(
+      v === 'Traduire mon tableau de bord Kibana en SQL' &&
+        (await ph.evaluate(() => document.activeElement.id)) === 'ask-input',
+      'accueil : « trad » puis Tab reprend la première phrase proposée',
+      v
+    );
+  }
+  // Un pipeline Logstash collé n’entre pas dans la barre : reconnu sans modèle, il peut s’ouvrir dans son banc
+  const paste = t =>
+    ph.evaluate(text => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      document
+        .querySelector('#ask-input')
+        .dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, t);
+  await ask('');
+  await paste(readFileSync(join(ROOT, 'examples', 'logstash', 'routage.conf'), 'utf8'));
+  await ph.waitForTimeout(150);
   {
     const o = await opts();
-    const mono = await ph.locator('#ask-input.is-content').count();
+    const v = await ph.inputValue('#ask-input');
     check(
-      o.length === 1 && /Pipeline Logstash/.test(o[0]) && mono === 1,
-      'accueil : un pipeline collé est reconnu (une seule proposition, la barre passe en police à chasse fixe)',
-      o.join(' || ')
+      v === '' && o.length === 1 && /Pipeline Logstash/.test(o[0]) && /Non collé dans la barre/.test(o[0]),
+      'accueil : un pipeline collé n’entre pas dans la barre ; reconnu, il est proposé dans sa section',
+      `« ${v} » ${o.join(' || ')}`
     );
   }
   await ph.keyboard.press('Enter');
@@ -617,8 +666,17 @@ await p.waitForTimeout(600);
       `${await shown()} ${ls} ${fname} ${v.slice(0, 80)}`
     );
   }
-  // Une demande vague propose plusieurs sections ; une phrase sans rapport le dit ; pas d’AI help sans service
+  // Un long texte collé, non reconnu : refusé, avec le chemin pour un fichier
   await ph.click('[data-view="home"]');
+  await ask('');
+  await paste('mot '.repeat(60));
+  await ph.waitForTimeout(150);
+  check(
+    (await ph.inputValue('#ask-input')) === '' &&
+      /Trop long pour la barre/.test(await ph.locator('#ask-list').innerText()),
+    'accueil : un long texte collé est refusé, la page dit de déposer le fichier'
+  );
+  // Une demande vague propose plusieurs sections ; une phrase sans rapport le dit ; pas d’AI help sans service
   await ask('pipeline');
   {
     const o = await opts();
@@ -642,7 +700,7 @@ await p.waitForTimeout(600);
   await ask('bonjour, il fait beau');
   check(
     await ph.locator('#ask-list .ask-none').isVisible(),
-    'accueil : une phrase sans rapport dit qu’aucune section ne correspond'
+    'accueil : une phrase sans rapport dit qu’aucune phrase ne correspond'
   );
   // Un exemple remplit la barre ; la carte des sections mène à l’ancre demandée
   await ph.keyboard.press('Escape');
@@ -657,6 +715,8 @@ await p.waitForTimeout(600);
       `${v} || ${o[0]}`
     );
   }
+  // Échap referme les propositions, qui couvrent la carte
+  await ph.keyboard.press('Escape');
   await ph.click('.home-map [data-go="config-ai"]');
   await ph.waitForTimeout(400);
   {

@@ -2,15 +2,17 @@
  * Passerelle — AI help : aiguillage de l’accueil (POST /v1/ai-help/intent).
  *
  * Quand l’aiguillage local de la page hésite, l’utilisateur peut demander au modèle d’AI help quelle section traite sa
- * demande. Ne part que la phrase tapée dans la barre : bornée (INTENT_MAX_CHARS), masquée comme les autres demandes
- * (ai_help.data.redact), jamais un contenu collé, qui s’aiguille dans la page sans modèle. Le modèle choisit dans
- * l’énumération fermée des destinations ; sa réponse est contrôlée (intentModelAnswer) avant de repartir vers la page.
+ * demande. Ne part que la phrase tapée dans la barre : bornée (INTENT_MAX_CHARS), faite des seuls caractères qu’admet
+ * la barre (intentClean, sinon refusée), masquée comme les autres demandes (ai_help.data.redact), jamais un contenu
+ * collé, qui s’aiguille dans la page sans modèle. Le modèle choisit dans l’énumération fermée des destinations ; sa
+ * réponse est contrôlée (intentModelAnswer) avant de repartir vers la page.
  * Quota, budget du jour, métriques et journal d’audit sont ceux des travaux.
  */
 import crypto from 'node:crypto';
 import {
   aihRedact,
   INTENT_MAX_CHARS,
+  intentClean,
   INTENT_PROMPT_VERSION,
   intentModelAnswer,
   intentModelRequest,
@@ -37,6 +39,9 @@ export async function aihRouteIntent(body, ctx) {
       400,
       'contenu reconnu (requête, pipeline, journal) : il s’aiguille dans la page, sans modèle, et n’est pas envoyé'
     );
+  // La barre ne laisse passer que lettres, chiffres et ponctuation simple : le service n’accepte rien d’autre
+  if (intentClean(text) !== text)
+    throw new HttpError(400, 'caractères non admis : lettres, chiffres et ponctuation simple seulement');
   const p = ctx.check.profiles.get('default');
   const why = aihQuota(p, ctx.usage());
   if (why) throw new HttpError(429, why);
