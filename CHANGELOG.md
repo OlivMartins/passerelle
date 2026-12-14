@@ -2,12 +2,32 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
-## [1.11.0] - 2026-12-05
+## [1.11.0] - 2026-12-13
+
+**Une page d’accueil : déposez vos fichiers, c’est tout.** L’interface s’ouvre sur « Que voulez-vous migrer ? ». On y dépose des fichiers ou un dossier entier : chacun est reconnu par son contenu, ouvert dans sa section et traduit, et un dossier donne un lot, avec un verdict par fichier et une seule archive. Trois clics au plus de l’accueil au résultat. Quand on ne sait pas quoi fournir, une barre courte propose des phrases toutes faites ; AI help n’y est consulté que sur demande, et seule la phrase part. Et la page s’épure : une colonne étroite, une icône et un mot par section, des titres sans paragraphe.
 
 **AI help, suite et fin du plan : acceptations versionnées, déploiement et évaluation, options.** Une proposition acceptée s’écrit dans le dossier `ai-help/` du dépôt et se rejoue **sans modèle**, garde comprise : la génération dépend du modèle, l’application jamais. Le guide : [docs/AI-HELP.md](docs/AI-HELP.md).
 
+### Sécurité
+
+- **Fichiers apportés à la page, bornés** (moteur, `batch.js`) : texte seulement (un fichier binaire est écarté), 32 Mio par fichier, 200 fichiers et 64 Mio par dépôt ; dans un dossier, `.git`, `node_modules`, `vendor`, `dist`, `build` et les fichiers cachés sont ignorés, et seules les extensions connues sont lues. Un fichier écarté l’est avec sa raison.
+- **Rien ne sort** : les fichiers déposés, choisis ou collés sont traduits dans le navigateur, jamais envoyés au service ni à un modèle, jamais gardés dans le stockage du navigateur. Seul un Ctrl+V de l’utilisateur lit le presse-papiers.
+- **Un `passerelle.yaml` trouvé dans un lot n’est pas importé** : la configuration ne change que sur sa page, explicitement.
+- **Noms de fichiers** : affichés comme du texte ; nettoyés avant d’entrer dans une archive (ni `..`, ni chemin absolu, ni caractère hors de lettres, chiffres, point, tiret et soulignement) ; échappés dans le rapport.
+
 ### Ajouté
 
+- **Accueil : le dépôt au centre.** « Déposez vos fichiers ou un dossier », « Choisir des fichiers », « Choisir un dossier » (pas sur téléphone, où les navigateurs ne l’offrent pas). Chaque fichier va à la section que désigne son contenu : mappings, analyseurs et journaux sans extension `.log` compris. De l’accueil à l’archive : « Choisir des fichiers », le fichier, « Télécharger » ; un test d’interface tient ce compte.
+- **Lot** : un dossier, ou des fichiers de plusieurs sections, donnent la vue Lot. Un verdict par fichier, « Ouvrir » pour le voir dans sa section, les fichiers écartés avec leur raison, et « Télécharger tout » : une archive `passerelle-lot.zip`, un dossier par section (ses traductions et ses remarques), `RAPPORT.md` et `passerelle.yaml`. Le nom du dossier déposé titre le lot.
+- **Coller n’importe où** : un Ctrl+V hors d’un champ ouvre le contenu reconnu (requête, pipeline, export, journal) dans sa section, traduit ; un contenu non reconnu n’ouvre rien. Dans un éditeur, le collage reste celui de l’éditeur.
+- **Accueil : une barre de recherche qui mène à la bonne section.** La page s’ouvre sur « Que voulez-vous migrer ? ». On y dit en quelques mots ce qu’on veut faire, ou on y dépose un fichier :
+  - la barre est courte et sûre : une ligne, 100 caractères au plus, lettres, chiffres et ponctuation simple (chevrons, accolades, crochets, guillemets droits, `$`, `|`, `=`… sont retirés), compteur à l’approche de la borne ;
+  - pendant la frappe, elle **propose des phrases toutes faites** (« Traduire mon tableau de bord Kibana en SQL », « Convertir mon pipeline Logstash en VRL »…), les mots tapés en gras, avec la section et l’onglet d’arrivée et ce qu’il faudra fournir. Tab reprend une phrase, Entrée ouvre sa section, les flèches choisissent ;
+  - une phrase libre est aussi aiguillée, dans le moteur (`intentRoute`, `intentSuggest`), y compris dans le fichier autonome. Il tolère les fautes de frappe et lit le sens de la phrase : « en SQL » est la cible, « Kibana » la source ;
+  - un contenu collé (requête, pipeline, export, journal) n’entre pas dans la barre : reconnu sans modèle (`intentSniff`), il peut s’ouvrir dans son banc ; un long texte non reconnu est refusé, avec le chemin pour déposer le fichier ;
+  - un clic dans la barre vide (ou ↓) montre les exemples, et un exemple choisi ouvre sa section ;
+  - Ctrl+K (ou /) y ramène ; l’adresse suit la section (`#dsl`, `#tools`…), et le bouton Précédent du navigateur revient à l’accueil.
+- **AI help depuis l’accueil**, quand l’aiguillage local hésite et sur demande seulement : `POST /v1/ai-help/intent` (portée `ai_help`). Ne part que la phrase, masquée, avec la même borne et les mêmes caractères que la barre (sinon 413 ou 400) ; le modèle choisit dans la liste fermée des sections, et toute autre réponse est refusée. Voir [docs/AI-HELP.md](docs/AI-HELP.md#laccueil).
 - **Acceptations versionnées** ([le dossier ai-help/](docs/AI-HELP.md#acceptations-versionnées--le-dossier-ai-help)) :
   - un fichier YAML par proposition acceptée (`passerelle.ai-help/v1`), appliqué au trou de même empreinte. La garde est rejouée, et les valeurs reviennent de la source, masquée comme à l’envoi : elles ne sont jamais recopiées dans le fichier ;
   - `passerelle ai-help accept <rapports> --into ai-help/ [--only …]` et `passerelle ai-help check ai-help/ [--fail-on stale,orphan]` (applicable, périmée, orpheline, refusée) ;
@@ -30,6 +50,13 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ### Modifié
 
+- **Une page épurée.** La colonne de gauche devient étroite : une icône et un mot par section (Accueil, Requêtes, Logs, Ingestion, Autres, puis Réglages et Docs), le détail dans l’infobulle, et sept entrées au lieu de huit, sur ordinateur comme dans la barre du bas sur téléphone.
+  - « API et IaC » et « Architecture » se réunissent sous « Docs », avec un sélecteur ; « Configuration » devient « Réglages », « Log vers Vector » « Logs », « Autres sources » « Autres » ;
+  - le thème se choisit par une icône ; l’encart ClickHouse et Kafka quitte la colonne (ces valeurs sont dans Réglages) ;
+  - chaque section s’ouvre sur son seul titre, sans paragraphe d’explication ;
+  - l’accueil garde la question, la zone de dépôt et la barre : sa carte des sections, ses exemples en puces, la liste des formats et son pied de page disparaissent.
+- La barre de l’accueil passe sous la zone de dépôt, en recours (« ou demandez ») ; son trombone disparaît, la zone de dépôt le remplace.
+- La page s’ouvre sur l’accueil, et non plus sur la dernière section visitée. Une adresse qui désigne une section (`passerelle.html#logs`) l’ouvre directement ; l’outil choisi dans Ingestion et Autres reste mémorisé.
 - **Une requête qu’Elasticsearch refuserait est « non reconnue »** : chemin de tri inconnu ou invalide, `query_string` mal formée, `global` imbriquée, intervalle, sens ou mode inconnus. AI help y propose de corriger l’entrée (`input.fix`), plus de remplir une traduction. Sur le banc DSL, les cas « à reprendre » passent de 16 à 2 (`more_like_this`, pipeline au chemin profond) ; les 14 autres sont refusés par Elasticsearch lui-même.
 - **`ai-help propose` découvre les entrées comme les commandes de traduction** : mêmes extensions par banc ; `passerelle.yaml` et `ai-help/` écartés en parcourant un dossier (pour toutes les commandes) ; un `pipelines.yml` traduit d’un bloc avec les fichiers qu’il désigne, au lieu de fragments `conf.d` traduits un par un et d’un `pipelines.yml` pris pour une entrée illisible ; les pipelines d’ingestion, documents de schéma, exports Kibana et watches d’un dossier lus ensemble. Les rapports de `--out` sont nommés d’après le chemin de l’entrée.
 - `model_token_file` lisible par le groupe du service est admis (secret Kubernetes monté en `0440` avec `fsGroup`) ; lisible par un autre groupe ou par tous, il reste refusé.
@@ -38,11 +65,13 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 ### Corrigé
 
 - La retraduction d’AI help pour Log vers Vector écrasait les options par défaut par des valeurs absentes : le journal devenait « non reconnu » (« format inconnu »).
+- Interface, écran peu haut : la colonne de navigation se resserre et garde le choix du thème visible ; elle défile au besoin.
 
 ### Mesures
 
-- `dist/passerelle.html` : 1 383 545 octets, +3,9 Ko depuis 1.10.0 (budget porté à 1.10.0 + 4 Ko) : l’amorce, et la part du moteur pour les trous synthétiques de l’évaluation, les sources ES|QL et EQL et l’ancre des journaux.
+- `dist/passerelle.html` : 1 446 271 octets, +66,7 Ko depuis 1.10.0 (budget porté à 1.10.0 + 70 Ko) : l’accueil, 49,2 Ko (barre, phrases proposées et aiguillage local du moteur, styles) ; le dépôt de fichiers et de dossiers, le collage et la vue Lot, 19,8 Ko ; l’amorce d’AI help et la part du moteur pour les trous synthétiques de l’évaluation, les sources ES|QL et EQL et l’ancre des journaux, 3,9 Ko ; l’épuration de la page en retire 6,2 Ko.
 - Banc DSL : 243 prêtes, 89 à vérifier, 2 à reprendre, 16 non reconnues.
+- Images du README régénérées depuis l’interface de cette version, en thème clair et sombre : le GIF de démonstration commence par un lot déposé sur l’accueil, et les images de l’accueil et d’un lot s’ajoutent. `npm run demo` produit aussi les images fixes (accueil, lot, Lecture, Remarques, topologie d’un pipeline Logstash), jusqu’ici faites à la main.
 
 ## [1.10.0] - 2026-12-05
 
@@ -634,6 +663,9 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.11.0]: https://github.com/OlivMartins/passerelle/compare/v1.10.0...v1.11.0
+[1.10.0]: https://github.com/OlivMartins/passerelle/compare/v1.9.0...v1.10.0
+[1.9.0]: https://github.com/OlivMartins/passerelle/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/OlivMartins/passerelle/compare/v1.7.4...v1.8.0
 [1.7.4]: https://github.com/OlivMartins/passerelle/compare/v1.7.3...v1.7.4
 [1.7.3]: https://github.com/OlivMartins/passerelle/compare/v1.7.2...v1.7.3

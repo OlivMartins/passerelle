@@ -1,12 +1,18 @@
 #!/usr/bin/env node
 /*
- * GIF de démonstration du README (docs/assets/demo-light.gif et demo-dark.gif), rejouable à chaque version.
+ * Images du README, rejouables à chaque version, en thème clair et sombre :
+ *   - le GIF de démonstration (docs/assets/demo-*.gif) : un lot déposé sur l’accueil, puis Requêtes, Log vers Vector,
+ *     Ingestion et Autres sources ;
+ *   - les images fixes (--only stills) : l’accueil (accueil-*.png), un lot de fichiers (lot-*.png), les onglets Lecture et
+ *     Remarques de la requête d’« Avant, après » (lecture-*.png, remarques-*.png), la topologie d’un pipeline
+ *     Logstash (pipelines-*.png).
+ * Le GIF d’AI help a son propre script (scripts/demo-ai-help.mjs), qui demande le service.
  *
  * La page assemblée (dist/passerelle.html) est pilotée dans Chromium par Playwright ; un curseur dessiné dans la page
  * porte les fichiers déposés. Chaque étape donne une image et sa durée ; ffmpeg assemble les images (palette commune
  * par thème) en un GIF de 1280 × 800 qui boucle.
  *
- *   npm run build:ui && node scripts/demo.mjs [--theme light|dark] [--out docs/assets]
+ *   npm run build:ui && node scripts/demo.mjs [--theme light|dark] [--only gif|stills] [--out docs/assets]
  *
  * Il faut ffmpeg, et Playwright (pas une dépendance du projet : PLAYWRIGHT_FROM, comme tests/ui/run.mjs).
  * CHROME_BIN désigne un Chromium ou un Chrome déjà installé, à la place de celui de Playwright.
@@ -26,6 +32,7 @@ const opt = (name, d) => {
 };
 const OUT = resolve(ROOT, opt('out', 'docs/assets'));
 const THEMES = opt('theme') ? [opt('theme')] : ['light', 'dark'];
+const ONLY = opt('only', '');
 const PAGE = join(ROOT, 'dist', 'passerelle.html');
 if (!existsSync(PAGE)) {
   console.error('dist/passerelle.html absent : lancez npm run build:ui');
@@ -123,7 +130,9 @@ async function record(theme) {
     await shot(hold);
   };
   // Dépôt d’un fichier : le voile de la zone de dépôt, puis la traduction
+  // Dépôt d’un fichier (name, text) ou de plusieurs (label, [[name, text]…])
   const drop = async (sel, name, text, hold = 1600) => {
+    const list = Array.isArray(text) ? text : [[name, text]];
     await move(at.x, at.y, name, 1);
     const c = await center(sel);
     await page.evaluate(() => {
@@ -133,14 +142,11 @@ async function record(theme) {
     });
     await move(c.x, c.y, name, 7);
     await shot(400);
-    await page.evaluate(
-      ([name, text]) => {
-        const dt = new DataTransfer();
-        dt.items.add(new File([text], name, { type: 'text/plain' }));
-        window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
-      },
-      [name, text]
-    );
+    await page.evaluate(list => {
+      const dt = new DataTransfer();
+      for (const [n, t] of list) dt.items.add(new File([t], n, { type: 'text/plain' }));
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }, list);
     await pointer(c.x, c.y);
     await page.waitForTimeout(500);
     await shot(hold);
@@ -149,6 +155,14 @@ async function record(theme) {
     await page.locator(`#view-${view} [data-act="clear"]`).first().click();
     await page.waitForTimeout(150);
   };
+
+  // 0. Accueil : les fichiers d’une migration déposés d’un coup, un lot, un verdict par fichier ; « Ouvrir » mène à l’un
+  await pointer(at.x, at.y);
+  await shot(1600);
+  await drop('#home-drop', 'migration · 6 fichiers', LOT_FILES, 600);
+  await page.waitForTimeout(400);
+  await shot(2600);
+  await click('#view-lot tr:has-text("requetes/erreurs_5xx.json") [data-lot-open]', 1400);
 
   // 1. Requêtes : une requête déposée, traduite, ses remarques et sa lecture
   await page.click('[data-view="dsl"]');
@@ -249,11 +263,103 @@ function gif(frames, file) {
   }
 }
 
+// Une migration en miniature, pour le lot : les exemples de l’interface, rangés comme dans un dépôt
+const LOT_FILES = [
+  ['migration/requetes/erreurs_5xx.json', rd('examples/dsl/erreurs_5xx.json')],
+  ['migration/requetes/recherche_texte.json', rd('examples/dsl/recherche_texte.json')],
+  ['migration/kibana/supervision_web.ndjson', rd('examples/kibana/supervision_web.ndjson')],
+  ['migration/logstash/routage.conf', rd('examples/logstash/routage.conf')],
+  ['migration/journaux/nginx_acces.log', rd('examples/logs/nginx_acces.log')],
+  ['migration/mappings.txt', rd('examples/schema/logs_app.txt')]
+];
+
+// La requête d’« Avant, après » du README : celle des images Lecture et Remarques
+const BEFORE = (() => {
+  const m = /\*\*Ce que vous déposez :\*\*\s*```json\n([\s\S]*?)```/.exec(rd('README.md'));
+  if (!m) throw new Error('README.md : bloc « Ce que vous déposez » introuvable');
+  return m[1];
+})();
+
+// Images fixes du README, 1280 × 800 comme le GIF ; Lecture et Remarques : le panneau du résultat seul
+async function stills(theme) {
+  const browser = await chromium.launch(
+    process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN, args: ['--no-sandbox'] } : {}
+  );
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await page.addInitScript(t => {
+    localStorage.clear();
+    localStorage.setItem('passerelle:theme', JSON.stringify(t));
+  }, theme);
+  await page.goto(`file://${PAGE}`);
+  // Pas de message passager sur une image fixe
+  const quiet = () =>
+    page.evaluate(() => {
+      document.querySelector('#toast').style.display = 'none';
+    });
+  const out = [];
+  const save = async (name, opts) => {
+    await quiet();
+    await page.waitForTimeout(120);
+    const file = join(OUT, `${name}-${theme}.png`);
+    await page.screenshot(Object.assign({ path: file, type: 'png' }, opts || {}));
+    out.push(file);
+  };
+  // Accueil : tel qu’il s’ouvre, le dépôt au centre et la barre en recours
+  await page.mouse.move(1270, 790);
+  await page.locator('#ask-input').blur();
+  await page.waitForTimeout(200);
+  await save('accueil');
+  // Lot : les fichiers d’une migration déposés d’un coup, un verdict par fichier (et un fichier écarté)
+  await page.evaluate(list => {
+    const dt = new DataTransfer();
+    for (const [n, t] of list) dt.items.add(new File([t], n, { type: 'text/plain' }));
+    dt.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0])], 'migration/capture.png'));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, LOT_FILES);
+  await page.waitForTimeout(800);
+  await save('lot');
+  // Requêtes : la requête d’« Avant, après », ses onglets Lecture et Remarques
+  await page.click('[data-view="dsl"]');
+  await page.locator('#view-dsl [data-act="clear"]').click();
+  await page.fill('#view-dsl [data-role="editor"] textarea', BEFORE);
+  await page.waitForTimeout(500);
+  const pane = await page.locator('#view-dsl .pane-out').boundingBox();
+  for (const [tab, name] of [
+    ['anatomy', 'lecture'],
+    ['notes', 'remarques']
+  ]) {
+    await page.click(`#view-dsl [data-tab="${tab}"]`);
+    await page.waitForTimeout(250);
+    await save(name, { clip: pane });
+  }
+  // Ingestion › Logstash : un pipeline de routage déposé, et sa topologie jusqu’aux destinations Kafka
+  await page.click('[data-view="ingest"]');
+  await page.click('#view-ingest [data-ingest="ls"]');
+  await page.evaluate(text => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([text], 'routage.conf', { type: 'text/plain' }));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, rd('examples/logstash/routage.conf'));
+  await page.waitForTimeout(500);
+  await page.click('#bench-ls [data-tab="flow"]');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const o = document.querySelector('#bench-ls [data-role="out"]');
+    o.scrollTop = o.scrollHeight;
+  });
+  await save('pipelines');
+  await browser.close();
+  return out;
+}
+
 mkdirSync(OUT, { recursive: true });
 for (const theme of THEMES) {
-  const frames = await record(theme);
-  const file = join(OUT, `demo-${theme}.gif`);
-  gif(frames, file);
-  const total = frames.reduce((n, f) => n + f.ms, 0);
-  console.log(`${file} : ${frames.length} images, ${(total / 1000).toFixed(1)} s`);
+  if (ONLY !== 'stills') {
+    const frames = await record(theme);
+    const file = join(OUT, `demo-${theme}.gif`);
+    gif(frames, file);
+    const total = frames.reduce((n, f) => n + f.ms, 0);
+    console.log(`${file} : ${frames.length} images, ${(total / 1000).toFixed(1)} s`);
+  }
+  if (ONLY !== 'gif') for (const file of await stills(theme)) console.log(file);
 }

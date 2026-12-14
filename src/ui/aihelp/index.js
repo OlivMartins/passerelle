@@ -404,7 +404,7 @@ async function open(b) {
   if (!s.enabled || !s.configured) {
     $('.aih-body', ui.panel).insertAdjacentHTML(
       'afterbegin',
-      `<p class="aih-note err">${s.error ? esc(s.error) : !s.enabled ? 'AI help est désactivé dans la configuration du service (ai_help.enabled).' : `Configuration du service refusée : ${esc((s.errors || [])[0])}`} La section « AI help » de la page Configuration exporte la configuration à donner au service.</p>`
+      `<p class="aih-note err">${s.error ? esc(s.error) : !s.enabled ? 'AI help est désactivé dans la configuration du service (ai_help.enabled).' : `Configuration du service refusée : ${esc((s.errors || [])[0])}`} La section « AI help » des Réglages exporte la configuration à donner au service.</p>`
     );
     return;
   }

@@ -65,7 +65,8 @@ function release(p) {
   const w = l.waiting.shift();
   if (w) w.resolve();
 }
-// requests_per_minute : fenêtre glissante d’une minute ; tokens_per_day : la consommation du jour
+// requests_per_minute : fenêtre glissante d’une minute ; tokens_per_day : la consommation du jour.
+// Aussi pour l’aiguillage de l’accueil (intent.js) : un seul compteur par profil, quelle que soit la route
 function quota(p, usage) {
   const l = lane(p);
   const now = Date.now();
@@ -77,6 +78,8 @@ function quota(p, usage) {
   l.calls.push(now);
   return '';
 }
+
+export const aihQuota = quota;
 
 /* ---------- Cache à adresse de contenu ---------- */
 const CACHE = new Map();

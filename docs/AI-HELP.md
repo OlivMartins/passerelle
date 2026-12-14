@@ -88,7 +88,7 @@ default : openai · qwen3-coder-30b · llm.interne.example
 ✓ Essai         réponse conforme, 1.9 s, 214 + 38 jetons, 20 jetons/s, sortie structurée (json_schema)
 ```
 
-Codes de sortie : 0, 1 si une étape échoue, 2 si un avertissement reste avec `--strict`. `--format json` rend le résultat structuré, `--profile NOM` diagnostique un profil nommé. Le service lance le même diagnostic en arrière-plan au démarrage, sans attendre, puis toutes les 5 minutes. Son résultat est dans `GET /v1/ai-help/status`, qui demande un jeton de portée `ai_help`. Sur la page Configuration, « Tester la connexion » l’affiche, et signale quand les valeurs de la page diffèrent de celles du service.
+Codes de sortie : 0, 1 si une étape échoue, 2 si un avertissement reste avec `--strict`. `--format json` rend le résultat structuré, `--profile NOM` diagnostique un profil nommé. Le service lance le même diagnostic en arrière-plan au démarrage, sans attendre, puis toutes les 5 minutes. Son résultat est dans `GET /v1/ai-help/status`, qui demande un jeton de portée `ai_help`. Sur la page Réglages, « Tester la connexion » l’affiche, et signale quand les valeurs de la page diffèrent de celles du service.
 
 ### Le client
 
@@ -162,6 +162,7 @@ Toutes les routes demandent un jeton de portée `ai_help`. Aucune ne prend d’a
 | DELETE | `/v1/ai-help/jobs/{id}` | annulation |
 | POST | `/v1/ai-help/explain` | explication en texte libre (SSE), jamais de code applicable |
 | POST | `/v1/ai-help/check` | `{ domain, input, options, hole, code }` : éprouve un code modifié à la main (mêmes épreuves, sans appel au modèle) |
+| POST | `/v1/ai-help/intent` | `{ text }` : la section de l’interface qui traite une demande de l’accueil → `{ destination, confidence, reason, local }` (voir [L’accueil](#laccueil)) |
 
 `POST /v1/ai-help/jobs` accepte aussi `vary` (entier, 1 à 20) : « Autre proposition ». Le cache est contourné, la graine décalée d’autant et la température portée à 0,4 au moins.
 
@@ -190,7 +191,7 @@ Codes de sortie : 0 si chaque trou envoyable a une proposition gardée, 2 si au 
 
 ## Dans l’interface
 
-AI help s’utilise dans la page servie par `passerelle serve`. Le fichier autonome (`dist/passerelle.html`) n’a pas de service derrière lui : son bouton mène à la section AI help de la page Configuration, qui dit comment le démarrer.
+AI help s’utilise dans la page servie par `passerelle serve`. Le fichier autonome (`dist/passerelle.html`) n’a pas de service derrière lui : son bouton mène à la section AI help de la page Réglages, qui dit comment le démarrer.
 
 ### Le bouton et le panneau
 
@@ -211,7 +212,18 @@ AI help s’utilise dans la page servie par `passerelle serve`. Le fichier auton
 - L’application est celle du moteur (`aihFill`), la même que la CLI et l’API : garde rejouée, valeurs reprises de l’entrée.
 - **« Exporter ai-help/ »**, dans le pied du panneau, télécharge les acceptations de la page en archive : le dossier `ai-help/` à verser au dépôt (voir [Acceptations versionnées](#acceptations-versionnées--le-dossier-ai-help)). Rien n’est gardé dans le navigateur.
 
-### Page Configuration
+### L’accueil
+
+La page s’ouvre sur une barre de recherche courte : une ligne, 100 caractères au plus, lettres, chiffres et ponctuation simple. Elle propose des phrases toutes faites, chacune liée à sa section, et aiguille aussi une phrase libre. L’aiguillage est **local** (`src/engine/intent.js`) : vocabulaire pondéré, fautes de frappe, sens de la phrase (« en SQL » désigne la cible, « Kibana » la source). Un contenu collé n’entre pas dans la barre : reconnu, il peut s’ouvrir dans son banc. Tout cela tourne aussi dans le fichier autonome.
+
+Quand l’aiguillage hésite, la page servie propose **« Demander à AI help »**, sur action de l’utilisateur seulement :
+
+- ne part que la phrase, masquée selon `ai_help.data.redact`, avec la borne et les caractères de la barre : au-delà, 413 ; un caractère que la barre retire (chevrons, accolades, guillemets droits…), 400. Un contenu reconnu (requête, pipeline, journal) est refusé (400) et n’est jamais envoyé ;
+- le modèle choisit dans l’**énumération fermée** des destinations, ou `none`. Toute autre réponse est refusée (502) : pas de chat libre ;
+- la proposition s’affiche avec sa raison et sa confiance, et n’est suivie qu’après Entrée ou un clic ;
+- quota (`requests_per_minute`), budget du jour (`tokens_per_day`), métriques et journal d’audit (`action: ai-help.intent`) sont ceux des travaux.
+
+### Page Réglages
 
 La section AI help exporte la section `ai_help` de `passerelle.yaml`. Un jeton en clair y est refusé sur place : seule une référence `${VARIABLE}` est gardée. Servie par le service, la section propose « Tester la connexion ». Le diagnostic décrit la configuration **du service**, à comparer avec celle que la page exporte, et le service n’en prend jamais d’autre.
 

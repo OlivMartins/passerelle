@@ -1,11 +1,26 @@
 /* Passerelle — interface */
 import {
   anReport,
+  BATCH_LIMITS,
+  BATCH_SECTIONS,
+  batchBinary,
+  batchReport,
+  batchSafeName,
+  batchSkip,
+  batchSkipDir,
+  batchUnique,
   configToYAML,
   coverage,
   DEFAULT_CONFIG,
   grafanaDashboard,
   grafanaReportMarkdown,
+  INTENT_MAX_CHARS,
+  INTENT_PHRASES,
+  intentClean,
+  intentDestination,
+  intentRoute,
+  intentSniff,
+  intentSuggest,
   inventoryCSV,
   inventoryHTML,
   inventoryMarkdown,
@@ -416,12 +431,12 @@ const BENCH = {
 };
 let downloads = null;
 
-function toast(msg) {
+function toast(msg, ms = 2600) {
   const t = $('#toast');
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toast.h);
-  toast.h = setTimeout(() => t.classList.remove('show'), 2600);
+  toast.h = setTimeout(() => t.classList.remove('show'), ms);
 }
 async function copyText(text, what) {
   let ok = false;
@@ -652,13 +667,6 @@ function anatomyHTML(r) {
   ].filter(([, v]) => v && v.length);
   return `<dl class="anatomy">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</dd>`).join('')}</dl>`;
 }
-function chHost() {
-  try {
-    return new URL(cfg.clickhouse.endpoint).host;
-  } catch {
-    return cfg.clickhouse.endpoint || 'clickhouse';
-  }
-}
 function validateDSL(r) {
   const ep = (cfg.clickhouse.endpoint || 'https://clickhouse:8443').replace(/\/+$/, '');
   const first = r.statements[0];
@@ -826,9 +834,9 @@ function notesMD(title, list) {
     .join('\n')
     .replace(/^/, `# ${title}\n\n`);
 }
-function exportKind(kind) {
-  const st = S[kind];
-  const results = st.files.map(f => ({ name: f.name, r: translate(kind, f) })).filter(x => !x.r.empty);
+// Les fichiers de l’archive d’un banc, pour les fichiers donnés (le banc entier, ou ceux d’un lot)
+function kindFiles(kind, list) {
+  const results = list.map(f => ({ name: f.name, r: translate(kind, f) })).filter(x => !x.r.empty);
   const files = [];
   if (kind === 'logs') {
     const fmt = cfg.vector.format;
@@ -844,8 +852,7 @@ function exportKind(kind) {
       });
     });
     files.push({ name: 'NOTES.md', content: notesMD('Remarques : journaux vers pipelines VRL', results) });
-    saveFile(BENCH[kind].zip, makeZip(files));
-    return;
+    return files;
   }
   if (kind === 'dsl') {
     results.forEach(({ name, r }) => {
@@ -881,22 +888,71 @@ function exportKind(kind) {
     });
   }
   files.push({ name: 'passerelle.yaml', content: configToYAML(cfg) });
-  saveFile(BENCH[kind].zip, makeZip(files));
+  return files;
+}
+function exportKind(kind) {
+  saveFile(BENCH[kind].zip, makeZip(kindFiles(kind, S[kind].files)));
 }
 
 /* ---------- Fichiers et glisser-déposer ---------- */
-function readFiles(list) {
-  return Promise.all(
-    [...list].map(
-      f =>
-        new Promise(res => {
-          const fr = new FileReader();
-          fr.onload = () => res({ name: f.name, text: String(fr.result) });
-          fr.onerror = () => res(null);
-          fr.readAsText(f);
-        })
-    )
-  ).then(x => x.filter(Boolean));
+/*
+ * Tout fichier apporté à la page (déposé, choisi un à un ou par dossier) est lu ici, dans les bornes du moteur
+ * (batch.js) : nombre, taille, texte seulement, dossiers cachés et de dépendances écartés. Il est traduit dans le
+ * navigateur : rien ne part vers le service ni vers un modèle, et rien n’est gardé dans le stockage du navigateur.
+ */
+const readAs = (f, how) =>
+  new Promise(res => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result);
+    fr.onerror = () => res(null);
+    if (how === 'text') fr.readAsText(f);
+    else fr.readAsArrayBuffer(f.slice(0, 8192));
+  });
+/*
+ * Lit des fichiers dans les bornes. items : des File, ou des { file, path } (path : chemin relatif dans un dossier).
+ * Rend { files: [{ name, text }], refused: [{ name, reason }] }.
+ */
+async function takeFiles(items, folder) {
+  const files = [];
+  const refused = [];
+  let total = 0;
+  for (const it of [...items]) {
+    const file = it.file || it;
+    const name = it.path || file.webkitRelativePath || file.name;
+    let reason = files.length >= BATCH_LIMITS.files ? `au-delà de ${BATCH_LIMITS.files} fichiers` : '';
+    reason = reason || batchSkip(name, file.size, folder);
+    if (!reason && total + file.size > BATCH_LIMITS.totalBytes)
+      reason = `au-delà de ${Math.round(BATCH_LIMITS.totalBytes / 1048576)} Mio pour l’ensemble`;
+    if (!reason) {
+      const head = await readAs(file, 'head');
+      if (!head || batchBinary(new Uint8Array(head))) reason = 'binaire : seuls les fichiers texte sont lus';
+    }
+    const text = reason ? null : await readAs(file, 'text');
+    if (!reason && typeof text !== 'string') reason = 'illisible';
+    if (reason) refused.push({ name, reason });
+    else {
+      total += file.size;
+      files.push({ name, text });
+    }
+  }
+  return { files, refused };
+}
+// Les fichiers écartés, dits en un message (le nom passe par textContent)
+function sayRefused(refused) {
+  if (!refused.length) return;
+  const r = refused[0];
+  toast(
+    refused.length === 1
+      ? `${r.name} écarté : ${r.reason}.`
+      : `${refused.length} fichiers écartés, dont ${r.name} : ${r.reason}.`,
+    6500
+  );
+}
+// Lecture pour les boutons « Ouvrir des fichiers » des sections : les mêmes bornes
+async function readFiles(list) {
+  const { files, refused } = await takeFiles(list, false);
+  sayRefused(refused);
+  return files;
 }
 function addFiles(kind, files) {
   const st = S[kind];
@@ -909,55 +965,67 @@ function addFiles(kind, files) {
   st.ed.value = st.files[st.active].text;
   run(kind, true);
 }
-async function handleDrop(fileList) {
-  handleFiles(await readFiles(fileList));
+// Destination d’un contenu reconnu (moteur, intentSniff) : la section qui le lit
+const SNIFF_KIND = {
+  dsl: 'dsl',
+  logs: 'logs',
+  'ingest-ls': 'ls',
+  'ingest-es': 'ingest',
+  kibana: 'kibana',
+  grafana: 'grafana',
+  watcher: 'watcher',
+  schema: 'schema',
+  analyzers: 'analyzers'
+};
+// Chaque fichier va où son contenu le désigne : export Kibana, tableau Grafana, pipeline d’ingestion, pipeline Logstash, requête DSL
+function fileKind(f) {
+  const grafana = /"panels"\s*:|"rows"\s*:/.test(f.text) && /"(?:datasource|targets)"/.test(f.text);
+  // Un export Kibana (.ndjson, ou une première ligne qui est un objet sauvegardé ou une règle de détection)
+  // va à l’outil Kibana de la vue « autres sources », d’où qu’il soit déposé
+  const firstLine = (/^\s*(\{.*)$/m.exec(f.text) || [])[1] || '';
+  const savedObject =
+    /"attributes"\s*:/.test(firstLine) && /"type"\s*:\s*"/.test(firstLine) && /"id"\s*:/.test(firstLine);
+  const detectionRule = /"rule_id"\s*:/.test(firstLine) && /"(?:severity|risk_score)"\s*:/.test(firstLine);
+  // Un journal (.log), ou tout fichier texte déposé dans « Log vers Vector », va à l’analyse de journaux
+  if (
+    !savedObject &&
+    !detectionRule &&
+    (/\.(log|out)$/i.test(f.name) || (S.view === 'logs' && !/\.(conf|cfg|ya?ml)$/i.test(f.name)))
+  )
+    return 'logs';
+  if (/\.ndjson$/i.test(f.name) || savedObject || detectionRule) return 'kibana';
+  // Des watches (console, export _query/watches, définition) vont à l’outil Watcher, d’où qu’elles soient déposées
+  if (
+    /^[ \t]*(?:PUT|POST)[ \t]+\/?_watcher\/watch\//m.test(f.text) ||
+    /"watches"\s*:\s*\[/.test(f.text) ||
+    (/"trigger"\s*:/.test(f.text) && /"input"\s*:/.test(f.text) && /"(?:condition|actions)"\s*:/.test(f.text))
+  )
+    return 'watcher';
+  // Dans la vue « autres sources », un fichier .json ou .txt va à l’outil choisi (schéma, analyseurs), sauf un tableau Grafana reconnu ;
+  // l’outil Kibana ne lit que les exports reconnus plus haut : tout autre fichier va où son contenu l’envoie
+  if (S.view === 'tools' && !TOOLS[S.tools.tool].bench && /\.(json|txt|es)$/i.test(f.name) && !grafana) return 'tools';
+  if (/\.(conf|cfg|logstash)$/i.test(f.name)) return 'ls';
+  if (grafana) return 'grafana';
+  if (/^\s*[{[]?\s*"?(?:processors|description)"?\s*:/m.test(f.text) && /"?processors"?\s*:/.test(f.text))
+    return 'ingest';
+  if (/\.ya?ml$/i.test(f.name)) return 'ingest';
+  if (S.view === 'ingest' && S.ingestTool === 'ls' && !/\.json$/i.test(f.name)) return 'ls';
+  // Sinon, ce que le contenu désigne (mappings, analyseurs, journal sans extension .log…), une requête par défaut
+  const s = intentSniff(f.text);
+  return (s && SNIFF_KIND[s.id]) || 'dsl';
 }
+const isConfigFile = f => /passerelle.*\.(ya?ml|json)$/i.test(f.name);
 function handleFiles(files) {
-  const cfgFile = files.find(
-    f => /passerelle.*\.(ya?ml|json)$/i.test(f.name) || (S.view === 'config' && /\.(ya?ml|json)$/i.test(f.name))
-  );
+  const cfgFile = files.find(f => isConfigFile(f) || (S.view === 'config' && /\.(ya?ml|json)$/i.test(f.name)));
   if (cfgFile) {
     importConfig(cfgFile);
     return;
   }
-  // Chaque fichier va où son contenu le désigne : export Kibana, tableau Grafana, pipeline d’ingestion, pipeline Logstash, requête DSL
-  const kindOf = f => {
-    const grafana = /"panels"\s*:|"rows"\s*:/.test(f.text) && /"(?:datasource|targets)"/.test(f.text);
-    // Un export Kibana (.ndjson, ou une première ligne qui est un objet sauvegardé ou une règle de détection)
-    // va à l’outil Kibana de la vue « autres sources », d’où qu’il soit déposé
-    const firstLine = (/^\s*(\{.*)$/m.exec(f.text) || [])[1] || '';
-    const savedObject =
-      /"attributes"\s*:/.test(firstLine) && /"type"\s*:\s*"/.test(firstLine) && /"id"\s*:/.test(firstLine);
-    const detectionRule = /"rule_id"\s*:/.test(firstLine) && /"(?:severity|risk_score)"\s*:/.test(firstLine);
-    // Un journal (.log), ou tout fichier texte déposé dans « Log vers Vector », va à l’analyse de journaux
-    if (
-      !savedObject &&
-      !detectionRule &&
-      (/\.(log|out)$/i.test(f.name) || (S.view === 'logs' && !/\.(conf|cfg|ya?ml)$/i.test(f.name)))
-    )
-      return 'logs';
-    if (/\.ndjson$/i.test(f.name) || savedObject || detectionRule) return 'kibana';
-    // Des watches (console, export _query/watches, définition) vont à l’outil Watcher, d’où qu’elles soient déposées
-    if (
-      /^[ \t]*(?:PUT|POST)[ \t]+\/?_watcher\/watch\//m.test(f.text) ||
-      /"watches"\s*:\s*\[/.test(f.text) ||
-      (/"trigger"\s*:/.test(f.text) && /"input"\s*:/.test(f.text) && /"(?:condition|actions)"\s*:/.test(f.text))
-    )
-      return 'watcher';
-    // Dans la vue « autres sources », un fichier .json ou .txt va à l’outil choisi (schéma, analyseurs), sauf un tableau Grafana reconnu ;
-    // l’outil Kibana ne lit que les exports reconnus plus haut : tout autre fichier va où son contenu l’envoie
-    if (S.view === 'tools' && !TOOLS[S.tools.tool].bench && /\.(json|txt|es)$/i.test(f.name) && !grafana)
-      return 'tools';
-    if (/\.(conf|cfg|logstash)$/i.test(f.name)) return 'ls';
-    if (grafana) return 'grafana';
-    if (/^\s*[{\[]?\s*"?(?:processors|description)"?\s*:/m.test(f.text) && /"?processors"?\s*:/.test(f.text))
-      return 'ingest';
-    if (/\.ya?ml$/i.test(f.name)) return 'ingest';
-    if (S.view === 'ingest' && S.ingestTool === 'ls' && !/\.json$/i.test(f.name)) return 'ls';
-    return 'dsl';
-  };
   const groups = {};
-  files.forEach(f => (groups[kindOf(f)] = groups[kindOf(f)] || []).push(f));
+  files.forEach(f => {
+    const k = fileKind(f);
+    (groups[k] = groups[k] || []).push(f);
+  });
   let last = null;
   for (const [k, list] of Object.entries(groups)) {
     if (k === 'tools') {
@@ -969,7 +1037,7 @@ function handleFiles(files) {
       addKibanaFiles(list);
       S.tools.tool = 'kibana';
       last = 'tools';
-    } else if (k === 'grafana' || k === 'watcher') {
+    } else if (TOOLS[k]) {
       S.tools.tool = k;
       S.tools.texts[k] = list[0].text;
       S.tools.ed && (S.tools.ed.value = list[0].text);
@@ -988,10 +1056,91 @@ function handleFiles(files) {
   if (last) show(last);
   toast(`${files.length} fichier${files.length > 1 ? 's' : ''} ajouté${files.length > 1 ? 's' : ''}`);
 }
+/*
+ * Des fichiers lus : un dossier, ou des fichiers de plusieurs sections, forment un lot (une synthèse, une archive) ;
+ * sinon, ils s’ouvrent dans leur section.
+ */
+function routeFiles(files, refused, folder) {
+  if (!files.length) {
+    if (refused.length) sayRefused(refused);
+    else toast('Aucun fichier lu.');
+    return;
+  }
+  const kinds = new Set(files.filter(f => !isConfigFile(f)).map(fileKind));
+  if (folder || kinds.size > 1) {
+    openLot(files, refused);
+    return;
+  }
+  sayRefused(refused);
+  handleFiles(files);
+}
+async function bringFiles(items, folder) {
+  const { files, refused } = await takeFiles(items, folder);
+  routeFiles(files, refused, folder);
+}
+/*
+ * Un dépôt : des fichiers, ou un dossier parcouru dans la limite de profondeur et de nombre. Les entrées se lisent
+ * pendant l’événement ; le parcours, ensuite.
+ */
+function handleDrop(dt) {
+  const entries = [...(dt.items || [])]
+    .map(i => (i.kind === 'file' && i.webkitGetAsEntry ? i.webkitGetAsEntry() : null))
+    .filter(Boolean);
+  const plain = [...dt.files];
+  if (!entries.some(e => e.isDirectory)) {
+    bringFiles(plain, false);
+    return;
+  }
+  const items = [];
+  const walk = async (entry, depth) => {
+    if (items.length > BATCH_LIMITS.files || depth > BATCH_LIMITS.depth) return;
+    if (entry.isFile) {
+      const file = await new Promise(res => entry.file(res, () => res(null)));
+      if (file) items.push({ file, path: entry.fullPath.replace(/^\/+/, '') });
+    } else if (entry.isDirectory && !(depth > 0 && batchSkipDir(entry.name))) {
+      const reader = entry.createReader();
+      for (;;) {
+        const batch = await new Promise(res => reader.readEntries(res, () => res([])));
+        if (!batch.length) break;
+        for (const e of batch) await walk(e, depth + 1);
+      }
+    }
+  };
+  (async () => {
+    for (const e of entries) await walk(e, 0);
+    bringFiles(items, true);
+  })();
+}
+/*
+ * Coller n’importe où (hors d’un champ, où le collage reste celui du champ) : un contenu reconnu s’ouvre dans sa
+ * section, traduit ; un contenu non reconnu n’est ni ouvert ni gardé. Seul un Ctrl+V de l’utilisateur lit le
+ * presse-papiers.
+ */
+document.addEventListener('paste', e => {
+  const t = e.target;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return;
+  const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+  if (!text.trim()) return;
+  e.preventDefault();
+  if (text.length > BATCH_LIMITS.pasteBytes) {
+    toast(`Contenu trop volumineux pour un collage : déposez plutôt le fichier.`, 5000);
+    return;
+  }
+  const s = intentSniff(text);
+  if (!s) {
+    toast(
+      'Contenu non reconnu : rien n’a été ouvert. Déposez le fichier, ou collez-le dans l’éditeur d’une section.',
+      6000
+    );
+    return;
+  }
+  askGo(s.id, { text });
+});
 let dragDepth = 0;
 const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-// La zone de dépôt de la vue ouverte : dans « Autres sources », celle du banc affiché (Kibana ou générique)
-const dropPane = () => $$(`#view-${S.view} .pane-in`).find(p => !p.closest('[hidden]'));
+// La zone de dépôt de la vue ouverte : dans « Autres sources », celle du banc affiché (Kibana ou générique) ; sur
+// l’accueil, la carte de dépôt
+const dropPane = () => $$(`#view-${S.view} .pane-in, #view-${S.view} .home-drop`).find(p => !p.closest('[hidden]'));
 window.addEventListener('dragenter', e => {
   if (!hasFiles(e)) return;
   e.preventDefault();
@@ -1012,7 +1161,7 @@ window.addEventListener('drop', e => {
   e.preventDefault();
   dragDepth = 0;
   $$('.dragging').forEach(x => x.classList.remove('dragging'));
-  handleDrop(e.dataTransfer.files);
+  handleDrop(e.dataTransfer);
 });
 
 /* ---------- Configuration ---------- */
@@ -1276,9 +1425,6 @@ function renderConfigPreview() {
   renderEnv();
 }
 function renderEnv() {
-  const k = cfg.kafka.bootstrap_servers ? cfg.kafka.bootstrap_servers.split(',')[0] : 'repris des pipelines';
-  $('#env-chip').innerHTML =
-    `<span>ClickHouse<em title="${esc(cfg.clickhouse.endpoint)}">${esc(chHost())}</em></span><span>Kafka<em title="${esc(k)}">${esc(k)}</em></span>${cfg.vector.shadow_mode ? '<span>Mode<em>shadow</em></span>' : ''}${SERVER_CFG ? '<span>Source<em>serveur</em></span>' : ''}`;
   $('#index-list').innerHTML = Object.keys(cfg.clickhouse.index_mapping || {})
     .map(k2 => `<option value="${esc(k2)}">`)
     .join('');
@@ -1321,10 +1467,18 @@ function importConfig(f) {
 }
 
 /* ---------- Vues documentaires ---------- */
+// API et architecture : une seule entrée « Docs », un sélecteur pour passer de l’une à l’autre
+const docSeg = cur =>
+  `<div class="head-actions"><div class="seg" role="group" aria-label="Documentation">${[
+    ['api', 'API et IaC'],
+    ['arch', 'Architecture']
+  ]
+    .map(([v, l]) => `<button type="button" data-doc="${v}" aria-pressed="${v === cur}">${l}</button>`)
+    .join('')}</div></div>`;
 function renderAPI() {
   const ch = (cfg.clickhouse.endpoint || '').replace(/\/+$/, '');
   $('#view-api').innerHTML =
-    `<header class="view-head"><div><h1>API et infrastructure as code</h1><p>Le moteur de traduction de cette interface est une bibliothèque autonome. Exposée en API et en CLI, elle traduit automatiquement tout ce qui est versionné dans Git, avec la même configuration.</p></div></header>
+    `<header class="view-head"><div><h1>API et infrastructure as code</h1></div>${docSeg('api')}</header>
   <div class="doc">
     <section><h2>Contrat d’API</h2><p>Service sans état, authentifié par jeton, documenté en OpenAPI. Les réponses reprennent exactement ce qu’affiche l’interface : SQL ou configuration, remarques et taux de couverture.</p>
       <div class="endpoints">${[
@@ -1450,7 +1604,7 @@ deployer:
     - git -C gitops commit -am "Pipelines Vector $CI_COMMIT_SHORT_SHA" && git -C gitops push`,
       'yaml'
     )}</section>
-    <section><h2>Configuration de référence</h2><p>Endpoint ClickHouse actuel : ${esc(ch || 'non renseigné')}. Kafka : ${esc(cfg.kafka.bootstrap_servers || 'repris des pipelines')}. Modifiez ces valeurs dans Configuration ; les exemples ci-dessus suivent.</p></section>
+    <section><h2>Configuration de référence</h2><p>Endpoint ClickHouse actuel : ${esc(ch || 'non renseigné')}. Kafka : ${esc(cfg.kafka.bootstrap_servers || 'repris des pipelines')}. Modifiez ces valeurs dans Réglages ; les exemples ci-dessus suivent.</p></section>
   </div>`;
 }
 function codeCard(title, code, lang) {
@@ -1460,7 +1614,7 @@ function renderArch() {
   const L = (name, sub, boxes, note) =>
     `<div class="layer"><div class="layer-name">${name}<small>${sub}</small></div><div class="boxes">${boxes.map(([b, s, core]) => `<div class="box${core ? ' core' : ''}"><b>${b}</b><span>${s}</span></div>`).join('')}</div>${note ? `<div class="layer-note">${note}</div>` : ''}</div>`;
   $('#view-arch').innerHTML =
-    `<header class="view-head"><div><h1>Architecture cible</h1><p>Un moteur de traduction unique, trois façons de l’utiliser, et une validation systématique par les vrais moteurs avant tout déploiement.</p></div></header>
+    `<header class="view-head"><div><h1>Architecture cible</h1></div>${docSeg('arch')}</header>
   <div class="doc">
     <section class="layers">
       ${L('Entrées', 'qui soumet', [
@@ -2540,6 +2694,486 @@ function setupKibana() {
   runKibana();
 }
 
+/* ---------- Accueil : une barre, la bonne section ---------- */
+/*
+ * La barre sert à dire ce qu’on veut faire : une ligne, INTENT_MAX_CHARS caractères au plus, lettres, chiffres et
+ * ponctuation simple (moteur, intentClean). Pendant la frappe, elle propose des phrases toutes faites (intentSuggest),
+ * chacune liée à sa section ; Tab en reprend une, Entrée ouvre sa section. Un contenu collé (requête, pipeline,
+ * journal) n’entre pas dans la barre : reconnu (intentSniff), il peut s’ouvrir dans son banc ; un fichier se dépose.
+ * En mode servi, AI help peut être consulté quand l’aiguillage hésite, sur demande seulement, et seule la phrase part
+ * (POST /v1/ai-help/intent).
+ */
+const ASK = { text: '', route: intentRoute(''), phrases: [], pasted: null, sel: 0, opts: [], ai: null, browse: false };
+// Barre vide, ouverte d’un clic ou de ↓ : les exemples, à choisir directement
+const ASK_EXAMPLES = INTENT_PHRASES.filter(p => p.ex).map(p => ({
+  text: p.text,
+  id: p.id,
+  tab: p.tab,
+  parts: [{ t: p.text, hit: false }]
+}));
+// Le contenu collé s’ouvre dans le banc de sa section ; les autres outils reçoivent le texte tel quel
+const ASK_BENCH = { dsl: 'dsl', logs: 'logs', 'ingest-ls': 'ls', 'ingest-es': 'ingest' };
+// L’icône d’une destination : celle de sa section dans la navigation
+const askIcon = id => {
+  const s = $(`.nav-item[data-view="${navOf(intentDestination(id).to.view)}"] svg`);
+  return s ? s.outerHTML : '';
+};
+const askTabLabel = (id, tab) => {
+  const kind = ASK_BENCH[id] || (id === 'kibana' ? 'kibana' : '');
+  const list = kind === 'kibana' ? KB_TABS.object : TABS[kind] || [];
+  const t = list.find(x => x[0] === tab);
+  return t ? t[1] : '';
+};
+function askOptions() {
+  const opts = [];
+  if (ASK.pasted) {
+    if (ASK.pasted.sniff) opts.push({ pasted: ASK.pasted, dest: ASK.pasted.sniff.id });
+    return opts;
+  }
+  if (!ASK.text.trim()) return ASK.browse ? ASK_EXAMPLES.map(ph => ({ phrase: ph, dest: ph.id, tab: ph.tab })) : opts;
+  const r = ASK.route;
+  const ai = ASK.ai && ASK.ai.text === ASK.text ? ASK.ai : null;
+  if (ai && ai.dest) opts.push({ dest: ai.dest, ai });
+  for (const ph of ASK.phrases) opts.push({ phrase: ph, dest: ph.id, tab: ph.tab });
+  // Sans phrase proposée, les sections que désigne l’aiguillage libre
+  if (!ASK.phrases.length)
+    for (const x of r.results.slice(0, 4)) if (!opts.some(o => o.dest === x.id)) opts.push({ dest: x.id, tab: x.tab });
+  // AI help, quand l’aiguillage local hésite : en mode servi seulement (le navigateur ne joint jamais le modèle)
+  if (SERVER_CFG && !r.confident && ASK.text.trim().length >= 4 && !(ai && (ai.done || ai.busy)))
+    opts.push({ askAI: true });
+  if (ai && (ai.busy || ai.error || (ai.done && !ai.dest))) opts.push({ aiState: ai });
+  return opts;
+}
+function askOptionHTML(o, i) {
+  const attrs = `class="ask-opt${o.ai || o.askAI || o.aiState ? ' ai' : ''}${o.pasted ? ' content' : ''}" role="option" id="ask-opt-${i}" aria-selected="${i === ASK.sel}" data-i="${i}"`;
+  if (o.askAI)
+    return `<li ${attrs}><span class="ask-opt-ico">✦</span><span><b>Demander à AI help</b><small>Aucune section ne se détache : le modèle d’AI help choisit parmi elles. Seule votre phrase part, masquée.</small></span><span class="ask-side"><kbd>↵</kbd></span></li>`;
+  if (o.aiState) {
+    const a = o.aiState;
+    const body = a.busy
+      ? '<b>AI help réfléchit…</b><small>Le modèle choisit parmi les sections de Passerelle.</small>'
+      : a.error
+        ? `<b>AI help n’a pas pu répondre</b><small>${esc(a.error)}</small>`
+        : `<b>AI help ne voit pas de section pour cette demande</b><small>${esc(a.reason || 'Choisissez une phrase proposée.')}</small>`;
+    return `<li class="ask-opt ai" role="presentation" data-i="${i}"><span class="ask-opt-ico">${a.busy ? '<span class="ask-spin"></span>' : '✦'}</span><span>${body}</span><span></span></li>`;
+  }
+  const d = intentDestination(o.dest);
+  const tab = o.tab ? askTabLabel(o.dest, o.tab) : '';
+  let title;
+  let extra;
+  if (o.pasted) {
+    title = `<span class="ask-tag">${esc(o.pasted.sniff.label)}</span>Ouvrir dans ${esc(d.path)}`;
+    extra = `Non collé dans la barre : ${o.pasted.lines} ligne${o.pasted.lines > 1 ? 's' : ''} vont directement dans la section, traduites dans votre navigateur.`;
+  } else if (o.phrase) {
+    // La phrase proposée, les mots tapés en gras
+    title = `<span class="ask-phrase">${o.phrase.parts.map(p => (p.hit ? `<b>${esc(p.t)}</b>` : esc(p.t))).join('')}</span>`;
+    extra = d.needs ? `Il vous faudra ${d.needs}.` : '';
+  } else if (o.ai) {
+    title = `<span class="ask-tag ai">✦ AI help</span>${esc(d.title)}`;
+    extra = `${o.ai.reason ? `${o.ai.reason} · ` : ''}confiance ${Math.round(o.ai.confidence * 100)} %`;
+  } else {
+    title = esc(d.title);
+    extra = d.needs ? `Il vous faudra ${d.needs}.` : '';
+  }
+  const sub = `${o.phrase ? '→ ' : ''}${[d.path, tab && `onglet ${tab}`].filter(Boolean).join(' · ')}`;
+  return `<li ${attrs}><span class="ask-opt-ico">${askIcon(o.dest)}</span><span><b>${title}</b><small>${esc(sub)}</small>${extra ? `<small class="need">${esc(extra)}</small>` : ''}</span><span class="ask-side">${o.phrase ? '<kbd title="Reprendre la phrase">Tab</kbd>' : ''}<kbd>↵</kbd></span></li>`;
+}
+function renderAsk() {
+  const list = $('#ask-list');
+  const input = $('#ask-input');
+  ASK.opts = askOptions();
+  if (ASK.sel >= ASK.opts.length) ASK.sel = 0;
+  const open = (!!ASK.text.trim() || !!ASK.pasted || ASK.browse) && document.activeElement === input;
+  let html = ASK.opts.map(askOptionHTML).join('');
+  if (ASK.pasted && !ASK.pasted.sniff)
+    html = `<li class="ask-none" role="presentation"><b>Trop long pour la barre</b> (${INTENT_MAX_CHARS} caractères au plus). Pour un fichier, déposez-le au-dessus.</li>`;
+  else if (!ASK.opts.length && ASK.text.trim())
+    html = `<li class="ask-none" role="presentation"><b>Aucune phrase ne correspond.</b> Essayez : requête, Kibana, journal, Logstash, mappings, alertes…</li>`;
+  list.innerHTML = html;
+  list.hidden = !open || !html;
+  input.setAttribute('aria-expanded', String(!list.hidden));
+  $('#ask').classList.toggle('open', !list.hidden);
+  const cur = ASK.opts[ASK.sel];
+  if (cur && !cur.aiState && !list.hidden) input.setAttribute('aria-activedescendant', `ask-opt-${ASK.sel}`);
+  else input.removeAttribute('aria-activedescendant');
+  // Compteur, quand la borne approche
+  const n = ASK.text.length;
+  const count = $('[data-role="ask-count"]');
+  count.hidden = n < INTENT_MAX_CHARS * 0.7;
+  count.textContent = `${n} / ${INTENT_MAX_CHARS}`;
+}
+function askInput() {
+  const input = $('#ask-input');
+  // Seuls lettres, chiffres et ponctuation simple restent, dans la borne (le service applique la même règle)
+  const clean = intentClean(input.value);
+  if (clean !== input.value) input.value = clean;
+  ASK.text = clean;
+  ASK.pasted = null;
+  ASK.route = intentRoute(clean);
+  ASK.phrases = intentSuggest(clean);
+  ASK.sel = 0;
+  renderAsk();
+}
+// Collage : une phrase courte entre (nettoyée) ; un contenu n’entre pas, la page propose de l’ouvrir dans sa section
+function askPaste(e) {
+  const t = (e.clipboardData && e.clipboardData.getData('text')) || '';
+  const input = $('#ask-input');
+  const room = INTENT_MAX_CHARS - input.value.length + (input.selectionEnd - input.selectionStart);
+  if (!/[\r\n]/.test(t.trim()) && t.length <= room) return;
+  e.preventDefault();
+  const sniff = intentSniff(t);
+  ASK.pasted = { sniff, text: sniff ? t : '', lines: t.split(/\r?\n/).filter(l => l.trim()).length };
+  ASK.sel = 0;
+  renderAsk();
+}
+// Ouvre une destination : l’outil ou le banc, le contenu apporté, l’onglet demandé ; sinon, ce qu’il faudra fournir
+function askGo(id, o = {}) {
+  const d = intentDestination(id);
+  if (!d) return;
+  const { view, tool, ingestTool, anchor } = d.to;
+  if (ingestTool && S.ingestTool !== ingestTool) $(`#view-ingest [data-ingest="${ingestTool}"]`).click();
+  if (tool && S.tools.tool !== tool) $(`#view-tools [data-tool="${tool}"]`).click();
+  if (o.text) {
+    if (ASK_BENCH[id]) addFiles(ASK_BENCH[id], [{ name: BENCH[ASK_BENCH[id]].file, text: o.text }]);
+    else if (id === 'kibana') addKibanaFiles([{ name: 'export.ndjson', text: o.text }]);
+    else if (tool) {
+      S.tools.texts[tool] = o.text;
+      S.tools.ed.value = o.text;
+      runTool();
+    }
+  }
+  const kind = ASK_BENCH[id];
+  if (o.tab && kind && TABS[kind].some(t => t[0] === o.tab)) {
+    S[kind].tab = o.tab;
+    render(kind);
+  } else if (o.tab && id === 'kibana') {
+    S.kibana.tab = o.tab;
+    renderKibana();
+  }
+  show(view);
+  if (anchor) $(`#${anchor}`).scrollIntoView({ block: 'start' });
+  const pane = anchor ? $(`#${anchor}`) : dropPane();
+  if (pane) {
+    pane.classList.remove('arrive');
+    void pane.offsetWidth;
+    pane.classList.add('arrive');
+  }
+  toast(
+    o.text ? `${d.path} : contenu ouvert et traduit` : d.needs ? `${d.path} : il vous faudra ${d.needs}.` : d.path,
+    o.text || !d.needs ? 2600 : 6500
+  );
+}
+async function askAI() {
+  const text = ASK.text.trim();
+  ASK.ai = { text: ASK.text, busy: true };
+  renderAsk();
+  const done = patch => {
+    if (ASK.ai && ASK.ai.text === ASK.text) ASK.ai = Object.assign({ text: ASK.text, done: true }, patch);
+    ASK.sel = 0;
+    renderAsk();
+  };
+  try {
+    const r = await fetch('/v1/ai-help/intent', {
+      method: 'POST',
+      headers: Object.assign(
+        { 'content-type': 'application/json' },
+        AIH.token ? { authorization: `Bearer ${AIH.token}` } : {}
+      ),
+      body: JSON.stringify({ text })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) {
+      // Le jeton de portée ai_help se saisit une fois, comme dans le panneau d’AI help, et reste en mémoire seulement
+      const form = $('#ask-token');
+      form.hidden = false;
+      $('input', form).focus();
+      return done({ error: 'le service demande un jeton de l’API (portée ai_help) : saisissez-le sous la barre.' });
+    }
+    if (r.status === 503) return done({ error: `${j.error || 'AI help est désactivé'} — voir Réglages › AI help.` });
+    if (!r.ok) return done({ error: j.error || `HTTP ${r.status}` });
+    // Le service a déjà contrôlé la réponse ; une destination que la page ne connaît pas vaut « aucune »
+    done({
+      dest: intentDestination(j.destination) ? j.destination : null,
+      confidence: Number(j.confidence) || 0,
+      reason: String(j.reason || '')
+    });
+  } catch (e) {
+    done({ error: e.message });
+  }
+}
+function askActivate(i) {
+  const o = ASK.opts[i === undefined ? ASK.sel : i];
+  if (!o || o.aiState) return;
+  if (o.askAI) {
+    askAI();
+    return;
+  }
+  const text = o.pasted ? o.pasted.text : '';
+  if (o.pasted) {
+    ASK.pasted = null;
+    renderAsk();
+  }
+  askGo(o.dest, { text, tab: o.tab });
+}
+function setupHome() {
+  const input = $('#ask-input');
+  const list = $('#ask-list');
+  input.maxLength = INTENT_MAX_CHARS;
+  // Exemples qui défilent dans la barre vide
+  let ph = 0;
+  setInterval(() => {
+    if (S.view !== 'home' || input.value) return;
+    ph = (ph + 1) % ASK_EXAMPLES.length;
+    input.placeholder = ASK_EXAMPLES[ph].text;
+  }, 3800);
+  input.addEventListener('input', askInput);
+  input.addEventListener('paste', askPaste);
+  input.addEventListener('focus', renderAsk);
+  input.addEventListener('pointerdown', () => {
+    ASK.browse = true;
+    setTimeout(renderAsk);
+  });
+  input.addEventListener('blur', () =>
+    setTimeout(() => {
+      if (document.activeElement !== input) ASK.browse = false;
+      renderAsk();
+    }, 150)
+  );
+  input.addEventListener('keydown', e => {
+    const n = ASK.opts.length;
+    const cur = ASK.opts[ASK.sel];
+    if (e.key === 'ArrowDown' && list.hidden && !ASK.text.trim() && !ASK.pasted) {
+      e.preventDefault();
+      ASK.browse = true;
+      ASK.sel = 0;
+      renderAsk();
+    } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n && !list.hidden) {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      // Les lignes d’état d’AI help ne se choisissent pas
+      for (let k = 0; k < n; k++) {
+        ASK.sel = (ASK.sel + step + n) % n;
+        if (!ASK.opts[ASK.sel].aiState) break;
+      }
+      renderAsk();
+      const li = $(`#ask-opt-${ASK.sel}`);
+      if (li) li.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Tab' && !e.shiftKey && cur && cur.phrase && !list.hidden && input.value !== cur.phrase.text) {
+      // Tab reprend la phrase proposée dans la barre, comme une complétion
+      e.preventDefault();
+      input.value = cur.phrase.text;
+      askInput();
+    } else if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      askActivate();
+    } else if (e.key === 'Escape') {
+      if (!list.hidden) {
+        list.hidden = true;
+        input.setAttribute('aria-expanded', 'false');
+        $('#ask').classList.remove('open');
+      } else {
+        input.value = '';
+        askInput();
+      }
+    }
+  });
+  // mousedown : le choix se fait avant que la barre ne perde le focus
+  list.addEventListener('mousedown', e => {
+    const li = e.target.closest('[data-i]');
+    if (!li) return;
+    e.preventDefault();
+    ASK.sel = +li.dataset.i;
+    askActivate();
+  });
+  $('[data-act="ask-go"]').addEventListener('click', () => {
+    if (!ASK.text.trim() && !ASK.pasted) {
+      input.focus();
+      return;
+    }
+    if (!ASK.opts.length) ASK.opts = askOptions();
+    askActivate();
+  });
+  $('#ask-token').addEventListener('submit', e => {
+    e.preventDefault();
+    const field = $('#ask-token input');
+    AIH.token = field.value.trim();
+    field.value = '';
+    $('#ask-token').hidden = true;
+    input.focus();
+    if (AIH.token) askAI();
+  });
+  // L’action principale de l’accueil : des fichiers, ou un dossier (un lot)
+  for (const [act, id, folder] of [
+    ['home-files', '#home-files', false],
+    ['home-folder', '#home-folder', true]
+  ]) {
+    const fi = $(id);
+    $(`[data-act="${act}"]`).addEventListener('click', () => fi.click());
+    fi.addEventListener('change', async () => {
+      const items = [...fi.files];
+      fi.value = '';
+      if (items.length) await bringFiles(items, folder);
+    });
+  }
+  // Ctrl+K (ou Cmd+K), ou « / » hors d’un champ : retour à l’accueil, la barre prête
+  document.addEventListener('keydown', e => {
+    const field = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+    if (((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) || (e.key === '/' && !field && !e.ctrlKey)) {
+      e.preventDefault();
+      show('home');
+      input.focus();
+      input.select();
+    }
+  });
+}
+
+/* ---------- Lot : plusieurs fichiers, une synthèse, une archive ---------- */
+/*
+ * Un dossier, ou des fichiers de plusieurs sections : chaque fichier va aussi dans sa section (« Ouvrir » y mène,
+ * traduit), et la vue Lot donne un verdict par fichier et une seule archive, un dossier par section et un rapport.
+ * Un passerelle.yaml dans un lot n’est pas importé : la configuration se change sur sa page, explicitement.
+ */
+const LOT = { rows: [], root: '' };
+function lotVerdict(kind, f) {
+  try {
+    if (BENCH[kind]) return verdictOf(translate(kind, f));
+    if (kind === 'kibana') {
+      const inv = kibanaInventory([f.text], cfg, { names: [f.name] });
+      return inv.entries.length ? worstOf(inv.entries.map(e => e.verdict)) : 'unrecognized';
+    }
+    const r = TOOLS[kind].run(f.text);
+    return r.error ? 'unrecognized' : r.verdict || 'review';
+  } catch {
+    return 'unrecognized';
+  }
+}
+function openLot(all, refusedAll) {
+  // Un dossier : son nom en titre, retiré des chemins (affichage et archive)
+  const tops = new Set(all.concat(refusedAll).map(f => (/^([^/]+)\//.exec(f.name) || [])[1] || ''));
+  const root = tops.size === 1 ? [...tops][0] : '';
+  const strip = n => (root ? n.slice(root.length + 1) : n);
+  const files = all.map(f => ({ name: strip(f.name), text: f.text }));
+  const refused = refusedAll.map(f => ({ name: strip(f.name), reason: f.reason }));
+  const rows = [];
+  const groups = {};
+  for (const f of files) {
+    if (isConfigFile(f)) {
+      rows.push({ name: f.name, reason: 'configuration : à importer depuis Réglages' });
+      continue;
+    }
+    let k = fileKind(f);
+    if (k === 'tools') k = S.tools.tool;
+    (groups[k] = groups[k] || []).push(f);
+    rows.push({ name: f.name, kind: k, file: f });
+  }
+  // Chaque fichier entre aussi dans sa section ; un outil d’« Autres sources » ne garde que le dernier
+  for (const [k, list] of Object.entries(groups)) {
+    if (BENCH[k]) addFiles(k, list);
+    else if (k === 'kibana') addKibanaFiles(list);
+    else S.tools.texts[k] = list[list.length - 1].text;
+  }
+  for (const r of rows) if (r.kind) r.verdict = lotVerdict(r.kind, r.file);
+  refused.forEach(x => rows.push({ name: x.name, reason: x.reason }));
+  // Par section, dans l’ordre de la page, puis par nom ; les fichiers écartés à la fin
+  const order = Object.keys(BATCH_SECTIONS);
+  const rank = r => (r.kind ? order.indexOf(r.kind) : order.length);
+  rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'fr'));
+  LOT.rows = rows;
+  LOT.root = root;
+  renderLot();
+  show('lot');
+}
+function renderLot() {
+  const view = $('#view-lot');
+  const { counts } = batchReport(LOT.rows);
+  const n = LOT.rows.length;
+  $('[data-role="lot-title"]', view).textContent = LOT.root
+    ? `Lot « ${LOT.root} » : ${n} fichier${n > 1 ? 's' : ''}`
+    : `Lot de ${n} fichier${n > 1 ? 's' : ''}`;
+  $('[data-role="lot-sub"]', view).textContent =
+    `${counts.ready} prêt${counts.ready > 1 ? 's' : ''}, ${counts.review} à vérifier, ${counts.todo} à reprendre, ${counts.unrecognized} non reconnu${counts.unrecognized > 1 ? 's' : ''}, ${counts.skipped} écarté${counts.skipped > 1 ? 's' : ''}.`;
+  const total = n - counts.skipped || 1;
+  $('[data-role="lot-gauge"]', view).innerHTML =
+    `<span class="c-ok" style="width:${(100 * counts.ready) / total}%"></span><span class="c-approx" style="width:${(100 * counts.review) / total}%"></span><span class="c-ko" style="width:${(100 * (counts.todo + counts.unrecognized)) / total}%"></span>`;
+  $('[data-role="lot-rows"]', view).innerHTML = LOT.rows
+    .map((r, i) =>
+      r.kind
+        ? `<tr><td class="mono">${esc(r.name)}</td><td>${esc(BATCH_SECTIONS[r.kind].label)}</td><td><span class="verdict-chip v-${r.verdict}"><i></i>${verdictLabel(r.verdict)}</span></td><td><button class="btn quiet" type="button" data-lot-open="${i}">Ouvrir</button></td></tr>`
+        : `<tr class="skipped"><td class="mono">${esc(r.name)}</td><td colspan="2">Écarté : ${esc(r.reason)}</td><td></td></tr>`
+    )
+    .join('');
+  $('[data-act="lot-zip"]', view).disabled = !LOT.rows.some(r => r.kind);
+}
+// Ouvre un fichier du lot dans sa section
+function lotOpen(i) {
+  const r = LOT.rows[i];
+  if (!r || !r.kind) return;
+  const k = r.kind;
+  if (BENCH[k]) {
+    const st = S[k];
+    const at = st.files.findIndex(f => f.name === r.file.name && f.text === r.file.text);
+    if (at >= 0) st.active = at;
+    st.ed.value = st.files[st.active].text;
+    run(k);
+    if (k === 'ls' || k === 'ingest') $(`#view-ingest [data-ingest="${k}"]`).click();
+    show(k === 'ls' || k === 'ingest' ? 'ingest' : k);
+    return;
+  }
+  if (k !== 'kibana') S.tools.texts[k] = r.file.text;
+  // Le sélecteur d’« Autres sources » relit le texte de l’outil et le traduit
+  if (S.tools.tool === k && k !== 'kibana') {
+    S.tools.ed.value = r.file.text;
+    runTool();
+  } else $(`#view-tools [data-tool="${k}"]`).click();
+  show('tools');
+}
+// L’archive du lot : un dossier par section (ses traductions, ses remarques), le rapport, la configuration
+function lotZip() {
+  const files = [];
+  const kinds = [...new Set(LOT.rows.filter(r => r.kind).map(r => r.kind))];
+  for (const k of kinds) {
+    const list = LOT.rows.filter(r => r.kind === k).map(r => r.file);
+    const dir = BATCH_SECTIONS[k].dir;
+    let part = [];
+    if (BENCH[k]) part = kindFiles(k, list);
+    else if (k === 'kibana') {
+      const inv = kibanaInventory(
+        list.map(f => f.text),
+        cfg,
+        { names: list.map(f => f.name) }
+      );
+      part = inventorySQLFiles(inv)
+        .map(f => ({ name: `sql/${f.name}`, content: f.content }))
+        .concat([
+          { name: 'inventaire/inventaire.md', content: inventoryMarkdown(inv) },
+          { name: 'inventaire/inventaire.html', content: inventoryHTML(inv, 'Inventaire Kibana') }
+        ]);
+    } else
+      for (const f of list) {
+        const r = TOOLS[k].run(f.text);
+        (r.files || []).forEach(x =>
+          part.push({ name: `${base(f.name)}/${x.name.replace(/^[^/]+\//, '')}`, content: x.content })
+        );
+      }
+    part
+      .filter(x => x.name !== 'passerelle.yaml')
+      .forEach(x => files.push({ name: batchSafeName(`${dir}/${x.name}`), content: x.content }));
+  }
+  files.push({ name: 'RAPPORT.md', content: batchReport(LOT.rows).markdown });
+  files.push({ name: 'passerelle.yaml', content: configToYAML(cfg) });
+  saveFile('passerelle-lot.zip', makeZip(batchUnique(files)));
+}
+function setupLot() {
+  const view = $('#view-lot');
+  view.addEventListener('click', e => {
+    const b = e.target.closest('[data-lot-open],[data-act]');
+    if (!b) return;
+    if (b.dataset.lotOpen !== undefined) lotOpen(+b.dataset.lotOpen);
+    else if (b.dataset.act === 'lot-zip') lotZip();
+    else if (b.dataset.act === 'lot-home') show('home');
+  });
+}
+
 // Ce que le module d’AI help lit et appelle dans la page (src/ui/aihelp/) : l’état, la configuration, les rendus
 const APP = {
   S,
@@ -2560,13 +3194,34 @@ const APP = {
   zip: makeZip,
   save: saveFile
 };
-function show(view) {
+const VIEWS = ['home', 'dsl', 'logs', 'ingest', 'tools', 'config', 'api', 'arch', 'lot'];
+// L’entrée de navigation d’une vue : l’architecture est sous « Docs », un lot vient de l’accueil
+const NAV_OF = { arch: 'api', lot: 'home' };
+const navOf = view => NAV_OF[view] || view;
+// history : 'push' (défaut), 'replace' ou 'none'. L’adresse suit la section (#dsl, #tools…) : le bouton Précédent du
+// navigateur ramène à l’accueil après un aiguillage, et un lien peut ouvrir une section précise
+function show(view, history = 'push') {
+  // Un lot n’existe que le temps de la session : une adresse #lot sans lot mène à l’accueil
+  if (view === 'lot' && !LOT.rows.length) view = 'home';
   S.view = view;
   store.set('view', view);
   $$('.view').forEach(v => (v.hidden = v.id !== `view-${view}`));
   $$('.nav-item').forEach(b =>
-    b.getAttribute('data-view') === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')
+    b.getAttribute('data-view') === navOf(view)
+      ? b.setAttribute('aria-current', 'page')
+      : b.removeAttribute('aria-current')
   );
+  if (history !== 'none' && location.hash !== `#${view}`)
+    try {
+      window.history[history === 'replace' ? 'replaceState' : 'pushState'](null, '', `#${view}`);
+    } catch {
+      /* adresse non modifiable (aperçu dans un cadre) */
+    }
+  // Accueil : la barre prête, sauf sur écran tactile (le clavier virtuel couvrirait la page)
+  if (view === 'home') {
+    renderAsk();
+    if (matchMedia('(pointer: fine)').matches) $('#ask-input').focus({ preventScroll: true });
+  }
   if (view === 'api') renderAPI();
   if (view === 'arch') renderArch();
   if (view === 'ingest') renderIngest();
@@ -2859,11 +3514,20 @@ function setupConfig() {
 function setupTheme() {
   const modes = ['auto', 'light', 'dark'];
   const labels = { auto: 'automatique', light: 'clair', dark: 'sombre' };
+  const icons = {
+    auto: '<circle cx="10" cy="10" r="6.5"/><path d="M10 3.5v13a6.5 6.5 0 0 0 0-13z" fill="currentColor" stroke="none"/>',
+    light:
+      '<circle cx="10" cy="10" r="3.4"/><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M4.7 15.3 6 14M14 6l1.3-1.3"/>',
+    dark: '<path d="M16 12.2A6.6 6.6 0 0 1 7.8 4a6.6 6.6 0 1 0 8.2 8.2z"/>'
+  };
   let mode = store.get('theme', 'auto');
   const apply = () => {
     if (mode === 'auto') document.documentElement.removeAttribute('data-theme');
     else document.documentElement.setAttribute('data-theme', mode);
-    $('#theme-btn').textContent = `Thème : ${labels[mode]}`;
+    const b = $('#theme-btn');
+    b.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[mode]}</svg>`;
+    b.title = `Thème : ${labels[mode]}`;
+    b.setAttribute('aria-label', b.title);
   };
   $('#theme-btn').addEventListener('click', () => {
     mode = modes[(modes.indexOf(mode) + 1) % modes.length];
@@ -2877,6 +3541,22 @@ document.addEventListener('click', e => {
   if (c) copyText(c.getAttribute('data-copy-raw'), 'Code');
 });
 $$('.nav-item').forEach(b => b.addEventListener('click', () => show(b.getAttribute('data-view'))));
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-doc]');
+  if (d && d.getAttribute('aria-pressed') !== 'true') show(d.getAttribute('data-doc'));
+});
+// La marque mène à l’accueil, au clic comme au clavier
+$('.brand').addEventListener('click', () => show('home'));
+$('.brand').addEventListener('keydown', e => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    show('home');
+  }
+});
+window.addEventListener('popstate', () => {
+  const v = location.hash.slice(1);
+  show(VIEWS.includes(v) ? v : 'home', 'none');
+});
 window.addEventListener('resize', () => {
   const k = S.view === 'ingest' ? S.ingestTool : S.view;
   if ((k === 'ls' || k === 'ingest') && S[k].tab === 'flow' && S[k].res && S[k].res.graph)
@@ -2893,6 +3573,8 @@ setupIngest();
 setupKibana();
 setupTools();
 setupConfig();
+setupHome();
+setupLot();
 run('dsl');
 run('ls');
 run('ingest');
@@ -2910,7 +3592,11 @@ if (S.view === 'ls') {
   store.set('ingest-tool', 'ls');
   renderIngest();
 }
-show(['dsl', 'logs', 'ingest', 'tools', 'config', 'api', 'arch'].includes(S.view) ? S.view : 'dsl');
+// L’arrivée se fait sur l’accueil, sauf adresse qui désigne une section (#dsl, #tools…)
+{
+  const v = location.hash.slice(1);
+  show(VIEWS.includes(v) ? v : 'home', 'replace');
+}
 // Téléchargement classique par le navigateur (page servie par le binaire ou ouverte en local)
 downloads = {
   save: async ({ filename, data }) => {
