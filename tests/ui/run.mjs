@@ -65,14 +65,14 @@ await p.waitForTimeout(400);
     v.slice(0, 160)
   );
 }
-// Log vers Vector : juste sous Requêtes, un échantillon de journal devient un pipeline VRL
+// Logs : juste sous Requêtes, un échantillon de journal devient un pipeline VRL
 {
   const nav = (await p.locator('.rail .nav').first().locator('.nav-item').allInnerTexts()).map(s =>
     s.split('\n')[0].trim()
   );
   check(
-    nav[0] === 'Accueil' && nav.indexOf('Log vers Vector') === nav.indexOf('Requêtes') + 1,
-    'navigation : « Accueil » en tête, « Log vers Vector » juste sous « Requêtes »',
+    nav.join('|') === 'Accueil|Requêtes|Logs|Ingestion|Autres',
+    'navigation : un mot par section, « Accueil » en tête, « Logs » juste sous « Requêtes »',
     nav.join(' | ')
   );
 }
@@ -202,24 +202,54 @@ await p.waitForTimeout(500);
   await p.waitForTimeout(300);
 }
 
-// Navigation : Kibana n’a plus de section à part (il ouvre « Autres sources »), ni Logstash (il ouvre « Ingestion ») : l’accueil et 7 sections (« Log vers Vector » sous « Requêtes »)
+// Navigation : une icône et un mot par entrée, le détail dans l’infobulle ; API et architecture sous « Docs »
 {
   const navItems = await p.locator('.nav-item').count();
   const kibanaNav = await p.locator('[data-view="kibana"]').count();
   const lsNav = await p.locator('[data-view="ls"]').count();
+  const archNav = await p.locator('.nav-item[data-view="arch"]').count();
+  const smalls = await p.locator('.rail small').count();
   check(
-    navItems === 8 && kibanaNav === 0 && lsNav === 0,
-    'navigation : l’accueil et 7 sections, plus d’entrée Kibana ni Pipelines à part',
-    `${navItems} entrées, ${kibanaNav} Kibana, ${lsNav} Pipelines`
+    navItems === 7 && kibanaNav === 0 && lsNav === 0 && archNav === 0 && smalls === 0,
+    'navigation : 7 entrées d’un mot, sans sous-titre ; ni Kibana, ni Logstash, ni Architecture à part',
+    `${navItems} entrées, ${kibanaNav} Kibana, ${lsNav} Logstash, ${archNav} Architecture, ${smalls} sous-titres`
   );
-  const subIngest = await text('[data-view="ingest"] small');
+  const tipIngest = await p.locator('[data-view="ingest"]').getAttribute('title');
   check(
-    /Elasticsearch, Logstash/.test(subIngest),
-    'navigation : « Ingestion » annonce Elasticsearch et Logstash',
-    subIngest
+    /Logstash et Elasticsearch/.test(tipIngest),
+    'navigation : l’infobulle d’« Ingestion » annonce Logstash et Elasticsearch',
+    tipIngest
   );
-  const sub = await text('[data-view="tools"] small');
-  check(/^Kibana, Grafana/.test(sub), 'navigation : « Autres sources » annonce Kibana en premier', sub);
+  const tip = await p.locator('[data-view="tools"]').getAttribute('title');
+  check(/^Kibana, Grafana/.test(tip), 'navigation : l’infobulle d’« Autres » annonce Kibana en premier', tip);
+  // Les en-têtes de section se limitent au titre
+  const paras = await p.locator('.view-head > div > p:not([data-role])').count();
+  check(paras === 0, 'sections : un titre, sans paragraphe d’explication', String(paras));
+  // Docs : l’architecture s’ouvre depuis le sélecteur, « Docs » reste l’entrée active
+  await p.click('[data-view="api"]');
+  await p.waitForTimeout(200);
+  await p.click('#view-api [data-doc="arch"]');
+  await p.waitForTimeout(200);
+  const cur = await p.locator('.nav-item[aria-current="page"]').getAttribute('data-view');
+  const hash = await p.evaluate(() => location.hash);
+  check(
+    (await p.locator('#view-arch').isVisible()) && cur === 'api' && hash === '#arch',
+    'Docs : le sélecteur ouvre l’architecture, « Docs » reste actif',
+    `${cur} ${hash}`
+  );
+  // Thème : une icône, le mode dans l’infobulle
+  const t0 = await p.locator('#theme-btn').getAttribute('title');
+  await p.click('#theme-btn');
+  const t1 = await p.locator('#theme-btn').getAttribute('title');
+  await p.click('#theme-btn');
+  await p.click('#theme-btn');
+  check(
+    t0 === 'Thème : automatique' && t1 === 'Thème : clair' && !(await p.locator('#theme-btn').innerText()).trim(),
+    'thème : un bouton icône, le mode dans l’infobulle',
+    `${t0} → ${t1}`
+  );
+  await p.click('[data-view="dsl"]');
+  await p.waitForTimeout(200);
 }
 
 // Kibana : l’outil d’« Autres sources » ouvre l’exemple, chaque panneau montre son SQL et sa requête DSL reconstituée
@@ -546,12 +576,18 @@ await p.waitForTimeout(600);
   {
     const cur = await ph.locator('.nav-item[aria-current="page"]').getAttribute('data-view');
     const hash = await ph.evaluate(() => location.hash);
-    const chips = await ph.locator('.ask-chip').count();
+    const closed = await ph.locator('#ask-list').isHidden();
+    const words = await ph.evaluate(() => document.querySelector('.home').innerText.trim().split(/\s+/).length);
+    await ph.click('#ask-input');
+    await ph.waitForTimeout(150);
+    const ex = await ph.locator('#ask-list .ask-opt').count();
     check(
-      (await shown()) === 'home' && cur === 'home' && hash === '#home' && chips >= 4,
-      'accueil : la page s’ouvre sur la barre de recherche, avec des exemples',
-      `${await shown()} ${cur} ${hash} ${chips}`
+      (await shown()) === 'home' && cur === 'home' && hash === '#home' && closed && ex >= 4,
+      'accueil : la page s’ouvre sur la barre ; un clic dans la barre vide montre les exemples',
+      `${await shown()} ${cur} ${hash} fermée:${closed} ${ex} exemples`
     );
+    check(words <= 30, 'accueil : peu de mots à lire (30 au plus, hors propositions)', String(words));
+    await ph.keyboard.press('Escape');
   }
   // « Je veux traduire mon Dashboard kibana en requête SQL » : la phrase de Kibana d’abord, onglet SQL, puis Entrée
   await ask('Je veux traduire mon Dashboard kibana en requête SQL');
@@ -577,7 +613,7 @@ await p.waitForTimeout(600);
     const t = (await ph.locator('#kb [data-role="tabs"] .tab[aria-selected="true"]').first().innerText()).trim();
     check(
       (await shown()) === 'tools' && kb === 'true' && hash === '#tools' && /^SQL/.test(t),
-      'accueil : Entrée ouvre Autres sources › Kibana, onglet SQL',
+      'accueil : Entrée ouvre Autres › Kibana, onglet SQL',
       `${await shown()} ${kb} ${hash} ${t}`
     );
   }
@@ -593,7 +629,7 @@ await p.waitForTimeout(600);
     const sel = await ph.locator('#view-logs [data-tab="preview"]').getAttribute('aria-selected');
     check(
       (await shown()) === 'logs' && sel === 'true',
-      'accueil : « fichier de log … avec un rendu » ouvre Log vers Vector sur l’aperçu',
+      'accueil : « fichier de log … avec un rendu » ouvre Logs sur l’aperçu',
       `${await shown()} ${sel}`
     );
   }
@@ -702,28 +738,30 @@ await p.waitForTimeout(600);
     await ph.locator('#ask-list .ask-none').isVisible(),
     'accueil : une phrase sans rapport dit qu’aucune phrase ne correspond'
   );
-  // Un exemple remplit la barre ; la carte des sections mène à l’ancre demandée
-  await ph.keyboard.press('Escape');
-  await ph.locator('.ask-chip').nth(1).click();
+  // Barre vidée, ↓ montre les exemples ; un exemple choisi mène droit à sa section
+  await ph.fill('#ask-input', '');
+  await ph.keyboard.press('ArrowDown');
   await ph.waitForTimeout(150);
+  await ph.locator('#ask-list .ask-opt').nth(1).click();
+  await ph.waitForTimeout(400);
   {
-    const v = await ph.inputValue('#ask-input');
-    const o = await opts();
+    const ls = await ph.locator('#view-ingest [data-ingest="ls"]').getAttribute('aria-pressed');
     check(
-      v === 'Convertir mon pipeline Logstash en VRL' && /Logstash/.test(o[0]),
-      'accueil : un exemple remplit la barre et propose sa section',
-      `${v} || ${o[0]}`
+      (await shown()) === 'ingest' && ls === 'true',
+      'accueil : l’exemple « Convertir mon pipeline Logstash en VRL » ouvre Ingestion › Logstash',
+      `${await shown()} ${ls}`
     );
   }
-  // Échap referme les propositions, qui couvrent la carte
-  await ph.keyboard.press('Escape');
-  await ph.click('.home-map [data-go="config-ai"]');
+  // Une phrase de la barre mène à l’ancre demandée
+  await ph.keyboard.press('Control+k');
+  await ask('Brancher le modèle d’AI help');
+  await ph.keyboard.press('Enter');
   await ph.waitForTimeout(400);
   {
     const top = await ph.evaluate(() => Math.round(document.querySelector('#cfg-aih').getBoundingClientRect().top));
     check(
       (await shown()) === 'config' && top >= 0 && top < 300,
-      'accueil : « Brancher le modèle d’AI help » ouvre la section AI help de Configuration',
+      'accueil : « Brancher le modèle d’AI help » ouvre la section AI help des Réglages',
       `${await shown()} ${top}`
     );
   }
@@ -746,7 +784,7 @@ await p.waitForTimeout(600);
     ['acces.log', readFileSync(join(ROOT, 'examples', 'logs', 'nginx_acces.log'), 'utf8')]
   );
   await ph.waitForTimeout(500);
-  check((await shown()) === 'logs', 'accueil : un fichier .log déposé ouvre Log vers Vector', await shown());
+  check((await shown()) === 'logs', 'accueil : un fichier .log déposé ouvre Logs', await shown());
   // Une adresse qui désigne une section l’ouvre directement
   await ph.goto(`file://${page_}#api`);
   await ph.waitForTimeout(300);
@@ -831,12 +869,12 @@ await p.waitForTimeout(600);
     check(
       rows.some(r => /requetes\/erreurs_5xx\.json Requêtes/.test(r)) &&
         rows.some(r => /logstash\/routage\.conf Ingestion › Logstash/.test(r)) &&
-        rows.some(r => /mappings\.txt Autres sources › Schéma/.test(r)) &&
+        rows.some(r => /mappings\.txt Autres › Schéma/.test(r)) &&
         rows.filter(r => /Ouvrir/.test(r)).length === 5,
       'dossier : chaque fichier reconnu dans sa section (mappings compris), avec « Ouvrir »',
       rows.join(' || ')
     );
-    const endpoint = await pl.evaluate(() => document.querySelector('#env-chip').textContent);
+    const endpoint = await pl.evaluate(() => document.querySelector('#cfg-preview').textContent);
     check(!/piege\.example/.test(endpoint), 'dossier : un passerelle.yaml n’est pas importé', endpoint);
     const [dl] = await Promise.all([pl.waitForEvent('download'), pl.click('[data-act="lot-zip"]')]);
     const files = unzip(readFileSync(await dl.path()));
@@ -965,7 +1003,7 @@ await p.waitForTimeout(600);
   rmSync(DIR, { recursive: true, force: true });
   await pl.close();
 }
-// Mobile : 8 entrées dans la barre du bas, rien ne déborde, le banc Kibana s’affiche ; l’accueil tient dans l’écran
+// Mobile : 7 entrées dans la barre du bas, rien ne déborde, le banc Kibana s’affiche ; l’accueil tient dans l’écran
 {
   const p3 = await browser.newPage({ viewport: { width: 390, height: 844 } });
   p3.on('pageerror', e => errs.push(`pageerror ${e.message}`));
@@ -978,8 +1016,8 @@ await p.waitForTimeout(600);
     h: Math.round(document.querySelector('#kb .pane-in').getBoundingClientRect().height)
   }));
   check(
-    m.items === 8 && m.overflow <= 0 && (await p3.locator('#kb').isVisible()) && m.h >= 380,
-    'mobile : 8 entrées, pas de débordement, banc Kibana affiché',
+    m.items === 7 && m.overflow <= 0 && (await p3.locator('#kb').isVisible()) && m.h >= 380,
+    'mobile : 7 entrées, pas de débordement, banc Kibana affiché',
     JSON.stringify(m)
   );
   await p3.click('[data-view="home"]');
@@ -1022,7 +1060,7 @@ await p.waitForTimeout(300);
   const titles = (await p.locator('#cfg-form .form-section h2').allInnerTexts()).map(x => x.trim());
   check(
     titles.indexOf('AI help') === titles.indexOf('Vector') + 1,
-    'AI help : section de la page Configuration, juste après Vector',
+    'AI help : section de la page Réglages, juste après Vector',
     titles.join(' | ')
   );
   const standalone = await text('#cfg-aih');

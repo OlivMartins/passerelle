@@ -88,7 +88,7 @@ default : openai · qwen3-coder-30b · llm.interne.example
 ✓ Essai         réponse conforme, 1.9 s, 214 + 38 jetons, 20 jetons/s, sortie structurée (json_schema)
 ```
 
-Codes de sortie : 0, 1 si une étape échoue, 2 si un avertissement reste avec `--strict`. `--format json` rend le résultat structuré, `--profile NOM` diagnostique un profil nommé. Le service lance le même diagnostic en arrière-plan au démarrage, sans attendre, puis toutes les 5 minutes. Son résultat est dans `GET /v1/ai-help/status`, qui demande un jeton de portée `ai_help`. Sur la page Configuration, « Tester la connexion » l’affiche, et signale quand les valeurs de la page diffèrent de celles du service.
+Codes de sortie : 0, 1 si une étape échoue, 2 si un avertissement reste avec `--strict`. `--format json` rend le résultat structuré, `--profile NOM` diagnostique un profil nommé. Le service lance le même diagnostic en arrière-plan au démarrage, sans attendre, puis toutes les 5 minutes. Son résultat est dans `GET /v1/ai-help/status`, qui demande un jeton de portée `ai_help`. Sur la page Réglages, « Tester la connexion » l’affiche, et signale quand les valeurs de la page diffèrent de celles du service.
 
 ### Le client
 
@@ -191,7 +191,7 @@ Codes de sortie : 0 si chaque trou envoyable a une proposition gardée, 2 si au 
 
 ## Dans l’interface
 
-AI help s’utilise dans la page servie par `passerelle serve`. Le fichier autonome (`dist/passerelle.html`) n’a pas de service derrière lui : son bouton mène à la section AI help de la page Configuration, qui dit comment le démarrer.
+AI help s’utilise dans la page servie par `passerelle serve`. Le fichier autonome (`dist/passerelle.html`) n’a pas de service derrière lui : son bouton mène à la section AI help de la page Réglages, qui dit comment le démarrer.
 
 ### Le bouton et le panneau
 
@@ -223,7 +223,7 @@ Quand l’aiguillage hésite, la page servie propose **« Demander à AI help »
 - la proposition s’affiche avec sa raison et sa confiance, et n’est suivie qu’après Entrée ou un clic ;
 - quota (`requests_per_minute`), budget du jour (`tokens_per_day`), métriques et journal d’audit (`action: ai-help.intent`) sont ceux des travaux.
 
-### Page Configuration
+### Page Réglages
 
 La section AI help exporte la section `ai_help` de `passerelle.yaml`. Un jeton en clair y est refusé sur place : seule une référence `${VARIABLE}` est gardée. Servie par le service, la section propose « Tester la connexion ». Le diagnostic décrit la configuration **du service**, à comparer avec celle que la page exporte, et le service n’en prend jamais d’autre.
 

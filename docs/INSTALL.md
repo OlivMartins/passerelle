@@ -49,7 +49,7 @@ Relancer `install.sh` depuis une archive plus récente met à jour le binaire et
 
 ## Configuration
 
-`/etc/passerelle/passerelle.yaml` décrit les endpoints ClickHouse et Kafka, les correspondances index → table et champs, les topics, le groupe de consommateurs et les options Vector. C’est le même format que celui exporté par l’onglet Configuration de l’interface : versionnez-le dans Git.
+`/etc/passerelle/passerelle.yaml` décrit les endpoints ClickHouse et Kafka, les correspondances index → table et champs, les topics, le groupe de consommateurs et les options Vector. C’est le même format que celui exporté par la page Réglages de l’interface : versionnez-le dans Git.
 
 Les secrets ne vont jamais dans ce fichier. Il contient des références `${CLICKHOUSE_PASSWORD}`, `${KAFKA_PASSWORD}`… dont les valeurs sont définies dans `/etc/passerelle/passerelle.env`.
 

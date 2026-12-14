@@ -33,14 +33,14 @@ export const batchSkipDir = name => SKIP_DIR.test(String(name || ''));
 // Sections de la page, et dossier de chacune dans l’archive d’un lot
 export const BATCH_SECTIONS = {
   dsl: { dir: 'requetes', label: 'Requêtes' },
-  logs: { dir: 'journaux', label: 'Log vers Vector' },
+  logs: { dir: 'journaux', label: 'Logs' },
   ls: { dir: 'logstash', label: 'Ingestion › Logstash' },
   ingest: { dir: 'ingestion', label: 'Ingestion › Elasticsearch' },
-  kibana: { dir: 'kibana', label: 'Autres sources › Kibana' },
-  grafana: { dir: 'grafana', label: 'Autres sources › Grafana' },
-  watcher: { dir: 'watcher', label: 'Autres sources › Watcher' },
-  schema: { dir: 'schema', label: 'Autres sources › Schéma' },
-  analyzers: { dir: 'analyseurs', label: 'Autres sources › Analyseurs' }
+  kibana: { dir: 'kibana', label: 'Autres › Kibana' },
+  grafana: { dir: 'grafana', label: 'Autres › Grafana' },
+  watcher: { dir: 'watcher', label: 'Autres › Watcher' },
+  schema: { dir: 'schema', label: 'Autres › Schéma' },
+  analyzers: { dir: 'analyseurs', label: 'Autres › Analyseurs' }
 };
 
 const pretty = n => (n >= 1024 * 1024 ? `${Math.round(n / (1024 * 1024))} Mio` : `${Math.round(n / 1024)} Kio`);

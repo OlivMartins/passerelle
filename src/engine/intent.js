@@ -38,7 +38,7 @@ export const INTENT_DESTINATIONS = [
     id: 'kibana',
     to: { view: 'tools', tool: 'kibana' },
     title: 'Traduire des tableaux de bord Kibana en SQL',
-    path: 'Autres sources › Kibana',
+    path: 'Autres › Kibana',
     needs: 'l’export .ndjson des objets sauvegardés (Stack Management › Saved Objects › Export)'
   },
   {
@@ -52,7 +52,7 @@ export const INTENT_DESTINATIONS = [
     id: 'logs',
     to: { view: 'logs' },
     title: 'Écrire le pipeline Vector (VRL) d’un fichier de log',
-    path: 'Log vers Vector',
+    path: 'Logs',
     needs: 'quelques lignes de journal ou un fichier .log'
   },
   {
@@ -73,56 +73,56 @@ export const INTENT_DESTINATIONS = [
     id: 'grafana',
     to: { view: 'tools', tool: 'grafana' },
     title: 'Reprendre un tableau de bord Grafana sur ClickHouse',
-    path: 'Autres sources › Grafana',
+    path: 'Autres › Grafana',
     needs: 'l’export JSON du tableau de bord'
   },
   {
     id: 'watcher',
     to: { view: 'tools', tool: 'watcher' },
     title: 'Traduire des alertes Watcher',
-    path: 'Autres sources › Watcher',
+    path: 'Autres › Watcher',
     needs: 'les watches (console Kibana ou GET _watcher/_query/watches)'
   },
   {
     id: 'schema',
     to: { view: 'tools', tool: 'schema' },
     title: 'Créer les tables ClickHouse à partir des mappings',
-    path: 'Autres sources › Schéma',
+    path: 'Autres › Schéma',
     needs: 'un modèle d’index ou des mappings (GET index/_mapping)'
   },
   {
     id: 'analyzers',
     to: { view: 'tools', tool: 'analyzers' },
     title: 'Reprendre la recherche plein texte (analyseurs)',
-    path: 'Autres sources › Analyseurs',
+    path: 'Autres › Analyseurs',
     needs: 'la définition d’un index avec ses analyseurs personnalisés'
   },
   {
     id: 'config',
     to: { view: 'config' },
     title: 'Configurer ClickHouse, Kafka et Vector',
-    path: 'Configuration',
+    path: 'Réglages',
     needs: 'les adresses, les topics, ou un passerelle.yaml'
   },
   {
     id: 'config-ai',
     to: { view: 'config', anchor: 'cfg-aih' },
     title: 'Brancher le modèle d’AI help',
-    path: 'Configuration › AI help',
+    path: 'Réglages › AI help',
     needs: 'l’endpoint, le modèle et son jeton (model_token)'
   },
   {
     id: 'api',
     to: { view: 'api' },
     title: 'Automatiser les traductions (API, CLI, CI)',
-    path: 'API et IaC',
+    path: 'Docs › API et IaC',
     needs: ''
   },
   {
     id: 'arch',
     to: { view: 'arch' },
     title: 'Préparer l’architecture cible et la bascule',
-    path: 'Architecture',
+    path: 'Docs › Architecture',
     needs: ''
   }
 ];

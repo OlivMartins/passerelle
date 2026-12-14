@@ -14,8 +14,8 @@ import {
   DEFAULT_CONFIG,
   grafanaDashboard,
   grafanaReportMarkdown,
-  INTENT_EXAMPLES,
   INTENT_MAX_CHARS,
+  INTENT_PHRASES,
   intentClean,
   intentDestination,
   intentRoute,
@@ -666,13 +666,6 @@ function anatomyHTML(r) {
     ['Champs calculés', h.runtime]
   ].filter(([, v]) => v && v.length);
   return `<dl class="anatomy">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</dd>`).join('')}</dl>`;
-}
-function chHost() {
-  try {
-    return new URL(cfg.clickhouse.endpoint).host;
-  } catch {
-    return cfg.clickhouse.endpoint || 'clickhouse';
-  }
 }
 function validateDSL(r) {
   const ep = (cfg.clickhouse.endpoint || 'https://clickhouse:8443').replace(/\/+$/, '');
@@ -1432,9 +1425,6 @@ function renderConfigPreview() {
   renderEnv();
 }
 function renderEnv() {
-  const k = cfg.kafka.bootstrap_servers ? cfg.kafka.bootstrap_servers.split(',')[0] : 'repris des pipelines';
-  $('#env-chip').innerHTML =
-    `<span>ClickHouse<em title="${esc(cfg.clickhouse.endpoint)}">${esc(chHost())}</em></span><span>Kafka<em title="${esc(k)}">${esc(k)}</em></span>${cfg.vector.shadow_mode ? '<span>Mode<em>shadow</em></span>' : ''}${SERVER_CFG ? '<span>Source<em>serveur</em></span>' : ''}`;
   $('#index-list').innerHTML = Object.keys(cfg.clickhouse.index_mapping || {})
     .map(k2 => `<option value="${esc(k2)}">`)
     .join('');
@@ -1477,10 +1467,18 @@ function importConfig(f) {
 }
 
 /* ---------- Vues documentaires ---------- */
+// API et architecture : une seule entrée « Docs », un sélecteur pour passer de l’une à l’autre
+const docSeg = cur =>
+  `<div class="head-actions"><div class="seg" role="group" aria-label="Documentation">${[
+    ['api', 'API et IaC'],
+    ['arch', 'Architecture']
+  ]
+    .map(([v, l]) => `<button type="button" data-doc="${v}" aria-pressed="${v === cur}">${l}</button>`)
+    .join('')}</div></div>`;
 function renderAPI() {
   const ch = (cfg.clickhouse.endpoint || '').replace(/\/+$/, '');
   $('#view-api').innerHTML =
-    `<header class="view-head"><div><h1>API et infrastructure as code</h1><p>Le moteur de traduction de cette interface est une bibliothèque autonome. Exposée en API et en CLI, elle traduit automatiquement tout ce qui est versionné dans Git, avec la même configuration.</p></div></header>
+    `<header class="view-head"><div><h1>API et infrastructure as code</h1></div>${docSeg('api')}</header>
   <div class="doc">
     <section><h2>Contrat d’API</h2><p>Service sans état, authentifié par jeton, documenté en OpenAPI. Les réponses reprennent exactement ce qu’affiche l’interface : SQL ou configuration, remarques et taux de couverture.</p>
       <div class="endpoints">${[
@@ -1606,7 +1604,7 @@ deployer:
     - git -C gitops commit -am "Pipelines Vector $CI_COMMIT_SHORT_SHA" && git -C gitops push`,
       'yaml'
     )}</section>
-    <section><h2>Configuration de référence</h2><p>Endpoint ClickHouse actuel : ${esc(ch || 'non renseigné')}. Kafka : ${esc(cfg.kafka.bootstrap_servers || 'repris des pipelines')}. Modifiez ces valeurs dans Configuration ; les exemples ci-dessus suivent.</p></section>
+    <section><h2>Configuration de référence</h2><p>Endpoint ClickHouse actuel : ${esc(ch || 'non renseigné')}. Kafka : ${esc(cfg.kafka.bootstrap_servers || 'repris des pipelines')}. Modifiez ces valeurs dans Réglages ; les exemples ci-dessus suivent.</p></section>
   </div>`;
 }
 function codeCard(title, code, lang) {
@@ -1616,7 +1614,7 @@ function renderArch() {
   const L = (name, sub, boxes, note) =>
     `<div class="layer"><div class="layer-name">${name}<small>${sub}</small></div><div class="boxes">${boxes.map(([b, s, core]) => `<div class="box${core ? ' core' : ''}"><b>${b}</b><span>${s}</span></div>`).join('')}</div>${note ? `<div class="layer-note">${note}</div>` : ''}</div>`;
   $('#view-arch').innerHTML =
-    `<header class="view-head"><div><h1>Architecture cible</h1><p>Un moteur de traduction unique, trois façons de l’utiliser, et une validation systématique par les vrais moteurs avant tout déploiement.</p></div></header>
+    `<header class="view-head"><div><h1>Architecture cible</h1></div>${docSeg('arch')}</header>
   <div class="doc">
     <section class="layers">
       ${L('Entrées', 'qui soumet', [
@@ -2705,18 +2703,19 @@ function setupKibana() {
  * En mode servi, AI help peut être consulté quand l’aiguillage hésite, sur demande seulement, et seule la phrase part
  * (POST /v1/ai-help/intent).
  */
-const ASK = { text: '', route: intentRoute(''), phrases: [], pasted: null, sel: 0, opts: [], ai: null };
-const HOME_GROUPS = [
-  ['Requêtes et tableaux de bord', ['dsl', 'kibana', 'grafana', 'watcher']],
-  ['Journaux et pipelines', ['logs', 'ingest-ls', 'ingest-es']],
-  ['Schéma et recherche', ['schema', 'analyzers']],
-  ['Mise en place', ['config', 'config-ai', 'api', 'arch']]
-];
+const ASK = { text: '', route: intentRoute(''), phrases: [], pasted: null, sel: 0, opts: [], ai: null, browse: false };
+// Barre vide, ouverte d’un clic ou de ↓ : les exemples, à choisir directement
+const ASK_EXAMPLES = INTENT_PHRASES.filter(p => p.ex).map(p => ({
+  text: p.text,
+  id: p.id,
+  tab: p.tab,
+  parts: [{ t: p.text, hit: false }]
+}));
 // Le contenu collé s’ouvre dans le banc de sa section ; les autres outils reçoivent le texte tel quel
 const ASK_BENCH = { dsl: 'dsl', logs: 'logs', 'ingest-ls': 'ls', 'ingest-es': 'ingest' };
 // L’icône d’une destination : celle de sa section dans la navigation
 const askIcon = id => {
-  const s = $(`.nav-item[data-view="${intentDestination(id).to.view}"] svg`);
+  const s = $(`.nav-item[data-view="${navOf(intentDestination(id).to.view)}"] svg`);
   return s ? s.outerHTML : '';
 };
 const askTabLabel = (id, tab) => {
@@ -2731,6 +2730,7 @@ function askOptions() {
     if (ASK.pasted.sniff) opts.push({ pasted: ASK.pasted, dest: ASK.pasted.sniff.id });
     return opts;
   }
+  if (!ASK.text.trim()) return ASK.browse ? ASK_EXAMPLES.map(ph => ({ phrase: ph, dest: ph.id, tab: ph.tab })) : opts;
   const r = ASK.route;
   const ai = ASK.ai && ASK.ai.text === ASK.text ? ASK.ai : null;
   if (ai && ai.dest) opts.push({ dest: ai.dest, ai });
@@ -2754,7 +2754,7 @@ function askOptionHTML(o, i) {
       ? '<b>AI help réfléchit…</b><small>Le modèle choisit parmi les sections de Passerelle.</small>'
       : a.error
         ? `<b>AI help n’a pas pu répondre</b><small>${esc(a.error)}</small>`
-        : `<b>AI help ne voit pas de section pour cette demande</b><small>${esc(a.reason || 'Choisissez une phrase proposée, ou parcourez les sections ci-dessous.')}</small>`;
+        : `<b>AI help ne voit pas de section pour cette demande</b><small>${esc(a.reason || 'Choisissez une phrase proposée.')}</small>`;
     return `<li class="ask-opt ai" role="presentation" data-i="${i}"><span class="ask-opt-ico">${a.busy ? '<span class="ask-spin"></span>' : '✦'}</span><span>${body}</span><span></span></li>`;
   }
   const d = intentDestination(o.dest);
@@ -2783,12 +2783,12 @@ function renderAsk() {
   const input = $('#ask-input');
   ASK.opts = askOptions();
   if (ASK.sel >= ASK.opts.length) ASK.sel = 0;
-  const open = (!!ASK.text.trim() || !!ASK.pasted) && document.activeElement === input;
+  const open = (!!ASK.text.trim() || !!ASK.pasted || ASK.browse) && document.activeElement === input;
   let html = ASK.opts.map(askOptionHTML).join('');
   if (ASK.pasted && !ASK.pasted.sniff)
-    html = `<li class="ask-none" role="presentation"><b>Trop long pour la barre</b> (${INTENT_MAX_CHARS} caractères au plus) : elle sert à dire ce que vous voulez faire. Pour un fichier, déposez-le ici ou ouvrez-le avec le trombone : il ira dans sa section.</li>`;
+    html = `<li class="ask-none" role="presentation"><b>Trop long pour la barre</b> (${INTENT_MAX_CHARS} caractères au plus). Pour un fichier, déposez-le au-dessus.</li>`;
   else if (!ASK.opts.length && ASK.text.trim())
-    html = `<li class="ask-none" role="presentation"><b>Aucune phrase ne correspond.</b> Essayez avec ce que vous migrez : requête, tableau de bord, Kibana, journal, Logstash, mappings, alertes… ou parcourez les sections ci-dessous.</li>`;
+    html = `<li class="ask-none" role="presentation"><b>Aucune phrase ne correspond.</b> Essayez : requête, Kibana, journal, Logstash, mappings, alertes…</li>`;
   list.innerHTML = html;
   list.hidden = !open || !html;
   input.setAttribute('aria-expanded', String(!list.hidden));
@@ -2889,8 +2889,7 @@ async function askAI() {
       $('input', form).focus();
       return done({ error: 'le service demande un jeton de l’API (portée ai_help) : saisissez-le sous la barre.' });
     }
-    if (r.status === 503)
-      return done({ error: `${j.error || 'AI help est désactivé'} — voir Configuration › AI help.` });
+    if (r.status === 503) return done({ error: `${j.error || 'AI help est désactivé'} — voir Réglages › AI help.` });
     if (!r.ok) return done({ error: j.error || `HTTP ${r.status}` });
     // Le service a déjà contrôlé la réponse ; une destination que la page ne connaît pas vaut « aucune »
     done({
@@ -2920,31 +2919,35 @@ function setupHome() {
   const input = $('#ask-input');
   const list = $('#ask-list');
   input.maxLength = INTENT_MAX_CHARS;
-  $('[data-role="ask-chips"]').innerHTML = INTENT_EXAMPLES.map(
-    q => `<button class="ask-chip" type="button" data-ask="${esc(q)}">${esc(q)}</button>`
-  ).join('');
-  $('[data-role="home-map"]').innerHTML = HOME_GROUPS.map(
-    ([title, ids]) =>
-      `<div><h2>${esc(title)}</h2>${ids
-        .map(intentDestination)
-        .map(d => `<button type="button" data-go="${d.id}">${esc(d.title)}<small>${esc(d.path)}</small></button>`)
-        .join('')}</div>`
-  ).join('');
   // Exemples qui défilent dans la barre vide
   let ph = 0;
   setInterval(() => {
     if (S.view !== 'home' || input.value) return;
-    ph = (ph + 1) % INTENT_EXAMPLES.length;
-    input.placeholder = INTENT_EXAMPLES[ph];
+    ph = (ph + 1) % ASK_EXAMPLES.length;
+    input.placeholder = ASK_EXAMPLES[ph].text;
   }, 3800);
   input.addEventListener('input', askInput);
   input.addEventListener('paste', askPaste);
   input.addEventListener('focus', renderAsk);
-  input.addEventListener('blur', () => setTimeout(renderAsk, 150));
+  input.addEventListener('pointerdown', () => {
+    ASK.browse = true;
+    setTimeout(renderAsk);
+  });
+  input.addEventListener('blur', () =>
+    setTimeout(() => {
+      if (document.activeElement !== input) ASK.browse = false;
+      renderAsk();
+    }, 150)
+  );
   input.addEventListener('keydown', e => {
     const n = ASK.opts.length;
     const cur = ASK.opts[ASK.sel];
-    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n && !list.hidden) {
+    if (e.key === 'ArrowDown' && list.hidden && !ASK.text.trim() && !ASK.pasted) {
+      e.preventDefault();
+      ASK.browse = true;
+      ASK.sel = 0;
+      renderAsk();
+    } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n && !list.hidden) {
       e.preventDefault();
       const step = e.key === 'ArrowDown' ? 1 : -1;
       // Les lignes d’état d’AI help ne se choisissent pas
@@ -3012,15 +3015,6 @@ function setupHome() {
       if (items.length) await bringFiles(items, folder);
     });
   }
-  $('#view-home').addEventListener('click', e => {
-    const chip = e.target.closest('[data-ask]');
-    const go = e.target.closest('[data-go]');
-    if (chip) {
-      input.value = chip.dataset.ask;
-      input.focus();
-      askInput();
-    } else if (go) askGo(go.dataset.go);
-  });
   // Ctrl+K (ou Cmd+K), ou « / » hors d’un champ : retour à l’accueil, la barre prête
   document.addEventListener('keydown', e => {
     const field = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
@@ -3064,7 +3058,7 @@ function openLot(all, refusedAll) {
   const groups = {};
   for (const f of files) {
     if (isConfigFile(f)) {
-      rows.push({ name: f.name, reason: 'configuration : à importer depuis la page Configuration' });
+      rows.push({ name: f.name, reason: 'configuration : à importer depuis Réglages' });
       continue;
     }
     let k = fileKind(f);
@@ -3097,7 +3091,7 @@ function renderLot() {
     ? `Lot « ${LOT.root} » : ${n} fichier${n > 1 ? 's' : ''}`
     : `Lot de ${n} fichier${n > 1 ? 's' : ''}`;
   $('[data-role="lot-sub"]', view).textContent =
-    `${counts.ready} prêt${counts.ready > 1 ? 's' : ''}, ${counts.review} à vérifier, ${counts.todo} à reprendre, ${counts.unrecognized} non reconnu${counts.unrecognized > 1 ? 's' : ''}, ${counts.skipped} écarté${counts.skipped > 1 ? 's' : ''}. Chaque fichier est aussi ouvert dans sa section ; l’archive réunit tout, un dossier par section et un rapport.`;
+    `${counts.ready} prêt${counts.ready > 1 ? 's' : ''}, ${counts.review} à vérifier, ${counts.todo} à reprendre, ${counts.unrecognized} non reconnu${counts.unrecognized > 1 ? 's' : ''}, ${counts.skipped} écarté${counts.skipped > 1 ? 's' : ''}.`;
   const total = n - counts.skipped || 1;
   $('[data-role="lot-gauge"]', view).innerHTML =
     `<span class="c-ok" style="width:${(100 * counts.ready) / total}%"></span><span class="c-approx" style="width:${(100 * counts.review) / total}%"></span><span class="c-ko" style="width:${(100 * (counts.todo + counts.unrecognized)) / total}%"></span>`;
@@ -3201,6 +3195,9 @@ const APP = {
   save: saveFile
 };
 const VIEWS = ['home', 'dsl', 'logs', 'ingest', 'tools', 'config', 'api', 'arch', 'lot'];
+// L’entrée de navigation d’une vue : l’architecture est sous « Docs », un lot vient de l’accueil
+const NAV_OF = { arch: 'api', lot: 'home' };
+const navOf = view => NAV_OF[view] || view;
 // history : 'push' (défaut), 'replace' ou 'none'. L’adresse suit la section (#dsl, #tools…) : le bouton Précédent du
 // navigateur ramène à l’accueil après un aiguillage, et un lien peut ouvrir une section précise
 function show(view, history = 'push') {
@@ -3210,7 +3207,9 @@ function show(view, history = 'push') {
   store.set('view', view);
   $$('.view').forEach(v => (v.hidden = v.id !== `view-${view}`));
   $$('.nav-item').forEach(b =>
-    b.getAttribute('data-view') === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')
+    b.getAttribute('data-view') === navOf(view)
+      ? b.setAttribute('aria-current', 'page')
+      : b.removeAttribute('aria-current')
   );
   if (history !== 'none' && location.hash !== `#${view}`)
     try {
@@ -3515,11 +3514,20 @@ function setupConfig() {
 function setupTheme() {
   const modes = ['auto', 'light', 'dark'];
   const labels = { auto: 'automatique', light: 'clair', dark: 'sombre' };
+  const icons = {
+    auto: '<circle cx="10" cy="10" r="6.5"/><path d="M10 3.5v13a6.5 6.5 0 0 0 0-13z" fill="currentColor" stroke="none"/>',
+    light:
+      '<circle cx="10" cy="10" r="3.4"/><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M4.7 15.3 6 14M14 6l1.3-1.3"/>',
+    dark: '<path d="M16 12.2A6.6 6.6 0 0 1 7.8 4a6.6 6.6 0 1 0 8.2 8.2z"/>'
+  };
   let mode = store.get('theme', 'auto');
   const apply = () => {
     if (mode === 'auto') document.documentElement.removeAttribute('data-theme');
     else document.documentElement.setAttribute('data-theme', mode);
-    $('#theme-btn').textContent = `Thème : ${labels[mode]}`;
+    const b = $('#theme-btn');
+    b.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[mode]}</svg>`;
+    b.title = `Thème : ${labels[mode]}`;
+    b.setAttribute('aria-label', b.title);
   };
   $('#theme-btn').addEventListener('click', () => {
     mode = modes[(modes.indexOf(mode) + 1) % modes.length];
@@ -3533,6 +3541,10 @@ document.addEventListener('click', e => {
   if (c) copyText(c.getAttribute('data-copy-raw'), 'Code');
 });
 $$('.nav-item').forEach(b => b.addEventListener('click', () => show(b.getAttribute('data-view'))));
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-doc]');
+  if (d && d.getAttribute('aria-pressed') !== 'true') show(d.getAttribute('data-doc'));
+});
 // La marque mène à l’accueil, au clic comme au clavier
 $('.brand').addEventListener('click', () => show('home'));
 $('.brand').addEventListener('keydown', e => {

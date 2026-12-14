@@ -31,7 +31,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.gif">
-  <img src="docs/assets/demo-light.gif" width="100%" alt="Démonstration : sur l’accueil, les six fichiers d’une migration déposés d’un coup donnent un lot, un verdict par fichier, et « Ouvrir » mène à l’un d’eux ; dans Requêtes, un fichier de requête déposé est traduit instantanément en SQL ClickHouse, avec remarques d’optimisation et lecture en langage clair ; puis, dans « Log vers Vector », un journal Java déposé devient un pipeline VRL, ses champs et l’événement produit, trace de pile comprise ; dans « Ingestion », la topologie d’un pipeline Logstash traduit pour Vector ; et, dans « Autres sources », un export Kibana dont chaque panneau donne ses requêtes SQL">
+  <img src="docs/assets/demo-light.gif" width="100%" alt="Démonstration : sur l’accueil, les six fichiers d’une migration déposés d’un coup donnent un lot, un verdict par fichier, et « Ouvrir » mène à l’un d’eux ; dans Requêtes, un fichier de requête déposé est traduit instantanément en SQL ClickHouse, avec remarques d’optimisation et lecture en langage clair ; puis, dans « Logs », un journal Java déposé devient un pipeline VRL, ses champs et l’événement produit, trace de pile comprise ; dans « Ingestion », la topologie d’un pipeline Logstash traduit pour Vector ; et, dans « Autres », un export Kibana dont chaque panneau donne ses requêtes SQL">
 </picture>
 
 <br>
@@ -72,14 +72,14 @@ L’API soumet le SQL à `EXPLAIN` sur votre ClickHouse et compile la configurat
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/accueil-dark.png">
-  <img src="docs/assets/accueil-light.png" width="100%" alt="Accueil : la question « Que voulez-vous migrer ? », une grande zone de dépôt avec « Choisir des fichiers » et « Choisir un dossier », puis, en recours, une barre de recherche et des exemples de demandes">
+  <img src="docs/assets/accueil-light.png" width="100%" alt="Accueil : la question « Que voulez-vous migrer ? », une grande zone de dépôt avec « Choisir des fichiers » et « Choisir un dossier », puis, en recours, une barre de recherche ; à gauche, une colonne étroite d’icônes">
 </picture>
 
 L’interface s’ouvre sur une question : « Que voulez-vous migrer ? ». Déposez vos fichiers, ou choisissez-les : Passerelle reconnaît chacun par son contenu, l’ouvre dans la bonne section et le traduit. Il reste un clic pour copier ou télécharger le résultat, soit trois clics depuis l’accueil au plus.
 
 - **Un dossier entier, un seul résultat** : une migration se dépose d’un coup (requêtes, export Kibana, pipelines, journaux, mappings). La vue Lot donne un verdict par fichier, ouvre chacun dans sa section, et réunit tout dans une archive : un dossier par section et un rapport.
 - **Coller suffit** : un Ctrl+V n’importe où sur la page, hors d’un champ, ouvre le contenu reconnu dans sa section.
-- **Ou dites-le** : quand vous ne savez pas quoi fournir, une barre courte (100 caractères) propose des phrases toutes faites ; Entrée ouvre la section et l’onglet qui conviennent, et dit ce qu’il faudra. Avec le service, AI help peut être consulté quand aucune section ne se détache : seule la phrase part, et le modèle ne répond que par une section de la liste.
+- **Ou dites-le** : quand vous ne savez pas quoi fournir, une barre courte (100 caractères) propose des phrases toutes faites (un clic dans la barre vide montre des exemples) ; Entrée ouvre la section et l’onglet qui conviennent, et dit ce qu’il faudra. Avec le service, AI help peut être consulté quand aucune section ne se détache : seule la phrase part, et le modèle ne répond que par une section de la liste.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lot-dark.png">
@@ -87,6 +87,8 @@ L’interface s’ouvre sur une question : « Que voulez-vous migrer ? ». Dépo
 </picture>
 
 **Ce qui entre est borné.** Tout est traduit dans votre navigateur : rien ne part vers un serveur ni vers un modèle, et rien n’est gardé dans le navigateur. La page ne lit que du texte (archives, images et exécutables sont écartés), 200 fichiers et 64 Mio au plus, 32 Mio par fichier. Dans un dossier, `.git`, `node_modules` et les fichiers cachés sont ignorés, et seules les extensions connues sont lues. Un `passerelle.yaml` trouvé dans un lot n’est jamais importé : la configuration se change sur sa page. Les noms de fichiers sont affichés comme du texte et nettoyés avant d’entrer dans l’archive.
+
+**Une page épurée.** Une colonne étroite, une icône et un mot par section : Accueil, Requêtes, Logs, Ingestion, Autres (Kibana, Grafana, Watcher, schéma, analyseurs), puis Réglages et Docs (API, IaC, architecture). Le détail de chaque section est dans son infobulle, et chaque section s’ouvre sur son seul titre.
 
 ## Avant, après
 
@@ -362,7 +364,7 @@ Une migration ne se limite pas aux requêtes. Passerelle lit aussi ce qui les en
 - **Plusieurs pipelines** : `passerelle ls2vector pipelines.yml` relie les pipelines qui s’appellent entre eux.
 - **Analyseurs personnalisés** (`passerelle schema analyzers mapping.json`) : un analyseur Elasticsearch devient une colonne de mots calculée et un index plein texte ClickHouse, avec l’aperçu des mots produits. [Ce qui est repris, et les écarts](docs/ANALYSEURS.md).
 
-Tout cela est aussi dans l’interface (sections « Ingestion », où un sélecteur passe des pipelines Elasticsearch à ceux de Logstash, et « Autres sources » ; l’outil « Kibana » de cette dernière montre, panneau par panneau, les requêtes SQL d’un tableau de bord déposé), dans l’API (`/v1/schema/ddl` et `/v1/schema/analyzers` pour le schéma, `/v1/translate/watcher` pour les watches) et en ligne de commande.
+Tout cela est aussi dans l’interface (sections « Ingestion », où un sélecteur passe des pipelines Elasticsearch à ceux de Logstash, et « Autres » ; l’outil « Kibana » de cette dernière montre, panneau par panneau, les requêtes SQL d’un tableau de bord déposé), dans l’API (`/v1/schema/ddl` et `/v1/schema/analyzers` pour le schéma, `/v1/translate/watcher` pour les watches) et en ligne de commande.
 
 ## Une configuration, versionnée avec votre code
 
