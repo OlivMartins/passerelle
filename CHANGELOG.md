@@ -2,6 +2,37 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.11.1] - 2026-12-14
+
+**Correctif de sécurité : la validation Vector du service ne fait plus rien lire, lancer ni exécuter à Vector** (audit de sécurité n° 3). Le constat a été rejoué avec Vector 0.59 avant d’être corrigé, et il était plus large que ne le disait l’audit.
+
+### Sécurité
+
+- **Ce qui était possible.** `/v1/validate/vector`, avec un jeton de portée `validate`, et les épreuves d’AI help, sur des configurations tirées des entrées de l’appelant, lançaient `vector validate` sous le compte du service et renvoyaient sa sortie. Rejoué :
+  - un `remap` dont le programme est lu dans un fichier (`file: /proc/<pid>/environ`) recopiait le fichier dans le diagnostic de compilation : l’environnement du service, jeton d’API et mot de passe ClickHouse compris. Dans l’image conteneur, le service est le processus 1 ;
+  - un magasin de secrets `exec` lançait sa commande dès le chargement de la configuration ;
+  - une transformation `lua` exécutait son code dès la validation ;
+  - une table d’enrichissement lit son fichier dès le chargement.
+- **Ce que fait le service désormais.**
+  - Vector relit d’abord la configuration sans rien charger ni exécuter (`vector convert-config`), et la règle s’applique à l’arbre qu’il en tire : ce qui est contrôlé est exactement ce qui est validé.
+  - Sont refusés avant `vector validate`, avec l’endroit et la raison (`refused` dans la réponse) : un programme VRL lu dans un fichier (`file`, `files`), un magasin de secrets, une table d’enrichissement, une transformation `lua`, un fichier d’identifiants ou de configuration (clé en `_file` ou `_path` hors des certificats d’un bloc `tls`), un `data_dir` autre que celui de la validation, un chemin sous `/proc` ou `/sys`, une adresse `file:`, une option librdkafka qui lit un fichier, charge une bibliothèque ou lance une commande (`*.location`, `plugin.library.paths`, `sasl.kerberos.kinit.cmd`…).
+  - Les références `${…}` valent « validation » avant que Vector ne lise le texte, valeur par défaut comprise (`${X-…}`, `${X:-…}`) : une valeur par défaut, écrite par l’appelant, ne peut plus ajouter de clé après le contrôle.
+  - Un JSON est relu par le service et transmis avec le `data_dir` de la validation, qui ne lui était pas imposé.
+  - Un Vector qui ne connaît pas `convert-config` : la validation est refusée, et le message dit quoi installer.
+- `SECURITY.md` : la version maintenue est 1.11.x (le fichier annonçait encore 1.3.x).
+
+### À savoir avant de mettre à jour
+
+- Une configuration qui porte une table d’enrichissement (base GeoIP, dictionnaire CSV : traductions des filtres `geoip` et `translate`) n’est plus validée par le service. Validez-la sur la machine de Vector (`vector validate`) ou avec `passerelle verify pipelines`.
+- Le service a besoin d’un Vector qui connaît `vector convert-config` (la CI emploie 0.59).
+- Les certificats TLS cités restent lus par Vector, sans que leur contenu soit recopié : la portée `validate` reste à donner à des appelants de confiance.
+
+### Ajouté
+
+- `tests/server/garde-vector.mjs`, contre un vrai Vector (CI, job « Compilation du VRL des pipelines d’ingestion ») : une contre-épreuve montre qu’un `vector validate` direct fait sortir l’environnement d’un autre processus du même compte ; chaque configuration dangereuse est refusée sans fuite ni commande lancée ; les 68 configurations générées pour `examples/logs` (YAML et TOML) restent valides.
+- Image AI help (CI, job « Image conteneur ») : `/v1/validate/vector` sur `/proc/1/environ` est refusé et le jeton ne sort pas ; une configuration ordinaire reste validée par le vrai Vector.
+- `tests/server/run.mjs` : la règle sur des arbres tels que les rend `convert-config`, l’interpolation des `${…}`, et le refus par l’API sans lancer `vector validate`.
+
 ## [1.11.0] - 2026-12-13
 
 **Une page d’accueil : déposez vos fichiers, c’est tout.** L’interface s’ouvre sur « Que voulez-vous migrer ? ». On y dépose des fichiers ou un dossier entier : chacun est reconnu par son contenu, ouvert dans sa section et traduit, et un dossier donne un lot, avec un verdict par fichier et une seule archive. Trois clics au plus de l’accueil au résultat. Quand on ne sait pas quoi fournir, une barre courte propose des phrases toutes faites ; AI help n’y est consulté que sur demande, et seule la phrase part. Et la page s’épure : une colonne étroite, une icône et un mot par section, des titres sans paragraphe.
@@ -663,6 +694,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.11.1]: https://github.com/OlivMartins/passerelle/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/OlivMartins/passerelle/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/OlivMartins/passerelle/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/OlivMartins/passerelle/compare/v1.8.0...v1.9.0
