@@ -270,7 +270,7 @@ jobs:
           if grep -q "$TOKEN" refus.json; then echo "::error::le jeton est sorti par /v1/validate/vector"; exit 1; fi
           printf 'sources:\n  s: { type: demo_logs, format: json }\nsinks:\n  o: { type: blackhole, inputs: [s] }\n' > sain.yaml
           curl -sS -X POST "http://127.0.0.1:8081/v1/validate/vector?format=yaml" -H "Authorization: Bearer $TOKEN" \
-            --data-binary @sain.yaml | grep -q '"valid":true'
+            --data-binary @sain.yaml | grep -q '"valid": *true'
       - name: Journal du conteneur
         if: failure()
         run: |
