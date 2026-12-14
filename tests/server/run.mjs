@@ -28,9 +28,26 @@ const BIN = join(TMP, 'passerelle.cjs');
 await bundleServer({ outfile: BIN });
 const UI = join(TMP, 'passerelle.html');
 writeFileSync(UI, '<!doctype html><html><body><script>void 0;</script></body></html>');
-// Faux Vector : recopie son environnement dans sa sortie, que l'API renvoie au client
+// Faux Vector : « validate » recopie son environnement dans sa sortie, que l'API renvoie au client ; « convert-config »
+// rend l'arbre de la configuration (un remap lu dans /proc/1/environ quand le texte porte le mot TEMOIN_FICHIER, et
+// laisse alors une trace, pour vérifier que « validate » n'est pas lancé ensuite)
 const VECTOR = join(TMP, 'vector');
-writeFileSync(VECTOR, '#!/bin/sh\nenv\n');
+const VECTOR_TRACE = join(TMP, 'vector-validate.trace');
+writeFileSync(
+  VECTOR,
+  `#!/bin/sh
+if [ "$3" = convert-config ]; then
+  if grep -q TEMOIN_FICHIER "$6"; then
+    echo '{"transforms":{"t":{"type":"remap","file":"/proc/1/environ","source":null}},"sinks":{}}' > "$7"
+  else
+    echo '{"sources":{},"sinks":{}}' > "$7"
+  fi
+  exit 0
+fi
+echo validate >> ${VECTOR_TRACE}
+env
+`
+);
 chmodSync(VECTOR, 0o755);
 
 const SECRET = 'secret-clickhouse-4f9a';
@@ -227,6 +244,30 @@ try {
   );
   check(!out.includes(SECRET), 'validation Vector : le mot de passe ClickHouse n’est pas transmis');
   check(!out.includes(TOKEN), 'validation Vector : le jeton d’API n’est pas transmis');
+
+  // Audit de sécurité n° 3 : un fichier lu dès le chargement (ici /proc/1/environ) est refusé avant « vector validate »
+  rmSync(VECTOR_TRACE, { force: true });
+  r = await request(prod, 'POST', '/v1/validate/vector', {
+    body: 'transforms:\n  t: { type: remap, inputs: [s], file: /proc/1/environ } # TEMOIN_FICHIER\n',
+    headers: auth
+  });
+  check(
+    r.status === 200 &&
+      r.json &&
+      r.json.valid === false &&
+      Array.isArray(r.json.refused) &&
+      r.json.refused.some(x => x.where === 'transforms.t.file'),
+    'validation Vector : un remap lu dans un fichier est refusé, avec l’endroit et la raison',
+    r.json ? JSON.stringify(r.json.refused) : `statut ${r.status}`
+  );
+  check(
+    !existsSync(VECTOR_TRACE),
+    'validation Vector : « vector validate » n’est pas lancé sur une configuration refusée'
+  );
+  check(
+    r.json && !/PATH=|CLICKHOUSE_PASSWORD/.test(r.json.output || ''),
+    'validation Vector : rien de l’environnement dans la réponse d’un refus'
+  );
 
   /* ---------- Validation SQL ---------- */
   r = await request(prod, 'POST', '/v1/validate/sql', { body: 'SELECT 1', headers: auth });
@@ -849,6 +890,88 @@ check(
 );
 c = cli('check-config', '--quiet', '--config', 'packaging/passerelle.yaml');
 check(c.status === 0, 'check-config : la configuration livrée reste valide', c.stderr.trim());
+
+/* ---------- Validation Vector : la règle de refus (audit de sécurité n° 3), sur des arbres tels que les rend
+   « vector convert-config » ---------- */
+{
+  const { vectorRefusals, interpolateForValidation } = await import('../../src/node/vector.js');
+  const DATA = '/tmp/passerelle-x/data';
+  const where = tree => vectorRefusals(tree, DATA).map(x => x.where);
+  const sain = {
+    global: { data_dir: DATA, proxy: { enabled: false } },
+    sources: {
+      k: {
+        type: 'kafka',
+        bootstrap_servers: 'k:9093',
+        librdkafka_options: { 'client.id': 'x', acks: '1', 'linger.ms': '5', 'batch.size': '100' },
+        tls: { enabled: true, ca_file: '/etc/vector/certs/ca.pem', crt_file: '/etc/c.pem', key_file: '/etc/c.key' },
+        file_key: 'file'
+      },
+      f: { type: 'file', include: ['/var/log/*.log'], data_dir: null }
+    },
+    transforms: { t: { type: 'remap', source: '.a = 1', file: null, files: null } },
+    sinks: { o: { type: 'file', path: '/var/log/sortie.log', inputs: [{ component: 't', port: null }] } },
+    tests: [{ inputs: [{ log_fields: { file: '/proc/1/environ' } }] }]
+  };
+  check(
+    where(sain).length === 0,
+    'règle Vector : une configuration ordinaire passe (TLS, Kafka, file, tests)',
+    JSON.stringify(where(sain))
+  );
+  const cas = [
+    [{ transforms: { t: { type: 'remap', file: '/srv/x.vrl' } } }, 'transforms.t.file', 'remap lu dans un fichier'],
+    [
+      { transforms: { t: { type: 'remap', files: ['/srv/x.vrl'] } } },
+      'transforms.t.files',
+      'remap lu dans des fichiers'
+    ],
+    [{ transforms: { l: { type: 'lua', source: 'os.execute("id")' } } }, 'transforms.l', 'transformation lua'],
+    [{ secret: { b: { type: 'exec', command: ['id'] } } }, 'secret', 'magasin de secrets'],
+    [{ enrichment_tables: { e: { type: 'file' } } }, 'enrichment_tables', 'table d’enrichissement'],
+    [{ global: { data_dir: '/var/lib/passerelle' } }, 'data_dir', 'data_dir hors du dossier de validation'],
+    [{ sources: { f: { type: 'file', data_dir: '/etc' } } }, 'sources.f.data_dir', 'data_dir d’un composant'],
+    [
+      { sinks: { g: { type: 'gcp_pubsub', credentials_path: '/k.json' } } },
+      'sinks.g.credentials_path',
+      'fichier d’identifiants'
+    ],
+    [
+      { sources: { k: { type: 'kubernetes_logs', kube_config_file: '/k' } } },
+      'sources.k.kube_config_file',
+      'kubeconfig'
+    ],
+    [
+      { sinks: { h: { type: 'http', auth: { tls: { ca_file: '/proc/self/environ' } } } } },
+      'sinks.h.auth.tls.ca_file',
+      'chemin sous /proc'
+    ],
+    [
+      { sinks: { p: { type: 'pulsar', auth: { oauth2: { credentials_url: 'file:///k' } } } } },
+      'sinks.p.auth.oauth2.credentials_url',
+      'adresse file:'
+    ],
+    [
+      { sinks: { k: { type: 'kafka', librdkafka_options: { 'sasl.kerberos.kinit.cmd': 'id' } } } },
+      'sinks.k.librdkafka_options.sasl.kerberos.kinit.cmd',
+      'librdkafka : commande kinit'
+    ],
+    [
+      { sinks: { k: { type: 'kafka', librdkafka_options: { 'plugin.library.paths': '/x.so' } } } },
+      'sinks.k.librdkafka_options.plugin.library.paths',
+      'librdkafka : bibliothèque chargée'
+    ],
+    [{ sinks: { t: { type: 'http', tls_file: '/x' } } }, 'sinks.t.tls_file', 'clé *_file hors du bloc tls']
+  ];
+  for (const [tree, at, label] of cas)
+    check(where(tree).includes(at), `règle Vector : refusé — ${label}`, JSON.stringify(where(tree)));
+  const i = interpolateForValidation('a: ${A}\nb: ${B-x}\nc: "${C:-\nsecret: 1}"\nd: $$HOME\ne: $HOME\nf: ${a.b}\n');
+  check(
+    i.body === 'a: validation\nb: validation\nc: "validation"\nd: $$HOME\ne: $HOME\nf: validation\n' &&
+      [...i.names].join() === 'A,B,C,a',
+    'règle Vector : ${…} remplacés ici, valeur par défaut comprise ; $$ et $NOM laissés à Vector',
+    JSON.stringify(i)
+  );
+}
 
 rmSync(TMP, { recursive: true, force: true });
 process.stdout.write(failures ? `\n${failures} échec(s)\n` : '\nTous les tests du serveur passent.\n');

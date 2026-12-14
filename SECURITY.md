@@ -4,8 +4,8 @@
 
 | Version | Correctifs de sécurité |
 |---|---|
-| 1.3.x | Oui |
-| < 1.3 | Non : mettez à jour vers 1.3 |
+| 1.11.x | Oui |
+| < 1.11 | Non : mettez à jour vers 1.11 |
 
 ## Signaler une vulnérabilité
 

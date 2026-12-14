@@ -158,6 +158,10 @@ jobs:
       # événement produit par Vector identique à celui que Passerelle annonce
       - name: Log vers Vector (vector test et événements complets)
         run: node tests/logs/vector.mjs --require
+      # Audit de sécurité n° 3 : la validation du service ne fait rien lire, lancer ni exécuter à Vector ; contre-épreuve
+      # comprise (un « vector validate » direct fait sortir l'environnement d'un autre processus du même compte)
+      - name: Validation Vector du service (rien n'est lu, lancé ni exécuté)
+        run: node tests/server/garde-vector.mjs --require
 
   # L'interface ouverte dans un vrai navigateur : chaque section traduit son exemple, sans erreur de page
   interface:
@@ -251,6 +255,24 @@ jobs:
           docker build --target ai-help -t passerelle:ci-ai-help .
           docker run --rm --entrypoint sh passerelle:ci-ai-help -c \
             '$PASSERELLE_CLICKHOUSE_LOCAL --version && $PASSERELLE_VECTOR_BIN --version'
+      # Audit de sécurité n° 3, dans l'image où le service est le processus 1 : un remap lu dans /proc/1/environ est
+      # refusé avant Vector, et le jeton ne sort pas ; une configuration ordinaire reste validée par le vrai Vector
+      - name: Variante AI help, validation Vector sans lecture de l'environnement du service
+        run: |
+          TOKEN=$(openssl rand -hex 32)
+          docker run -d --name passerelle-ai -p 127.0.0.1:8081:8080 --read-only --tmpfs /tmp \
+            -e PASSERELLE_TOKEN="$TOKEN" passerelle:ci-ai-help
+          for i in $(seq 30); do curl -fsS http://127.0.0.1:8081/healthz && break; sleep 1; done
+          printf 'sources:\n  s: { type: demo_logs, format: json }\ntransforms:\n  t: { type: remap, inputs: [s], file: /proc/1/environ }\nsinks:\n  o: { type: blackhole, inputs: [t] }\n' > environ.yaml
+          curl -sS -X POST "http://127.0.0.1:8081/v1/validate/vector?format=yaml" -H "Authorization: Bearer $TOKEN" \
+            --data-binary @environ.yaml > refus.json
+          grep -q '"refused"' refus.json
+          if grep -q "$TOKEN" refus.json; then echo "::error::le jeton est sorti par /v1/validate/vector"; exit 1; fi
+          printf 'sources:\n  s: { type: demo_logs, format: json }\nsinks:\n  o: { type: blackhole, inputs: [s] }\n' > sain.yaml
+          curl -sS -X POST "http://127.0.0.1:8081/v1/validate/vector?format=yaml" -H "Authorization: Bearer $TOKEN" \
+            --data-binary @sain.yaml | grep -q '"valid":true'
       - name: Journal du conteneur
         if: failure()
-        run: docker logs passerelle
+        run: |
+          docker logs passerelle || true
+          docker logs passerelle-ai || true

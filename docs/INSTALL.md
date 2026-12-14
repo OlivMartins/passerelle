@@ -1,4 +1,4 @@
-# Passerelle 1.11.0 — Linux x86_64
+# Passerelle 1.11.1 — Linux x86_64
 
 Passerelle traduit les requêtes DSL Elasticsearch en SQL ClickHouse et les pipelines Logstash (Kafka vers Kafka) en configurations Vector. Un seul binaire fournit l’interface web, l’API REST et la ligne de commande. Le moteur Node.js 24 LTS est embarqué : rien d’autre à installer.
 
@@ -15,7 +15,7 @@ Passerelle traduit les requêtes DSL Elasticsearch en SQL ClickHouse et les pipe
 Facultatif, selon les fonctions utilisées :
 
 - **Validation SQL** (`/v1/validate/sql`) : un accès HTTP(S) à un ClickHouse de recette et un compte limité aux tables traduites (voir [Compte ClickHouse de validation](#compte-clickhouse-de-validation)).
-- **Validation Vector** (`/v1/validate/vector`) : le binaire `vector` installé sur la machine. Les fichiers cités par les configurations testées (certificat CA, base GeoIP, dictionnaires CSV) doivent y être présents.
+- **Validation Vector** (`/v1/validate/vector`) : le binaire `vector` installé sur la machine, dans une version qui connaît `vector convert-config` (la CI emploie 0.59). Les certificats TLS cités par les configurations testées doivent y être présents. Le service refuse ce qui ferait lire un fichier, lancer une commande ou exécuter du code à Vector dès le chargement, dont les tables d’enrichissement (base GeoIP, dictionnaires CSV) : voir [Sécurité](#sécurité).
 - **Publication** : un reverse proxy TLS (nginx, HAProxy) pour exposer l’interface aux utilisateurs.
 
 ## Contenu de l’archive
@@ -35,13 +35,13 @@ SHA256SUMS                     sommes de contrôle
 ## Installation
 
 ```bash
-sha256sum -c passerelle-1.11.0-linux-x86_64.tar.gz.sha256
-tar xzf passerelle-1.11.0-linux-x86_64.tar.gz
-cd passerelle-1.11.0-linux-x86_64
+sha256sum -c passerelle-1.11.1-linux-x86_64.tar.gz.sha256
+tar xzf passerelle-1.11.1-linux-x86_64.tar.gz
+cd passerelle-1.11.1-linux-x86_64
 sudo ./install.sh
 ```
 
-La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.11.0-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
+La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.11.1-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
 
 Le script vérifie l’architecture, la glibc et l’intégrité des fichiers. Il crée ensuite l’utilisateur système `passerelle` et installe `/usr/local/bin/passerelle`, `/etc/passerelle/` et l’unité systemd. Un jeton d’API aléatoire est écrit dans `/etc/passerelle/passerelle.env`, puis le service est démarré.
 
@@ -263,7 +263,7 @@ Toutes les routes `/v1/*` exigent l’en-tête `Authorization: Bearer <PASSERELL
 | POST | `/v1/schema/ddl?preset=otel&format=sql` | Mapping, modèle d’index ou réponse d’API Elasticsearch (ou JSON `{ "files": { "nom": "contenu" } }`) vers le `CREATE TABLE` ClickHouse. `preset` (`otel`, `otel-json`), `compact`, `json`, `table` comme en ligne de commande ; sans `format=sql`, JSON avec verdict, profils par table et remarques |
 | POST | `/v1/schema/analyzers?text=…&field=…` | Plan ClickHouse des analyseurs personnalisés d’un mapping, avec l’aperçu des mots du texte donné ; `format=md` pour le rapport |
 | POST | `/v1/validate/sql?param_nom=…` | Tables vérifiées par `EXPLAIN AST`, puis `EXPLAIN indexes = 1` sur le ClickHouse configuré (SELECT seul, `readonly=1`). Les `param_*` renseignent les paramètres `{nom:Type}` |
-| POST | `/v1/validate/vector?format=yaml` | Compilation complète de la configuration et du VRL par `vector validate` |
+| POST | `/v1/validate/vector?format=yaml` | Compilation complète de la configuration et du VRL par `vector validate`, après la règle de refus décrite dans [Sécurité](#sécurité) (`refused` : l’endroit et la raison) |
 
 ```bash
 TOKEN=$(sudo sed -n 's/^PASSERELLE_TOKEN=//p' /etc/passerelle/passerelle.env)
@@ -373,6 +373,15 @@ Sans `audit_log`, l’audit passe par le journal du service (`journalctl -u pass
 - En-têtes HTTP : politique CSP stricte (script autorisé par empreinte SHA-256, aucun `unsafe-eval`), `X-Frame-Options: DENY`, `nosniff`, `no-referrer`.
 - Les jetons sont comparés en temps constant, tous à chaque appel, et chacun a une portée (`translate`, `validate`, `metrics`) ; le contenu des requêtes n’est jamais écrit dans l’audit. La validation SQL n’accepte qu’un seul SELECT, sur les seules tables de la configuration vérifiées par `EXPLAIN AST`, et s’exécute en `readonly=1`, qui interdit aussi de modifier les réglages, dont la limite de 15 s.
 - `passerelle.env` n’est lisible que par root (0600) : systemd le lit au démarrage. `vector validate` ne reçoit aucune variable d’environnement du service, secrets compris.
+- **Validation Vector** (`/v1/validate/vector`, épreuves d’AI help). Vector tourne sous le compte du service, et sa sortie revient à l’appelant : un fichier qu’il lirait pourrait être `/proc/<pid du service>/environ` (jeton d’API, mot de passe ClickHouse) ou un fichier de jeton. Le service fait donc d’abord relire la configuration par Vector, sans rien charger ni exécuter (`vector convert-config`), et refuse avant toute validation, avec l’endroit et la raison :
+  - un programme VRL lu dans un fichier (`file`, `files`) : le VRL va dans `source` ;
+  - un magasin de secrets (`secret`), une table d’enrichissement (`enrichment_tables`), une transformation `lua` ;
+  - un fichier d’identifiants ou de configuration (clé en `_file` ou `_path`, hors des certificats d’un bloc `tls`) ;
+  - un `data_dir` autre que le dossier temporaire de la validation ;
+  - un chemin sous `/proc` ou `/sys`, une adresse `file:` ;
+  - une option librdkafka qui lit un fichier, charge une bibliothèque ou lance une commande (`*.location`, `plugin.library.paths`, `sasl.kerberos.kinit.cmd`…).
+
+  Les références `${…}` valent « validation », valeur par défaut comprise, avant que Vector ne lise le texte. Ces éléments se valident sur la machine de Vector (`vector validate`), ou avec `passerelle verify pipelines`. Les certificats TLS cités sont lus par Vector, sans que leur contenu soit recopié : la portée `validate` reste à donner à des appelants de confiance.
 - Les traductions faites dans l’interface restent dans le navigateur. Seuls les appels explicites à l’API passent par le serveur.
 - L’interface ne charge aucune ressource externe (polices système, aucun CDN) : aucune donnée de navigation ne sort vers un tiers.
 
