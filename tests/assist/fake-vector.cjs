@@ -5,6 +5,7 @@
  * emploient dans les transforms remap :
  *     rb_x = <littéral>      .champ = <littéral> | rb_x      del(.champ)
  * Le reste du VRL est ignoré. Les symboles $$ redeviennent $ (l’interpolation que Vector fait avec l’option demandée).
+ *   convert-config … ENTRÉE SORTIE           l’arbre de la configuration en JSON (relu par le moteur, VECTOR_FAKE_ENGINE)
  *   validate --skip-healthchecks FICHIER     code 0, ou 1 avec une erreur au format de Vector
  *   --quiet --color never --config FICHIER   les événements de l’entrée standard vont dans les sorties « file »
  * Variables (préfixe VECTOR_ : seules celles-là passent jusqu’à « vector validate », qui filtre l’environnement) :
@@ -25,6 +26,22 @@ const literal = t => {
 };
 (async () => {
   const args = process.argv.slice(2);
+  // convert-config ENTRÉE SORTIE : l’arbre de la configuration, en JSON (lu par le moteur quand il est donné)
+  if (args.includes('convert-config')) {
+    const [input, output] = args.slice(-2);
+    const text = fs.readFileSync(input, 'utf8');
+    let tree = {};
+    try {
+      if (/\.json$/.test(input)) tree = JSON.parse(text);
+      else if (process.env.VECTOR_FAKE_ENGINE)
+        tree = (await import(pathToFileURL(process.env.VECTOR_FAKE_ENGINE).href)).yamlLoad(text) || {};
+    } catch {
+      tree = {};
+    }
+    log({ tool: 'vector', mode: 'convert-config' });
+    fs.writeFileSync(output, JSON.stringify(tree));
+    process.exit(0);
+  }
   if (args.includes('validate')) {
     const text = fs.readFileSync(args[args.length - 1], 'utf8');
     log({ tool: 'vector', mode: 'validate', text });

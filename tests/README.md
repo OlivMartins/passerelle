@@ -16,6 +16,12 @@ S’y ajoutent des garde-fous ciblés : refus des clés inconnues, verdicts, par
 
 `npm test` lance aussi `tests/server/run.mjs` : le serveur et la ligne de commande, interrogés à travers une fausse instance ClickHouse et un faux binaire Vector (Linux seulement). Il couvre les codes HTTP, les refus de sécurité, les options et les codes de sortie.
 
+`tests/server/garde-vector.mjs` éprouve la validation Vector du service contre un vrai Vector (audit de sécurité n° 3) : une contre-épreuve montre qu’un `vector validate` direct fait sortir l’environnement d’un autre processus du même compte ; puis chaque configuration dangereuse (programme lu dans `/proc/<pid>/environ`, magasin de secrets `exec`, `lua`, table d’enrichissement, `kinit` de librdkafka, valeur par défaut `${X-…}`) est refusée sans fuite ni commande lancée, et les configurations générées pour `examples/logs` restent valides. La CI le lance avec `--require` :
+
+```bash
+VECTOR_BIN=vector node tests/server/garde-vector.mjs [--require]
+```
+
 `npm test` lance enfin `tests/verify/run.mjs` : `passerelle verify`, sans aucun vrai moteur. Il éprouve :
 
 - que les comparateurs du moteur (`src/engine/equivalence.js`, `src/engine/replay.js`), extraits des deux bancs, rendent exactement les mêmes écarts que le code d’origine, dont `tests/verify/reference.mjs` garde une copie figée ;
