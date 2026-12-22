@@ -344,7 +344,13 @@ if (!hasCH) {
       return b;
     };
     const b = await run({ search, sql });
-    const expected = { 'Erreurs : aujourd’hui contre hier': 'inconclusive' };
+    // Elasticsearch 8 et suivants : sur les tranches de 50 documents, le p95 suit une autre règle d’interpolation
+    const LATENCY = 'Latence moyenne et p95 par heure';
+    const major = ES ? parseInt((await (await fetch(ES)).json()).version.number, 10) : 7;
+    const expected = {
+      'Erreurs : aujourd’hui contre hier': 'inconclusive',
+      [LATENCY]: major >= 8 ? 'inconclusive' : 'identical'
+    };
     for (const p of panelsOf(b)) {
       const r = b.results[p.key];
       if (p.chart === 'text') continue;
@@ -371,6 +377,22 @@ if (!hasCH) {
     check(
       panelsOf(wrong).every(p => wrong.results[p.key].state === 'different'),
       'contre-épreuve : un seuil faussé dans le SQL donne « écart »'
+    );
+    const es8 = doublure(docs, { es8: true });
+    const other = await run({ search: async (_, d) => es8(d), sql }, LATENCY);
+    check(
+      panelsOf(other).every(
+        p => other.results[p.key].state === 'inconclusive' && /autre estimateur/.test(other.results[p.key].reason)
+      ),
+      'centile interpolé autrement par Elasticsearch 8 : « non concluant », avec la raison'
+    );
+    const median = await run(
+      { search: async (_, d) => es8(d), sql: s => sql(s.replace(/(quantiles\w+)\(0\.95\)/, '$1(0.5)')) },
+      LATENCY
+    );
+    check(
+      panelsOf(median).every(p => median.results[p.key].state === 'different'),
+      'contre-épreuve : un autre centile dans le SQL reste un « écart »'
     );
     const less = doublure(docs.filter((d, i) => i % 97 || d['http.response.status_code'] < 500));
     const lost = await run({ search: async (_, d) => less(d), sql }, 'Erreurs 5xx récentes');

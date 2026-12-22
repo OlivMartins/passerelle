@@ -28,6 +28,14 @@ import { loadCfgOrFail } from './config.js';
 
 // Centiles et valeurs distinctes : les deux moteurs les estiment, chacun à sa façon ; même marge que le banc différentiel
 const APPROX = 0.05;
+/*
+ * Sur une tranche de peu de documents, l’écart dépasse cette marge sans que la traduction soit en cause : Elasticsearch 8
+ * et suivants interpolent entre (n − 1) · q et son voisin, quantilesTDigest et Elasticsearch 7 autour de n · q − ½.
+ * quantilesExactInclusive suit la première règle : s’il retrouve les valeurs d’Elasticsearch, seul l’estimateur diffère.
+ */
+const exactQuantiles = sql => sql.replace(/\bquantilesTDigest/g, 'quantilesExactInclusive');
+const ESTIMATOR =
+  'centiles : même calcul, autre estimateur. Sur les tranches de peu de documents, quantilesTDigest s’écarte de plus de 5 % ; quantilesExactInclusive rend les valeurs d’Elasticsearch';
 
 /*
  * Rejoue un tableau de bord. io : { search(index, dsl) ou null, sql(sql) } ; win : { from, to } en millisecondes.
@@ -61,8 +69,11 @@ export async function boardRun(board, cfg, win, io, onPanel) {
           return rows.get(s);
         };
         let body = null;
+        const asked = new Map();
         const search = async d => {
-          const r = await io.search(q.pattern, d);
+          const id = JSON.stringify(d);
+          if (!asked.has(id)) asked.set(id, await io.search(q.pattern, d));
+          const r = asked.get(id);
           if (r.status === 200) body = r.body;
           else out.es_error = eqEsError(r);
           return r;
@@ -92,12 +103,18 @@ export async function boardRun(board, cfg, win, io, onPanel) {
           continue;
         }
         const approx = (q.shape.values || []).some(v => v.approx);
-        const c = await eqRunCase(
-          { dsl, tol: approx ? APPROX : 1e-9, skipTodo: false, noProbe: true },
-          { translate, search, searchPit: search, sql }
-        );
+        const compare = run =>
+          eqRunCase(
+            { dsl, tol: approx ? APPROX : 1e-9, skipTodo: false, noProbe: true },
+            { translate, search, searchPit: search, sql: run }
+          );
+        const c = await compare(sql);
         if (body) out.es = boardEsRows(bound, body);
-        const st = eqStateOf(c);
+        let st = eqStateOf(c);
+        if (st.state === 'different' && main && exactQuantiles(main.sql) !== main.sql) {
+          const again = eqStateOf(await compare(s => sql(exactQuantiles(s))));
+          if (again.state === 'identical') st = { state: 'inconclusive', reason: ESTIMATOR };
+        }
         states.push(
           verdictOf(t) === 'todo' && st.state !== 'identical'
             ? { state: 'not_compared', reason: 'traduction à reprendre' }

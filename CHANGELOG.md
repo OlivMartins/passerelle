@@ -21,6 +21,7 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 ### À savoir
 
 - Poids de la page : +57 Ko (budget porté à 1 510 000 octets).
+- Centiles sur peu de documents : Elasticsearch 8 et suivants n’interpolent pas comme `quantilesTDigest` (5 % d’écart mesuré sur 50 documents). Le panneau est « non concluant », avec la raison, quand `quantilesExactInclusive` retrouve la valeur d’Elasticsearch.
 - Le groupe « Autres », la sélection enregistrée des contrôles et les décalages temporels de Lens ne sont pas rejoués.
 
 ## [1.11.1] - 2026-12-14

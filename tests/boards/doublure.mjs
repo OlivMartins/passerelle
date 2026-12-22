@@ -70,6 +70,8 @@ const step = b => {
   const [, n, u] = /^(\d+)([smhd])$/.exec(b.fixed_interval || b.calendar_interval);
   return n * UNIT[u];
 };
+// Rang d’un centile : (n − 1) · q depuis Elasticsearch 8, n · q − ½ avant (posé à chaque recherche, tout est synchrone)
+let since8 = false;
 function metric(type, b, docs) {
   const vals = docs.map(d => d[b.field]).filter(v => v !== undefined);
   switch (type) {
@@ -86,7 +88,8 @@ function metric(type, b, docs) {
     case 'percentiles': {
       const s = vals.slice().sort((x, y) => x - y);
       const at = p => {
-        const i = Math.max(0, Math.min(s.length - 1, (p / 100) * s.length - 0.5));
+        const rank = since8 ? (p / 100) * (s.length - 1) : (p / 100) * s.length - 0.5;
+        const i = Math.max(0, Math.min(s.length - 1, rank));
         return s.length ? s[Math.floor(i)] + (s[Math.ceil(i)] - s[Math.floor(i)]) * (i % 1) : null;
       };
       return { values: Object.fromEntries(b.percents.map(p => [Number(p).toFixed(1), at(p)])) };
@@ -180,8 +183,9 @@ function aggregate(aggs, docs, parent) {
   }
   return out;
 }
-export function doublure(docs) {
+export function doublure(docs, o) {
   return dsl => {
+    since8 = !!(o && o.es8);
     const l = docs.filter(matcher(dsl.query));
     const [sort] = [].concat(dsl.sort || []);
     const hits = l.slice();
