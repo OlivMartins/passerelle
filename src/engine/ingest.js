@@ -4300,6 +4300,8 @@ Object.assign(IngestGen.prototype, {
    * failVar reçoit le message. Chaque processeur écrit son échec éventuel dans fail.
    */
   seq(list, where, okVar, failVar) {
+    if (list !== undefined && list !== null && !Array.isArray(list))
+      return this.ko(where, 'une liste de processeurs est attendue');
     (list || []).forEach((p, k) => this.processor(p, `${where}[${k}]`, okVar, failVar));
   },
   processor(p, where, okVar, failVar) {
@@ -6047,7 +6049,7 @@ Object.assign(IngestGen.prototype, {
 function ingestCalls(def) {
   const out = new Set();
   (function walk(list) {
-    for (const p of list || []) {
+    for (const p of Array.isArray(list) ? list : []) {
       if (!isObj(p)) continue;
       for (const [type, o] of Object.entries(p)) {
         if (!isObj(o)) continue;

@@ -1,0 +1,1 @@
+-- Erreur : Requête refusée, comme Elasticsearch la refuserait : query : une clause est un objet, pas [].

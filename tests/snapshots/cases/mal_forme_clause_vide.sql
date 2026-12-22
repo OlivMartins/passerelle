@@ -1,0 +1,1 @@
+-- Erreur : Requête refusée, comme Elasticsearch la refuserait : query.bool.filter[0] : clause vide.

@@ -562,7 +562,7 @@ Une faille à signaler ? Suivez la [politique de sécurité](SECURITY.md).
 <!-- couverture:début (généré par scripts/couverture.mjs --ecrire : ne pas modifier à la main) -->
 **28** types de requêtes, **52** agrégations, **25** filtres Logstash, **35** processeurs d’ingestion, avec les langages qui vont avec : Painless, syntaxe Lucene et grok. Les cas approchés sont signalés « à vérifier », les cas non traduits « à reprendre », sans jamais passer inaperçus.
 
-« Traduit » ne veut pas dire « vérifié ». Le banc différentiel (412 cas, décrit juste après) rejoue sur Elasticsearch et sur ClickHouse **27** de ces types de requêtes et **42** de ces agrégations, avec le même résultat. Le banc d’équivalence Logstash / Vector (260 cas) rejoue **23** de ces filtres. Les autres sont traduits, couverts par les instantanés de `tests/snapshots`, mais pas comparés au moteur d’origine :
+« Traduit » ne veut pas dire « vérifié ». Le banc différentiel (430 cas, décrit juste après) rejoue sur Elasticsearch et sur ClickHouse **27** de ces types de requêtes et **42** de ces agrégations, avec le même résultat. Le banc d’équivalence Logstash / Vector (260 cas) rejoue **23** de ces filtres. Les autres sont traduits, couverts par les instantanés de `tests/snapshots`, mais pas comparés au moteur d’origine :
 
 - requêtes : `nested` ;
 - agrégations : `auto_date_histogram`, `diversified_sampler`, `geohash_grid`, `geotile_grid`, `moving_avg`, `nested`, `reverse_nested`, `sampler`, `significant_terms`, `significant_text` ;

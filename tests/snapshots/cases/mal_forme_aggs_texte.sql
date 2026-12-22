@@ -1,0 +1,1 @@
+-- Erreur : Requête refusée, comme Elasticsearch la refuserait : aggs : un objet est attendu.

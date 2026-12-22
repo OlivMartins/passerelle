@@ -21,6 +21,8 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
   - les chemins à travers un filtre (`svc>erreurs>_count`) et `svc._count` sont traduits, un chemin qui n’existe pas est refusé.
 - **Réseaux CIDR** (`source.ip: "10.0.0.0/8"`), dans `term`, `terms`, `match`, `query_string` et KQL : la valeur était comparée comme un texte. Une colonne `String` rendait zéro ligne, avec un verdict « prête » ; une colonne `IPv4`, une erreur. C’est maintenant une plage d’adresses.
 - **Plages d’adresses** (`range`, `ip_range`) sur une colonne `String` : comparées par valeur, plus par ordre alphabétique (10.0.0.9 vient avant 10.0.0.10). IPv6 compris. Une colonne dont rien ne dit qu’elle porte des adresses donne une remarque « à vérifier ».
+- **Requêtes mal formées.** `{"query": "*"}` ou `{"bool": {"must": "x"}}` étaient ignorés : le SQL rendait tous les documents, avec un verdict « prête ». Elles sont refusées, comme par Elasticsearch.
+- Une définition `aggs` écrite comme un texte occupait le moteur plusieurs secondes ; un tableau Grafana mal formé, une liste de processeurs qui n’en est pas une ou une date hors limites dans un journal levaient une exception.
 - **`combined_fields`** exigeait tous les mots, même avec l’opérateur par défaut `or` ; `minimum_should_match` était ignoré.
 - `boxplot` : une remarque dit que les moustaches `lower` et `upper` ne sont pas rendues.
 
@@ -52,6 +54,8 @@ Un export Kibana de 30 Mo bloquait le service 18 secondes, montait à 1,7 Go de 
 - **Chaque remarque a un code stable** (`id` : `SCHEMA_MISSING`, `IP_ASSUMED`…), dans l’API, les inventaires JSON, l’outil MCP `passerelle_holes` et la ligne de commande. Les titres peuvent être réécrits, pas les codes. Les points propres aux objets Kibana, Grafana et Watcher (`issues`) n’en ont pas encore.
 - La page affiche sa version, et demande confirmation avant de quitter un lot dont l’archive n’est pas téléchargée.
 - Page Docs réécrite : elle décrivait des technologies que le projet n’utilise pas (React, Fastify, OpenAPI). Un test vérifie que chaque route citée existe.
+- Fuzz : 2 000 entrées abîmées à chaque `npm test`, 150 000 la nuit.
+- Banc différentiel : changement d’heure de New York, et requêtes qu’Elasticsearch refuse.
 - Banc de charge (`npm run test:charge`), joué par la CI.
 - Banc différentiel : les formes « prêtes » que rien ne comparait à Elasticsearch, un champ `ip`, des valeurs que l’échappement abîme et des mesures négatives. `npm test` refuse maintenant qu’une forme sorte « prête » sans y être comparée.
 - **Lot : les mappings déposés servent aussitôt de schéma** aux autres fichiers. La vue le dit, et un bouton permet de ne pas les appliquer.
