@@ -41,6 +41,7 @@ Un export Kibana de 30 Mo bloquait le service 18 secondes, montait à 1,7 Go de 
 
 ### Ajouté
 
+- **Chaque remarque a un code stable** (`id` : `SCHEMA_MISSING`, `IP_ASSUMED`…), dans l’API, les inventaires JSON, l’outil MCP `passerelle_holes` et la ligne de commande. Les titres peuvent être réécrits, pas les codes. Les points propres aux objets Kibana, Grafana et Watcher (`issues`) n’en ont pas encore.
 - La page affiche sa version, et demande confirmation avant de quitter un lot dont l’archive n’est pas téléchargée.
 - Page Docs réécrite : elle décrivait des technologies que le projet n’utilise pas (React, Fastify, OpenAPI). Un test vérifie que chaque route citée existe.
 - Banc de charge (`npm run test:charge`), joué par la CI.

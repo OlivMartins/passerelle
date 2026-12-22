@@ -40,7 +40,7 @@ export const MCP_TOOLS = [
     name: 'passerelle_holes',
     title: 'Trous d’une traduction Passerelle',
     description:
-      'Traduit une entrée (Elasticsearch DSL, Logstash, ingestion, Kibana, Watcher, Grafana, schéma, journaux) et rend les éléments que le moteur n’a pas su produire : pour chacun, l’emplacement à remplir et son contrat, la table et ses colonnes, la source (et sa forme masquée, avec des paramètres {pN:String}), l’empreinte. Aucun modèle n’est appelé.',
+      'Traduit une entrée (Elasticsearch DSL, Logstash, ingestion, Kibana, Watcher, Grafana, schéma, journaux) et rend les éléments que le moteur n’a pas su produire : pour chacun, l’emplacement à remplir et son contrat, la table et ses colonnes, la source (et sa forme masquée, avec des paramètres {pN:String}), l’empreinte. remarks dit ce qui empêche la traduction d’être prête, chaque cause avec un code stable (SCHEMA_MISSING, IP_ASSUMED…). Aucun modèle n’est appelé.',
     inputSchema: { type: 'object', properties: INPUT, required: ['domain', 'input'] },
     annotations: { readOnlyHint: true, openWorldHint: false }
   },
@@ -82,6 +82,7 @@ export async function mcpCall(name, args, cfg) {
     return {
       verdict: t.verdict,
       error: t.error || undefined,
+      remarks: t.remarks,
       holes: t.holes.map(h => {
         const m = aihMask(h.source, data);
         return {

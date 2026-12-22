@@ -273,6 +273,13 @@ curl -sS -X POST "http://127.0.0.1:8080/v1/translate/dsl?index=logs-*" \
 
 Chaque traduction porte un `verdict` : `ready` (prête), `review` (à vérifier), `todo` (à reprendre : le SQL s’arrête sur `throwIf`). Une entrée que Passerelle refuse, comme Elasticsearch la refuserait, répond 422 avec `verdict: "unrecognized"`.
 
+Chaque remarque de `notes` porte un `id`, son code : `SCHEMA_MISSING`, `IP_ASSUMED`, `EMPTY_BUCKETS_MISSING`, `FILTER_NOT_TRANSLATED`… Le titre et le détail s’adressent à une personne et changent d’une version à l’autre ; le code est stable, c’est lui qu’un script doit lire. La liste est dans `tests/codes-remarques.json`, l’outil MCP `passerelle_holes` les rend aussi, et la ligne de commande les écrit en fin de ligne. Par exemple, pour refuser en CI une seule cause :
+
+```bash
+curl -sS -X POST "http://127.0.0.1:8080/v1/translate/dsl?index=logs-*" -H "Authorization: Bearer $PASSERELLE_TOKEN" \
+  --data-binary @requete.json | jq -e '[.notes[].id] | index("IP_ASSUMED") | not'
+```
+
 Les corps de requête sont limités à 2 Mio, et à 32 Mio pour `/v1/inventory/kibana`, `/v1/translate/watcher`, `/v1/translate/grafana`, `/v1/translate/ingest`, `/v1/translate/logstash/pipelines`, `/v1/schema/ddl` et `/v1/schema/analyzers`. Au plus deux validations, Vector et SQL confondues, tournent en parallèle.
 
 ### Gros exports

@@ -1,5 +1,6 @@
 /* Passerelle — moteur partie 8 : analyseurs personnalisés d’Elasticsearch (aperçu et plan ClickHouse) */
 import { chIdent, chStr, escRe } from './base.js';
+import { remark } from './remarques.js';
 import { esTokens } from './dsl.js';
 import { aihHolesFromNotes } from './aihelp/holes.js';
 
@@ -589,7 +590,7 @@ const anSqlRepl = r =>
 export function anPlan(spec, col) {
   const steps = [];
   const notes = [];
-  const note = (level, title, detail) => notes.push({ level, title, detail });
+  const note = (level, title, detail) => notes.push(remark(level, title, detail));
   let ch;
   try {
     ch = anChain(spec);
@@ -597,7 +598,7 @@ export function anPlan(spec, col) {
     return {
       expr: null,
       steps,
-      notes: [{ level: 'err', title: 'Analyseur non traduit', detail: e.message }],
+      notes: [remark('err', 'Analyseur non traduit', e.message)],
       verdict: 'todo'
     };
   }
@@ -950,11 +951,13 @@ export function anFieldPlan(table, field, spec, sample, src) {
   if (array) out.expr = `arrayFlatten(arrayMap(v -> ${plan.expr}, ${anId(base)}))`;
   else if (nullable) out.expr = `if(isNull(${anId(base)}), [], ${plan.expr})`;
   if (field !== base)
-    plan.notes.push({
-      level: 'info',
-      title: 'Sous-champ',
-      detail: `« ${field} » est un sous-champ de « ${base} » dans le mapping : il n’a pas de colonne, ses mots sont calculés depuis « ${base} ».`
-    });
+    plan.notes.push(
+      remark(
+        'info',
+        'Sous-champ',
+        `« ${field} » est un sous-champ de « ${base} » dans le mapping : il n’a pas de colonne, ses mots sont calculés depuis « ${base} ».`
+      )
+    );
   const tbl = chIdent(table);
   const idx = anId(`idx_${tname}`);
   out.ddl = [

@@ -2748,6 +2748,61 @@ check(
   );
 }
 
+// Codes des remarques : stables pour les scripts, donc jamais absents ni renommés
+{
+  const seen = new Map();
+  const collect = r => {
+    for (const n of (r && r.notes) || []) if (E.isObj(n)) seen.set(n.title, n.id);
+  };
+  const N = E.mergeConfig(E.DEFAULT_CONFIG, configOverride('N'));
+  const S = E.mergeConfig(E.DEFAULT_CONFIG, configOverride('S'));
+  for (const c of CASES)
+    for (const cfg of [N, S]) collect(E.translateDSL(JSON.stringify(c.dsl), cfg, { index: INDEX }));
+  for (const c of PIPELINE_CASES)
+    for (const l of c.chain || [c])
+      if (l.filter)
+        collect(E.translateLogstash(`input { kafka { topics => ["a"] } } filter { ${l.filter} } output { }`, N));
+  const examples = (dir, run) => {
+    for (const f of readdirSync(join(ROOT, 'examples', dir), { withFileTypes: true }))
+      if (f.isFile()) collect(run(rd(`examples/${dir}/${f.name}`)));
+  };
+  examples('dsl', t => E.translateDSL(t, E.DEFAULT_CONFIG, {}));
+  examples('logstash', t => E.translateLogstash(t, E.DEFAULT_CONFIG));
+  examples('ingest', t => E.translateIngest([{ name: 'p', text: t }], E.DEFAULT_CONFIG));
+  examples('logs', t => E.logToVRL(t, E.DEFAULT_CONFIG, {}));
+  examples('schema', t => E.schemaFromElastic(t, E.DEFAULT_CONFIG, {}));
+  // Et les titres écrits en toutes lettres dans le moteur, joués ou non
+  for (const f of readdirSync(join(ROOT, 'src/engine')).filter(x => x.endsWith('.js')))
+    for (const m of rd(`src/engine/${f}`).matchAll(
+      /\b(?:notes\.add|note|remark)\(\s*(?:'(?:err|warn|opt|info)',\s*)'((?:[^'\\]|\\.)+)'|\bapprox\(\s*'((?:[^'\\]|\\.)+)'/g
+    )) {
+      const title = m[1] || m[2];
+      seen.set(title, E.remarkCode(title));
+    }
+  const without = [...seen].filter(([, id]) => !id || id === E.UNCLASSIFIED).map(([t]) => t);
+  check(
+    seen.size > 200 && !without.length,
+    `remarques : ${seen.size} titres, chacun avec son code`,
+    without.join(' | ')
+  );
+  // Un code publié reste : le retirer ou le renommer casserait les scripts qui le lisent
+  const published = JSON.parse(rd('tests/codes-remarques.json'));
+  const gone = published.filter(c => !E.REMARK_CODES.includes(c));
+  const fresh = E.REMARK_CODES.filter(c => !published.includes(c));
+  check(!gone.length, 'remarques : aucun code publié n’a disparu', gone.join(', '));
+  check(!fresh.length, 'remarques : un code nouveau s’ajoute à tests/codes-remarques.json', fresh.join(', '));
+  check(new Set(E.REMARK_CODES).size === E.REMARK_CODES.length, 'remarques : chaque code est unique');
+  for (const [title, id] of [
+    ['Schéma des colonnes non fourni', 'SCHEMA_MISSING'],
+    ['Adresse IP supposée (client_ip)', 'IP_ASSUMED'],
+    ['[paiements] Aucune sortie', 'OUTPUT_MISSING'],
+    ['agrégation scripted_metric non traduit', 'AGGREGATION_NOT_TRANSLATED'],
+    ['Option « min_score » (function_score dans query) : à reprendre', 'OPTION_NOT_TRANSLATED'],
+    ['Filtre ruby non traduit (ligne 12)', 'FILTER_NOT_TRANSLATED']
+  ])
+    check(E.remarkCode(title) === id, `remarques : « ${title} » → ${id}`, E.remarkCode(title));
+}
+
 // Les chiffres du README (« traduit » et « vérifié par le banc ») sont ceux que le moteur et les bancs donnent
 {
   const problems = drift();
