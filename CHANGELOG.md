@@ -33,6 +33,14 @@ Un export Kibana de 30 Mo bloquait le service 18 secondes, montait à 1,7 Go de 
 - Au-delà de 400 objets, la liste Kibana ne déplie que le tableau de bord choisi ; la recherche par titre trouve les autres.
 - La page servie autorise `worker-src blob:` dans sa politique de sécurité (CSP), pour ce calcul.
 
+### Page
+
+- **Le verdict et sa raison d’abord.** « À vérifier » ne côtoie plus « 100 % » et une jauge verte : ce qui bloque est écrit à côté, trois points au plus. La pastille des remarques ne compte que ce qui demande une action ; informations et conseils sont repliés.
+- **« Ajouter le mapping »**, depuis Requêtes : collez la réponse de `GET mon-index/_mapping`, les types de colonnes suivent. Les champs `ip` du mapping sont gardés (`ip_fields` d’un profil de table).
+- **Lot : par où commencer.** Les causes d’abord, de la plus grave à la moins grave, avec leurs fichiers ; `RAPPORT.md` les reprend avec leur code.
+- **Kibana a son entrée dans le menu** (`#kibana`).
+- **Réglages** : la table, les colonnes et le fuseau en tête, le reste replié.
+
 ### Accessibilité
 
 - Textes secondaires et commentaires de code : contraste d’au moins 4,5, en clair et en sombre (3,3 et 3,8 avant).

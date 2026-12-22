@@ -862,6 +862,9 @@ function buildTable(cfg, src, opts) {
   const profile = {};
   if (time) profile.time_field = time.name;
   if (mc.text.length) profile.text_fields = [...new Set(mc.text)];
+  // Une adresse est rangée en String : le profil garde ce que dit le mapping, pour lire « 10.0.0.0/8 » comme un réseau
+  const ips = ipFields(cols);
+  if (ips.length) profile.ip_fields = ips;
   if (Object.keys(mc.fieldMap).length) profile.field_mapping = mc.fieldMap;
   profile.columns = Object.fromEntries(cols.map(c => [c.name, c.finalType]));
   const maps = cols.filter(c => c.map).map(c => c.name);
@@ -873,6 +876,9 @@ function buildTable(cfg, src, opts) {
   stats.ok++;
   return { table, sql, profile, notes, stats, patterns: src.patterns, source: { kind: src.kind, name: src.name } };
 }
+const ipFields = cols => [
+  ...new Set(cols.filter(c => c.esType === 'ip' || c.esType === 'runtime ip').map(c => c.field || c.name))
+];
 // Analyseurs des champs texte (voir analysis.js) : seuls les analyseurs déclarés dans les réglages de l’index sont repris
 function analyzersFor(src, cols) {
   const analysis =
@@ -1023,6 +1029,8 @@ function buildOtelTable(cfg, src, opts) {
       )
     );
   const profile = { preset };
+  const ips = ipFields(mc.cols);
+  if (ips.length) profile.ip_fields = ips;
   if (!json && Object.keys(attrTypes).length) profile.attribute_types = attrTypes;
   const cols = {};
   if (json && typed.length) cols.LogAttributes = jsonType;

@@ -36,7 +36,7 @@ export const BATCH_SECTIONS = {
   logs: { dir: 'journaux', label: 'Logs' },
   ls: { dir: 'logstash', label: 'Ingestion › Logstash' },
   ingest: { dir: 'ingestion', label: 'Ingestion › Elasticsearch' },
-  kibana: { dir: 'kibana', label: 'Autres › Kibana' },
+  kibana: { dir: 'kibana', label: 'Kibana' },
   grafana: { dir: 'grafana', label: 'Autres › Grafana' },
   watcher: { dir: 'watcher', label: 'Autres › Watcher' },
   schema: { dir: 'schema', label: 'Autres › Schéma' },
@@ -137,6 +137,32 @@ const cell = s =>
     .replace(/>/g, '&gt;');
 
 /*
+ * Causes d’un lot : ce qui empêche ses fichiers d’être prêts, une ligne par cause (code de la remarque), avec les rangs des
+ * fichiers concernés. Les éléments à reprendre d’abord, puis du plus répandu au plus rare.
+ */
+export function batchCauses(rows) {
+  const by = new Map();
+  rows.forEach((r, i) => {
+    const mine = new Set();
+    for (const c of r.causes || []) {
+      if (!by.has(c.id)) by.set(c.id, { id: c.id, level: c.level, titles: new Set(), files: [] });
+      const e = by.get(c.id);
+      e.titles.add(c.title);
+      if (c.level === 'err') e.level = 'err';
+      if (!mine.has(c.id)) e.files.push(i);
+      mine.add(c.id);
+    }
+  });
+  return [...by.values()]
+    .map(({ titles, ...e }) => {
+      const [first, ...others] = titles;
+      const more = others.length ? `, et ${others.length} autre${others.length > 1 ? 's' : ''} du même genre` : '';
+      return { ...e, title: `${first}${more}` };
+    })
+    .sort((a, b) => (a.level === 'err' ? 0 : 1) - (b.level === 'err' ? 0 : 1) || b.files.length - a.files.length);
+}
+
+/*
  * Rapport d’un lot. rows : [{ name, kind, verdict, reason }] (kind absent pour un fichier écarté).
  * Rend { counts, markdown }.
  */
@@ -159,6 +185,16 @@ export function batchReport(rows, meta) {
     lines.push(
       `| ${cell(r.name)} | ${cell(r.kind ? BATCH_SECTIONS[r.kind].label : '—')} | ${cell(VERDICT_LABEL[r.kind ? r.verdict : 'skipped'])} | ${cell(r.reason || (r.kind ? `${BATCH_SECTIONS[r.kind].dir}/` : ''))} |`
     );
+  const causes = batchCauses(rows);
+  if (causes.length) {
+    lines.push('', '## Par cause', '', '| Cause | Code | Fichiers |', '|---|---|---|');
+    for (const c of causes) {
+      const names = c.files.map(i => rows[i].name);
+      lines.push(
+        `| ${cell(c.title)} | ${cell(/^[A-Z_]+$/.test(c.id) ? c.id : '—')} | ${cell(names.slice(0, 10).join(', '))}${names.length > 10 ? `, et ${names.length - 10} autres` : ''} |`
+      );
+    }
+  }
   lines.push('', 'Traduction faite dans le navigateur : aucun de ces fichiers n’a quitté le poste.', '');
   return { counts, markdown: lines.join('\n') };
 }

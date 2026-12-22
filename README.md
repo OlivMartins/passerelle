@@ -55,7 +55,7 @@ Un SQL ClickHouse idiomatique et des configurations Vector typées, produits en 
 
 **Il explique**
 
-Un verdict par requête (prête, à vérifier, à reprendre), un taux de couverture, un résumé en français et des remarques classées. Chacun sait où porter son attention.
+Un verdict par requête (prête, à vérifier, à reprendre), sa raison à côté, un résumé en français et des remarques classées. Chacun sait où porter son attention.
 
 </td>
 <td width="33%" valign="top">
@@ -88,7 +88,7 @@ L’interface s’ouvre sur une question : « Que voulez-vous migrer ? ». Dépo
 
 **Ce qui entre est borné.** Tout est traduit dans votre navigateur : rien ne part vers un serveur ni vers un modèle, et rien n’est gardé dans le navigateur. La page ne lit que du texte (archives, images et exécutables sont écartés), 200 fichiers et 64 Mio au plus, 32 Mio par fichier. Dans un dossier, `.git`, `node_modules` et les fichiers cachés sont ignorés, et seules les extensions connues sont lues. Un `passerelle.yaml` trouvé dans un lot n’est jamais importé : la configuration se change sur sa page. Les noms de fichiers sont affichés comme du texte et nettoyés avant d’entrer dans l’archive.
 
-**Une page épurée.** Une colonne étroite, une icône et un mot par section : Accueil, Requêtes, Logs, Ingestion, Autres (Kibana, Grafana, Watcher, schéma, analyseurs), puis Réglages et Docs (API, IaC, architecture). Le détail de chaque section est dans son infobulle, et chaque section s’ouvre sur son seul titre.
+**Une page épurée.** Une colonne étroite, une icône et un mot par section : Accueil, Requêtes, Kibana, Logs, Ingestion, Autres (Grafana, Watcher, schéma, analyseurs), puis Réglages et Docs (API, IaC, architecture). Le détail de chaque section est dans son infobulle, et chaque section s’ouvre sur son seul titre.
 
 ## Avant, après
 
@@ -150,7 +150,7 @@ Passerelle signale aussi que `heure` gagnerait à être une colonne matérialis�
 <tr>
 <td width="50%" valign="top">
 
-**Pour décider.** Chaque traduction annonce son taux de couverture et se résume en une phrase en français : période, filtres, regroupements, mesures. Un chef de projet sait en dix secondes ce que fait une requête et si elle est prête.
+**Pour décider.** Chaque traduction dit son verdict et sa raison, et se résume en une phrase en français : période, filtres, regroupements, mesures. Un chef de projet sait en dix secondes ce que fait une requête et si elle est prête.
 
 </td>
 <td width="50%" valign="top">
@@ -164,7 +164,7 @@ Passerelle signale aussi que `heure` gagnerait à être une colonne matérialis�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lecture-dark.png">
-  <img src="docs/assets/lecture-light.png" width="100%" alt="Onglet Lecture : taux de couverture, résumé en français et décomposition de la requête">
+  <img src="docs/assets/lecture-light.png" width="100%" alt="Onglet Lecture : verdict, résumé en français et décomposition de la requête">
 </picture>
 
 </td>
@@ -378,7 +378,7 @@ Une migration ne se limite pas aux requêtes. Passerelle lit aussi ce qui les en
 - **Plusieurs pipelines** : `passerelle ls2vector pipelines.yml` relie les pipelines qui s’appellent entre eux.
 - **Analyseurs personnalisés** (`passerelle schema analyzers mapping.json`) : un analyseur Elasticsearch devient une colonne de mots calculée et un index plein texte ClickHouse, avec l’aperçu des mots produits. [Ce qui est repris, et les écarts](docs/ANALYSEURS.md).
 
-Tout cela est aussi dans l’interface (sections « Ingestion », où un sélecteur passe des pipelines Elasticsearch à ceux de Logstash, et « Autres » ; l’outil « Kibana » de cette dernière montre, panneau par panneau, les requêtes SQL d’un tableau de bord déposé), dans l’API (`/v1/schema/ddl` et `/v1/schema/analyzers` pour le schéma, `/v1/translate/watcher` pour les watches) et en ligne de commande.
+Tout cela est aussi dans l’interface (sections « Ingestion », où un sélecteur passe des pipelines Elasticsearch à ceux de Logstash, « Autres », et « Kibana » qui montre, panneau par panneau, les requêtes SQL d’un tableau de bord déposé), dans l’API (`/v1/schema/ddl` et `/v1/schema/analyzers` pour le schéma, `/v1/translate/watcher` pour les watches) et en ligne de commande.
 
 ## Une configuration, versionnée avec votre code
 
@@ -427,7 +427,9 @@ WHERE database = 'logs' AND table = 'events'
 FORMAT TSVRaw
 ```
 
-Sans `columns`, Passerelle traduit comme si toutes les colonnes étaient simples et non `Nullable`, et le signale par une remarque « à vérifier » sur les requêtes concernées.
+Sans `columns`, Passerelle suppose que chaque colonne peut être `NULL` : le SQL est juste dans les deux cas, un peu plus long. Une remarque « à vérifier » reste là où le type change le résultat (présence d’un champ, champs multivalués). Dans la page, « Ajouter le mapping » lit la réponse de `GET mon-index/_mapping` et règle le tout.
+
+Une adresse IP rangée dans une colonne `String` se déclare dans `ip_fields: [client_ip]` d’un profil de table (`clickhouse.tables`), ou vient du mapping : `10.0.0.0/8` est alors lu comme un réseau.
 
 Si vos colonnes de texte ne sont pas `Nullable` et qu’une chaîne vide y représente un champ absent, ajoutez `empty_as_missing: true` : `exists` devient `colonne != ''`, et les regroupements ignorent les chaînes vides.
 

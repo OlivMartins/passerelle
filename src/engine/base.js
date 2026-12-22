@@ -171,6 +171,7 @@ export const PROFILE_KEYS = [
   'timezone',
   'text_fields',
   'text_match',
+  'ip_fields',
   'field_mapping',
   'columns',
   'empty_as_missing',

@@ -430,12 +430,13 @@ function onValues(ctx, field, predicate) {
 function ipColumn(ctx, field, family, sure) {
   const t = fieldType(ctx, field);
   const name = String(field).replace(/\.keyword$/, '');
-  if (!sure && !(t && t.ip) && !/(^|\.)ip$/.test(name)) {
+  const declared = sure || (t && t.ip) || (ctx.cfg.clickhouse.ip_fields || []).includes(name);
+  if (!declared && !/(^|\.)ip$/.test(name)) {
     ctx.stats.approx++;
     ctx.notes.add(
       'warn',
       `Adresse IP supposée (${name})`,
-      'La valeur est lue comme une adresse ou un réseau, ce que fait Elasticsearch sur un champ « ip ». Sur un champ « keyword », il comparerait le texte. Déclarez la colonne en IPv4 ou IPv6 dans clickhouse.columns, ou relisez la condition.'
+      'La valeur est lue comme une adresse ou un réseau, ce que fait Elasticsearch sur un champ « ip ». Sur un champ « keyword », il comparerait le texte. Ajoutez le mapping de l’index, ou déclarez la colonne en IPv4 ou IPv6 dans clickhouse.columns.'
     );
   }
   const four = !!t && t.ip === 4 && family === 4;

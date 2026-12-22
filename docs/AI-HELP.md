@@ -441,7 +441,7 @@ Une requête qu’Elasticsearch refuse lui-même (HTTP 400) est « non reconnue 
 | Log vers Vector | lignes qu’aucun format ne lit | `vrl.parse` | exclu par défaut de ce qui part vers le modèle ; avec `logs` dans `data.domains`, chaque envoi demande le consentement de l’utilisateur |
 | Ingestion › Elasticsearch | Painless, processeurs sans équivalent | `vrl.block` | option absente ou refusée par Elasticsearch : `none` ; pipeline appelé absent : `explain` |
 | Ingestion › Logstash | `ruby`, plugins sans équivalent | `vrl.block` | Ruby que les règles savent lire : `rules` |
-| Autres › Kibana | ES\|QL, EQL (sur la table de leurs index), décalage temporel, mesure Lens inconnue, et les trous du DSL de chaque panneau | `ch.statement`, `ch.agg`… | Vega, Maps : `explain` |
+| Kibana | ES\|QL, EQL (sur la table de leurs index), décalage temporel, mesure Lens inconnue, et les trous du DSL de chaque panneau | `ch.statement`, `ch.agg`… | Vega, Maps : `explain` |
 | Autres › Grafana | requête de panneau non traduite (trous du DSL) | comme le DSL | |
 | Autres › Watcher | condition et transformation en script, et les trous du DSL | `ch.bool`, `ch.expr` | entrée `http`, entrée chaînée : `explain` |
 | Autres › Schéma | type de mapping sans équivalent direct (`percolator`, `join`…) | `ch.type` | |

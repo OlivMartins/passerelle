@@ -2742,6 +2742,18 @@ check(
     'réseau sur une colonne String : lu dans le texte, à vérifier'
   );
   check(E.verdictOf(ip('String', reseau, 'source.ip')) === 'ready', 'réseau sur source.ip (ECS) : prête');
+  {
+    // Le mapping dit que le champ est une adresse, même rangée en String
+    const m = JSON.stringify({ a: { mappings: { properties: { client_ip: { type: 'ip' } } } } });
+    const { profiles } = E.schemaFromElastic(`POST _p\n${m}`, E.DEFAULT_CONFIG, { table: 'logs.events' });
+    const cfg = E.mergeConfig(E.DEFAULT_CONFIG, { clickhouse: { tables: profiles.clickhouse.tables } });
+    const r = E.translateDSL(JSON.stringify({ size: 0, query: reseau }), cfg, { index: 'logs-*' });
+    check(
+      E.verdictOf(r) === 'ready' && /toIPv6OrNull\(client_ip\)/.test(r.sql),
+      'réseau sur un champ ip du mapping : prête',
+      r.sql
+    );
+  }
   check(
     /= '10\.0\.0\.0\/8'/.test(ip(null, { term: { client_ip: 'x10.0.0.0/8' } }).sql.replace('x', '')),
     'un texte qui n’est pas un réseau reste une égalité'
