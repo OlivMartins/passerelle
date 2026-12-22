@@ -1,5 +1,5 @@
 /* Passerelle — moteur : modèles d’une requête (Watcher, Kibana, Grafana) → paramètres ClickHouse */
-import { isObj } from './base.js';
+import { chComment, chIdent, isObj } from './base.js';
 
 /*
  * Une requête stockée dans une alerte ou un tableau de bord contient des valeurs remplies à l’exécution :
@@ -15,7 +15,8 @@ import { isObj } from './base.js';
  */
 const PARAM_SPLIT = /(P\d+)/;
 const PARAM_WHOLE = /^P(\d+)$/;
-const PARAM_ANY = /P(\d+)/g;
+// Une comparaison insensible à la casse met aussi le marqueur en minuscules
+const PARAM_ANY = /[Pp](\d+)/g;
 // {{…}} et ses sections, $__macro, ${var}, [[var]], puis $var seul (ni précédé d’un mot, d’un $ ou d’un \)
 const TEMPLATE_RE =
   /\{\{\{?\s*([#^\/!>]?)\s*([^{}]*?)\s*\}?\}\}|\$__(\w+)|\$\{(\w+)(?::[\w-]+)?\}|\[\[(\w+)(?::[\w-]+)?\]\]|(?<![\w$\\])\$([A-Za-z_]\w*)/g;
@@ -89,11 +90,41 @@ export function restoreDeep(v, params) {
   return v;
 }
 
+/*
+ * Parcourt un texte SQL par morceaux : chaîne ('…'), identifiant cité (`…`, "…"), commentaire et le reste, le
+ * code. Un guillemet n’ouvre donc une chaîne que là où ClickHouse la lirait : une apostrophe dans un identifiant ou
+ * dans un commentaire ne décale plus l’appariement des suivantes.
+ */
+const SQL_PARTS =
+  /('(?:[^'\\]|\\[\s\S]|'')*')|(`(?:[^`\\]|\\[\s\S]|``)*`|"(?:[^"\\]|\\[\s\S]|"")*")|(--[^\n]*|\/\*[\s\S]*?\*\/)|[^'`"/-]+|\/(?!\*)|-(?!-)/g;
+function mapSQL(sql, fn) {
+  return sql.replace(SQL_PARTS, (text, string, ident, comment) =>
+    fn(text, string ? 'string' : ident ? 'ident' : comment ? 'comment' : 'code')
+  );
+}
+/*
+ * Dernière étape : un modèle qui n’est pas devenu un paramètre redevient lisible dans le SQL, sans pouvoir y agir. Il est
+ * échappé pour l’endroit où il se trouve ; hors de toute citation, il devient un identifiant cité, que ClickHouse refuse.
+ * La requête est de toute façon « à reprendre » (paramètre perdu).
+ */
+export function restoreSQL(sql, params) {
+  if (!params.length || !sql.includes('\uE000')) return sql;
+  return mapSQL(sql, (text, kind) =>
+    text.replace(PARAM_ANY, (m, i) => {
+      if (!params[+i]) return '';
+      const source = params[+i].source;
+      if (kind === 'comment') return chComment(source);
+      if (kind === 'code') return chIdent(source);
+      return source.replace(/\\/g, '\\\\').replace(kind === 'string' ? /'/g : /[`"]/g, '\\$&');
+    })
+  );
+}
+
 // Littéraux SQL qui portent un marqueur → {nom:String}, seul ou dans un concat()
 export function bindParams(sql, params) {
   if (!params.length) return sql;
-  return sql.replace(/'(?:[^'\\]|\\.)*'/g, lit => {
-    if (!lit.includes('')) return lit;
+  return mapSQL(sql, (lit, kind) => {
+    if (kind !== 'string' || !lit.includes('\uE000')) return lit;
     const parts = lit
       .slice(1, -1)
       .split(PARAM_SPLIT)
@@ -126,8 +157,8 @@ export const grafanaTime = source => {
 export function bindGrafana(sql, params, vars) {
   if (!params.length) return sql;
   const varOf = i => params[i] && grafanaVar(params[i].source);
-  let out = sql.replace(/'(?:[^'\\]|\\.)*'/g, lit => {
-    if (!lit.includes('\uE000')) return lit;
+  let out = mapSQL(sql, (lit, kind) => {
+    if (kind !== 'string' || !lit.includes('\uE000')) return lit;
     const parts = lit
       .slice(1, -1)
       .split(PARAM_SPLIT)
@@ -167,7 +198,9 @@ export function grafanaParamsInSQL(sqls, params) {
 export function paramsInSQL(sqls, params) {
   const types = new Map();
   for (const sql of sqls)
-    for (const m of sql.replace(/'(?:[^'\\]|\\.)*'/g, "''").matchAll(/\{([A-Za-z_]\w*):([A-Za-z0-9_(), ]+)\}/g)) {
+    for (const m of mapSQL(sql, (t, kind) => (kind === 'code' ? t : ' ')).matchAll(
+      /\{([A-Za-z_]\w*):([A-Za-z0-9_(), ]+)\}/g
+    )) {
       if (!types.has(m[1])) types.set(m[1], new Set());
       types.get(m[1]).add(m[2]);
     }

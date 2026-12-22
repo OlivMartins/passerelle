@@ -1,5 +1,17 @@
 /* Passerelle — moteur partie 3 : Logstash → Vector */
-import { DEFAULT_CONFIG, dissectRegex, isObj, makeNotes, segName, splitTopArgs, vq, vraw } from './base.js';
+import {
+  DEFAULT_CONFIG,
+  dissectRegex,
+  escRe,
+  isObj,
+  makeNotes,
+  oneLine,
+  quoteJSON,
+  segName,
+  splitTopArgs,
+  vq,
+  vraw
+} from './base.js';
 import { clickhouseOutput } from './sink.js';
 import { aihHoles, AIH_ANCHOR } from './aihelp/holes.js';
 
@@ -556,7 +568,7 @@ class VrlGen {
     this.lines.push('  '.repeat(this.ind) + s);
   }
   comment(s) {
-    this.emit('# ' + s);
+    this.emit('# ' + oneLine(s));
   }
   open(s) {
     this.emit(s + ' {');
@@ -942,7 +954,7 @@ class VrlGen {
       const pats = lsList(pats0).map(pat => {
         let x = String(pat);
         for (const [name, def] of Object.entries(custom))
-          x = x.replace(new RegExp(`%\\{${name}(?::([^:}]+))?(?::(int|float))?\\}`, 'g'), (m, f) =>
+          x = x.replace(new RegExp(`%\\{${escRe(name)}(?::([^:}]+))?(?::(int|float))?\\}`, 'g'), (m, f) =>
             f ? `(?<${f}>${def})` : `(?:${def})`
           );
         x = x.replace(/%\{(\w+):([^:}]+):(int|float)\}/g, (m, pn, f, t) => {
@@ -3520,7 +3532,7 @@ export function vectorDocument(v, parts, cfg, origin) {
   const yaml =
     header
       .split('\n')
-      .map(l => '# ' + l)
+      .map(l => '# ' + oneLine(l))
       .join('\n') +
     '\n\n' +
     toYAML(config) +
@@ -3528,7 +3540,7 @@ export function vectorDocument(v, parts, cfg, origin) {
   const toml =
     header
       .split('\n')
-      .map(l => '# ' + l)
+      .map(l => '# ' + oneLine(l))
       .join('\n') +
     '\n\n' +
     toTOML(config) +
@@ -3539,13 +3551,16 @@ export function vectorDocument(v, parts, cfg, origin) {
 function yq(s) {
   return "'" + String(s).replace(/'/g, "''") + "'";
 }
+// Fin de ligne ou contrôle dans une valeur : guillemets doubles, seuls à savoir l’écrire sans changer la structure
+const YAML_BREAK = /[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029\ufeff]/;
 function yamlKey(k) {
-  return /^[A-Za-z0-9_][A-Za-z0-9_.\-]*$/.test(k) ? k : yq(k);
+  return /^[A-Za-z0-9_][A-Za-z0-9_.\-]*$/.test(k) ? k : YAML_BREAK.test(k) ? quoteJSON(k) : yq(k);
 }
 function yamlScalar(v) {
   if (v === null || v === undefined) return 'null';
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
   const s = String(v);
+  if (YAML_BREAK.test(s)) return quoteJSON(s);
   if (
     s === '' ||
     /^\s|\s$/.test(s) ||
@@ -3586,7 +3601,7 @@ export function toYAML(obj, ind) {
           } else L.push(pad + '  - ' + yamlScalar(x));
         });
       }
-    } else if (typeof v === 'string' && v.includes('\n')) {
+    } else if (typeof v === 'string' && v.includes('\n') && !YAML_BREAK.test(v.replace(/\n/g, ''))) {
       // Bloc littéral : « | » garde un saut de ligne final, « |- » n’en garde aucun ; une première ligne qui
       // commence par une espace demande l’indentation explicite (2)
       const chomp = /\n$/.test(v) ? '' : '-';
@@ -3599,17 +3614,17 @@ export function toYAML(obj, ind) {
   return L.join('\n');
 }
 function tomlKey(k) {
-  return /^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k);
+  return /^[A-Za-z0-9_-]+$/.test(k) ? k : quoteJSON(k);
 }
 function tomlVal(v) {
   if (typeof v === 'string') {
     if (v.includes('\n'))
       return v.includes("'''") || /[\x00-\x08\x0b-\x1f\x7f]/.test(v)
-        ? '"""\n' + v.replace(/\\/g, '\\\\').replace(/"""/g, '\\"""') + '"""'
+        ? quoteJSON(v)
         : /\n$/.test(v)
           ? "'''\n" + v.replace(/\n+$/, '') + "\n'''"
           : "'''\n" + v + "'''";
-    return JSON.stringify(v);
+    return quoteJSON(v);
   }
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
   if (Array.isArray(v)) return '[' + v.map(tomlVal).join(', ') + ']';

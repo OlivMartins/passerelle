@@ -1,5 +1,5 @@
 /* Passerelle — moteur : équivalence de deux moteurs (Elasticsearch / ClickHouse, Logstash / Vector) */
-import { isObj, tableConfig, VERDICTS } from './base.js';
+import { csvCell, isObj, tableConfig, VERDICTS } from './base.js';
 
 /*
  * Le comparateur du banc différentiel (tests/differential, tests/pipelines) et celui de « passerelle verify »,
@@ -737,10 +737,6 @@ export function eqReportMarkdown(rep) {
   return L.join('\n') + '\n';
 }
 export function eqReportCSV(rep) {
-  const cell = v => {
-    const s = String(v === undefined || v === null ? '' : v);
-    return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
   const rows = [
     ['titre', 'source', 'verdict_traduction', 'etat', 'documents', 'duree_ms', 'raison', 'ecarts'].join(';')
   ];
@@ -756,7 +752,7 @@ export function eqReportCSV(rep) {
         it.reason,
         (it.diffs || []).join(' | ')
       ]
-        .map(cell)
+        .map(csvCell)
         .join(';')
     );
   return '﻿' + rows.join('\r\n') + '\r\n';

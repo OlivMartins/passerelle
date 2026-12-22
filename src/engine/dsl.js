@@ -43,6 +43,7 @@ import {
   paramsInSQL,
   paramSource,
   restoreDeep,
+  restoreSQL,
   restoreTemplates
 } from './dsl-params.js';
 
@@ -912,7 +913,10 @@ function inList(ctx, lhs, values) {
   const threshold = Number(lists.threshold) || 0;
   const strings = unique.every(v => v[0] === "'");
   const integers = unique.every(v => /^-?\d+$/.test(v));
-  if (!threshold || unique.length <= threshold || !(strings || integers)) return `${lhs} IN (${unique.join(', ')})`;
+  // Une valeur remplie à l’exécution (modèle {{…}}) ne se range pas dans une table d’avance
+  const template = unique.some(v => v.includes('\uE000'));
+  if (!threshold || unique.length <= threshold || template || !(strings || integers))
+    return `${lhs} IN (${unique.join(', ')})`;
   const fingerprint = listFingerprint(unique);
   const name = (isObj(lists.names) && lists.names[fingerprint]) || `l_${fingerprint}`;
   const table = lists.table || `${ctx.cfg.clickhouse.database || 'default'}.passerelle_lists`;
@@ -4123,8 +4127,11 @@ function translateRequest(input, cfg, opts, columns) {
   // Modèles : marqueurs des littéraux → {nom:String} ; un marqueur hors littéral redevient lisible
   const grafana = !!opts.grafana;
   const finish = s =>
-    restoreTemplates(grafana ? bindGrafana(s, ctx.params, opts.variables) : bindParams(s, ctx.params), ctx.params);
-  const statementsOut = statements.map(s => ({ title: s.title, sql: finish(withClause(ctx, s.sql)) }));
+    restoreSQL(grafana ? bindGrafana(s, ctx.params, opts.variables) : bindParams(s, ctx.params), ctx.params);
+  const statementsOut = statements.map(s => ({
+    title: restoreTemplates(s.title, ctx.params),
+    sql: finish(withClause(ctx, s.sql))
+  }));
   // Le titre d’une instruction vient de la requête (nom d’agrégation) : il ne doit pas sortir de son commentaire
   const sql = statementsOut.map(s => `-- ${chComment(s.title)}\n${s.sql};`).join('\n\n');
   const params = (grafana ? grafanaParamsInSQL : paramsInSQL)(
@@ -4239,7 +4246,10 @@ function translateRequest(input, cfg, opts, columns) {
     statements: statementsOut,
     holes,
     lists,
-    notes: restoreDeep(ctx.notes.list, ctx.params),
+    // Le code d’une remarque se copie comme le reste du SQL : un modèle y est échappé pour l’endroit où il se trouve
+    notes: ctx.notes.list.map(n =>
+      Object.assign(restoreDeep(n, ctx.params), n.code ? { code: restoreSQL(n.code, ctx.params) } : {})
+    ),
     stats: ctx.stats,
     table,
     index,

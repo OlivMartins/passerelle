@@ -1,5 +1,5 @@
 /* Passerelle — moteur : objets sauvegardés Kibana (.ndjson) vers SQL, et inventaire de migration */
-import { clone, coverage, isObj, tableConfig, VERDICT_RANK, verdictOf, VERDICTS } from './base.js';
+import { chComment, clone, coverage, csvCell, isObj, tableConfig, VERDICT_RANK, verdictOf, VERDICTS } from './base.js';
 import { fieldType, indent, makeDslCtx, parseDateMath, rawAlias, resolveTable, translateDSL } from './dsl.js';
 import { frDuration } from './schema.js';
 import { kqlTranslate } from './kql.js';
@@ -2240,7 +2240,7 @@ export function addQuery(entry, src, cfg, decorate, board) {
     });
   if (decorate && r.statements && r.statements.length === 1) {
     const d = decorate(r.statements[0].sql);
-    if (d) q.sql = `-- ${r.statements[0].title}, avec la décision de la règle\n${d};`;
+    if (d) q.sql = `-- ${chComment(r.statements[0].title)}, avec la décision de la règle\n${d};`;
   }
   if (board) Object.assign(q, { shape: src.shape || null, statements: r.statements || [] });
   dslFields(src.dsl, entry.fields);
@@ -3632,10 +3632,6 @@ export function inventoryMarkdown(inv) {
   return L.join('\n');
 }
 export function inventoryCSV(inv) {
-  const q = v => {
-    const s = kbFlat(v);
-    return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
   const byKey = new Map(inv.entries.map(x => [x.key, x]));
   const rows = [
     [
@@ -3677,7 +3673,7 @@ export function inventoryCSV(inv) {
     ]);
   }
   // Point-virgule et BOM : le fichier s’ouvre tel quel dans un tableur réglé en français
-  return '\uFEFF' + rows.map(r => r.map(q).join(';')).join('\r\n') + '\r\n';
+  return '\uFEFF' + rows.map(r => r.map(v => csvCell(kbFlat(v))).join(';')).join('\r\n') + '\r\n';
 }
 // Feuille de style des rapports HTML (inventaire Kibana, watches) : thème clair et sombre
 export const KB_CSS = `:root{--bg:#fbfbf9;--fg:#1d1d1b;--muted:#6b6b66;--line:#e3e2dc;--card:#fff;--ready:#2f7d4f;--review:#b7791f;--todo:#c0392b;--unrec:#7a7a7a;--code:#f3f2ee}
@@ -3810,7 +3806,7 @@ export function inventorySQLFiles(inv) {
     let i = 2;
     while (used.has(name)) name = `${base}-${i++}`;
     used.add(name);
-    const head = `-- ${KB_TYPES[x.type]} : ${kbFlat(x.title)} (${x.id})\n-- Verdict : ${kbVerdict(x.verdict)}\n`;
+    const head = `-- ${KB_TYPES[x.type]} : ${kbFlat(x.title)} (${kbFlat(x.id)})\n-- Verdict : ${kbVerdict(x.verdict)}\n`;
     files.push({
       name: `${name}.sql`,
       content:

@@ -1,5 +1,5 @@
 /* Passerelle — moteur : aide aux cas « à reprendre » (filtres ruby de Logstash, scripts Painless) */
-import { segName, vq, vraw } from './base.js';
+import { csvCell, segName, vq, vraw } from './base.js';
 import { fieldSegs, rubyRe, vPathOf } from './logstash.js';
 import { eqFrDate, eqHtml, eqMd } from './equivalence.js';
 
@@ -1556,10 +1556,6 @@ export function assistReportMarkdown(rep) {
   return L.join('\n') + '\n';
 }
 export function assistReportCSV(rep) {
-  const cell = v => {
-    const s = String(v === undefined || v === null ? '' : v);
-    return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
   const rows = [['titre', 'source', 'etat', 'cas', 'origine', 'statut_cas', 'raison', 'ecarts'].join(';')];
   for (const it of rep.items) {
     const cases = it.cases && it.cases.length ? it.cases : [{}];
@@ -1575,7 +1571,7 @@ export function assistReportCSV(rep) {
           c.reason || it.reason,
           (it.diffs || []).join(' | ')
         ]
-          .map(cell)
+          .map(csvCell)
           .join(';')
       );
   }

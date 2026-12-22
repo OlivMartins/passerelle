@@ -475,10 +475,20 @@ export function chInt(v, what) {
 }
 /* Texte libre placé dans un commentaire SQL : il ne doit pas pouvoir le refermer */
 export function chComment(s) {
-  return String(s)
-    .replace(/\*\//g, '* /')
-    .replace(/[\r\n]+/g, ' ');
+  return oneLine(s).replace(/\*\//g, '* /');
 }
+/*
+ * Texte d’un commentaire, sur une seule ligne. U+0085, U+2028 et U+2029 comptent : Vector lit le YAML comme YAML 1.1, où
+ * ils finissent la ligne, et la suite sortirait du commentaire, voire du bloc.
+ */
+export function oneLine(s) {
+  return String(s).replace(/[\r\n\u0085\u2028\u2029]+/g, ' ');
+}
+// Caractères qui n’ont pas leur place bruts dans un fichier généré : contrôles, et fins de ligne de YAML 1.1
+const RAW_CONTROL = /[\u007f-\u009f\u2028\u2029\ufeff]/g;
+const hex4 = c => c.charCodeAt(0).toString(16).padStart(4, '0');
+// Chaîne JSON sans caractère de contrôle brut : lue de la même façon par YAML et par TOML, entre guillemets doubles
+export const quoteJSON = s => JSON.stringify(String(s)).replace(RAW_CONTROL, c => `\\u${hex4(c)}`);
 /*
  * Chaîne littérale VRL. Les guillemets doubles de VRL interpolent « {{ variable }} » : sans échappement, "a{{b" vaut
  * silencieusement "a" (Vector 0.59). Chaque accolade ouvrante suivie d’une autre devient \{, ce que VRL lit comme « { ».
@@ -486,14 +496,19 @@ export function chComment(s) {
 export const vq = s =>
   JSON.stringify(String(s))
     .replace(/\\u([0-9a-fA-F]{4})/g, '\\u{$1}')
+    .replace(RAW_CONTROL, c => `\\u{${hex4(c)}}`)
     .replace(/\{(?=\{)/g, '\\{');
 export const segName = x => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(x) ? x : vq(x));
-// Une expression régulière (r'…') reçoit les caractères de contrôle sous la forme \xNN : bruts, ils font refuser le YAML
+/*
+ * Motif VRL (r'…', ou s'…' pour grok). VRL y lit « \x » par paires et garde les deux caractères : une apostrophe seule
+ * s’écrit \', et une barre finale est doublée, sans quoi l’une ou l’autre fermerait la chaîne et la suite du motif
+ * deviendrait du code. Les caractères de contrôle prennent la forme \x{…} : bruts, ils font refuser le YAML.
+ */
 export const vraw = (s, pre) =>
-  `${pre}'${String(s).replace(/\\'/g, "\\\\'").replace(/'/g, "\\'")}'`.replace(
-    pre === 'r' || pre === 's' ? /[\x00-\x1f\x7f]/g : /(?!)/g,
-    c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`
-  );
+  `${pre}'${String(s)
+    .replace(/\\[\s\S]|\\$|'/g, m => (m === "'" ? "\\'" : m === '\\' ? '\\\\' : m))
+    .replace(/[\x00-\x1f]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
+    .replace(RAW_CONTROL, c => `\\x{${hex4(c)}}`)}'`;
 
 /* Analyse lexicale légère pour savoir si une expression SQL doit être parenthésée */
 export function scanTop(s, cb) {
@@ -645,6 +660,15 @@ function grokRegex(pattern, target, custom, depth) {
     }
     return `(?:${inner})`;
   });
+}
+/*
+ * Cellule d’un CSV destiné à un tableur. Un texte qui commence par =, +, - ou @ y serait lu comme une formule : une
+ * apostrophe en tête en fait un texte. Un nombre reste un nombre.
+ */
+export function csvCell(v) {
+  let s = String(v === undefined || v === null ? '' : v);
+  if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+(?:[.,]\d+)?$/.test(s)) s = `'${s}`;
+  return /[";\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 export function escRe(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

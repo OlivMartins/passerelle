@@ -4,10 +4,27 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ## Non publié
 
+**Un fichier piégé ne devient plus du code.** Un export, un pipeline ou une requête écrits par un tiers pouvaient glisser du SQL ou du VRL dans les fichiers générés (audit de sécurité n° 1, 5 et 6). Un nouveau banc le vérifie sur chaque chaîne et chaque clé des exemples.
+
 **Les tableaux de bord Kibana se voient, avant et après.** Un export déposé s’ouvre sur son rendu, et chaque panneau se compare entre Elasticsearch et ClickHouse.
+
+### Sécurité
+
+- **SQL.** Un modèle `{{…}}` placé dans un nom de champ, ou après une colonne dont le nom porte une apostrophe, était recopié tel quel dans la requête. Il est désormais échappé pour l’endroit où il se trouve, et les chaînes sont repérées par une lecture lexicale du SQL. Identifiants d’objets Kibana et de watches, valeur d’une condition et motifs d’index ne sortent plus de leur commentaire.
+- **VRL.** Un `id` de filtre Logstash sur deux lignes sortait de son commentaire, avec un verdict « Prête ». Trouvé par le banc : un motif où une barre précède une apostrophe (`\\'`) fermait l’expression régulière, et la suite devenait du code.
+- **YAML.** Vector lit le YAML 1.1, où U+0085, U+2028 et U+2029 finissent la ligne : la suite d’un texte recopié sortait du programme VRL et cassait la configuration. Une valeur qui porte un caractère de contrôle s’écrit entre guillemets doubles, échappée.
+- **CSV.** Un titre qui commence par `=`, `+`, `-` ou `@` n’est plus lu comme une formule par le tableur (inventaire Kibana, watches, `verify`, `assist`).
+- **La page ne donne plus la configuration du service sans jeton.** Dès qu’un jeton est configuré, elle s’ouvre avec les valeurs par défaut, le dit, et charge celle du service avec un jeton de portée `translate`, gardé en mémoire. Derrière un proxy de confiance qui transmet l’identité de l’utilisateur, rien ne change.
+
+### À savoir avant de mettre à jour
+
+- Service à jeton, sans proxy qui transmet l’identité : vos utilisateurs saisissent un jeton pour retrouver leurs tables dans la page (voir [INSTALL](docs/INSTALL.md)).
+- Un motif Logstash ou Painless qui écrit `\'` pour une apostrophe la reconnaît enfin : la traduction cherchait une barre en plus.
 
 ### Ajouté
 
+- **Banc d’injection** (`npm run test:injection`, dans `npm test` ; toutes les positions en CI) : chaque chaîne et chaque clé des cas et des exemples reçoit des charges, et un analyseur lexical indépendant du moteur vérifie qu’aucune ne devient du code.
+- **Contrôle de publication** (workflow « Publication ») : chaque jour, la version et les téléchargements annoncés par le README doivent exister. La release refuse une étiquette qui ne porte pas la version de `package.json`.
 - **Onglet « Rendu »** (Autres › Kibana), premier onglet d’un tableau de bord ou d’une visualisation : disposition de Kibana (`gridData`, sections), un graphique par panneau (courbes, aires, barres, secteurs, chiffres, cartes de chaleur, tableaux), infobulle, vue « Valeurs », thème sombre, téléphone. Le titre d’un panneau ouvre son SQL. Les données sont fictives tant qu’aucun rapport n’est chargé, et la page le dit.
 - **`passerelle verify dashboards export.ndjson --out rapport/`** : chaque panneau rejoué sur Elasticsearch et sur ClickHouse, filtres du tableau de bord compris, comparé par le comparateur du banc, puis dessiné côte à côte dans un rapport HTML autonome. Le JSON du rapport s’ouvre dans la page. `--no-es` : ClickHouse seul ; `--title` : un tableau de bord. Codes de sortie de `verify`.
 - **Banc des tableaux de bord** (`npm run test:boards`), joué par la CI contre les trois versions d’Elasticsearch, avec deux contre-épreuves.
@@ -15,12 +32,14 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ### Corrigé
 
+- Une longue liste qui contient un modèle `{{…}}` n’est plus rangée dans une table nommée : la valeur n’est connue qu’à l’exécution.
+- « Log vers Vector » : un horodatage illisible dans l’échantillon ne fait plus échouer la traduction.
 - **`verify queries` compare enfin les panneaux d’un export Kibana** : leur période (`{{time_from}}`, `{{time_to}}`) reçoit la fenêtre comparée. Ils étaient tous « non comparés » (14 requêtes sur 19 dans l’exemple).
 - `verify queries` : des documents dont le SQL ne rend pas `_id` sont « non concluants », plus « différents ».
 
 ### À savoir
 
-- Poids de la page : +57 Ko (budget porté à 1 510 000 octets).
+- Poids de la page : +61 Ko (budget porté à 1 513 000 octets).
 - Centiles sur peu de documents : Elasticsearch 8 et suivants n’interpolent pas comme `quantilesTDigest` (5 % d’écart mesuré sur 50 documents). Le panneau est « non concluant », avec la raison, quand `quantilesExactInclusive` retrouve la valeur d’Elasticsearch.
 - Le groupe « Autres », la sélection enregistrée des contrôles et les décalages temporels de Lens ne sont pas rejoués.
 

@@ -1,5 +1,5 @@
 /* Passerelle — moteur : watches Elasticsearch (Watcher) → SQL ClickHouse et rapport de migration */
-import { chStr, coverage, escRe, isObj, verdictOf } from './base.js';
+import { chComment, chStr, coverage, csvCell, escRe, isObj, verdictOf } from './base.js';
 import { preprocessDSL, rawAlias, translateDSL } from './dsl.js';
 import { aihEntryHoles } from './aihelp/collect.js';
 import {
@@ -1360,7 +1360,7 @@ function analyzeWatch(item, cfg) {
         error: null,
         sentence: `Décision : ${d.text}.`,
         parameters: r.parameters || [],
-        sql: `-- Condition : ${d.text}\n${d.sql};`
+        sql: `-- Condition : ${chComment(d.text)}\n${d.sql};`
       });
     }
   }
@@ -1709,10 +1709,6 @@ export function watcherReportMarkdown(rep) {
   return L.join('\n');
 }
 export function watcherReportCSV(rep) {
-  const q = v => {
-    const s = kbFlat(v);
-    return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
   const rows = [
     [
       'Identifiant',
@@ -1756,7 +1752,7 @@ export function watcherReportCSV(rep) {
         .join(' ; ')
     ]);
   }
-  return '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n') + '\r\n';
+  return '﻿' + rows.map(r => r.map(v => csvCell(kbFlat(v))).join(';')).join('\r\n') + '\r\n';
 }
 export function watcherReportHTML(rep, title) {
   const s = rep.summary;
@@ -1857,7 +1853,7 @@ export function watcherSQLFiles(rep) {
     let i = 2;
     while (used.has(name)) name = `${base}-${i++}`;
     used.add(name);
-    const head = `-- Watch : ${kbFlat(x.title)} (${x.id})\n-- Verdict : ${kbVerdict(x.verdict)}\n-- Planification : ${kbFlat(x.schedule ? x.schedule.text : '')}${watchCron(x) ? ` — cron ${watchCron(x)}` : ''}\n-- Condition : ${kbFlat(x.condition)}\n`;
+    const head = `-- Watch : ${kbFlat(x.title)} (${kbFlat(x.id)})\n-- Verdict : ${kbVerdict(x.verdict)}\n-- Planification : ${kbFlat(x.schedule ? x.schedule.text : '')}${watchCron(x) ? ` — cron ${kbFlat(watchCron(x))}` : ''}\n-- Condition : ${kbFlat(x.condition)}\n`;
     files.push({
       name: `${name}.sql`,
       content:
