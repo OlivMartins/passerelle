@@ -6,6 +6,7 @@ import path from 'node:path';
 import sea from 'node:sea';
 import { parseArgs as utilParseArgs } from 'node:util';
 import {
+  chComment,
   aihFill,
   aihReadAcceptance,
   anReport,
@@ -208,7 +209,13 @@ function loadUIHtml() {
 function buildUI(cfg) {
   const raw = loadUIHtml();
   const data = JSON.stringify(publicConfig(cfg)).replace(/</g, '\\u003c');
-  const html = raw.replace('<script>', `<script type="application/json" id="server-config">${data}</script>\n<script>`);
+  // Deux pages : avec la configuration, ou sans elle, et l’interface propose alors de la charger avec un jeton
+  const page = (attr, json) =>
+    raw.replace(
+      '<script>',
+      () => `<script type="application/json" id="server-config"${attr}>${json}</script>\n<script>`
+    );
+  const html = page('', data);
   const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
     .map(m => m[1])
     // AI help : le module chargé à la demande s’exécute comme un script en ligne, autorisé par son empreinte
@@ -224,7 +231,7 @@ function buildUI(cfg) {
     "form-action 'none'",
     "frame-ancestors 'none'"
   ].join('; ');
-  return { html, csp };
+  return { html, locked: page(' data-locked="1"', '{}'), csp };
 }
 
 /* ---------- Outils HTTP ---------- */
@@ -275,6 +282,9 @@ function isLoopback(host) {
 function crossSiteRefusal(req, rt) {
   const site = req.headers['sec-fetch-site'];
   if (site === 'cross-site' || site === 'same-site') return 'requête intersite refusée';
+  return localRefusal(req, rt);
+}
+function localRefusal(req, rt) {
   if (rt.authRequired) return '';
   // Sans jeton, la connexion elle-même doit venir de la boucle locale : l’en-tête Host est écrit par le client,
   // il n’arrête qu’un navigateur (DNS rebinding), pas un client du réseau (audit de sécurité n° 2)
@@ -285,6 +295,17 @@ function crossSiteRefusal(req, rt) {
   return isLoopback(host)
     ? ''
     : 'sans jeton configuré (PASSERELLE_TOKEN ou server.tokens), l’API ne répond qu’aux requêtes adressées à localhost, 127.0.0.1 ou [::1]';
+}
+
+/*
+ * La page est servie à tous, mais sa configuration nomme des tables, des adresses et des comptes : elle ne part qu’à qui
+ * la lirait par /v1/config (jeton de portée translate), ou à un utilisateur que le proxy de confiance a authentifié.
+ */
+function mayReadConfig(req, rq, rt) {
+  if (!rt.authRequired) return !localRefusal(req, rt);
+  if (rq.identity) return true;
+  const a = opsAuth(req, rt);
+  return a.ok && a.scopes.has('translate');
 }
 
 /* ---------- Validation par les moteurs réels ---------- */
@@ -517,8 +538,9 @@ function serve(opts) {
     };
     try {
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html'))
-        return send(res, 200, ui.html, {
+        return send(res, 200, mayReadConfig(req, rq, rt) ? ui.html : ui.locked, {
           'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'private, no-cache',
           'content-security-policy': ui.csp
         });
       if (req.method === 'GET' && url.pathname === '/ui/aihelp.js')
@@ -1209,11 +1231,11 @@ function batch(kind, o) {
     if (VERDICT_RANK[verdict] >= threshold) failing++;
     const params =
       kind === 'dsl' && r.parameters.length
-        ? `-- Paramètres : ${r.parameters.map(p => `{${p.name}} ← ${p.source}`).join(', ')}\n`
+        ? `-- Paramètres : ${chComment(r.parameters.map(p => `{${p.name}} ← ${p.source}`).join(', '))}\n`
         : '';
     const content =
       kind === 'dsl'
-        ? `-- Traduit par Passerelle ${VERSION} depuis ${path.basename(f)}\n-- Table ClickHouse : ${r.table}\n-- Verdict : ${VERDICTS[verdict]}\n${params}\n${r.sql}\n`
+        ? `-- Traduit par Passerelle ${VERSION} depuis ${chComment(path.basename(f))}\n-- Table ClickHouse : ${r.table}\n-- Verdict : ${VERDICTS[verdict]}\n${params}\n${r.sql}\n`
         : r[fmt];
     const summary = `${VERDICTS[verdict]} : ${cov.percent} % traduit, ${r.stats.approx} à vérifier, ${r.stats.ko} à reprendre`;
     if (o.out) {
@@ -1407,7 +1429,7 @@ function schemaAnalyzers(o) {
             .filter(p => p.plan.ddl)
             .map(
               p =>
-                `-- ${p.plan.table} · ${p.plan.field} · analyseur ${p.plan.name} (${VERDICTS[rep.verdict === p.plan.verdict ? p.plan.verdict : p.plan.verdict]})\n${p.plan.ddl.join('\n')}\n`
+                `-- ${chComment(`${p.plan.table} · ${p.plan.field} · analyseur ${p.plan.name}`)} (${VERDICTS[rep.verdict === p.plan.verdict ? p.plan.verdict : p.plan.verdict]})\n${p.plan.ddl.join('\n')}\n`
             )
             .join('\n')
         : rep.markdown;

@@ -32,6 +32,14 @@
   <main>
     <div class="mobile-brand"><svg width="26" height="26" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="8" fill="var(--ink)"/><path d="M6 22h22" stroke="var(--signal)" stroke-width="2.4" stroke-linecap="round"/><path d="M8 22c3-7 6-10 9-10s6 3 9 10" fill="none" stroke="var(--panel)" stroke-width="2" stroke-linecap="round"/></svg>Passerelle</div>
 
+    <!-- Page d’un service à jeton : sa configuration (tables, colonnes) se charge avec un jeton, gardé en mémoire -->
+    <form class="cfg-lock" id="cfg-lock" hidden>
+      <p><b>Configuration par défaut.</b> Celle de ce service (tables, colonnes) demande un jeton.</p>
+      <input type="password" autocomplete="off" placeholder="Jeton de l’API (portée translate)" aria-label="Jeton de l’API, portée translate">
+      <button class="btn" type="submit">Charger</button>
+      <button class="icon-btn" type="button" data-act="cfg-lock-close" aria-label="Garder la configuration par défaut">×</button>
+    </form>
+
     <!-- Accueil : une barre de recherche. La demande, le contenu collé ou le fichier déposé mènent à la bonne section -->
     <section class="view scroll" id="view-home" hidden>
       <div class="home">

@@ -227,7 +227,7 @@ server {
 }
 ```
 
-L’interface ne contient aucun secret, car la configuration diffusée masque les mots de passe. Elle est donc servie sans jeton. Pour en restreindre l’accès, placez une authentification SSO devant le proxy, par exemple oauth2-proxy.
+L’interface est servie sans jeton, mais, dès qu’un jeton est configuré, **sans la configuration du service** : celle-ci masque les mots de passe, mais nomme des tables, des adresses et des comptes. L’utilisateur la charge depuis la page, avec un jeton de portée `translate`, gardé en mémoire le temps de l’onglet ; sinon, la page traduit avec les valeurs par défaut et le dit. Derrière un proxy de confiance qui transmet l’[identité](#identité-transmise-par-le-reverse-proxy) de l’utilisateur, la page arrive avec sa configuration. Pour restreindre l’accès à la page elle-même, placez une authentification SSO devant le proxy, par exemple oauth2-proxy.
 
 ## Watches d’un cluster
 

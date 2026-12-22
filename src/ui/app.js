@@ -328,15 +328,15 @@ function makeEditor(host, lang, label, placeholder, onInput) {
 
 /* ---------- État ---------- */
 // En mode serveur, la configuration de référence est fournie par le binaire (sans secrets en clair)
+const SERVER_EL = document.getElementById('server-config');
 const SERVER_CFG = (() => {
   try {
-    const el = document.getElementById('server-config');
-    return el ? JSON.parse(el.textContent) : null;
+    return SERVER_EL ? JSON.parse(SERVER_EL.textContent) : null;
   } catch {
     return null;
   }
 })();
-const BASE_CFG = SERVER_CFG ? mergeConfig(DEFAULT_CONFIG, SERVER_CFG) : DEFAULT_CONFIG;
+let BASE_CFG = SERVER_CFG ? mergeConfig(DEFAULT_CONFIG, SERVER_CFG) : DEFAULT_CONFIG;
 let cfg = mergeConfig(BASE_CFG, store.get(SERVER_CFG ? 'config-srv' : 'config', {}));
 const CFG_KEY = SERVER_CFG ? 'config-srv' : 'config';
 const S = {
@@ -1445,6 +1445,33 @@ function configChanged() {
     run('logs');
     runKibana();
   }, 250);
+}
+// Service à jeton : la page arrive sans sa configuration, qui se charge par l’API. Le jeton n’est gardé nulle part.
+function setupConfigLock() {
+  const form = $('#cfg-lock');
+  form.hidden = !(SERVER_EL && SERVER_EL.dataset.locked);
+  $('[data-act="cfg-lock-close"]', form).addEventListener('click', () => (form.hidden = true));
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const field = $('input', form);
+    const token = field.value.trim();
+    if (!token) return field.focus();
+    try {
+      const r = await fetch('/v1/config', { headers: { authorization: `Bearer ${token}` } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      BASE_CFG = mergeConfig(DEFAULT_CONFIG, j);
+      cfg = mergeConfig(BASE_CFG, {});
+      form.hidden = true;
+      renderConfigForm();
+      for (const k of ['dsl', 'ls', 'ingest', 'logs']) run(k);
+      runKibana();
+      toast('Configuration du service chargée');
+    } catch (err) {
+      toast(`Configuration non chargée : ${err.message}`, 5000);
+      field.select();
+    }
+  });
 }
 function importConfig(f) {
   try {
@@ -3724,6 +3751,7 @@ setupIngest();
 setupKibana();
 setupTools();
 setupConfig();
+setupConfigLock();
 setupHome();
 setupLot();
 run('dsl');
