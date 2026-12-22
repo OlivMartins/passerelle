@@ -34,6 +34,9 @@ jobs:
       # npm test regroupe les positions de même forme ; ici, chaque chaîne et chaque clé des exemples et des bancs
       - name: Injection (toutes les positions)
         run: npm run test:injection -- --tout
+      # Un export Kibana de 30 Mio : /healthz répond, la mémoire tient sous le plafond de l'unité systemd
+      - name: Charge (gros export)
+        run: npm run test:charge
       - run: npm run build:ui
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !inputs.ref }}

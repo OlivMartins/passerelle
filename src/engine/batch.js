@@ -43,7 +43,8 @@ export const BATCH_SECTIONS = {
   analyzers: { dir: 'analyseurs', label: 'Autres › Analyseurs' }
 };
 
-const pretty = n => (n >= 1024 * 1024 ? `${Math.round(n / (1024 * 1024))} Mio` : `${Math.round(n / 1024)} Kio`);
+export const fileSize = n =>
+  n >= 1024 * 1024 ? `${Math.round(n / (1024 * 1024))} Mio` : `${Math.round(n / 1024)} Kio`;
 
 /*
  * Un fichier avant lecture : rend la raison de l’écarter, ou '' pour le lire.
@@ -59,7 +60,7 @@ export function batchSkip(path, size, folder) {
   if (folder && !BATCH_EXTENSIONS.includes((/\.([^.]+)$/.exec(name) || [])[1]?.toLowerCase()))
     return 'extension non lue dans un dossier';
   if (size > BATCH_LIMITS.fileBytes)
-    return `trop volumineux (${pretty(size)}, ${pretty(BATCH_LIMITS.fileBytes)} au plus)`;
+    return `trop volumineux (${fileSize(size)}, ${fileSize(BATCH_LIMITS.fileBytes)} au plus)`;
   if (!size) return 'vide';
   return '';
 }
@@ -140,7 +141,7 @@ const cell = s =>
  * Rend { counts, markdown }.
  */
 export function batchReport(rows, meta) {
-  const counts = { ready: 0, review: 0, todo: 0, unrecognized: 0, skipped: 0 };
+  const counts = { ready: 0, review: 0, todo: 0, unrecognized: 0, skipped: 0, pending: 0 };
   rows.forEach(r => {
     counts[r.kind ? r.verdict : 'skipped']++;
   });

@@ -17,6 +17,7 @@ import {
   configToYAML,
   coverage,
   DEFAULT_CONFIG,
+  fileSize,
   grafanaDashboard,
   grafanaReportMarkdown,
   INTENT_MAX_CHARS,
@@ -53,12 +54,17 @@ import {
   watcherTranslate
 } from '../engine/index.js';
 // Les exemples (examples/) sont lus à la construction, par scripts/bundle.mjs
+import { inventoryAsync, inventoryStop, inventoryWorker, isLarge } from './inventaire.js';
 import EXAMPLES from 'passerelle:examples';
+
+// Ce script sert aussi de travailleur pour les gros exports : sans document, il s’arrête ici
+if (typeof document === 'undefined') inventoryWorker();
 
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const verdictLabel = v => VERDICTS[v].charAt(0).toUpperCase() + VERDICTS[v].slice(1);
+const verdictLabel = v =>
+  v === 'pending' ? 'Calcul en cours' : VERDICTS[v].charAt(0).toUpperCase() + VERDICTS[v].slice(1);
 /*
  * AI help : les trous d’une traduction (moteur, aihelp/holes.js). La ligne d’un trou est soulignée dans le code produit,
  * avec la raison du traducteur au survol ; le bandeau du verdict compte les trous.
@@ -288,7 +294,9 @@ function makeEditor(host, lang, label, placeholder, onInput) {
     pre.scrollLeft = ta.scrollLeft;
   };
   const render = () => {
-    code.innerHTML = hl(ta.value, lang) + '\n\n';
+    const plain = ta.value.length > 512 * 1024;
+    host.classList.toggle('plain', plain);
+    code.innerHTML = plain ? '' : hl(ta.value, lang) + '\n\n';
     sync();
   };
   ta.addEventListener('input', () => {
@@ -323,6 +331,11 @@ function makeEditor(host, lang, label, placeholder, onInput) {
     },
     focus() {
       ta.focus();
+    },
+    // Champ en lecture seule, avec la raison ; '' le rend modifiable
+    lock(why) {
+      ta.readOnly = !!why;
+      ta.placeholder = why || placeholder;
     }
   };
 }
@@ -2150,31 +2163,69 @@ const kbFileStatus = f => {
   }
 };
 
+// Au-delà, le champ de texte n’affiche pas le fichier : le poser puis le mettre en page fige l’onglet
+const KB_SHOWN = 4 * 1024 * 1024;
+function kbShowSource() {
+  const st = S.kibana;
+  const f = st.files[st.active];
+  const hidden = f.text.length > KB_SHOWN;
+  st.ed.value = hidden ? '' : f.text;
+  st.ed.lock(
+    hidden ? `${f.name} : ${fileSize(f.text.length)}, trop long pour être affiché ici. Il est traduit en entier.` : ''
+  );
+}
 function runKibana(pulse) {
   const st = S.kibana;
   const files = st.files.filter(f => f.text.trim());
   const before = st.inv ? st.inv.summary.queries + ':' + st.inv.summary.objects : '';
   st.inv = null;
   st.error = null;
+  st.pending = null;
+  st.stopped = false;
+  const done = inv => {
+    if (!inv.summary.objects && !Object.keys(inv.source.ignored).length)
+      st.error = `Aucun objet sauvegardé lisible${inv.source.errors.length ? ` (${inv.source.errors[0]})` : ''}.`;
+    else st.inv = inv;
+  };
+  const failed = e => {
+    st.error = `Erreur interne de l’inventaire : ${e.message}`;
+  };
+  const finish = () => {
+    st.byKey = new Map(st.inv ? st.inv.entries.map(x => [x.key, x]) : []);
+    if (st.inv && st.sel !== KB_OVERVIEW && !kbEntry(st.sel)) st.sel = kbDefault();
+    renderKibana();
+    if (pulse && st.inv && before !== st.inv.summary.queries + ':' + st.inv.summary.objects) pulseSeam('kibana');
+  };
+  // Plusieurs exports (un par espace) : réunis, un objet présent deux fois compte une fois
+  if (files.length && isLarge(files)) {
+    const mine = { size: files.reduce((n, f) => n + f.text.length, 0) };
+    st.pending = mine;
+    finish();
+    inventoryAsync(files, cfg)
+      .then(inv => {
+        if (st.pending === mine && inv) done(inv);
+      }, failed)
+      .then(() => {
+        if (st.pending !== mine) return;
+        st.pending = null;
+        finish();
+      });
+    return;
+  }
   if (files.length) {
     try {
-      // Plusieurs exports (un par espace) : réunis, un objet présent deux fois compte une fois
-      const inv = kibanaInventory(
-        files.map(f => f.text),
-        cfg,
-        { names: files.map(f => f.name) }
+      done(
+        kibanaInventory(
+          files.map(f => f.text),
+          cfg,
+          { names: files.map(f => f.name) }
+        )
       );
-      if (!inv.summary.objects && !Object.keys(inv.source.ignored).length)
-        st.error = `Aucun objet sauvegardé lisible${inv.source.errors.length ? ` (${inv.source.errors[0]})` : ''}.`;
-      else st.inv = inv;
     } catch (e) {
-      st.error = `Erreur interne de l’inventaire : ${e.message}`;
+      failed(e);
     }
   }
-  st.byKey = new Map(st.inv ? st.inv.entries.map(x => [x.key, x]) : []);
-  if (st.sel !== KB_OVERVIEW && !kbEntry(st.sel)) st.sel = kbDefault();
-  renderKibana();
-  if (pulse && st.inv && before !== st.inv.summary.queries + ':' + st.inv.summary.objects) pulseSeam('kibana');
+  finish();
 }
 // Premier tableau de bord de l’export, sinon la vue d’ensemble
 function kbDefault() {
@@ -2301,6 +2352,7 @@ function renderKibana() {
   renderKbOut(view);
 }
 
+const KB_ROWS = 400;
 function renderKbBrowse(view) {
   const st = S.kibana;
   const inv = st.inv;
@@ -2309,9 +2361,11 @@ function renderKbBrowse(view) {
   $('.kb-search', view).hidden = !inv || !inv.entries.length;
   if (!inv) {
     stats.hidden = true;
-    tree.innerHTML = st.error
-      ? `<div class="empty"><strong>Aucun objet à afficher</strong><span>Passez sur NDJSON pour voir le fichier lu.</span></div>`
-      : `<div class="empty"><strong>Aucun export</strong><span>Déposez ici un fichier .ndjson exporté de Kibana, ou chargez un exemple.</span><div class="row">${EXAMPLES.kibana.map((e, i) => `<button class="btn" type="button" data-load-example="${i}">${esc(e.title)}</button>`).join('')}</div></div>`;
+    tree.innerHTML = st.pending
+      ? ''
+      : st.error
+        ? `<div class="empty"><strong>Aucun objet à afficher</strong><span>Passez sur NDJSON pour voir le fichier lu.</span></div>`
+        : `<div class="empty"><strong>Aucun export</strong><span>Déposez ici un fichier .ndjson exporté de Kibana, ou chargez un exemple.</span><div class="row">${EXAMPLES.kibana.map((e, i) => `<button class="btn" type="button" data-load-example="${i}">${esc(e.title)}</button>`).join('')}</div></div>`;
     return;
   }
   const s = inv.summary;
@@ -2332,11 +2386,22 @@ function renderKbBrowse(view) {
     `<button type="button" class="kb-row overview" role="option" data-key="${KB_OVERVIEW}" aria-selected="${st.sel === KB_OVERVIEW}" tabindex="-1"><i class="dot v-${worstOf(Object.keys(b).filter(k => b[k]))}"></i><span class="kb-name"><b>Vue d’ensemble</b><small>Inventaire, prérequis, points à reprendre</small></span><span></span></button>`
   ];
   const dashRows = [];
+  // Au-delà de quelques centaines d’objets, seuls les panneaux du tableau choisi sont dépliés, et la liste est bornée :
+  // des milliers de lignes figeaient l’onglet à chaque clic
+  const many = inv.entries.length > KB_ROWS;
+  const more = n =>
+    n > 0 ? `<p class="kb-none">${nb(n, 'autre', 'autres')} : cherchez par titre pour les trouver.</p>` : '';
+  const cur0 = kbEntry(st.sel);
+  let hiddenDashes = 0;
   for (const d of dashes) {
     const kids = kbKids(d);
-    const shown = match(d) ? kids : kids.filter(match);
-    if (match(d) || shown.length) dashRows.push(row(d), ...shown.map(k => row(k, true)));
+    const open = !many || d === cur0 || (cur0 && cur0.parent === d.key) || kids.includes(cur0);
+    const shown = match(d) ? (open ? kids : []) : kids.filter(match);
+    if (!match(d) && !shown.length) continue;
+    if (dashRows.length >= KB_ROWS && !open) hiddenDashes++;
+    else dashRows.push(row(d), ...shown.map(k => row(k, true)));
   }
+  if (hiddenDashes) dashRows.push(more(hiddenDashes));
   if (dashRows.length)
     html.push(`<div class="kb-group"><span>Tableaux de bord</span><span>${dashes.length}</span></div>`, ...dashRows);
   const loose = inv.entries.filter(x => x.type !== 'dashboard' && !x.parent && !(x.usedBy || []).length);
@@ -2344,7 +2409,8 @@ function renderKbBrowse(view) {
   if (looseShown.length)
     html.push(
       `<div class="kb-group"><span>${dashes.length ? 'Hors tableau de bord' : 'Objets'}</span><span>${loose.length}</span></div>`,
-      ...looseShown.map(x => row(x))
+      ...looseShown.slice(0, KB_ROWS).map(x => row(x)),
+      more(looseShown.length - KB_ROWS)
     );
   if (q && !dashRows.length && !looseShown.length)
     html.push(`<p class="kb-none">Aucun titre ne contient « ${esc(st.filter.trim())} ».</p>`);
@@ -2464,6 +2530,13 @@ function renderKbOut(view) {
   if (!st.inv) {
     tabs.hidden = true;
     foot.hidden = true;
+    if (st.pending || st.stopped) {
+      v.hidden = true;
+      out.innerHTML = st.pending
+        ? `<div class="empty" role="status"><strong>Calcul en cours</strong><span>${fileSize(st.pending.size)} à traduire, dans votre navigateur : comptez ${Math.max(1, Math.round((st.pending.size / 1048576) * 0.7))} s environ. La page reste utilisable.</span><div class="row"><button class="btn" type="button" data-kb-stop>Arrêter</button></div></div>`
+        : '<div class="empty"><strong>Calcul arrêté</strong><span>L’export est toujours là.</span><div class="row"><button class="btn primary" type="button" data-kb-retry>Traduire</button></div></div>';
+      return;
+    }
     if (!st.error) {
       v.hidden = true;
       out.innerHTML = `<div class="empty"><strong>Aucun tableau de bord à traduire</strong><span>Déposez un export .ndjson de Kibana (objets enregistrés, avec les objets liés) : chaque panneau donne ses requêtes SQL.</span><div class="row">${EXAMPLES.kibana.map((e, i) => `<button class="btn" type="button" data-load-example="${i}">${esc(e.title)}</button>`).join('')}</div></div>`;
@@ -2535,7 +2608,14 @@ function kbQueriesHTML(sel, what) {
     parts.push(
       '<p class="kb-hint">Ce que Kibana envoie à Elasticsearch pour cet affichage, reconstitué depuis l’export. {{time_from}} et {{time_to}} tiennent la place de la période choisie ; ils deviennent les paramètres {time_from:String} et {time_to:String} du SQL.</p>'
     );
-  for (const g of sel.groups) {
+  // La vue d’ensemble d’un gros export porte des milliers de requêtes : les premières seulement, l’archive les a toutes
+  const groups = sel.groups.slice(0, KB_ROWS);
+  const left = sel.groups.length - groups.length;
+  if (left)
+    parts.push(
+      `<p class="kb-hint">Les ${groups.length} premiers objets sont affichés. ${nb(left, 'autre est', 'autres sont')} dans l’archive (Télécharger).</p>`
+    );
+  for (const g of groups) {
     if (multi) {
       const path = g.path && g.x.parent && kbEntry(g.x.parent) ? `${kbEntry(g.x.parent).title} › ` : '';
       parts.push(
@@ -2668,7 +2748,7 @@ function addKibanaFiles(files) {
   st.sel = null;
   st.filter = '';
   $('#kb [data-role="filter"]').value = '';
-  st.ed.value = st.files[st.active].text;
+  kbShowSource();
   runKibana(true);
 }
 function loadKibanaExample(i) {
@@ -2678,7 +2758,7 @@ function loadKibanaExample(i) {
   st.files = [{ name: e.file, text: e.text, example: true }];
   st.active = 0;
   st.sel = null;
-  st.ed.value = e.text;
+  kbShowSource();
   runKibana(true);
 }
 function setupKibana() {
@@ -2736,15 +2816,26 @@ function setupKibana() {
   });
   view.addEventListener('click', e => {
     const t = e.target.closest(
-      '[data-bd],[data-bd-side],[data-bd-table],[data-key],[data-go],[data-tab],[data-mode],[data-file],[data-close],[data-kb-copy],[data-kb-bench],[data-load-example]'
+      '[data-bd],[data-bd-side],[data-bd-table],[data-key],[data-go],[data-tab],[data-mode],[data-file],[data-close],[data-kb-copy],[data-kb-bench],[data-load-example],[data-kb-stop],[data-kb-retry]'
     );
     if (!t) return;
+    if (t.dataset.kbStop !== undefined) {
+      st.pending = null;
+      st.stopped = true;
+      inventoryStop();
+      renderKibana();
+      return;
+    }
+    if (t.dataset.kbRetry !== undefined) {
+      runKibana(true);
+      return;
+    }
     if (t.dataset.close !== undefined) {
       e.stopPropagation();
       st.files.splice(+t.dataset.close, 1);
       if (!st.files.length) st.files.push({ name: 'export.ndjson', text: '' });
       st.active = Math.min(st.active, st.files.length - 1);
-      st.ed.value = st.files[st.active].text;
+      kbShowSource();
       runKibana(true);
       return;
     }
@@ -3217,13 +3308,34 @@ function setupHome() {
  * Un passerelle.yaml dans un lot n’est pas importé : la configuration se change sur sa page, explicitement.
  */
 const LOT = { rows: [], root: '', schema: null };
+const kbVerdict = inv => (inv.entries.length ? worstOf(inv.entries.map(e => e.verdict)) : 'unrecognized');
+// Verdict de chaque fichier du lot. Un gros export Kibana a le sien plus tard, sans bloquer les autres.
+function lotJudge() {
+  const { rows } = LOT;
+  for (const r of rows) {
+    if (!r.kind) continue;
+    if (r.kind !== 'kibana' || !isLarge([r.file])) {
+      r.verdict = lotVerdict(r.kind, r.file);
+      continue;
+    }
+    r.verdict = 'pending';
+    inventoryAsync([r.file], cfg).then(
+      inv => {
+        if (LOT.rows !== rows) return;
+        r.verdict = inv ? kbVerdict(inv) : 'unrecognized';
+        renderLot();
+      },
+      () => {
+        r.verdict = 'unrecognized';
+        if (LOT.rows === rows) renderLot();
+      }
+    );
+  }
+}
 function lotVerdict(kind, f) {
   try {
     if (BENCH[kind]) return verdictOf(translate(kind, f));
-    if (kind === 'kibana') {
-      const inv = kibanaInventory([f.text], cfg, { names: [f.name] });
-      return inv.entries.length ? worstOf(inv.entries.map(e => e.verdict)) : 'unrecognized';
-    }
+    if (kind === 'kibana') return kbVerdict(kibanaInventory([f.text], cfg, { names: [f.name] }));
     const r = TOOLS[kind].run(f.text);
     return r.error ? 'unrecognized' : r.verdict || 'review';
   } catch {
@@ -3265,7 +3377,6 @@ function openLot(all, refusedAll) {
     else if (k === 'kibana') addKibanaFiles(list);
     else S.tools.texts[k] = list[list.length - 1].text;
   }
-  for (const r of rows) if (r.kind) r.verdict = lotVerdict(r.kind, r.file);
   refused.forEach(x => rows.push({ name: x.name, reason: x.reason }));
   // Par section, dans l’ordre de la page, puis par nom ; les fichiers écartés à la fin
   const order = Object.keys(BATCH_SECTIONS);
@@ -3273,6 +3384,7 @@ function openLot(all, refusedAll) {
   rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'fr'));
   LOT.rows = rows;
   LOT.root = root;
+  lotJudge();
   renderLot();
   show('lot');
 }
@@ -3284,7 +3396,7 @@ function renderLot() {
     ? `Lot « ${LOT.root} » : ${n} fichier${n > 1 ? 's' : ''}`
     : `Lot de ${n} fichier${n > 1 ? 's' : ''}`;
   $('[data-role="lot-sub"]', view).textContent =
-    `${counts.ready} prêt${counts.ready > 1 ? 's' : ''}, ${counts.review} à vérifier, ${counts.todo} à reprendre, ${counts.unrecognized} non reconnu${counts.unrecognized > 1 ? 's' : ''}, ${counts.skipped} écarté${counts.skipped > 1 ? 's' : ''}.`;
+    `${counts.ready} prêt${counts.ready > 1 ? 's' : ''}, ${counts.review} à vérifier, ${counts.todo} à reprendre, ${counts.unrecognized} non reconnu${counts.unrecognized > 1 ? 's' : ''}, ${counts.skipped} écarté${counts.skipped > 1 ? 's' : ''}${counts.pending ? `, ${counts.pending} en cours de calcul` : ''}.`;
   const total = n - counts.skipped || 1;
   $('[data-role="lot-gauge"]', view).innerHTML =
     `<span class="c-ok" style="width:${(100 * counts.ready) / total}%"></span><span class="c-approx" style="width:${(100 * counts.review) / total}%"></span><span class="c-ko" style="width:${(100 * (counts.todo + counts.unrecognized)) / total}%"></span>`;
@@ -3300,7 +3412,7 @@ function renderLot() {
   if (LOT.schema)
     $('span', box).innerHTML =
       `<b>Schéma du lot appliqué :</b> ${LOT.schema.tables.map(t => `<code>${esc(t.name)}</code> (${t.columns} colonne${t.columns > 1 ? 's' : ''})`).join(', ')}. Les traductions suivent le type réel des colonnes.`;
-  $('[data-act="lot-zip"]', view).disabled = !LOT.rows.some(r => r.kind);
+  $('[data-act="lot-zip"]', view).disabled = !LOT.rows.some(r => r.kind) || LOT.rows.some(r => r.verdict === 'pending');
 }
 // Ouvre un fichier du lot dans sa section
 function lotOpen(i) {
@@ -3326,7 +3438,7 @@ function lotOpen(i) {
   show('tools');
 }
 // L’archive du lot : un dossier par section (ses traductions, ses remarques), le rapport, la configuration
-function lotZip() {
+async function lotZip() {
   const files = [];
   const kinds = [...new Set(LOT.rows.filter(r => r.kind).map(r => r.kind))];
   for (const k of kinds) {
@@ -3335,11 +3447,14 @@ function lotZip() {
     let part = [];
     if (BENCH[k]) part = kindFiles(k, list);
     else if (k === 'kibana') {
-      const inv = kibanaInventory(
-        list.map(f => f.text),
-        cfg,
-        { names: list.map(f => f.name) }
-      );
+      const inv = isLarge(list)
+        ? await inventoryAsync(list, cfg)
+        : kibanaInventory(
+            list.map(f => f.text),
+            cfg,
+            { names: list.map(f => f.name) }
+          );
+      if (!inv) return;
       part = inventorySQLFiles(inv)
         .map(f => ({ name: `sql/${f.name}`, content: f.content }))
         .concat([
@@ -3371,7 +3486,7 @@ function setupLot() {
     else if (b.dataset.act === 'lot-schema-off') {
       useConfig(LOT.schema.before);
       LOT.schema = null;
-      for (const r of LOT.rows) if (r.kind) r.verdict = lotVerdict(r.kind, r.file);
+      lotJudge();
       renderLot();
     } else if (b.dataset.act === 'lot-home') show('home');
   });

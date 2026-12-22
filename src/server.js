@@ -7,8 +7,6 @@ import sea from 'node:sea';
 import { parseArgs as utilParseArgs } from 'node:util';
 import {
   chComment,
-  aihFill,
-  aihReadAcceptance,
   anReport,
   clone,
   configToYAML,
@@ -21,13 +19,11 @@ import {
   inventoryHTML,
   inventoryMarkdown,
   inventorySQLFiles,
-  isObj,
   kibanaInventory,
   eventJSON,
   logToVRL,
   pipelinesFromYML,
   profilesFromSystem,
-  schemaFromElastic,
   schemaPullQueries,
   toYAML,
   translateDSL,
@@ -80,6 +76,15 @@ import { mcpServe } from './node/mcp.js';
 import { aihCheck } from './node/aihelp/config.js';
 import { aihConfigure, aihHandle, aihStop } from './node/aihelp/routes.js';
 import { aihWorkerMain } from './node/aihelp/pool.js';
+import { calculMain, calculPool } from './node/calcul.js';
+import {
+  aihEnvelope,
+  aiHelpFiller,
+  HEAVY_ROUTES,
+  heavyReply,
+  schemaFromDocuments,
+  validTimeZone
+} from './node/routes.js';
 // Le module d’AI help de l’interface, assemblé par scripts/bundle.mjs et servi à la demande (/ui/aihelp.js)
 import AIH_UI from 'passerelle:aihelp-ui';
 import { isMainThread, parentPort } from 'node:worker_threads';
@@ -142,29 +147,6 @@ function acceptedOf(cfg) {
  * Enveloppe d’une requête de traduction : { "ai_help": { "input": "<entrée>" | {…}, "accepted": [ acceptation, … ] } }.
  * Un corps qui n’est pas cette enveloppe passe tel quel. Rend { body, accepted, error }.
  */
-function aihEnvelope(body) {
-  const out = { body, accepted: [], error: '' };
-  if (!/^\s*\{\s*"ai_help"\s*:/.test(body)) return out;
-  let j;
-  try {
-    j = JSON.parse(body);
-  } catch {
-    return out;
-  }
-  if (!j || typeof j !== 'object' || Object.keys(j).length !== 1 || !j.ai_help || typeof j.ai_help !== 'object')
-    return out;
-  const e = j.ai_help;
-  if (e.input === undefined) return Object.assign(out, { error: 'ai_help.input attendu : l’entrée à traduire' });
-  if (e.accepted !== undefined && !Array.isArray(e.accepted))
-    return Object.assign(out, { error: 'ai_help.accepted attend une liste d’acceptations' });
-  out.body = typeof e.input === 'string' ? e.input : JSON.stringify(e.input);
-  for (const [i, a] of (e.accepted || []).entries()) {
-    const r = aihReadAcceptance(a);
-    if (!r.ok) return Object.assign(out, { error: `ai_help.accepted[${i}] : ${r.error}` });
-    out.accepted.push(Object.assign(r.acceptance, { file: `requête[${i}]` }));
-  }
-  return out;
-}
 function aiHelpRefusal(check) {
   if (!check.enabled || !check.errors.length) return '';
   return `AI help est activé mais sa configuration est refusée :\n  - ${check.errors.join('\n  - ')}\nCorrigez la section ai_help de passerelle.yaml, ou désactivez-la (ai_help.enabled: false).`;
@@ -227,6 +209,8 @@ function buildUI(cfg) {
     "style-src 'unsafe-inline'",
     "img-src 'self' data:",
     "connect-src 'self'",
+    // Un gros export Kibana est calculé par un travailleur, lancé avec le script de la page (src/ui/inventaire.js)
+    'worker-src blob:',
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'"
@@ -252,7 +236,8 @@ function json(res, status, obj) {
   if (res.opsRq) opsNote(res.opsRq, obj);
   send(res, status, JSON.stringify(obj, null, 2) + '\n', { 'content-type': 'application/json; charset=utf-8' });
 }
-function readBody(req, limit) {
+// raw : les octets, pour un corps que le service ne décodera pas lui-même
+function readBody(req, limit, raw) {
   const tooBig = () => new HttpError(413, `corps de requête limité à ${Math.round(limit / 1024)} Kio`);
   if (+req.headers['content-length'] > limit) return Promise.reject(tooBig());
   return new Promise((resolve, reject) => {
@@ -269,9 +254,21 @@ function readBody(req, limit) {
       } else chunks.push(c);
     });
     req.on('end', () => {
-      if (!over) resolve(Buffer.concat(chunks).toString('utf8'));
+      if (!over) resolve(raw ? Buffer.concat(chunks) : Buffer.concat(chunks).toString('utf8'));
     });
     req.on('error', reject);
+  });
+}
+// Le client a lu ce qui attendait, ou il est parti
+function drained(res) {
+  return new Promise(ok => {
+    const done = () => {
+      res.off('drain', done);
+      res.off('close', done);
+      ok();
+    };
+    res.on('drain', done);
+    res.on('close', done);
   });
 }
 function isLoopback(host) {
@@ -455,6 +452,15 @@ async function validateSQL(cfg, sql, query) {
 }
 
 /* ---------- Serveur ---------- */
+// Entier d’une variable d’environnement, borné ; absente ou vide : la valeur par défaut
+function envInt(name, def, min, max) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return def;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max)
+    throw new Error(`${name} attend un entier de ${min} à ${max}, pas « ${raw} »`);
+  return n;
+}
 function parseListen(s) {
   const m = /^\[([^\]]+)\]:(\d+)$/.exec(s) || /^([^:]+):(\d+)$/.exec(s) || /^()(\d+)$/.exec(s);
   if (!m) throw new Error(`adresse d’écoute invalide : ${s} (attendu hôte:port)`);
@@ -485,7 +491,45 @@ function serve(opts) {
   aih.adopt();
   let serviceAccepted = acceptedOf(cfg);
   const LIMIT = 2 * 1024 * 1024;
+  // Un export Kibana complet ou un gros tableau de bord dépassent vite 2 Mio : leurs routes acceptent davantage, et un
+  // gros corps est calculé par un processus à part, pas par le fil qui répond à /healthz (src/node/calcul.js)
   const INVENTORY_LIMIT = 32 * 1024 * 1024;
+  const IN_PLACE = 128 * 1024;
+  const calcul = calculPool({
+    size: envInt('PASSERELLE_CALCUL_PROCESSES', 1, 1, 16),
+    memoryMb: envInt('PASSERELLE_CALCUL_MEMORY_MB', 512, 128, 32768),
+    timeoutMs: envInt('PASSERELLE_CALCUL_TIMEOUT_S', 100, 1, 3600) * 1000
+  });
+  async function heavy(req, res, rq, url) {
+    const body = await readBody(req, INVENTORY_LIMIT, true);
+    opsBody(rq, body);
+    if (body.length <= IN_PLACE) {
+      const r = heavyReply(url.pathname, url.search, body.toString('utf8'), cfg, serviceAccepted);
+      opsNote(rq, r);
+      return send(res, r.status, [...r.body].join(''), r.headers);
+    }
+    try {
+      await calcul.run(
+        { path: url.pathname, search: url.search, body, cfg, accepted: serviceAccepted },
+        {
+          head: r => {
+            opsNote(rq, r);
+            res.writeHead(r.status, Object.assign({}, SEC_HEADERS, r.headers));
+          },
+          write: piece => (res.write(piece) ? null : drained(res)),
+          onGone: fn => res.once('close', () => res.writableFinished || fn())
+        }
+      );
+      res.end();
+    } catch (e) {
+      // La réponse a commencé : la couper dit au client qu’elle est incomplète
+      if (res.headersSent) {
+        log('error', 'réponse interrompue', { error: e.message, request_id: rq.id });
+        return res.destroy();
+      }
+      throw e;
+    }
+  }
   configWarnings(cfg).forEach(w => log('warn', w));
   if (!ops.authRequired)
     log(
@@ -565,39 +609,15 @@ function serve(opts) {
       )
         return;
       if (req.method !== 'POST') return json(res, 405, { error: 'méthode non autorisée' });
-      // Un export Kibana complet ou un gros tableau de bord dépassent vite 2 Mio : leurs routes acceptent davantage
-      let body = await readBody(
-        req,
-        url.pathname === '/v1/inventory/kibana' ||
-          url.pathname === '/v1/translate/watcher' ||
-          url.pathname === '/v1/translate/grafana' ||
-          url.pathname === '/v1/translate/ingest' ||
-          url.pathname === '/v1/translate/logstash/pipelines' ||
-          url.pathname === '/v1/schema/ddl' ||
-          url.pathname === '/v1/schema/analyzers'
-          ? INVENTORY_LIMIT
-          : LIMIT
-      );
+      if (HEAVY_ROUTES.has(url.pathname)) return await heavy(req, res, rq, url);
+      let body = await readBody(req, LIMIT);
       opsBody(rq, body);
       // AI help : acceptations jointes à la requête (enveloppe { "ai_help": { "input": …, "accepted": […] } }), en plus
       // de celles du service (ai_help.accepted_dir). Rejouées sans modèle, garde comprise.
       const env = aihEnvelope(body);
       if (env.error) return json(res, 400, { error: env.error });
       body = env.body;
-      const aihServe = (domain, r) => {
-        const mine = env.accepted.filter(a => a.hole.domain === domain);
-        const res2 = aihFill(r, serviceAccepted.filter(a => a.hole.domain === domain).concat(mine));
-        const fps = new Set((r.holes || []).map(h => h.fingerprint));
-        return {
-          holes: r.holes,
-          filled: res2.filled,
-          refused: res2.refused,
-          // Périmée : jointe à cette requête, mais son trou n’y est plus tel quel
-          stale: mine
-            .filter(a => !fps.has(a.hole.fingerprint))
-            .map(a => ({ kind: a.hole.kind, source: a.hole.source, fingerprint: a.hole.fingerprint }))
-        };
-      };
+      const aihServe = aiHelpFiller(env, serviceAccepted);
       switch (url.pathname) {
         case '/v1/translate/dsl': {
           const r = translateDSL(body, cfg, { index: url.searchParams.get('index') || '' });
@@ -635,87 +655,6 @@ function serve(opts) {
             ai_help: aihOut
           });
         }
-        case '/v1/translate/logstash/pipelines': {
-          // Corps : pipelines.yml seul (config.string), ou JSON { "pipelines": "<pipelines.yml>", "files": { "chemin": "contenu" } }
-          const fmt = url.searchParams.get('format') === 'toml' ? 'toml' : 'yaml';
-          let yml = body;
-          let files = {};
-          if (/^\s*\{/.test(body)) {
-            let j;
-            try {
-              j = JSON.parse(body);
-            } catch (e) {
-              return json(res, 400, { error: `JSON invalide : ${e.message}` });
-            }
-            if (typeof j.pipelines !== 'string')
-              return json(res, 400, { error: 'champ « pipelines » attendu : le texte de pipelines.yml' });
-            if (
-              j.files !== undefined &&
-              (typeof j.files !== 'object' ||
-                Array.isArray(j.files) ||
-                Object.values(j.files).some(x => typeof x !== 'string'))
-            )
-              return json(res, 400, { error: '« files » attend un objet { chemin: contenu }' });
-            yml = j.pipelines;
-            files = j.files || {};
-          }
-          let list;
-          try {
-            list = pipelinesFromYML(yml, Object.keys(files), f => files[f]);
-          } catch (e) {
-            return json(res, 422, { error: e.message, verdict: 'unrecognized' });
-          }
-          const r = translatePipelines(list, cfg);
-          if (r.error)
-            return json(res, 422, { error: r.error, verdict: 'unrecognized', notes: r.notes, pipelines: r.pipelines });
-          r.pipelines.forEach((p, k) => Object.assign(p, { from: list[k].from, matched: list[k].matched }));
-          const aihOut = aihServe('logstash', r);
-          return json(res, 200, {
-            verdict: verdictOf(r),
-            format: fmt,
-            config: r[fmt],
-            notes: r.notes,
-            coverage: coverage(r.stats),
-            topology: r.graph,
-            env: r.env,
-            summary: r.sentence,
-            pipelines: r.pipelines,
-            ai_help: aihOut
-          });
-        }
-        case '/v1/translate/ingest': {
-          // Corps : un pipeline (YAML, JSON, ou requête PUT _ingest/pipeline de la console Kibana), ou JSON { "files": { "nom": "contenu" } }
-          const fmt = url.searchParams.get('format') === 'toml' ? 'toml' : 'yaml';
-          let inputs;
-          try {
-            const j = JSON.parse(body);
-            inputs =
-              isObj(j) && isObj(j.files)
-                ? Object.entries(j.files).map(([name, text]) => ({
-                    name: name.replace(/^.*\//, '').replace(/\.(ya?ml|json)$/i, ''),
-                    text: String(text)
-                  }))
-                : null;
-          } catch {
-            inputs = null;
-          }
-          if (!inputs) inputs = [{ name: url.searchParams.get('name') || 'pipeline', text: body }];
-          if (!inputs.length) return json(res, 400, { error: 'aucun pipeline', verdict: 'unrecognized' });
-          const r = translateIngest(inputs, cfg);
-          if (r.error) return json(res, 422, { error: r.error, verdict: 'unrecognized', notes: r.notes });
-          const aihOut = aihServe('ingest', r);
-          return json(res, 200, {
-            verdict: verdictOf(r),
-            format: fmt,
-            config: r[fmt],
-            notes: r.notes,
-            coverage: coverage(r.stats),
-            topology: r.graph,
-            summary: r.sentence,
-            pipelines: r.pipelines.map(({ vrl, ...p }) => p),
-            ai_help: aihOut
-          });
-        }
         case '/v1/translate/log': {
           // Corps : quelques lignes d’un journal. Paramètres : convention (otel, ecs), timezone, log_format (auto ou un
           // format), name (nom du journal), keep_original=false, format (yaml, toml) de la configuration renvoyée
@@ -746,124 +685,6 @@ function serve(opts) {
             summary: r.sentence,
             ai_help: aihOut
           });
-        }
-        case '/v1/inventory/kibana': {
-          const fmt = url.searchParams.get('format') || 'json';
-          if (!['json', 'md', 'html', 'csv'].includes(fmt))
-            return json(res, 400, { error: `format inconnu « ${fmt} » (json, md, html ou csv)` });
-          const tz = url.searchParams.get('timezone') || null;
-          if (tz && !validTimeZone(tz)) return json(res, 400, { error: `fuseau inconnu « ${tz} »` });
-          const inv = kibanaInventory(body, cfg, { timeZone: tz });
-          if (!inv.summary.objects && !Object.keys(inv.source.ignored).length)
-            return json(res, 422, {
-              error: `aucun objet sauvegardé lisible${inv.source.errors.length ? ` (${inv.source.errors[0]})` : ''}`
-            });
-          inv.ai_help = aihServe('kibana', inv);
-          if (fmt === 'md')
-            return send(res, 200, inventoryMarkdown(inv), { 'content-type': 'text/markdown; charset=utf-8' });
-          if (fmt === 'html')
-            return send(res, 200, inventoryHTML(inv, 'Inventaire Kibana'), {
-              'content-type': 'text/html; charset=utf-8',
-              'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
-            });
-          if (fmt === 'csv')
-            return send(res, 200, inventoryCSV(inv), {
-              'content-type': 'text/csv; charset=utf-8',
-              'content-disposition': 'attachment; filename="inventaire.csv"'
-            });
-          return json(res, 200, inv);
-        }
-        case '/v1/translate/watcher': {
-          const fmt = url.searchParams.get('format') || 'json';
-          if (!['json', 'md', 'html', 'csv'].includes(fmt))
-            return json(res, 400, { error: `format inconnu « ${fmt} » (json, md, html ou csv)` });
-          const rep = watcherTranslate(body, cfg, {});
-          if (!rep.entries.length)
-            return json(res, 422, {
-              error: `aucune watch lisible${rep.source.errors.length ? ` (${rep.source.errors[0]})` : ''}`
-            });
-          rep.ai_help = aihServe('watcher', rep);
-          if (fmt === 'md')
-            return send(res, 200, watcherReportMarkdown(rep), { 'content-type': 'text/markdown; charset=utf-8' });
-          if (fmt === 'html')
-            return send(res, 200, watcherReportHTML(rep, 'Watches Elasticsearch'), {
-              'content-type': 'text/html; charset=utf-8',
-              'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
-            });
-          if (fmt === 'csv')
-            return send(res, 200, watcherReportCSV(rep), {
-              'content-type': 'text/csv; charset=utf-8',
-              'content-disposition': 'attachment; filename="watches.csv"'
-            });
-          return json(res, 200, rep);
-        }
-        case '/v1/translate/grafana': {
-          const r = grafanaDashboard(body, cfg, { index: url.searchParams.get('index') || '' });
-          if (r.error) return json(res, 422, { error: r.error, verdict: 'unrecognized' });
-          if (r.empty)
-            return json(res, 422, {
-              error: 'aucune requête Elasticsearch dans ce tableau de bord',
-              verdict: 'unrecognized'
-            });
-          const aihOut = aihServe('grafana', r);
-          if (aihOut.filled.length && r.verdict === 'todo' && r.holes.every(h => h.accepted)) r.verdict = 'review';
-          if (url.searchParams.get('format') === 'md')
-            return send(res, 200, grafanaReportMarkdown(r), { 'content-type': 'text/markdown; charset=utf-8' });
-          return json(res, 200, {
-            verdict: r.verdict,
-            summary: r.summary,
-            report: r.report,
-            dashboard: r.dashboard,
-            ai_help: aihOut
-          });
-        }
-        case '/v1/schema/ddl': {
-          // Corps : un mapping, un modèle d'index ou une réponse d'API (texte ou JSON), ou JSON { "files": { "nom": "contenu" } }
-          const sp = url.searchParams;
-          const fmt = sp.get('format') === 'sql' ? 'sql' : 'json';
-          const blocks = schemaBlocks(body);
-          if (!blocks) return json(res, 400, { error: '« files » attend un objet { nom: contenu }' });
-          const r = schemaFromDocuments(blocks, cfg, {
-            preset: sp.get('preset') || undefined,
-            compact: sp.get('compact') === 'true',
-            json: sp.get('json') === 'true',
-            table: sp.get('table') || undefined
-          });
-          if (r.empty) return json(res, 400, { error: 'aucun mapping lisible', verdict: 'unrecognized' });
-          if (r.error) return json(res, 422, { error: r.error, verdict: 'unrecognized' });
-          if (fmt === 'sql')
-            return send(
-              res,
-              200,
-              `-- Généré par Passerelle ${VERSION} — verdict : ${VERDICTS[verdictOf(r)]}\n\n${r.sql}`,
-              { 'content-type': 'text/plain; charset=utf-8' }
-            );
-          const aihOut = aihServe('schema', r);
-          return json(res, 200, {
-            verdict: verdictOf(r),
-            sql: r.sql,
-            profiles: r.yaml,
-            tables: r.tables.map(t => ({ table: t.table, error: t.error || null })),
-            notes: r.notes,
-            coverage: coverage(r.stats),
-            summary: r.sentence,
-            ai_help: aihOut
-          });
-        }
-        case '/v1/schema/analyzers': {
-          const sp = url.searchParams;
-          const blocks = schemaBlocks(body);
-          if (!blocks) return json(res, 400, { error: '« files » attend un objet { nom: contenu }' });
-          const r = schemaFromDocuments(blocks, cfg, {});
-          if (r.empty) return json(res, 400, { error: 'aucun mapping lisible', verdict: 'unrecognized' });
-          if (r.error) return json(res, 422, { error: r.error, verdict: 'unrecognized' });
-          const rep = anReport(r.tables, sp.get('text') || undefined, sp.get('field') || undefined);
-          if (sp.get('format') === 'md')
-            return send(res, 200, rep.markdown, { 'content-type': 'text/markdown; charset=utf-8' });
-          const aihOut = aihServe('analyzers', rep);
-          if (aihOut.filled.length && rep.verdict === 'todo' && rep.holes.every(h => h.accepted))
-            rep.verdict = 'review';
-          return json(res, 200, { verdict: rep.verdict, plans: rep.plans, ai_help: aihOut });
         }
         case '/v1/validate/vector':
           return json(res, 200, await limited(() => validateVector(body, url.searchParams.get('format') || 'yaml')));
@@ -945,6 +766,7 @@ function serve(opts) {
   const stop = sig => {
     log('info', 'arrêt demandé', { signal: sig });
     aihStop();
+    calcul.close();
     server.close(() => {
       opsShutdown().then(() => process.exit(0));
     });
@@ -1450,32 +1272,6 @@ function schemaAnalyzers(o) {
   if (o['fail-on'] && VERDICT_RANK[rep.verdict] >= VERDICT_RANK[o['fail-on']]) process.exit(2);
 }
 // Corps d'une route schema : un seul document, ou { "files": { nom: contenu } } ; null si « files » est mal formé
-function schemaBlocks(body) {
-  let j = null;
-  if (/^\s*\{/.test(body)) {
-    try {
-      j = JSON.parse(body);
-    } catch {
-      j = null;
-    }
-  }
-  if (j && Object.prototype.hasOwnProperty.call(j, 'files')) {
-    if (
-      typeof j.files !== 'object' ||
-      j.files === null ||
-      Array.isArray(j.files) ||
-      Object.values(j.files).some(x => typeof x !== 'string')
-    )
-      return null;
-    return Object.values(j.files).map(x => x.trim());
-  }
-  return [body.trim()];
-}
-// Plusieurs fichiers JSON (réponses d’API) : chacun est lu pour lui-même, puis tous sont traduits ensemble
-function schemaFromDocuments(blocks, cfg, opts) {
-  const wrapped = blocks.map(b => (/^(GET|PUT|POST)\s/i.test(b) ? b : `POST _passerelle\n${b}`)).join('\n\n');
-  return schemaFromElastic(wrapped, cfg, opts);
-}
 async function schemaPull(o) {
   const cfg = loadCfgOrFail(o);
   if (!expand(cfg.clickhouse.endpoint)) fail('clickhouse.endpoint n’est pas configuré');
@@ -1506,16 +1302,6 @@ async function schemaPull(o) {
 }
 
 /* ---------- Inventaire Kibana (passerelle kibana) ---------- */
-// Fuseau IANA (Europe/Paris) ou décalage en heures entières (+02:00), comme le paramètre time_zone d’Elasticsearch
-function validTimeZone(tz) {
-  if (/^[+-]\d{2}:?00$/.test(tz)) return true;
-  try {
-    new Intl.DateTimeFormat('fr', { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
-}
 function kibanaReport(o) {
   if (o.timezone !== undefined && !validTimeZone(o.timezone))
     fail(`--timezone attend un fuseau IANA (Europe/Paris) ou un décalage en heures (+02:00), pas « ${o.timezone} »`);
@@ -1743,6 +1529,8 @@ function main(argv) {
   const [cmd, ...rest] = argv;
   // Travailleur du pool de calcul d’AI help (worker_threads, ou processus fils du binaire autonome)
   if (cmd === '__aih-worker') return aihWorkerMain(isMainThread ? null : parentPort);
+  // Processus de calcul des gros corps (src/node/calcul.js)
+  if (cmd === '__calcul' && process.send) return calculMain();
   const o = parseArgs(rest);
   if (!cmd || cmd === 'help' || cmd === '-h' || cmd === '--help' || o.help) {
     process.stdout.write(HELP + '\n');

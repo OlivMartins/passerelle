@@ -105,6 +105,8 @@ select.btn { padding-right: 30px; appearance: none; background-image: linear-gra
 .editor pre, .editor textarea { position: absolute; inset: 0; margin: 0; padding: 16px 18px 40px; font: 13px/1.62 var(--mono); white-space: pre; tab-size: 2; letter-spacing: 0; word-wrap: normal; overflow-wrap: normal; border: 0; }
 .editor pre { overflow: hidden; pointer-events: none; color: var(--ink); }
 .editor textarea { overflow: auto; resize: none; color: transparent; background: transparent; caret-color: var(--ink); outline: none; -webkit-text-fill-color: transparent; }
+/* Trop long pour être coloré : le texte du champ se montre lui-même */
+.editor.plain textarea { color: var(--ink); -webkit-text-fill-color: var(--ink); }
 .editor textarea::selection { background: color-mix(in srgb, var(--signal) 45%, transparent); }
 .editor textarea::placeholder { color: var(--ink-3); -webkit-text-fill-color: var(--ink-3); }
 

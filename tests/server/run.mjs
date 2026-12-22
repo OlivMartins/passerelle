@@ -13,6 +13,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import net from 'node:net';
 import { bundleServer } from '../../scripts/bundle.mjs';
+import { loadConfig } from '../../src/node/config.js';
+import { heavyReply, jsonChunks } from '../../src/node/routes.js';
+import { exportKibana } from '../charge/export.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const rd = p => readFileSync(join(ROOT, p), 'utf8');
@@ -169,6 +172,7 @@ function raw(srv, text) {
   });
 }
 const auth = { authorization: `Bearer ${TOKEN}` };
+const sleep = ms => new Promise(ok => setTimeout(ok, ms));
 const DSL = JSON.stringify({ query: { match_all: {} } });
 
 try {
@@ -579,6 +583,91 @@ try {
     'inventaire Kibana : export de plus de 2 Mio accepté, CSV',
     `statut ${r.status}, ${Math.round(big.length / 1048576)} Mio`
   );
+
+  /* ---------- Gros corps : un processus de calcul, jamais le fil qui répond à /healthz ---------- */
+  {
+    const value = {
+      a: [1, 'x\ny', null, undefined, { b: [], c: {}, d: [[1, [2, { e: '"' }]]] }],
+      vide: {},
+      absent: undefined,
+      date: new Date(0),
+      n: Number.NaN,
+      'clé "é"': [[], [{}], 'z']
+    };
+    check(
+      [value, [], {}, 'x', null, 3, [value, value]].every(v =>
+        [0, 1, 2, 3, 9].every(depth => [...jsonChunks(v, '', depth)].join('') === JSON.stringify(v, null, 2))
+      ),
+      'réponse par morceaux : le même texte que JSON.stringify, à toute profondeur'
+    );
+    const gros = exportKibana(3);
+    let done = false;
+    const pending = request(prod, 'POST', '/v1/inventory/kibana', { body: gros, headers: auth }).finally(() => {
+      done = true;
+    });
+    let worst = 0;
+    let probes = 0;
+    while (!done) {
+      const t = Date.now();
+      await request(prod, 'GET', '/healthz');
+      worst = Math.max(worst, Date.now() - t);
+      probes++;
+      await sleep(20);
+    }
+    r = await pending;
+    const direct = [...heavyReply('/v1/inventory/kibana', '', gros, loadConfig(CONFIG), []).body].join('');
+    check(
+      r.status === 200 && r.body === direct,
+      'gros export : réponse identique, octet pour octet, au calcul fait sur place',
+      `statut ${r.status}, ${r.body.length} et ${direct.length} caractères`
+    );
+    check(
+      probes > 5 && worst < 750,
+      'gros export : /healthz répond pendant le calcul',
+      `${probes} sondages, pire ${worst} ms`
+    );
+
+    const lent = await start({ PASSERELLE_CALCUL_TIMEOUT_S: '1' });
+    const long = exportKibana(8);
+    r = await request(lent, 'POST', '/v1/inventory/kibana', { body: long });
+    check(
+      r.status === 503 && /interrompu après 1 s/.test(r.json && r.json.error),
+      'calcul plus long que son délai : 503 explicite',
+      `statut ${r.status} ${r.body.slice(0, 120)}`
+    );
+    r = await request(lent, 'POST', '/v1/schema/ddl', { body: '{"mappings":{"properties":{"a":{"type":"keyword"}}}}' });
+    check(r.status === 200, 'après un délai dépassé : le service répond', `statut ${r.status}`);
+
+    const etroit = await start({ PASSERELLE_CALCUL_MEMORY_MB: '128' });
+    r = await request(etroit, 'POST', '/v1/inventory/kibana?format=csv', { body: exportKibana(16) });
+    check(
+      r.status === 413 && /PASSERELLE_CALCUL_MEMORY_MB/.test(r.json && r.json.error) && etroit.exited === null,
+      'export plus gros que la mémoire du calcul : 413 explicite, le service tient',
+      `statut ${r.status} ${r.body.slice(0, 160)}, sortie ${etroit.exited}`
+    );
+    r = await request(etroit, 'POST', '/v1/inventory/kibana?format=csv', { body: exportKibana(0.5) });
+    check(r.status === 200, 'après un manque de mémoire : un processus neuf répond', `statut ${r.status}`);
+
+    // Le client part : le calcul s’arrête, la place est libre pour le suivant
+    const req = http.request({ host: '127.0.0.1', port: lent.port, method: 'POST', path: '/v1/inventory/kibana' });
+    req.on('error', () => {});
+    req.end(long);
+    await sleep(500);
+    req.destroy();
+    r = await request(lent, 'POST', '/v1/inventory/kibana?format=csv', { body: exportKibana(0.3) });
+    check(r.status === 200, 'client parti : son calcul est abandonné, le suivant passe', `statut ${r.status}`);
+
+    const mauvais = spawnSync(process.execPath, [BIN, 'serve', '--listen', `127.0.0.1:${await freePort()}`], {
+      env: { PATH: process.env.PATH, PASSERELLE_UI: UI, PASSERELLE_CONFIG: CONFIG, PASSERELLE_CALCUL_PROCESSES: '0' },
+      encoding: 'utf8',
+      timeout: 15000
+    });
+    check(
+      mauvais.status === 1 && /PASSERELLE_CALCUL_PROCESSES attend un entier/.test(mauvais.stderr),
+      'PASSERELLE_CALCUL_PROCESSES invalide : le démarrage échoue en nommant la variable',
+      `code ${mauvais.status} ${mauvais.stderr.slice(0, 160)}`
+    );
+  }
 
   /* ---------- Tableau de bord Grafana ---------- */
   r = await request(prod, 'POST', '/v1/translate/grafana?index=logs-*', {

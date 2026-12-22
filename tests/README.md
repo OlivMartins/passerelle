@@ -31,6 +31,8 @@ VECTOR_BIN=vector node tests/server/garde-vector.mjs [--require]
 
 Il ne prouve pas la traduction : ce sont les bancs, qui demandent Docker, et `passerelle verify` sur vos données.
 
+`npm run test:charge` envoie au service un export Kibana de 30 Mio et sonde `/healthz` pendant le calcul : 99 réponses sur 100 en moins de 200 ms, et moins de 900 Mio de mémoire pour le service et son processus de calcul. La CI le joue ; comptez une minute.
+
 `npm test` lance aussi `tests/injection/run.mjs`, le banc d’injection. Chaque chaîne et chaque clé des cas DSL, des pipelines et des exemples est remplacée par des charges qui cherchent à sortir d’une chaîne, d’un identifiant ou d’un commentaire. `lexeurs.mjs` relit la sortie sans rien reprendre du moteur : le témoin de la charge ne doit jamais se trouver dans du code SQL ou VRL. `npm test` regroupe les positions de même forme ; la CI les joue toutes (`npm run test:injection -- --tout`, quelques minutes).
 
 `npm test` lance aussi `tests/boards/run.mjs`, le banc des tableaux de bord : lecture d’un tableau Kibana, tracé de chaque type de graphique, puis comparaison de chaque panneau avant (Elasticsearch) et après (ClickHouse). Sans `ES_URL`, une doublure (`doublure.mjs`) tient la place d’Elasticsearch : elle éprouve le banc et le rendu, **pas la traduction**. La CI le joue contre les trois versions d’Elasticsearch :

@@ -11,6 +11,7 @@
     "build:server": "node scripts/build.mjs --no-binary",
     "test": "node scripts/test.mjs && node tests/server/run.mjs && node tests/verify/run.mjs && node tests/ops/run.mjs && node tests/assist/run.mjs && node tests/aihelp/run.mjs && node tests/intent/run.mjs && node tests/lot/run.mjs && node tests/boards/run.mjs && node tests/injection/run.mjs",
     "test:injection": "node tests/injection/run.mjs",
+    "test:charge": "node tests/charge/run.mjs",
     "test:boards": "node tests/boards/run.mjs --require",
     "test:intent": "node tests/intent/run.mjs",
     "test:lot": "node tests/lot/run.mjs",
