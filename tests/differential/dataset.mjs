@@ -17,6 +17,21 @@ function generator(seed) {
   return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
 }
 
+// Douze places : la dernière est un champ absent
+export const SALES = [
+  'dit "oui"',
+  "l'été",
+  'C:\\temp\\log',
+  '100%_sûr',
+  'deux\nlignes',
+  'tab\tici',
+  '😀 ok',
+  'NULL',
+  ' bords ',
+  'a*b?c',
+  '{x:1} 5 $'
+];
+
 export function dataset() {
   const rnd = generator(42);
   const pick = list => list[Math.floor(rnd() * list.length)];
@@ -70,6 +85,12 @@ export function dataset() {
         'disk alert',
         'retry scheduled'
       ][i % 7],
+      // Adresse : quarante valeurs de part et d’autre d’un réseau /28, absente d’un document sur neuf
+      client_ip: i % 9 === 4 ? undefined : `10.0.${i % 2}.${(i * 11) % 40}`,
+      // Valeurs que l’échappement abîme : guillemets, antislash, jokers de LIKE, saut de ligne, emoji, espaces, faux null
+      sale: SALES[i % 12],
+      // Mesure signée : une division entière tronque vers zéro là où Elasticsearch arrondit vers le bas
+      delta: ((i * 37) % 1001) - 500,
       // Position : à quelques kilomètres du centre de Paris, ou à Londres (à 344 km, où les formules de distance divergent)
       location:
         i % 97 === 3
@@ -100,6 +121,9 @@ export const ES_INDEX = {
       nums: { type: 'long' },
       retries: { type: 'long' },
       title: { type: 'text' },
+      client_ip: { type: 'ip' },
+      sale: { type: 'keyword' },
+      delta: { type: 'long' },
       location: { type: 'geo_point' }
     }
   }
@@ -137,6 +161,9 @@ export function columns(variant) {
     nums: 'Array(Int64)',
     retries: variant !== 'D' ? 'Nullable(Int64)' : 'Int64',
     title: 'String',
+    client_ip: 'Nullable(IPv4)',
+    sale: variant !== 'D' ? 'Nullable(String)' : 'String',
+    delta: 'Int64',
     location: 'Point'
   };
 }

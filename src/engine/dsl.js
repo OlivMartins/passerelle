@@ -2324,6 +2324,11 @@ function metricDef(ctx, name, type, body, parent) {
     }
     case 'boxplot': {
       ctx.stats.ok++;
+      ctx.notes.add(
+        'info',
+        `boxplot « ${name} » : cinq valeurs`,
+        'La colonne donne [minimum, q1, médiane, q3, maximum]. Les moustaches lower et upper d’Elasticsearch n’y sont pas : elles se déduisent de q1 et q3 (1,5 fois leur écart).'
+      );
       const x = valueExpr(ctx, body, 'num');
       return [
         {
@@ -2439,7 +2444,7 @@ function computedTarget(ctx, L, path, { steps, key, count }) {
       throw esRefusal(`chemin « ${path} » : « ${steps.at(-1)} » ne se lit que par son nombre de documents`);
     const c = andJoin(conds);
     const sql = c ? `countIf(${c})` : 'count()';
-    return { sql, inline: sql };
+    return { sql, inline: sql, computed: true };
   } finally {
     ctx.humanOff--;
     Object.assign(ctx.stats, stats);
@@ -2456,7 +2461,7 @@ function metricTarget(ctx, L, path, name, type, body, key, cond) {
     : metrics.find(x => key !== null && x.alias === aliasOf(`${name}_${pathKeySuffix(key)}`));
   if (!m) throw esRefusal(`chemin « ${path} » : la mesure ${type} se lit par l’une de ses valeurs (nom.clé)`);
   const sql = `${m.render(cond, true)}${type === 'percentiles' ? '[1]' : ''}`;
-  return { sql, inline: sql, empty: cond || m.nullable ? m.empty : undefined };
+  return { sql, inline: sql, computed: true, empty: cond || m.nullable ? m.empty : undefined };
 }
 function resolveBucketsPath(ctx, L, path) {
   const p = String(path);
@@ -3445,7 +3450,8 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
           title: `Agrégation ${path.map(p => p.name).join(' › ')}`,
           sql: aggQuery(ctx, env, path),
           path: path.map(p => p.name),
-          keyAlias: L.keys.length ? L.keys[L.keys.length - 1].alias : null
+          keyAlias: L.keys.length ? L.keys[L.keys.length - 1].alias : null,
+          level: L
         });
       } catch (e) {
         todo(ctx, `agrégation ${name}`, e.message, {
@@ -3503,6 +3509,67 @@ function topHitsQuery(ctx, env, path, th) {
     limit: keys.length ? null : n
   });
 }
+/*
+ * Agrégation sur les groupes d’une autre (avg_bucket, percentiles_bucket…) : les colonnes à calculer et la requête des
+ * groupes qui les nourrit. Le chemin se lit comme partout ailleurs (nom.clé, nom[centile], filtre>mesure) ; une mesure
+ * sans colonne dans cette requête lui est ajoutée.
+ */
+function siblingPipe(ctx, env, s, out) {
+  const bp = String(s.body.buckets_path || '');
+  const [, aggName, count, metric] = /^([^>]+?)(?:(\._count)|>(.+))?$/.exec(bp) || [];
+  const target = out.find(q => q.level && q.path.length === 1 && q.path[0] === aggName);
+  if (!target) throw new Error(`buckets_path « ${bp} » ne mène pas à un regroupement traduit du premier niveau.`);
+  const L = target.level;
+  const A = aliasOf(s.name);
+  let from = target.sql;
+  let col = 'doc_count';
+  if (!count && metric && metric !== '_count') {
+    const t = pathTarget(ctx, L, metric);
+    col = t.sql;
+    if (t.computed) {
+      col = aliasOf(`${s.name}_source`);
+      const stats = { ...ctx.stats };
+      ctx.humanOff++;
+      from = aggQuery(ctx, env, [{ ...L, metrics: [...L.metrics, { alias: col, render: () => t.inline }] }]);
+      ctx.humanOff--;
+      Object.assign(ctx.stats, stats);
+    }
+    // Un groupe sans document n’a pas de valeur, même pour une somme : Elasticsearch le saute, ou le compte pour 0
+    const zero = String(s.body.gap_policy || 'skip').toLowerCase() === 'insert_zeros';
+    if (zero) col = `ifNull(if(doc_count > 0, ${col}, NULL), 0)`;
+    else if (L.buckets || (L.fill && !L.pipes.length)) col = `if(doc_count > 0, ${col}, NULL)`;
+  }
+  const key = target.keyAlias || aliasOf(aggName);
+  const as = (suffix, sql) => `${sql} AS ${aliasOf(`${s.name}_${suffix}`)}`;
+  const stats = [
+    as('count', `count(${col})`),
+    as('min', `min(${col})`),
+    as('max', `max(${col})`),
+    as('avg', `avg(${col})`),
+    as('sum', `sum(${col})`)
+  ];
+  // Elasticsearch n’interpole pas entre les groupes : il prend la valeur du groupe de rang arrondi
+  const rank = p => `toUInt32(floor(${chNum(p, 'percents')} / 100 * (count(${col}) - 1) + 0.5)) + 1`;
+  const sel = {
+    avg_bucket: () => [`avg(${col}) AS ${A}`],
+    sum_bucket: () => [`sum(${col}) AS ${A}`],
+    min_bucket: () => [`min(${col}) AS ${A}`, as('key', `argMin(${key}, ${col})`)],
+    max_bucket: () => [`max(${col}) AS ${A}`, as('key', `argMax(${key}, ${col})`)],
+    stats_bucket: () => stats,
+    extended_stats_bucket: () => [
+      ...stats,
+      as('variance', `varPop(${col})`),
+      as('std_deviation', `stddevPop(${col})`),
+      as('sum_of_squares', `sum(pow(${col}, 2))`)
+    ],
+    percentiles_bucket: () => [
+      `[\n${(s.body.percents || [1, 5, 25, 50, 75, 95, 99])
+        .map(p => `        arraySort(groupArray(${col}))[${rank(p)}]`)
+        .join(',\n')}\n    ] AS ${A}`
+    ]
+  }[s.type]();
+  return { sel, from };
+}
 function rootAggs(ctx, env, aggs) {
   const out = [];
   const metrics = [];
@@ -3538,44 +3605,21 @@ function rootAggs(ctx, env, aggs) {
     });
   walkAggs(ctx, env, rest, [], out);
   for (const s of siblings) {
-    const bp = String(s.body.buckets_path || '');
-    const [aggName, metric] = bp.split('>');
-    const target = out.find(q => q.path && q.path.length === 1 && q.path[0] === aggName);
-    if (!target || bp.split('>').length > 2) {
-      todo(ctx, `pipeline ${s.type}`, `buckets_path « ${bp} » trop profond pour une traduction automatique.`, {
+    let sel, from;
+    try {
+      ({ sel, from } = siblingPipe(ctx, env, s, out));
+    } catch (e) {
+      todo(ctx, `pipeline ${s.type}`, e.message, {
+        invalid: e.esRefusal,
         emit: 'statement',
         kind: s.type,
         source: { [s.name]: { [s.type]: s.body } }
       });
       continue;
     }
-    const m = metric ? aliasOf(metric.replace(/\..*$/, '')) : 'doc_count';
-    const col = metric === '_count' ? 'doc_count' : m;
-    const key = target.keyAlias || aliasOf(aggName);
-    const A = aliasOf(s.name);
-    const sel = {
-      avg_bucket: [`avg(${col}) AS ${A}`],
-      sum_bucket: [`sum(${col}) AS ${A}`],
-      min_bucket: [`min(${col}) AS ${A}`, `argMin(${key}, ${col}) AS ${aliasOf(s.name + '_key')}`],
-      max_bucket: [`max(${col}) AS ${A}`, `argMax(${key}, ${col}) AS ${aliasOf(s.name + '_key')}`],
-      stats_bucket: [
-        `count() AS ${aliasOf(s.name + '_count')}`,
-        `min(${col}) AS ${aliasOf(s.name + '_min')}`,
-        `max(${col}) AS ${aliasOf(s.name + '_max')}`,
-        `avg(${col}) AS ${aliasOf(s.name + '_avg')}`,
-        `sum(${col}) AS ${aliasOf(s.name + '_sum')}`
-      ],
-      extended_stats_bucket: [
-        `avg(${col}) AS ${aliasOf(s.name + '_avg')}`,
-        `stddevPop(${col}) AS ${aliasOf(s.name + '_std_deviation')}`
-      ],
-      percentiles_bucket: [
-        `quantilesTDigest(${(s.body.percents || [1, 5, 25, 50, 75, 95, 99]).map(p => chNum(p, 'percents') / 100).join(', ')})(${col}) AS ${A}`
-      ]
-    }[s.type];
     out.push({
       title: `Pipeline ${s.name}`,
-      sql: `SELECT\n${sel.map(x => '    ' + x).join(',\n')}\nFROM (\n${indent(target.sql, '    ')}\n)`
+      sql: `SELECT\n${sel.map(x => '    ' + x).join(',\n')}\nFROM (\n${indent(from, '    ')}\n)`
     });
     ctx.stats.ok++;
   }

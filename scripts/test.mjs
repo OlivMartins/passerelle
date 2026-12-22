@@ -16,7 +16,7 @@ import { CASES as PIPELINE_CASES } from '../tests/pipelines/cases.mjs';
 import { CASES as LOG_CASES, fieldOf } from '../tests/logs/cases.mjs';
 import { translatedPipeline, translatedChain } from '../tests/pipelines/transport.mjs';
 import * as E from '../src/engine/index.js';
-import { drift, playedByDifferential, playedByPipelines } from './couverture.mjs';
+import { couverture, drift, playedByDifferential, playedByPipelines } from './couverture.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const UPDATE = process.argv.includes('--update');
@@ -2705,6 +2705,43 @@ check(
 {
   const problems = drift();
   check(!problems.length, 'README : les chiffres de couverture sont ceux du moteur et des bancs', problems.join(' ; '));
+
+  // « Prête » veut dire « comparée à Elasticsearch » : une forme que le banc différentiel ne rejoue pas ne peut pas
+  // sortir prête. Chacune a ici son exemple ; une forme nouvelle, sans cas ni exemple, fait échouer le test.
+  const moyenne = { m: { avg: { field: 'bytes' } } };
+  const agg = (type, body, aggs) => ({ size: 0, aggs: { x: { [type]: body, ...(aggs && { aggs }) } } });
+  const jamaisComparees = {
+    queries: { nested: { query: { nested: { path: 'http', query: { term: { 'http.method': 'GET' } } } } } },
+    aggs: {
+      auto_date_histogram: agg('auto_date_histogram', { field: '@timestamp', buckets: 10 }),
+      diversified_sampler: agg('diversified_sampler', { shard_size: 100, field: 'host' }, moyenne),
+      geohash_grid: agg('geohash_grid', { field: 'location', precision: 5 }),
+      geotile_grid: agg('geotile_grid', { field: 'location', precision: 8 }),
+      moving_avg: agg(
+        'date_histogram',
+        { field: '@timestamp', fixed_interval: '1h' },
+        { ...moyenne, z: { moving_avg: { buckets_path: 'm' } } }
+      ),
+      nested: agg('nested', { path: 'http' }, moyenne),
+      reverse_nested: agg('nested', { path: 'http' }, { r: { reverse_nested: {}, aggs: moyenne } }),
+      sampler: agg('sampler', { shard_size: 100 }, moyenne),
+      significant_terms: agg('significant_terms', { field: 'host' }),
+      significant_text: agg('significant_text', { field: 'message' })
+    }
+  };
+  const schemaBanc = E.mergeConfig(E.DEFAULT_CONFIG, configOverride('N'));
+  for (const [k, exemples] of Object.entries(jamaisComparees)) {
+    const { unverified } = couverture();
+    check(
+      unverified[k].join() === Object.keys(exemples).sort().join(),
+      `banc différentiel (${k}) : toute forme jamais comparée à Elasticsearch a ici son exemple`,
+      `non comparées : ${unverified[k].join(', ')}`
+    );
+    for (const [forme, dsl] of Object.entries(exemples)) {
+      const v = E.verdictOf(E.translateDSL(JSON.stringify(dsl), schemaBanc, { index: 'logs-test' }));
+      check(v !== 'ready', `${forme} : jamais comparée à Elasticsearch, donc jamais « prête »`, v);
+    }
+  }
 
   // Le décompte lui-même, sur des cas écrits pour l'éprouver
   const range = { range: { n: { gte: 1 } } };

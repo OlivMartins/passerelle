@@ -560,10 +560,10 @@ Une faille à signaler ? Suivez la [politique de sécurité](SECURITY.md).
 <!-- couverture:début (généré par scripts/couverture.mjs --ecrire : ne pas modifier à la main) -->
 **28** types de requêtes, **52** agrégations, **25** filtres Logstash, **35** processeurs d’ingestion, avec les langages qui vont avec : Painless, syntaxe Lucene et grok. Les cas approchés sont signalés « à vérifier », les cas non traduits « à reprendre », sans jamais passer inaperçus.
 
-« Traduit » ne veut pas dire « vérifié ». Le banc différentiel (350 cas, décrit juste après) rejoue sur Elasticsearch et sur ClickHouse **18** de ces types de requêtes et **33** de ces agrégations, avec le même résultat. Le banc d’équivalence Logstash / Vector (260 cas) rejoue **23** de ces filtres. Les autres sont traduits, couverts par les instantanés de `tests/snapshots`, mais pas comparés au moteur d’origine :
+« Traduit » ne veut pas dire « vérifié ». Le banc différentiel (407 cas, décrit juste après) rejoue sur Elasticsearch et sur ClickHouse **27** de ces types de requêtes et **42** de ces agrégations, avec le même résultat. Le banc d’équivalence Logstash / Vector (260 cas) rejoue **23** de ces filtres. Les autres sont traduits, couverts par les instantanés de `tests/snapshots`, mais pas comparés au moteur d’origine :
 
-- requêtes : `boosting`, `combined_fields`, `constant_score`, `dis_max`, `function_score`, `match_all`, `match_none`, `nested`, `script`, `script_score` ;
-- agrégations : `auto_date_histogram`, `avg_bucket`, `boxplot`, `diversified_sampler`, `extended_stats_bucket`, `geohash_grid`, `geotile_grid`, `ip_range`, `min_bucket`, `moving_avg`, `nested`, `percentiles_bucket`, `rare_terms`, `reverse_nested`, `sampler`, `significant_terms`, `significant_text`, `stats_bucket`, `sum_bucket` ;
+- requêtes : `nested` ;
+- agrégations : `auto_date_histogram`, `diversified_sampler`, `geohash_grid`, `geotile_grid`, `moving_avg`, `nested`, `reverse_nested`, `sampler`, `significant_terms`, `significant_text` ;
 - filtres Logstash : `environment`, `geoip` ;
 - processeurs d’ingestion : Vector compile le VRL de chacun (`vector validate`) et la CI rejoue les tests de pipeline des intégrations Elastic, sans que ce banc les compte.
 <!-- couverture:fin -->

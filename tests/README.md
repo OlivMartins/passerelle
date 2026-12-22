@@ -111,6 +111,8 @@ Chaque cas est joué trois fois. Deux schémas ClickHouse d’abord, parce que l
 
 Puis **S**, la situation d’un nouvel utilisateur : la table de N, mais une traduction qui ne connaît pas ses colonnes. Une réponse fausse n’y est admise que si la traduction se dit « à vérifier » ou si ClickHouse refuse la requête. Un cas annoncé « prête » doit donner le résultat d’Elasticsearch ; les rares exceptions portent leur raison (`sansSchema`).
 
+« Prête » veut dire « comparée » : `scripts/test.mjs` échoue si une requête ou une agrégation sort prête sans qu’un cas la rejoue ici. Les champs `sale` et `delta` du jeu de données portent des guillemets, des antislashs, des jokers de `LIKE`, un saut de ligne, un emoji et des valeurs négatives.
+
 Les cas sensibles au fuseau sont aussi joués avec un serveur ClickHouse en `Europe/Paris`. Les agrégations `composite` sont paginées jusqu’au bout des deux côtés.
 
 La table ClickHouse porte l’index `text` que la traduction recommande pour `message` : la recherche plein texte est vérifiée index compris.
