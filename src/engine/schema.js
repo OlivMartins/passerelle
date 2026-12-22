@@ -12,6 +12,7 @@ import {
   painlessToSQL,
   PRESETS
 } from './base.js';
+import { remark } from './remarques.js';
 import { globToRe, makeDslCtx, mayBeNull, preprocessDSL } from './dsl.js';
 import { toYAML } from './logstash.js';
 import { aihHolesFromNotes } from './aihelp/holes.js';
@@ -297,7 +298,7 @@ function mappingColumns(mapping, opts) {
   const copyTo = new Map();
   const types = {};
   const note = (level, title, detail) => {
-    notes.push({ level, title, detail: detail || '' });
+    notes.push(remark(level, title, detail));
     if (level === 'warn') stats.approx++;
     if (level === 'err') stats.ko++;
   };
@@ -549,12 +550,7 @@ function runtimeColumns(mc, cfg, table) {
     const sc = isObj(def) ? def.script : null;
     const src = typeof sc === 'string' ? sc : sc && sc.source;
     if (!src) {
-      mc.notes.push({
-        level: 'info',
-        title: `${name} : champ runtime sans script`,
-        detail: 'Il ne fait que relire un champ existant.',
-        code: ''
-      });
+      mc.notes.push(remark('info', `${name} : champ runtime sans script`, 'Il ne fait que relire un champ existant.'));
       continue;
     }
     try {
@@ -593,12 +589,7 @@ function runtimeColumns(mc, cfg, table) {
       });
       mc.stats.ok++;
     } catch (e) {
-      mc.notes.push({
-        level: 'err',
-        title: `${name} : champ runtime non traduit`,
-        detail: `Painless : ${e.message}.`,
-        code: ''
-      });
+      mc.notes.push(remark('err', `${name} : champ runtime non traduit`, `Painless : ${e.message}.`));
       mc.stats.ko++;
     }
   }
@@ -651,7 +642,7 @@ function buildTable(cfg, src, opts) {
   const notes = [];
   const stats = { ok: 0, approx: 0, ko: 0 };
   const note = (level, title, detail, code) => {
-    notes.push({ level, title, detail: detail || '', code: code || '' });
+    notes.push(remark(level, title, detail, code));
   };
   const { table } = opts.table ? { table: opts.table } : tableNameFor(cfg, src.patterns, src.name);
   const mc = mappingColumns(src.mappings, { json: !!opts.json, cfg, table });
@@ -1004,33 +995,33 @@ function buildOtelTable(cfg, src, opts) {
     ]
       .filter(Boolean)
       .join('\n') + ';';
-  notes.push({
-    level: 'info',
-    title: 'Schéma de l’exportateur OpenTelemetry',
-    detail: `Colonnes, clé de tri et partition de l’exportateur ClickHouse d’OpenTelemetry (ClickStack). L’index de Body est construit sur lowerUTF8(Body), l’expression qu’emploie la traduction : l’index idx_lower_body de l’exportateur, sur lower(Body), ne la sert pas.`,
-    code: ''
-  });
+  notes.push(
+    remark(
+      'info',
+      'Schéma de l’exportateur OpenTelemetry',
+      `Colonnes, clé de tri et partition de l’exportateur ClickHouse d’OpenTelemetry (ClickStack). L’index de Body est construit sur lowerUTF8(Body), l’expression qu’emploie la traduction : l’index idx_lower_body de l’exportateur, sur lower(Body), ne la sert pas.`
+    )
+  );
   if (typed.length)
-    notes.push({
-      level: 'info',
-      title: json ? 'Chemins JSON typés' : 'Types des attributs',
-      detail: json
-        ? `${typed.length} champ${typed.length > 1 ? 's' : ''} numérique${typed.length > 1 ? 's' : ''}, booléen${typed.length > 1 ? 's' : ''} ou date${typed.length > 1 ? 's' : ''} du mapping deviennent des chemins typés de LogAttributes, Nullable pour qu’un champ absent reste absent.`
-        : `Les attributs numériques, booléens et dates du mapping sont déclarés dans attribute_types : la traduction les convertit à la lecture, la Map ne gardant que des chaînes.`,
-      code: ''
-    });
-  mc.notes.filter(n => n.level !== 'info').forEach(n => notes.push(n));
-  if (ret)
-    ret.notes.forEach(n =>
-      notes.push({ level: 'info', title: `Politique ILM ${src.ilmName || ''}`.trim(), detail: n, code: '' })
+    notes.push(
+      remark(
+        'info',
+        json ? 'Chemins JSON typés' : 'Types des attributs',
+        json
+          ? `${typed.length} champ${typed.length > 1 ? 's' : ''} numérique${typed.length > 1 ? 's' : ''}, booléen${typed.length > 1 ? 's' : ''} ou date${typed.length > 1 ? 's' : ''} du mapping deviennent des chemins typés de LogAttributes, Nullable pour qu’un champ absent reste absent.`
+          : `Les attributs numériques, booléens et dates du mapping sont déclarés dans attribute_types : la traduction les convertit à la lecture, la Map ne gardant que des chaînes.`
+      )
     );
+  mc.notes.filter(n => n.level !== 'info').forEach(n => notes.push(n));
+  if (ret) ret.notes.forEach(n => notes.push(remark('info', `Politique ILM ${src.ilmName || ''}`.trim(), n)));
   if (arrays.length)
-    notes.push({
-      level: 'info',
-      title: 'Champs multivalués en colonnes',
-      detail: `${arrays.map(c => c.field).join(', ')} : la convention ECS les déclare multivalués. Une Map de chaînes ne garde pas un tableau : ils deviennent des colonnes Array à côté du schéma OpenTelemetry, déclarées dans le profil.`,
-      code: ''
-    });
+    notes.push(
+      remark(
+        'info',
+        'Champs multivalués en colonnes',
+        `${arrays.map(c => c.field).join(', ')} : la convention ECS les déclare multivalués. Une Map de chaînes ne garde pas un tableau : ils deviennent des colonnes Array à côté du schéma OpenTelemetry, déclarées dans le profil.`
+      )
+    );
   const profile = { preset };
   if (!json && Object.keys(attrTypes).length) profile.attribute_types = attrTypes;
   const cols = {};

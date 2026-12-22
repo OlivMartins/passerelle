@@ -1,4 +1,5 @@
 /* Passerelle — moteur de traduction (partie 1 : socle, Painless, Lucene, grok) */
+import { remark } from './remarques.js';
 import { absentSQL, isArrayField, presentSQL } from './dsl.js';
 
 export const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -428,7 +429,7 @@ export function makeNotes() {
     list,
     add(level, title, detail, code) {
       if (!list.some(n => n.title === title && n.detail === (detail || '')))
-        list.push({ level, title, detail: detail || '', code: code || '' });
+        list.push(remark(level, title, detail, code));
     }
   };
 }

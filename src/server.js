@@ -777,6 +777,8 @@ function serve(opts) {
 }
 
 /* ---------- Ligne de commande ---------- */
+// Une remarque sur la sortie d’erreur ; son code, stable, est au bout de la ligne pour un script qui la lit
+const noteLine = n => `    [${n.level}] ${n.title}${n.detail ? ` — ${n.detail}` : ''} (${n.id})\n`;
 const HELP = `Passerelle ${VERSION} — traduction Elasticsearch/Logstash vers ClickHouse/Vector
 
 Utilisation :
@@ -1036,8 +1038,7 @@ function batch(kind, o) {
         `    ${p.error ? '✗' : MARK[p.verdict]} ${p.id || '(sans pipeline.id)'}${where ? ` (${where})` : ''}${p.error ? ` : ${p.error}` : ''}${links ? ` — ${links}` : ''}\n`
       );
     }
-    if (o.verbose)
-      r.notes.forEach(n => process.stderr.write(`    [${n.level}] ${n.title}${n.detail ? ' — ' + n.detail : ''}\n`));
+    if (o.verbose) r.notes.forEach(n => process.stderr.write(noteLine(n)));
   }
   for (const f of files) {
     const text = fs.readFileSync(f, 'utf8');
@@ -1078,8 +1079,7 @@ function batch(kind, o) {
           `    ${r.lists.length} liste(s) nommée(s) : ajoutez --out pour écrire leur fichier .lists.sql\n`
         );
     }
-    if (o.verbose)
-      r.notes.forEach(n => process.stderr.write(`    [${n.level}] ${n.title}${n.detail ? ' — ' + n.detail : ''}\n`));
+    if (o.verbose) r.notes.forEach(n => process.stderr.write(noteLine(n)));
   }
   aihCliEnd(aih, o);
   if (errors) process.exit(1);
@@ -1101,7 +1101,7 @@ function ingestConvert(o) {
   const r = translateIngest(ingestInputs(files), cfg);
   const MARK = { ready: '✓', review: '~', todo: '!', unrecognized: '✗' };
   if (r.error) {
-    r.notes.forEach(n => process.stderr.write(`    [${n.level}] ${n.title}${n.detail ? ' — ' + n.detail : ''}\n`));
+    r.notes.forEach(n => process.stderr.write(noteLine(n)));
     fail(`aucun pipeline traduit : ${r.error}`);
   }
   const aih = aihCliSession(o);
@@ -1131,7 +1131,7 @@ function ingestConvert(o) {
       `    ${MARK[p.verdict]} ${p.name} — ${p.processors} processeur(s)${p.chain.length > 1 ? `, ${p.chain.length} transforms` : ''}${p.calls.length ? `, appelle ${p.calls.join(', ')}` : ''}\n`
     );
   const shown = r.notes.filter(n => o.verbose || n.level === 'err' || n.level === 'warn');
-  shown.forEach(n => process.stderr.write(`    [${n.level}] ${n.title}${n.detail ? ' — ' + n.detail : ''}\n`));
+  shown.forEach(n => process.stderr.write(noteLine(n)));
   aihCliEnd(aih, o);
   if (o['fail-on'] && VERDICT_RANK[verdict] >= VERDICT_RANK[o['fail-on']]) process.exit(2);
 }
@@ -1177,7 +1177,7 @@ function logConvert(o) {
       process.stderr.write(`${MARK[verdict]} ${f} (${summary})\n`);
     }
     const shown = r.notes.filter(n => o.verbose || n.level === 'err' || n.level === 'warn');
-    shown.forEach(n => process.stderr.write(`    [${n.level}] ${n.title}${n.detail ? ' — ' + n.detail : ''}\n`));
+    shown.forEach(n => process.stderr.write(noteLine(n)));
   }
   aihCliEnd(aih, o);
   if (failing) process.exit(2);
@@ -1216,7 +1216,7 @@ function schemaDDL(o) {
   if (o.verbose || verdict !== 'ready')
     r.notes
       .filter(n => o.verbose || n.level === 'warn' || n.level === 'err')
-      .forEach(n => process.stderr.write(`    [${n.level}] ${n.title}${n.detail ? ' — ' + n.detail : ''}\n`));
+      .forEach(n => process.stderr.write(noteLine(n)));
   aihCliEnd(aih, o);
   if (o['fail-on'] && VERDICT_RANK[verdict] >= VERDICT_RANK[o['fail-on']]) process.exit(2);
 }

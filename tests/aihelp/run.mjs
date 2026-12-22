@@ -1458,6 +1458,7 @@ section('I. Options : MCP, Log vers Vector avec consentement, ES|QL et EQL vers 
   check(
     holes &&
       holes.holes[0].slot === 'ch.bool' &&
+      holes.remarks.some(r => r.level === 'err' && r.id === 'NOT_TRANSLATED') &&
       J(holes.holes[0].masked).includes('{p1:String}') &&
       holes.holes[0].contract &&
       good.status === 'gardée' &&

@@ -59,10 +59,18 @@ const worst = byVerdict => ['unrecognized', 'todo', 'review', 'ready'].find(v =>
  *   - options.inputs [{ name, text }] : plusieurs fichiers d’un même ensemble (pipelines d’ingestion qui s’appellent,
  *     documents d’un même schéma, exports Kibana).
  */
+// Ce qui empêche une traduction d’être prête, une fois par cause : { id, level, title }
+function remarksOf(results) {
+  const seen = new Map();
+  for (const n of results.flatMap(r => r.notes || []))
+    if ((n.level === 'err' || n.level === 'warn') && !seen.has(n.title))
+      seen.set(n.title, { id: n.id, level: n.level, title: n.title });
+  return [...seen.values()];
+}
 export function aihTranslate(domain, input, options, cfg) {
   const o = options || {};
   const text = String(input || '');
-  const out = { verdict: 'unrecognized', holes: [], texts: {}, error: '' };
+  const out = { verdict: 'unrecognized', holes: [], remarks: [], texts: {}, error: '' };
   const unreadable = reason => {
     out.error = reason;
     out.holes = aihInputHole(domain, text, reason);
@@ -73,6 +81,7 @@ export function aihTranslate(domain, input, options, cfg) {
     if (r.error) return unreadable(r.error);
     out.verdict = verdictOf(r);
     out.holes = r.holes || [];
+    out.remarks = remarksOf([r]);
     for (const h of out.holes) out.texts[h.id] = body;
     return out;
   };
@@ -162,11 +171,12 @@ export function aihTranslate(domain, input, options, cfg) {
         rep = grafanaDashboard(text, cfg, { index: o.index || '' });
         if (rep.error || rep.empty) return unreadable(rep.error || 'aucune requête Elasticsearch');
         entries = rep.report.panels.flatMap(p =>
-          p.targets.map(t => ({ key: `${p.id}:${t.refId}`, queries: [{ sql: t.sql }] }))
+          p.targets.map(t => ({ key: `${p.id}:${t.refId}`, queries: [{ sql: t.sql, notes: t.notes }] }))
         );
         out.verdict = rep.verdict;
       }
       out.holes = rep.holes || [];
+      out.remarks = remarksOf(entries.flatMap(x => x.queries || []));
       const byKey = new Map(entries.map(x => [x.key, x]));
       for (const h of out.holes) {
         const occ = (h.occurrences || []).find(x => x.query !== undefined);
