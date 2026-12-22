@@ -3,6 +3,7 @@
  * Le moteur ne dépend d’aucune API de Node.js ni du navigateur : il tourne aussi bien dans l’interface que dans le serveur.
  */
 export * from './base.js';
+export * from './ip.js';
 export * from './dsl-strict.js';
 export * from './dsl-params.js';
 export * from './dsl.js';

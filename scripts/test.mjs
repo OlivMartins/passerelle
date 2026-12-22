@@ -2701,6 +2701,51 @@ check(
   'schéma déclaré : une colonne qu’il ne connaît pas est à vérifier, pas prête'
 );
 
+// Adresses IP : un réseau CIDR est une plage d’adresses, jamais un texte comparé
+{
+  const bornes = c => {
+    const n = E.parseCIDR(c);
+    return n && `${n.first} ${n.last}`;
+  };
+  for (const [cidr, attendu] of [
+    ['10.0.0.7/28', '10.0.0.0 10.0.0.15'],
+    ['0.0.0.0/0', '0.0.0.0 255.255.255.255'],
+    ['2001:db8::/32', '2001:db8:: 2001:db8:ffff:ffff:ffff:ffff:ffff:ffff'],
+    ['::ffff:10.0.0.0/104', '::ffff:a00:0 ::ffff:aff:ffff'],
+    ['1:0:0:2:0:0:0:3/128', '1:0:0:2::3 1:0:0:2::3'],
+    ['10.0.0.0/33', null],
+    ['256.0.0.0/8', null],
+    ['1:2:3/8', null],
+    ['00:1a:2b:3c:4d:5e/8', null],
+    ['app/8', null]
+  ])
+    check(bornes(cidr) === attendu, `réseau ${cidr} : ${attendu || 'refusé'}`, String(bornes(cidr)));
+  const ip = (type, query, field = 'client_ip') =>
+    E.translateDSL(
+      JSON.stringify({ size: 0, query }).replaceAll('client_ip', field),
+      E.mergeConfig(E.DEFAULT_CONFIG, {
+        clickhouse: { default_table: 't', ...(type && { columns: { [field]: type } }) }
+      }),
+      {}
+    );
+  const reseau = { term: { client_ip: '10.0.0.0/8' } };
+  check(
+    /client_ip BETWEEN toIPv4\('10\.0\.0\.0'\) AND toIPv4\('10\.255\.255\.255'\)/.test(ip('IPv4', reseau).sql) &&
+      E.verdictOf(ip('IPv4', reseau)) === 'ready',
+    'réseau sur une colonne IPv4 : bornes, prête'
+  );
+  check(
+    /toIPv6OrNull\(client_ip\) BETWEEN/.test(ip('String', reseau).sql) &&
+      E.verdictOf(ip('String', reseau)) === 'review',
+    'réseau sur une colonne String : lu dans le texte, à vérifier'
+  );
+  check(E.verdictOf(ip('String', reseau, 'source.ip')) === 'ready', 'réseau sur source.ip (ECS) : prête');
+  check(
+    /= '10\.0\.0\.0\/8'/.test(ip(null, { term: { client_ip: 'x10.0.0.0/8' } }).sql.replace('x', '')),
+    'un texte qui n’est pas un réseau reste une égalité'
+  );
+}
+
 // Les chiffres du README (« traduit » et « vérifié par le banc ») sont ceux que le moteur et les bancs donnent
 {
   const problems = drift();

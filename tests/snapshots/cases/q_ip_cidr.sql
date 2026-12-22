@@ -4,4 +4,4 @@
 SELECT
     count() AS count
 FROM logs.events
-WHERE client_ip = '10.0.0.0/28';
+WHERE client_ip BETWEEN toIPv4('10.0.0.0') AND toIPv4('10.0.0.15');

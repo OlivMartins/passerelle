@@ -47,6 +47,7 @@ import {
   restoreSQL,
   restoreTemplates
 } from './dsl-params.js';
+import { parseCIDR, parseIP } from './ip.js';
 
 const DM_UNIT = { y: 'YEAR', M: 'MONTH', w: 'WEEK', d: 'DAY', h: 'HOUR', H: 'HOUR', m: 'MINUTE', s: 'SECOND' };
 const DM_ROUND = {
@@ -421,6 +422,40 @@ function onValues(ctx, field, predicate) {
   const f = mapField(ctx, field);
   return isArrayField(ctx, field) ? `arrayExists(x -> ${predicate('x')}, ${f})` : predicate(f);
 }
+/*
+ * Champ comparé à des adresses. Une colonne IPv4 ou IPv6 se compare telle quelle. Sinon l’adresse est lue dans le texte
+ * (toIPv6 range aussi les adresses IPv4, dans le même ordre qu’Elasticsearch) et rien ne dit que le champ est de type ip :
+ * une remarque le signale, sauf pour un nom que la convention ECS réserve aux adresses (source.ip).
+ */
+function ipColumn(ctx, field, family, sure) {
+  const t = fieldType(ctx, field);
+  const name = String(field).replace(/\.keyword$/, '');
+  if (!sure && !(t && t.ip) && !/(^|\.)ip$/.test(name)) {
+    ctx.stats.approx++;
+    ctx.notes.add(
+      'warn',
+      `Adresse IP supposée (${name})`,
+      'La valeur est lue comme une adresse ou un réseau, ce que fait Elasticsearch sur un champ « ip ». Sur un champ « keyword », il comparerait le texte. Déclarez la colonne en IPv4 ou IPv6 dans clickhouse.columns, ou relisez la condition.'
+    );
+  }
+  const four = !!t && t.ip === 4 && family === 4;
+  const read = x => {
+    if (t && t.ip) return t.ip === 4 && family === 6 ? `toIPv6(${x})` : x;
+    return `toIPv6OrNull(${ctx.schema || (t && t.kind === 'string') ? x : `toString(${x})`})`;
+  };
+  return { read, literal: v => `${four ? 'toIPv4' : 'toIPv6'}(${chStr(v)})` };
+}
+function cidrClause(ctx, field, net) {
+  const ip = ipColumn(ctx, field, net.family);
+  return onValues(ctx, field, x => `${ip.read(x)} BETWEEN ${ip.literal(net.first)} AND ${ip.literal(net.last)}`);
+}
+// Réseau écrit dans une valeur de term ou de match (source.ip: "10.0.0.0/8"), sauf sur un champ texte, nombre ou date
+function cidrOf(ctx, field, v) {
+  const net = typeof v === 'string' && !ctx.runtime[String(field).replace(/\.keyword$/, '')] ? parseCIDR(v) : null;
+  if (!net || isTextField(ctx, field)) return null;
+  const t = fieldType(ctx, field);
+  return !t || t.kind === 'string' ? net : null;
+}
 // Une chaîne vide représente-t-elle un champ absent dans cette colonne ? (convention clickhouse.empty_as_missing)
 const emptyIsMissing = (ctx, t) =>
   !!t && !t.attr && !t.nullable && !t.array && t.kind === 'string' && !!ctx.cfg.clickhouse.empty_as_missing;
@@ -639,6 +674,8 @@ function splitTopAnd(s) {
  * NOT NULL reste NULL : la ligne est écartée, alors qu’Elasticsearch garde un document qui n’a pas le champ.
  */
 export function mayBeNull(ctx, s) {
+  // toIPv6OrNull vaut NULL pour un texte qui n’est pas une adresse, même dans une colonne qui n’est pas Nullable
+  if (/\btoIPv6OrNull\(/.test(s)) return true;
   if (!ctx.nullableCols.size) return false;
   const bare = String(s).replace(/'(?:[^'\\]|\\.)*'/g, "''");
   for (const col of ctx.nullableCols) {
@@ -1090,6 +1127,13 @@ function rangeClause(ctx, field, spec0) {
   const numeric = OPS.some(
     ([op]) => typeof spec[op] === 'number' || (typeof spec[op] === 'string' && /^-?\d+(\.\d+)?$/.test(spec[op]))
   );
+  const bounds = OPS.map(([op]) => spec[op]).filter(v => v !== undefined && v !== null);
+  const addresses = bounds.map(v => (typeof v === 'string' ? parseIP(v) : null));
+  const colType = fieldType(ctx, field);
+  const ip =
+    !dateField && bounds.length && addresses.every(Boolean) && (!colType || colType.kind === 'string')
+      ? ipColumn(ctx, field, addresses.some(a => a.family === 6) ? 6 : 4)
+      : null;
   const f = fieldAs(ctx, field, dateField ? 'date' : numeric ? 'num' : null);
   // Tableau de bord Grafana : la période entière ($__from, $__to) devient la macro $__timeFilter du plugin ClickHouse,
   // à la milliseconde sur une colonne DateTime64
@@ -1174,9 +1218,10 @@ function rangeClause(ctx, field, spec0) {
     } else if (typeof v === 'string' && /^now|\|\|/.test(v.trim())) {
       // Elasticsearch refuse aussi une expression de date qu’il ne sait pas lire
       throw new Error(`expression de date non reconnue pour ${field} : ${v}`);
-    } else sql = chVal(v);
+    } else sql = ip ? ip.literal(v) : chVal(v);
     if (date) isDate = true;
-    parts.push(`${multi ? 'x' : f} ${s} ${sql}`);
+    const lhs = multi ? 'x' : f;
+    parts.push(`${ip ? ip.read(lhs) : lhs} ${s} ${sql}`);
     // time_key : colonne DateTime égale à toDateTime(time_field), placée dans la clé primaire (TimestampTime des anciens
     // schémas OpenTelemetry). La borne s’y reporte, arrondie à la seconde, pour que ClickHouse écarte les blocs hors période.
     const timeKey = ctx.cfg.clickhouse.time_key;
@@ -1192,7 +1237,7 @@ function rangeClause(ctx, field, spec0) {
   } else H(ctx, 'filters', `${field} ${hum.join(' et ')}`);
   ctx.stats.ok++;
   if (multi) return `arrayExists(x -> ${parts.join(' AND ')}, ${f})`;
-  if (parts.length === 2 && spec.gte !== undefined && spec.lte !== undefined && !isDate)
+  if (parts.length === 2 && spec.gte !== undefined && spec.lte !== undefined && !isDate && !ip)
     return `${f} BETWEEN ${chVal(spec.gte)} AND ${chVal(spec.lte)}`;
   return andJoin(parts);
 }
@@ -1301,6 +1346,8 @@ function matchClause(ctx, field, o, type) {
       return `startsWith(${f}, ${chStr(q)})`;
     }
     H(ctx, 'filters', `${field} = ${q}`);
+    const net = cidrOf(ctx, field, q);
+    if (net) return cidrClause(ctx, field, net);
     return `${f} = ${valueFor(ctx, field, q)}`;
   }
   textIndexNote(ctx, f);
@@ -1439,6 +1486,8 @@ function clauseSQL(ctx, q) {
         const t = esTokens(String(v));
         return t.length === 1 && t[0] === String(v) ? wordCond(ctx, f, t[0]) : 'false';
       }
+      const net = cidrOf(ctx, field, v);
+      if (net) return cidrClause(ctx, field, net);
       if (ci) return onValues(ctx, field, x => `lower(${x}) = ${chStr(asciiLower(v))}`);
       // Date donnée en epoch millis, comme dans range
       if (typeof v === 'number' && isDateField(ctx, field)) return `${f} = ${epochMillisSQL(v)}`;
@@ -1464,6 +1513,14 @@ function clauseSQL(ctx, q) {
         return sources;
       }
       const f = mapField(ctx, field);
+      const nets = vals.map(v => cidrOf(ctx, field, v));
+      if (nets.some(Boolean)) {
+        const alone = vals.filter((_, i) => !nets[i]);
+        const clauses = nets.filter(Boolean).map(net => cidrClause(ctx, field, net));
+        if (alone.length) clauses.unshift(tq(ctx, { terms: { [field]: alone } }));
+        else ctx.stats.ok++;
+        return orJoin(clauses);
+      }
       ctx.stats.ok++;
       if (isArrayField(ctx, field))
         return vals.length === 1 ? `has(${f}, ${chVal(vals[0])})` : `hasAny(${f}, [${vals.map(chVal).join(', ')}])`;
@@ -2787,17 +2844,22 @@ function buildLevel(ctx, name, def) {
         type === 'ip_range' ? mapField(ctx, body.field) : fieldAs(ctx, body.field, type === 'range' ? 'num' : 'date');
       const tz = body.time_zone;
       const bound = v => {
-        if (type !== 'date_range') return type === 'ip_range' ? `toIPv4(${chStr(v)})` : chVal(v);
+        if (type !== 'date_range') return ip ? ip.literal(v) : chVal(v);
         return dateBoundSQL(ctx, v, tz);
       };
-      const lhs = type === 'ip_range' ? `toIPv4(${f})` : f;
+      const sixes = (body.ranges || []).some(r => [r.from, r.to, r.mask].some(v => /:/.test(String(v))));
+      const ip = type === 'ip_range' ? ipColumn(ctx, body.field, sixes ? 6 : 4, true) : null;
+      const lhs = ip ? ip.read(f) : f;
       // Clé par défaut d’une plage numérique : Elasticsearch écrit ses bornes comme des doubles (« *-100.0 »)
       const edge = v => (v === undefined || v === null ? '*' : type === 'range' ? javaDouble(v) : v);
       const items = (body.ranges || []).map(r => {
         const key = r.key || (r.mask ? r.mask : `${edge(r.from)}-${edge(r.to)}`);
         let cond;
-        if (r.mask) cond = `isIPAddressInRange(toString(${f}), ${chStr(r.mask)})`;
-        else
+        if (r.mask) {
+          const net = parseCIDR(r.mask);
+          if (!net) throw esRefusal(`ip_range : « ${r.mask} » n’est pas un réseau (adresse/préfixe)`);
+          cond = `${lhs} BETWEEN ${ip.literal(net.first)} AND ${ip.literal(net.last)}`;
+        } else
           cond =
             andJoin([
               r.from !== undefined && r.from !== null ? `${lhs} >= ${bound(r.from)}` : null,

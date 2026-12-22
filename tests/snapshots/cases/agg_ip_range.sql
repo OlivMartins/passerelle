@@ -8,14 +8,14 @@ SELECT
 FROM (
     SELECT
         [
-            countIf(toIPv4(client_ip) < toIPv4('10.0.0.9')),
-            countIf(toIPv4(client_ip) >= toIPv4('10.0.0.9') AND toIPv4(client_ip) < toIPv4('10.0.1.0')),
-            countIf(toIPv4(client_ip) >= toIPv4('10.0.1.0'))
+            countIf(client_ip < toIPv4('10.0.0.9')),
+            countIf(client_ip >= toIPv4('10.0.0.9') AND client_ip < toIPv4('10.0.1.0')),
+            countIf(client_ip >= toIPv4('10.0.1.0'))
         ] AS doc_count_values,
         [
-            sumIf(bytes, toIPv4(client_ip) < toIPv4('10.0.0.9')),
-            sumIf(bytes, toIPv4(client_ip) >= toIPv4('10.0.0.9') AND toIPv4(client_ip) < toIPv4('10.0.1.0')),
-            sumIf(bytes, toIPv4(client_ip) >= toIPv4('10.0.1.0'))
+            sumIf(bytes, client_ip < toIPv4('10.0.0.9')),
+            sumIf(bytes, client_ip >= toIPv4('10.0.0.9') AND client_ip < toIPv4('10.0.1.0')),
+            sumIf(bytes, client_ip >= toIPv4('10.0.1.0'))
         ] AS b_values
     FROM logs.events
 )

@@ -2476,6 +2476,15 @@ export const CASES = [
   { id: 'q_match_all', dsl: { size: 0, query: { match_all: {} } } },
   { id: 'q_ip_cidr', dsl: { size: 0, query: { term: { client_ip: '10.0.0.0/28' } } } },
   { id: 'q_ip_exclue', dsl: { size: 0, query: { bool: { must_not: { term: { client_ip: '10.0.0.0/28' } } } } } },
+  { id: 'q_ip_liste', dsl: { size: 0, query: { terms: { client_ip: ['10.0.1.17', '10.0.0.0/30', '10.0.1.32/29'] } } } },
+  { id: 'q_ip_match', dsl: { size: 0, query: { match_phrase: { client_ip: '10.0.1.0/24' } } } },
+  {
+    id: 'q_ip_query_string',
+    dsl: {
+      size: 0,
+      query: { query_string: { query: 'client_ip:"10.0.0.0/28" OR client_ip:[10.0.1.30 TO 10.0.1.33]' } }
+    }
+  },
   { id: 'q_ip_plage', dsl: { size: 0, query: { range: { client_ip: { gte: '10.0.0.9', lt: '10.0.1.3' } } } } },
   {
     id: 'agg_ip_range',

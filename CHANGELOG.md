@@ -19,6 +19,8 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
   - `extended_stats_bucket` ne rendait que la moyenne et l’écart type ;
   - une tranche vide comptait pour 0 dans une somme ; elle est sautée, ou compte pour 0 avec `gap_policy: insert_zeros`, désormais traduit ;
   - les chemins à travers un filtre (`svc>erreurs>_count`) et `svc._count` sont traduits, un chemin qui n’existe pas est refusé.
+- **Réseaux CIDR** (`source.ip: "10.0.0.0/8"`), dans `term`, `terms`, `match`, `query_string` et KQL : la valeur était comparée comme un texte. Une colonne `String` rendait zéro ligne, avec un verdict « prête » ; une colonne `IPv4`, une erreur. C’est maintenant une plage d’adresses.
+- **Plages d’adresses** (`range`, `ip_range`) sur une colonne `String` : comparées par valeur, plus par ordre alphabétique (10.0.0.9 vient avant 10.0.0.10). IPv6 compris. Une colonne dont rien ne dit qu’elle porte des adresses donne une remarque « à vérifier ».
 - `boxplot` : une remarque dit que les moustaches `lower` et `upper` ne sont pas rendues.
 
 ### Ajouté

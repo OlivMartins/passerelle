@@ -378,7 +378,8 @@ export function parseColumnType(raw) {
   else if (/^(String|FixedString|Enum|UUID|IPv[46])/.test(t)) kind = 'string';
   else if (t === 'Bool') kind = 'bool';
   // Un tableau n’est jamais NULL lui-même : seul le caractère Nullable d’une colonne simple compte ici
-  return { array, nullable: !array && nullable, kind };
+  const ip = /^IPv([46])$/.exec(t);
+  return { array, nullable: !array && nullable, kind, ...(ip && { ip: Number(ip[1]) }) };
 }
 export function columnType(cfg, table, column) {
   const columns = cfg.clickhouse.columns;

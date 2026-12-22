@@ -7,8 +7,8 @@ SELECT
 FROM (
     SELECT
         [
-            countIf(isIPAddressInRange(toString(client_ip), '10.0.0.0/28')),
-            countIf(isIPAddressInRange(toString(client_ip), '10.0.1.16/28'))
+            countIf(client_ip BETWEEN toIPv4('10.0.0.0') AND toIPv4('10.0.0.15')),
+            countIf(client_ip BETWEEN toIPv4('10.0.1.16') AND toIPv4('10.0.1.31'))
         ] AS doc_count_values
     FROM logs.events
 )
