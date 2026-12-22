@@ -1,0 +1,1 @@
+-- Erreur : Requête refusée, comme Elasticsearch la refuserait : query.bool.must[0] : une clause est un objet, pas "x".

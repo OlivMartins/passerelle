@@ -2654,5 +2654,76 @@ export const CASES = [
   {
     id: 'negatif_script',
     dsl: { size: 0, aggs: { m: { max: { field: 'delta', script: { source: 'Math.abs(_value)' } } } } }
-  }
+  },
+
+  /* ---------- Changement d’heure : à New York, le 8 mars 2026 n’a que 23 heures (2 h devient 3 h, à 7 h UTC) ---------- */
+  ...['day', 'hour', 'week', 'month'].map(unit => ({
+    id: `heure_ete_calendar_${unit}`,
+    dsl: {
+      size: 0,
+      aggs: {
+        d: {
+          date_histogram: { field: TS, calendar_interval: unit, time_zone: 'America/New_York' },
+          aggs: { b: { sum: { field: 'bytes' } } }
+        }
+      }
+    }
+  })),
+  {
+    id: 'heure_ete_fixed_1h',
+    dsl: {
+      size: 0,
+      aggs: { d: { date_histogram: { field: TS, fixed_interval: '1h', time_zone: 'America/New_York' } } }
+    }
+  },
+  {
+    id: 'heure_ete_jour_entier',
+    dsl: {
+      size: 0,
+      query: { range: { [TS]: { gte: '2026-03-08||/d', lt: '2026-03-08||+1d/d', time_zone: 'America/New_York' } } }
+    }
+  },
+  {
+    id: 'heure_ete_bornes_de_part_et_d_autre',
+    dsl: {
+      size: 0,
+      query: {
+        range: { [TS]: { gte: '2026-03-08T01:30:00', lt: '2026-03-08T03:30:00', time_zone: 'America/New_York' } }
+      }
+    }
+  },
+  {
+    id: 'heure_ete_plages',
+    dsl: {
+      size: 0,
+      aggs: {
+        r: {
+          date_range: {
+            field: TS,
+            time_zone: 'America/New_York',
+            ranges: [
+              { key: 'avant', to: '2026-03-08||/d' },
+              { key: 'jour', from: '2026-03-08||/d', to: '2026-03-09||/d' },
+              { key: 'apres', from: '2026-03-09||/d' }
+            ]
+          }
+        }
+      }
+    }
+  },
+
+  /*
+   * Requêtes mal formées : Elasticsearch les refuse. La traduction les ignorait, et rendait un SQL sans filtre, annoncé
+   * « prêt ». Trouvé par tests/fuzz.
+   */
+  { id: 'mal_forme_query_texte', dsl: { size: 0, query: '*' } },
+  { id: 'mal_forme_query_liste', dsl: { size: 0, query: [] } },
+  { id: 'mal_forme_query_vide', dsl: { size: 0, query: {} } },
+  { id: 'mal_forme_bool_texte', dsl: { size: 0, query: { bool: 'x' } } },
+  { id: 'mal_forme_must_texte', dsl: { size: 0, query: { bool: { must: 'x' } } } },
+  { id: 'mal_forme_filter_null', dsl: { size: 0, query: { bool: { filter: [null] } } } },
+  { id: 'mal_forme_clause_vide', dsl: { size: 0, query: { bool: { filter: [{}] } } } },
+  { id: 'mal_forme_term_texte', dsl: { size: 0, query: { term: 'x' } } },
+  { id: 'mal_forme_aggs_texte', dsl: { size: 0, aggs: 'xxx' } },
+  { id: 'mal_forme_sort_nombre', dsl: { size: 5, sort: 5 } }
 ];

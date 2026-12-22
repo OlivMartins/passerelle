@@ -266,13 +266,16 @@ function guessYear(p, zone, now) {
   return at(y) > now.getTime() + 86400000 ? y - 1 : y;
 }
 // Valeur prédite (LogTime) d’un horodatage, comme parse_timestamp la donnera
+// Un nombre trop grand pour être une date (au-delà de l’an 275760) n’en est pas une
+const logTime = (ns, yearless) =>
+  ns / 1000000n > 8640000000000000n || ns / 1000000n < -8640000000000000n ? null : new LogTime(ns, yearless);
 function tsValue(kind, s, zone, now) {
   if (kind === 'epochDec') {
     const m = TS_KINDS.epochDec.re.exec(s);
     if (!m) return null;
-    return new LogTime(BigInt(m[1]) * 1000000000n + BigInt((m[2] || '').padEnd(9, '0')));
+    return logTime(BigInt(m[1]) * 1000000000n + BigInt((m[2] || '').padEnd(9, '0')));
   }
-  if (kind === 'epochMicro') return /^-?\d+$/.test(s) ? new LogTime(BigInt(s) * 1000n) : null;
+  if (kind === 'epochMicro') return /^-?\d+$/.test(s) ? logTime(BigInt(s) * 1000n) : null;
   const p = tsParts(kind, s);
   if (!p) return null;
   const yearless = p.y === null;
@@ -287,7 +290,7 @@ function tsValue(kind, s, zone, now) {
   } else offMin = zoneOffset(zone, p.y, p.mo, p.d, p.h, p.mi, p.s);
   const ms = Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s) - offMin * 60000;
   const frac = BigInt((p.frac || '').slice(0, 9).padEnd(9, '0'));
-  return new LogTime(BigInt(ms) * 1000000n + frac, yearless);
+  return logTime(BigInt(ms) * 1000000n + frac, yearless);
 }
 // Rendu RFC 3339 (UTC) d’un horodatage prédit, à la nanoseconde, sans zéros inutiles
 export function timeText(t) {
@@ -1610,10 +1613,10 @@ function applyKeyed(P, ev, plan, obj) {
       if (['s', 'ms', 'us', 'ns'].includes(it.kind)) {
         const mul = { s: 1000000000n, ms: 1000000n, us: 1000n, ns: 1n }[it.kind];
         const n = typeof v === 'bigint' ? v : isInt(v) ? BigInt(v) : null;
-        if (n !== null) t = new LogTime(n * mul);
+        if (n !== null) t = logTime(n * mul);
       } else if (it.kind === 'float') {
         const f = v instanceof LogFloat ? v.v : isInt(v) ? Number(v) : null;
-        if (f !== null) t = new LogTime(BigInt(Math.trunc(f * 1000000)) * 1000n);
+        if (f !== null) t = logTime(BigInt(Math.trunc(f * 1000000)) * 1000n);
       } else if (typeof v === 'string') {
         t = tsValue(it.kind, it.comma ? v.replace(/,/g, '.') : v, P.opts.timezone || 'UTC', P.now);
       }

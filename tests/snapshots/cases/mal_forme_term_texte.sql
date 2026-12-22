@@ -1,0 +1,1 @@
+-- Erreur : Requête refusée, comme Elasticsearch la refuserait : term dans query : un objet est attendu, pas "x".

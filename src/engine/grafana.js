@@ -713,6 +713,16 @@ function esVariableSQL(v, env, cfg, index, vars) {
 
 /* ---------- Conversion du tableau de bord ---------- */
 export function grafanaDashboard(text, cfg, opts) {
+  try {
+    return convertDashboard(text, cfg, opts);
+  } catch (e) {
+    // Une liste écrite comme un objet, un titre qui n’est pas un texte… : le fichier est refusé, le service continue
+    if (e instanceof TypeError)
+      return { error: 'tableau de bord mal formé : un champ n’a pas le type attendu par Grafana' };
+    throw e;
+  }
+}
+function convertDashboard(text, cfg, opts) {
   opts = opts || {};
   const read = grafanaRead(text);
   if (read.error) return { error: read.error };

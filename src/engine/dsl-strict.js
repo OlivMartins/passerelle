@@ -511,19 +511,23 @@ export function checkDSL(dsl) {
     }
   }
 
+  const shown = v => JSON.stringify(v).slice(0, 60);
   function query(q, where) {
-    if (!isObj(q)) return;
+    if (q === undefined) return;
+    // Une clause ignorée laisserait passer tous les documents, avec un verdict « prête »
+    if (!isObj(q)) return error(`${where} : une clause est un objet, pas ${shown(q)}`);
     const keys = Object.keys(q);
     if (keys.length > 1) {
       error(`${where} : une clause par objet, trouvé ${keys.join(', ')}`);
       return;
     }
-    if (!keys.length) return;
+    if (!keys.length) return error(`${where} : clause vide`);
     const type = keys[0];
     const body = q[type];
     const spec = QUERY_SPECS[type];
     const at = `${type} dans ${where}`;
-    if (!spec || !isObj(body)) return;
+    if (!spec) return;
+    if (!isObj(body)) return error(`${at} : un objet est attendu, pas ${shown(body)}`);
     if (spec.bool) {
       for (const k of Object.keys(body))
         if (!BOOL_KEYS.has(k))
@@ -562,7 +566,8 @@ export function checkDSL(dsl) {
   }
 
   function aggs(defs, where) {
-    if (!isObj(defs)) return;
+    if (defs === undefined || defs === null) return;
+    if (!isObj(defs)) return error(`${where} : un objet est attendu`);
     for (const [name, def] of Object.entries(defs)) {
       const at = `${where}.${name}`;
       if (!isObj(def)) {
@@ -635,6 +640,11 @@ export function checkDSL(dsl) {
       'option « inner_hits » de collapse',
       'Les documents internes de chaque groupe ne sont pas reproduits : un seul document par valeur.'
     );
+  if (![undefined, null].includes(dsl.sort) && !/^(?:string|object)$/.test(typeof dsl.sort))
+    error(`sort : un champ, un objet ou une liste est attendu, pas ${shown(dsl.sort)}`);
+  const rtm = dsl.runtime_mappings;
+  if (rtm !== undefined && rtm !== null && !(isObj(rtm) && Object.values(rtm).every(isObj)))
+    error('runtime_mappings : un objet est attendu, avec une définition par champ');
   query(dsl.query, 'query');
   query(dsl.post_filter, 'post_filter');
   aggs(dsl.aggs || dsl.aggregations, 'aggs');

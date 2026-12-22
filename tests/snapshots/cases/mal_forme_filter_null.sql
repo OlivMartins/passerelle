@@ -1,0 +1,1 @@
+-- Erreur : Requête refusée, comme Elasticsearch la refuserait : query.bool.filter[0] : une clause est un objet, pas null.
