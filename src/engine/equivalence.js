@@ -299,6 +299,10 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
       );
       compared++;
       add(d.map(x => ({ text: `[${m[1]}] ${x.text}`, safe: `[${m[1]}] ${x.safe}` })));
+    } else if (s.title === 'Documents' && q.rows.length && q.rows.every(x => x._id === undefined)) {
+      // Sans l’identifiant des documents (colonnes choisies par _source, table sans _id), rien ne les apparie ici ;
+      // verify dashboards les compare par leurs colonnes
+      skipped.push('Documents (sans _id)');
     } else if (s.title === 'Documents') {
       compared++;
       add(
@@ -527,6 +531,24 @@ export function eqPinNow(dsl, instant) {
 }
 
 // La requête d’origine reste en « must » (le score est conservé) ; la fenêtre est un filtre
+/*
+ * Période du sélecteur de Kibana ({{time_from}} et {{time_to}}, voir kibana.js) remplacée par une fenêtre fixe, partout
+ * où la requête la cite : filtre de temps et bornes des histogrammes. La fenêtre exclut sa fin, le sélecteur l’inclut :
+ * la fin est la dernière milliseconde, sinon un histogramme gagnerait une tranche vide. Une requête sans ces marques est
+ * rendue telle quelle.
+ */
+export function eqBindTime(dsl, from, to) {
+  const at = { '{{time_from}}': new Date(from).toISOString(), '{{time_to}}': new Date(to - 1).toISOString() };
+  const walk = v =>
+    typeof v === 'string'
+      ? at[v] || v
+      : Array.isArray(v)
+        ? v.map(walk)
+        : isObj(v)
+          ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
+          : v;
+  return walk(dsl);
+}
 export function eqBoundWindow(dsl, field, from, to) {
   const range = { range: { [field]: { gte: new Date(from).toISOString(), lt: new Date(to).toISOString() } } };
   const out = Object.assign({}, dsl);

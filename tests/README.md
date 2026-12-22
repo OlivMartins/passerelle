@@ -31,6 +31,13 @@ VECTOR_BIN=vector node tests/server/garde-vector.mjs [--require]
 
 Il ne prouve pas la traduction : ce sont les bancs, qui demandent Docker, et `passerelle verify` sur vos données.
 
+`npm test` lance aussi `tests/boards/run.mjs`, le banc des tableaux de bord : lecture d’un tableau Kibana, tracé de chaque type de graphique, puis comparaison de chaque panneau avant (Elasticsearch) et après (ClickHouse). Sans `ES_URL`, une doublure (`doublure.mjs`) tient la place d’Elasticsearch : elle éprouve le banc et le rendu, **pas la traduction**. La CI le joue contre les trois versions d’Elasticsearch :
+
+```bash
+sh tests/differential/es.sh up
+ES_URL=http://127.0.0.1:9200 CLICKHOUSE_LOCAL="clickhouse local" npm run test:boards
+```
+
 `npm test` lance enfin `tests/ops/run.mjs` : l’exploitation du service, contre une fausse instance ClickHouse et un faux collecteur OpenTelemetry (Linux seulement). Il éprouve :
 
 - l’adresse du client et l’identité derrière un reverse proxy (pair de confiance ou non, plusieurs sauts, faux sauts ajoutés par le client) ;

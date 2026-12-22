@@ -2,6 +2,28 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## Non publié
+
+**Les tableaux de bord Kibana se voient, avant et après.** Un export déposé s’ouvre sur son rendu, et chaque panneau se compare entre Elasticsearch et ClickHouse.
+
+### Ajouté
+
+- **Onglet « Rendu »** (Autres › Kibana), premier onglet d’un tableau de bord ou d’une visualisation : disposition de Kibana (`gridData`, sections), un graphique par panneau (courbes, aires, barres, secteurs, chiffres, cartes de chaleur, tableaux), infobulle, vue « Valeurs », thème sombre, téléphone. Le titre d’un panneau ouvre son SQL. Les données sont fictives tant qu’aucun rapport n’est chargé, et la page le dit.
+- **`passerelle verify dashboards export.ndjson --out rapport/`** : chaque panneau rejoué sur Elasticsearch et sur ClickHouse, filtres du tableau de bord compris, comparé par le comparateur du banc, puis dessiné côte à côte dans un rapport HTML autonome. Le JSON du rapport s’ouvre dans la page. `--no-es` : ClickHouse seul ; `--title` : un tableau de bord. Codes de sortie de `verify`.
+- **Banc des tableaux de bord** (`npm run test:boards`), joué par la CI contre les trois versions d’Elasticsearch, avec deux contre-épreuves.
+- Moteur : `kibanaBoard` (disposition et forme de chaque résultat), `board.js` (tracés SVG, sans dépendance), `eqBindTime`.
+
+### Corrigé
+
+- **`verify queries` compare enfin les panneaux d’un export Kibana** : leur période (`{{time_from}}`, `{{time_to}}`) reçoit la fenêtre comparée. Ils étaient tous « non comparés » (14 requêtes sur 19 dans l’exemple).
+- `verify queries` : des documents dont le SQL ne rend pas `_id` sont « non concluants », plus « différents ».
+
+### À savoir
+
+- Poids de la page : +57 Ko (budget porté à 1 510 000 octets).
+- Centiles sur peu de documents : Elasticsearch 8 et suivants n’interpolent pas comme `quantilesTDigest` (5 % d’écart mesuré sur 50 documents). Le panneau est « non concluant », avec la raison, quand `quantilesExactInclusive` retrouve la valeur d’Elasticsearch.
+- Le groupe « Autres », la sélection enregistrée des contrôles et les décalages temporels de Lens ne sont pas rejoués.
+
 ## [1.11.1] - 2026-12-14
 
 **Correctif de sécurité : la validation Vector du service ne fait plus rien lire, lancer ni exécuter à Vector** (audit de sécurité n° 3). Le constat a été rejoué avec Vector 0.59 avant d’être corrigé, et il était plus large que ne le disait l’audit.

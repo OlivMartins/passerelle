@@ -9,6 +9,10 @@ import {
   batchSkip,
   batchSkipDir,
   batchUnique,
+  BOARD_CSS,
+  boardGrid,
+  boardHover,
+  boardSample,
   configToYAML,
   coverage,
   DEFAULT_CONFIG,
@@ -27,6 +31,7 @@ import {
   inventorySQLFiles,
   KB_TYPES,
   kbFlat,
+  kibanaBoard,
   kibanaInventory,
   kibanaObjects,
   LOG_FORMAT_LABELS,
@@ -2084,8 +2089,16 @@ S.kibana = {
   active: 0,
   mode: 'tree',
   sel: null,
-  tab: 'sql',
+  // Le rendu d’abord, quand l’objet choisi en a un ; sinon son premier onglet (kbTab)
+  tab: 'board',
   filter: '',
+  // Rendu : tableau lu (kibanaBoard), données d’un rapport « verify dashboards », panneaux montrés en valeurs
+  board: null,
+  data: null,
+  side: 'ch',
+  tables: new Set(),
+  wide: false,
+  how: false,
   inv: null,
   error: null,
   byKey: new Map(),
@@ -2308,6 +2321,93 @@ function renderKbBrowse(view) {
   if (cur) cur.tabIndex = 0;
 }
 
+/* ---------- Rendu : le tableau de bord traduit, dessiné ---------- */
+const KB_DRAWN = new Set(['dashboard', 'visualization', 'lens', 'search']);
+const kbDrawn = x => !!x && KB_DRAWN.has(x.type) && (x.type === 'dashboard' || x.queries.length > 0);
+const kbTabs = sel =>
+  sel.overview ? KB_TABS.overview : KB_TABS.object.filter(([id]) => id !== 'board' || kbDrawn(sel.x));
+// L’onglet montré : celui que l’utilisateur a choisi s’il existe pour cet objet, sinon le premier
+const kbTab = sel => {
+  const list = kbTabs(sel);
+  return list.some(([id]) => id === S.kibana.tab) ? S.kibana.tab : list[0][0];
+};
+function kbBoard(x) {
+  const st = S.kibana;
+  const files = st.files.filter(f => f.text.trim());
+  if (!st.board || st.board.inv !== st.inv || st.board.key !== x.key)
+    st.board = {
+      inv: st.inv,
+      key: x.key,
+      made: kibanaBoard(
+        files.map(f => f.text),
+        cfg,
+        // Un panneau écrit dans un tableau de bord se lit avec lui
+        { key: x.parent || x.key, names: files.map(f => f.name) }
+      ),
+      sample: new Map()
+    };
+  const b = st.board.made;
+  if (!b || !x.parent) return b;
+  const p = b.groups.flatMap(g => g.panels).find(y => y.source === x.key);
+  return p
+    ? Object.assign({}, b, {
+        groups: [{ title: '', panels: [Object.assign({}, p, { grid: { x: 0, y: 0, w: 48, h: 20 } })] }]
+      })
+    : null;
+}
+// Résultats chargés pour ce tableau de bord, ou null : un rapport ne sert que les tableaux qu’il a rejoués
+const kbLoaded = b => (S.kibana.data ? S.kibana.data.boards.find(y => y.key === b.key) || null : null);
+const kbVerifyCmd = () =>
+  `passerelle verify dashboards ${S.kibana.files
+    .map(f => (/^[\w./-]+$/.test(f.name) ? f.name : `'${f.name.replace(/'/g, "'\\''")}'`))
+    .join(' ')} --config passerelle.yaml --last 24h --out rapport/`;
+function kbBoardHTML(sel, width) {
+  const st = S.kibana;
+  const board = kbBoard(sel.x);
+  if (!board) return '<p class="kb-none">Cet objet n’a pas de rendu.</p>';
+  const real = kbLoaded(board);
+  const both = !!real && Object.values(real.results).some(r => (r.queries || []).some(q => q.es));
+  const side = both ? st.side : 'ch';
+  // La période se lit dans le fuseau des graphiques, pas dans celui du navigateur
+  const tz = board.tz || 'UTC';
+  const day = t => new Date(t).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short', timeZone: tz });
+  const btn = (id, label) =>
+    `<button type="button" data-bd-side="${id}" aria-pressed="${side === id}">${label}</button>`;
+  const bar = `<div class="bd-bar"><span class="bd-src${real ? ' real' : ''}">${real ? `${esc(day(st.data.window.from))} → ${esc(day(st.data.window.to))} (${esc(tz)})` : '<b>Données fictives</b> : la forme est la vôtre, pas les valeurs'}</span>${both ? `<span class="seg" role="group" aria-label="Moteur montré">${btn('es', 'Avant')}${btn('ch', 'Après')}${btn('both', 'Côte à côte')}</span>` : ''}<span class="bd-tools"><button class="btn quiet" type="button" data-bd="${real ? 'drop' : 'how'}"${real ? '' : ` aria-expanded="${st.how}"`}>${real ? 'Retirer les données' : 'Vos données'}</button><button class="btn quiet" type="button" data-bd="wide">${st.wide ? 'Réduire' : 'Agrandir'}</button></span></div>${
+    st.how && !real
+      ? `<div class="bd-how"><p>Rejouez ce tableau sur Elasticsearch et ClickHouse, en lecture seule, puis ouvrez le rapport ici :</p><pre class="code boxed">${hl(kbVerifyCmd(), 'bash')}</pre><div><button class="btn primary" type="button" data-bd="load">Ouvrir le rapport .json</button><button class="btn" type="button" data-bd="copy">Copier la commande</button></div></div>`
+      : ''
+  }`;
+  const end = Date.now();
+  const grid = boardGrid(board, {
+    width,
+    side,
+    tables: st.tables,
+    open: sel.x.type === 'dashboard',
+    data: p => {
+      if (real) return real.results[p.key];
+      if (!st.board.sample.has(p.key)) st.board.sample.set(p.key, boardSample(board, p, end));
+      return st.board.sample.get(p.key);
+    }
+  });
+  return `${bar}<div class="bd-area">${grid}</div>`;
+}
+// Un rapport de « passerelle verify dashboards » : lu dans la page, jamais envoyé ni gardé
+async function kbLoadData(file) {
+  try {
+    const rep = JSON.parse(await file.text());
+    if (rep.kind !== 'dashboards' || !Array.isArray(rep.boards) || !rep.window) throw new Error('forme');
+    S.kibana.data = rep;
+    S.kibana.how = false;
+    S.kibana.tab = 'board';
+    const board = kbDrawn(kbEntry(S.kibana.sel)) && kbBoard(kbEntry(S.kibana.sel));
+    S.kibana.side = 'both';
+    if (!board || !kbLoaded(board)) toast('Rapport lu, mais ce tableau de bord n’y figure pas.', 5000);
+    renderKibana();
+  } catch {
+    toast('Fichier non reconnu : choisissez le .json écrit par « passerelle verify dashboards ».', 6000);
+  }
+}
 const KB_TABS = {
   overview: [
     ['synth', 'Synthèse'],
@@ -2315,6 +2415,7 @@ const KB_TABS = {
     ['notes', 'Remarques']
   ],
   object: [
+    ['board', 'Rendu'],
     ['sql', 'SQL'],
     ['dsl', 'Requête DSL'],
     ['notes', 'Remarques'],
@@ -2354,22 +2455,24 @@ function renderKbOut(view) {
     ${c ? `<div class="gauge" role="img" aria-label="${ready(c.ok)}, ${c.approx} à vérifier, ${c.ko} à reprendre"><span class="c-ok" style="width:${(100 * c.ok) / total}%"></span><span class="c-approx" style="width:${(100 * c.approx) / total}%"></span><span class="c-ko" style="width:${(100 * c.ko) / total}%"></span></div>` : ''}
     <p class="kb-meta"><b>${esc(sel.overview ? sel.title : sel.x.title)}</b>${sel.meta ? ` · ${esc(sel.meta)}` : ''}</p>
     <p class="sentence">${esc(sel.sentence)}</p>${kbIssuesLine(sel)}`;
-  const list = KB_TABS[sel.overview ? 'overview' : 'object'];
-  if (!list.some(([id]) => id === st.tab)) st.tab = list[0][0];
+  const list = kbTabs(sel);
+  const tab = kbTab(sel);
   const notes = kbNotes(sel);
   const nErr = notes.filter(n => n.level === 'err').length;
   tabs.hidden = false;
   tabs.innerHTML = list
     .map(
       ([id, label]) =>
-        `<button class="tab" role="tab" type="button" data-tab="${id}" aria-selected="${st.tab === id}">${label}${id === 'notes' && notes.length ? `<span class="badge ${nErr ? 'err' : ''}">${notes.length}</span>` : ''}</button>`
+        `<button class="tab" role="tab" type="button" data-tab="${id}" aria-selected="${tab === id}">${label}${id === 'notes' && notes.length ? `<span class="badge ${nErr ? 'err' : ''}">${notes.length}</span>` : ''}</button>`
     )
     .join('');
-  if (st.tab === 'sql') out.innerHTML = kbQueriesHTML(sel, 'sql');
-  else if (st.tab === 'dsl') out.innerHTML = kbQueriesHTML(sel, 'dsl');
-  else if (st.tab === 'notes') out.innerHTML = kbNotesHTML(notes);
-  else if (st.tab === 'anatomy') out.innerHTML = kbAnatomyHTML(sel);
-  else if (st.tab === 'synth') out.innerHTML = mdHTML(kbSynthesisMD(st.inv));
+  $('#kb').classList.toggle('kb-wide', st.wide && tab === 'board');
+  if (tab === 'board') out.innerHTML = kbBoardHTML(sel, out.clientWidth - 24);
+  else if (tab === 'sql') out.innerHTML = kbQueriesHTML(sel, 'sql');
+  else if (tab === 'dsl') out.innerHTML = kbQueriesHTML(sel, 'dsl');
+  else if (tab === 'notes') out.innerHTML = kbNotesHTML(notes);
+  else if (tab === 'anatomy') out.innerHTML = kbAnatomyHTML(sel);
+  else if (tab === 'synth') out.innerHTML = mdHTML(kbSynthesisMD(st.inv));
 }
 // Ce qui pèse sur l’objet lui-même, hors de ses requêtes : le verdict peut être plus sévère que celui des requêtes
 // AI help : les trous de la sélection (tous ceux de l’inventaire en vue d’ensemble, sinon ceux de l’objet et de ses panneaux)
@@ -2601,7 +2704,7 @@ function setupKibana() {
   });
   view.addEventListener('click', e => {
     const t = e.target.closest(
-      '[data-key],[data-go],[data-tab],[data-mode],[data-file],[data-close],[data-kb-copy],[data-kb-bench],[data-load-example]'
+      '[data-bd],[data-bd-side],[data-bd-table],[data-key],[data-go],[data-tab],[data-mode],[data-file],[data-close],[data-kb-copy],[data-kb-bench],[data-load-example]'
     );
     if (!t) return;
     if (t.dataset.close !== undefined) {
@@ -2620,7 +2723,38 @@ function setupKibana() {
       return;
     }
     if (t.dataset.go) {
+      // Depuis le rendu, le titre d’un panneau ouvre sa requête
+      if (t.classList.contains('bd-title')) st.tab = 'sql';
       kbSelect(t.dataset.go, true);
+      return;
+    }
+    if (t.dataset.bdTable !== undefined) {
+      const k = t.dataset.bdTable;
+      if (!st.tables.delete(k)) st.tables.add(k);
+      const top = $('[data-role="out"]', view).scrollTop;
+      renderKbOut(view);
+      $('[data-role="out"]', view).scrollTop = top;
+      const b = $(`[data-bd-table="${CSS.escape(k)}"]`, view);
+      if (b) b.focus();
+      return;
+    }
+    if (t.dataset.bdSide) {
+      st.side = t.dataset.bdSide;
+      renderKbOut(view);
+      return;
+    }
+    if (t.dataset.bd) {
+      const act = t.dataset.bd;
+      if (act === 'load') $('#kb-data').click();
+      else if (act === 'copy') copyText(kbVerifyCmd(), 'Commande');
+      else {
+        if (act === 'drop') st.data = null;
+        else if (act === 'how') st.how = !st.how;
+        else st.wide = !st.wide;
+        renderKbOut(view);
+        const again = $(`[data-bd="${act}"]`, view);
+        if (again) again.focus();
+      }
       return;
     }
     if (t.dataset.tab) {
@@ -2682,12 +2816,29 @@ function setupKibana() {
   $('[data-role="tabs"]', view).addEventListener('keydown', e => {
     if (!['ArrowRight', 'ArrowLeft'].includes(e.key)) return;
     const ids = $$('[data-tab]', view).map(b => b.dataset.tab);
-    const i = ids.indexOf(st.tab);
+    const i = ids.indexOf(kbTab(kbSelection()));
     st.tab = ids[(i + (e.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length];
     renderKbOut(view);
     const b = $(`[data-tab="${st.tab}"]`, view);
     if (b) b.focus();
   });
+  // Rendu : feuille de style, infobulle, données d’un rapport, et tracé à la largeur du panneau
+  const css = document.createElement('style');
+  css.textContent = BOARD_CSS;
+  document.head.append(css);
+  boardHover($('[data-role="out"]', view));
+  $('#kb-data').addEventListener('change', e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) kbLoadData(f);
+  });
+  let drawn = 0;
+  new ResizeObserver(() => {
+    const w = $('[data-role="out"]', view).clientWidth;
+    if (!w || Math.abs(w - drawn) < 8 || !st.inv) return;
+    drawn = w;
+    if (kbTab(kbSelection()) === 'board') renderKbOut(view);
+  }).observe($('[data-role="out"]', view));
   st.files.forEach(f => {
     f.status = kbFileStatus(f);
   });

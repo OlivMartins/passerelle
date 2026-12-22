@@ -10,6 +10,7 @@ export * from './schema.js';
 export * from './analysis.js';
 export * from './kql.js';
 export * from './kibana.js';
+export * from './board.js';
 export * from './grafana.js';
 export * from './watcher.js';
 export * from './logstash.js';

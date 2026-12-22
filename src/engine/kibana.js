@@ -791,9 +791,12 @@ function visAggsDSL(aggs, env) {
   const root = {};
   let cur = root;
   let last = null;
+  // Forme du résultat, pour le rendu (board.js) : les dimensions, de l’extérieur vers l’intérieur, et les mesures affichées
+  const shape = { dims: [], values: [] };
   for (const b of buckets) {
     const x = visBucket(b, env, used, metricsById);
     if (!x) continue;
+    shape.dims.push(shapeDim(x.name, x.def, b.params && b.params.customLabel, { segment: 'x', group: 'by' }[b.schema]));
     const orderAgg = x.def[Object.keys(x.def)[0]].__orderAgg;
     delete x.def[Object.keys(x.def)[0]].__orderAgg;
     cur[x.name] = Object.assign({}, x.def, { aggs: {} });
@@ -869,6 +872,37 @@ function visAggsDSL(aggs, env) {
           'Le moteur calcule la moyenne, la somme, le minimum ou le maximum des groupes à la racine seulement ; ici le pipeline est sous un autre regroupement. Le SQL des groupes est produit, le résultat du pipeline s’obtient par une sous-requête dessus.'
       });
   }
+  for (const a of metricAggs) {
+    const m = metricsById.get(String(a.id));
+    if (!m) continue;
+    const p = a.params || {};
+    const label = p.customLabel || metricLabel(a.type, p.field);
+    if (m.count) shape.values.push({ path: '_count', label });
+    else if (a.type === 'percentiles')
+      m.def.percentiles.percents.forEach((pc, i) =>
+        shape.values.push({
+          path: m.name,
+          index: i,
+          label: `p${pc} ${p.customLabel || p.field || ''}`.trim(),
+          approx: true
+        })
+      );
+    else if (a.type === 'percentile_ranks')
+      (p.values || []).forEach(v =>
+        shape.values.push({ path: `${m.name}#${v}`, label: `${label} ≤ ${v}`, approx: true })
+      );
+    else if (a.type !== 'top_hits')
+      shape.values.push({
+        path: a.type === 'std_dev' ? `${m.name}.std_deviation` : m.bucketsPath || m.order || m.name,
+        label,
+        approx: /percentile|median|cardinality/.test(a.type)
+      });
+  }
+  for (const [name, d] of Object.entries(cur))
+    if (isObj(d) && Object.keys(d).some(k => /^(derivative|cumulative_sum|moving_fn|serial_diff)$/.test(k)))
+      shape.values.push({ path: name, label: name.replace(/_/g, ' ') });
+  if (!shape.values.length) shape.values.push({ path: '_count', label: metricLabel('count') });
+  env.shape = shape;
   const clean = o => {
     for (const v of Object.values(o))
       if (isObj(v) && isObj(v.aggs)) {
@@ -879,6 +913,39 @@ function visAggsDSL(aggs, env) {
   };
   return Object.keys(root).length ? clean(root) : null;
 }
+/*
+ * Forme du résultat d’une requête, pour le rendu d’un panneau (board.js) :
+ *   dims    regroupements, de l’extérieur vers l’intérieur : { name, kind: time | number | category, label, role }
+ *   values  mesures affichées : { path, index, label, format, approx } ; path se lit comme un chemin d’agrégation
+ * Les mesures d’appoint (tri, numérateur, filtre) n’y sont pas : Kibana ne les montre pas non plus.
+ */
+function shapeDim(name, def, label, role) {
+  const type = Object.keys(def).find(k => k !== 'aggs');
+  const body = def[type] || {};
+  const dim = {
+    name,
+    kind: type === 'date_histogram' ? 'time' : type === 'histogram' ? 'number' : 'category',
+    label: label || body.field || name
+  };
+  if (role) dim.role = role;
+  if (type === 'multi_terms') dim.fields = (body.terms || []).map(t => t.field);
+  return dim;
+}
+const METRIC_LABEL = {
+  count: 'Nombre',
+  value_count: 'Nombre de',
+  avg: 'Moyenne de',
+  sum: 'Somme de',
+  min: 'Minimum de',
+  max: 'Maximum de',
+  cardinality: 'Valeurs distinctes de',
+  median: 'Médiane de',
+  rate: 'Taux de',
+  std_dev: 'Écart type de',
+  top_metrics: 'Dernière valeur de'
+};
+const metricLabel = (type, field) =>
+  field ? `${METRIC_LABEL[type] || type} ${field}` : (METRIC_LABEL[type] || type).replace(/ de$/, '');
 const VIS_TYPE_LABEL = {
   area: 'aires',
   line: 'courbes',
@@ -1153,8 +1220,16 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
         detail: 'Ni le panneau ni la vue de données ne nomment le champ de temps des tranches.'
       });
     const used = new Set();
-    const { metrics } = tsvbMetrics(s, senv, used);
+    const { metrics, byId } = tsvbMetrics(s, senv, used);
     const lastMetric = (s.metrics || [])[(s.metrics || []).length - 1];
+    const shape = { dims: [], values: [] };
+    if (lastMetric && byId.get(lastMetric.id))
+      shape.values.push({
+        path: byId.get(lastMetric.id),
+        label: s.label || metricLabel(lastMetric.type, lastMetric.field),
+        format: /^(percent|bytes)$/.test(s.formatter) ? s.formatter : undefined,
+        approx: /^percentile|cardinality/.test(lastMetric.type)
+      });
     let aggs = metrics;
     if ((type === 'timeseries' || lastValue) && tf) {
       let iv = (s.override_index_pattern && s.series_interval) || params.interval || 'auto';
@@ -1174,10 +1249,13 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
       };
       if (Object.keys(metrics).length) hist.aggs = metrics;
       aggs = { periode: hist };
+      shape.dims.push(shapeDim('periode', hist, null, 'x'));
     }
     const wrap = (name, def) => {
       if (Object.keys(aggs).length) def.aggs = aggs;
-      aggs = { [aggName(used, name)]: def };
+      const n = aggName(used, name);
+      shape.dims.unshift(shapeDim(n, def, null, 'by'));
+      aggs = { [n]: def };
     };
     if (s.split_mode === 'terms' && s.terms_field) {
       const fields = [].concat(s.terms_field);
@@ -1245,7 +1323,12 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
         detail: 'TSVB masque par défaut la dernière tranche, incomplète ; le SQL la renvoie.'
       });
     }
-    out.push({ title: s.label || `Série ${out.length + 1}`, pattern: senv.pattern, dsl: body });
+    out.push({
+      title: s.label || `Série ${out.length + 1}`,
+      pattern: senv.pattern,
+      dsl: body,
+      shape: Object.assign(shape, { mark: s.chart_type === 'bar' ? 'bar' : 'line', last: lastValue })
+    });
   }
   return out;
 }
@@ -1309,6 +1392,43 @@ function tinymathScript(ast, pathOf) {
   };
   return { script: m(ast), paths };
 }
+/*
+ * Apparence d’une couche Lens : tracé (seriesType), empilement, et rôle de chaque colonne (abscisses, séries, valeurs).
+ * Rend une fonction (couche, colonnes, regroupements) → { mark, stacked, role(id), values(ordre) }.
+ */
+function lensLooks(attrs) {
+  const viz = (attrs.state || {}).visualization || {};
+  const layers = Array.isArray(viz.layers) ? viz.layers.filter(isObj) : [];
+  return (layerId, cols, bucketIds) => {
+    const l = layers.find(x => x.layerId === layerId) || (layers.length ? {} : viz);
+    const series = String(l.seriesType || viz.preferredSeriesType || 'bar_stacked');
+    const split = [].concat(l.splitAccessors || l.splitAccessor || []);
+    const named = [].concat(
+      l.accessors || [],
+      l.metrics || l.metric || [],
+      l.metricAccessor || [],
+      l.secondaryMetricAccessor || [],
+      l.valueAccessor || []
+    );
+    const shown = new Set(named.filter(id => cols[id]));
+    // Une colonne citée par une autre (formule, cumul) est un calcul intermédiaire : Lens ne l’affiche pas
+    const inner = new Set(Object.values(cols).flatMap(c => c.references || []));
+    return {
+      mark: /^line/.test(series) ? 'line' : /^area/.test(series) ? 'area' : /horizontal/.test(series) ? 'hbar' : 'bar',
+      stacked: /stacked/.test(series),
+      role: id =>
+        id === l.xAccessor
+          ? 'x'
+          : split.includes(id) || id === l.yAccessor || id === l.breakdownByAccessor
+            ? 'by'
+            : bucketIds.length > 1 && !l.xAccessor && cols[id].operationType === 'date_histogram'
+              ? 'x'
+              : undefined,
+      values: order =>
+        order.filter(id => !cols[id].isBucketed && !cols[id].timeShift && (shown.size ? shown.has(id) : !inner.has(id)))
+    };
+  };
+}
 function lensLayers(attrs, obj, prefix, views, base, extra) {
   const st = attrs.state || {};
   const ds = st.datasourceStates || {};
@@ -1338,6 +1458,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     return out;
   }
   const adHoc = st.adHocDataViews || {};
+  const looks = lensLooks(attrs);
   for (const [layerId, layer] of Object.entries(formBased.layers)) {
     if (!isObj(layer) || !isObj(layer.columns) || !Object.keys(layer.columns).length) continue;
     const ref =
@@ -1357,6 +1478,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     const ids = new Map();
     const done = new Set();
     const bucketIds = order.filter(id => cols[id].isBucketed);
+    const look = looks(layerId, cols, bucketIds);
+    const shape = { dims: [], values: [], mark: look.mark, stacked: look.stacked };
     const hasHistogram = bucketIds.some(id => cols[id].operationType === 'date_histogram');
     const pathOf = id => {
       resolve(id);
@@ -1510,6 +1633,19 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     // Formule sans regroupement : Lens la calcule sur la ligne unique du résultat ; un groupe unique la porte en SQL
     if (!bucketIds.length && Object.values(metrics).some(d => d && d.bucket_script))
       aggs = { tout: { filters: { filters: { tout: { match_all: {} } } }, aggs: metrics } };
+    if (aggs !== metrics) shape.dims.push({ name: 'tout', kind: 'category', label: '', hidden: true });
+    for (const id of look.values(order)) {
+      const c = cols[id];
+      const path = ids.get(id);
+      if (!path) continue;
+      const f = c.params && isObj(c.params.format) ? c.params.format.id : null;
+      shape.values.push({
+        path,
+        label: c.label || metricLabel(c.operationType, isRecords(c.sourceField) ? '' : c.sourceField),
+        format: f === 'percent' || f === 'bytes' ? f : undefined,
+        approx: /^(percentile|median|unique_count|cardinality)/.test(c.operationType)
+      });
+    }
     for (const id of bucketIds.slice().reverse()) {
       const c = cols[id];
       const p = c.params || {};
@@ -1627,6 +1763,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         continue;
       }
       if (Object.keys(aggs).length) def.aggs = aggs;
+      shape.dims.unshift(shapeDim(name, def, c.operationType === 'date_histogram' ? null : c.label, look.role(id)));
       aggs = { [name]: def };
     }
     const body = searchBody(env, {
@@ -1637,7 +1774,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     out.push({
       title: Object.keys(formBased.layers).length > 1 ? `Couche ${out.length + 1}` : 'Requête',
       pattern: env.pattern,
-      dsl: body
+      dsl: body,
+      shape
     });
   }
   return out;
@@ -2074,7 +2212,8 @@ function makeEntry(type, id, title, extra) {
   );
 }
 // Traduit un corps de recherche reconstruit et range le résultat dans l’objet
-export function addQuery(entry, src, cfg, decorate) {
+// board : garde aussi ce qu’il faut au rendu (forme du résultat, instructions séparées), que l’inventaire n’expose pas
+export function addQuery(entry, src, cfg, decorate, board) {
   const text = JSON.stringify(src.dsl, null, 2);
   const r = translateDSL(text, cfg, { index: src.pattern });
   const q = {
@@ -2103,6 +2242,7 @@ export function addQuery(entry, src, cfg, decorate) {
     const d = decorate(r.statements[0].sql);
     if (d) q.sql = `-- ${r.statements[0].title}, avec la décision de la règle\n${d};`;
   }
+  if (board) Object.assign(q, { shape: src.shape || null, statements: r.statements || [] });
   dslFields(src.dsl, entry.fields);
   if (q.table && !entry.tables.includes(q.table)) entry.tables.push(q.table);
   if (src.pattern && !entry.views.includes(src.pattern)) entry.views.push(src.pattern);
@@ -2274,8 +2414,15 @@ function analyzeSearch(o, ctx, opts) {
     });
     addQuery(
       e,
-      { title: tab.label ? `Onglet « ${tab.label} »` : 'Documents', pattern: env.pattern, dsl: body },
-      ctx.cfg
+      {
+        title: tab.label ? `Onglet « ${tab.label} »` : 'Documents',
+        pattern: env.pattern,
+        dsl: body,
+        shape: { docs: extra._source || [] }
+      },
+      ctx.cfg,
+      null,
+      ctx.board
     );
     if (ta.grid && ta.grid.columns && Object.values(ta.grid.columns).some(c => c && c.width)) {
       /* mise en forme seule */
@@ -2352,7 +2499,9 @@ function analyzeVisualization(o, ctx, opts) {
   }
   if (type === 'metrics') {
     e.kind = `TSVB ${params.type || 'timeseries'}`;
-    for (const q of tsvbQueries(params, base, o, opts.prefix, ctx.views, extra)) addQuery(e, q, ctx.cfg);
+    // Un panneau qui ignore les filtres globaux ne reçoit pas ceux du tableau de bord quand on le rejoue
+    const own = ctx.board && params.ignore_global_filter ? { queries: [], filters: [] } : extra;
+    for (const q of tsvbQueries(params, base, o, opts.prefix, ctx.views, own)) addQuery(e, q, ctx.cfg, null, ctx.board);
     return [e];
   }
   // Visualisation agrégée : recherche de la visualisation, éventuellement héritée d’une recherche enregistrée
@@ -2403,9 +2552,12 @@ function analyzeVisualization(o, ctx, opts) {
     {
       title: 'Requête',
       pattern: env.pattern,
-      dsl: searchBody(env, { queries: qs, filters: fs, extra: Object.assign({ size: 0 }, aggs ? { aggs } : {}) })
+      dsl: searchBody(env, { queries: qs, filters: fs, extra: Object.assign({ size: 0 }, aggs ? { aggs } : {}) }),
+      shape: env.shape
     },
-    ctx.cfg
+    ctx.cfg,
+    null,
+    ctx.board
   );
   return [e];
 }
@@ -2443,7 +2595,7 @@ function analyzeLens(o, ctx, opts) {
     queries: opts.queries || [],
     filters: opts.filters || []
   }))
-    addQuery(e, q, ctx.cfg);
+    addQuery(e, q, ctx.cfg, null, ctx.board);
   return [e];
 }
 function analyzeRule(o, ctx) {
@@ -2840,8 +2992,8 @@ const mapIssue = () => ({
 });
 
 /* ---------- Inventaire du parc ---------- */
-export function kibanaInventory(text, cfg, opts) {
-  opts = opts || {};
+// Lecture d’un ou plusieurs exports et contexte d’analyse : vues de données, fuseau, objets par clé
+function kbContext(text, cfg, opts) {
   // Un ou plusieurs exports (un par espace, par exemple) : les objets s’ajoutent, un objet présent deux fois compte une fois
   const texts = Array.isArray(text) ? text : [text];
   const names = opts.names || texts.map((t, i) => `fichier ${i + 1}`);
@@ -2879,8 +3031,6 @@ export function kibanaInventory(text, cfg, opts) {
   );
   const tz = opts.timeZone || (tzConf ? tzConf.attributes['dateFormat:tz'] : null);
   const byKey = new Map(objects.map(o => [`${o.type}:${o.id}`, o]));
-  const ignored = {};
-  const entries = [];
   const parentRange = new Map();
   const ctx = {
     cfg,
@@ -2893,6 +3043,13 @@ export function kibanaInventory(text, cfg, opts) {
       parentRange.get(k).dashboards.push(dash.key);
     }
   };
+  return { read, objects, parentRange, ctx };
+}
+export function kibanaInventory(text, cfg, opts) {
+  opts = opts || {};
+  const { read, objects, parentRange, ctx } = kbContext(text, cfg, opts);
+  const ignored = {};
+  const entries = [];
   // Les tableaux de bord d’abord : ils donnent la période par défaut des panneaux qu’ils citent
   const sorted = objects.slice().sort((x, y) => (x.type === 'dashboard' ? 0 : 1) - (y.type === 'dashboard' ? 0 : 1));
   for (const o of sorted) {
@@ -2998,6 +3155,233 @@ export function kibanaInventory(text, cfg, opts) {
   // AI help : un trou partagé par plusieurs objets ne se traite qu’une fois ; tri par nombre d’objets débloqués
   inv.holes = aihEntryHoles('kibana', entries, cfg);
   return inv;
+}
+/*
+ * Un tableau de bord (ou une visualisation seule) prêt à être rejoué et dessiné (board.js) :
+ *   { key, title, from, to, seconds, tz, notes, groups: [{ title, panels }] }
+ *   panneau : { key, source, title, grid: { x, y, w, h }, chart, stacked, text, verdict, issues, queries }
+ * À la différence de l’inventaire, chaque panneau reçoit la requête et les filtres du tableau de bord, qu’il soit écrit
+ * dans le tableau ou cité par référence : c’est ce que Kibana exécute. L’analyse porte sur l’objet demandé seulement.
+ *   opts.key      clé de l’inventaire (« dashboard:<id> », « lens:<id> »…)
+ *   opts.seconds  durée de la période rejouée : l’intervalle automatique des histogrammes s’y règle
+ */
+export function kibanaBoard(text, cfg, opts) {
+  opts = opts || {};
+  const { objects, ctx } = kbContext(text, cfg, opts);
+  ctx.board = true;
+  const o = objects.find(x => `${x.type}:${x.id}` === opts.key);
+  if (!o) return null;
+  const a = o.attributes;
+  const dash = o.type === 'dashboard';
+  const seconds = opts.seconds || (dash && a.timeRestore ? rangeSeconds(a.timeFrom, a.timeTo) : 900);
+  const board = {
+    key: opts.key,
+    title: a.title || '(sans titre)',
+    from: (dash && a.timeRestore && a.timeFrom) || 'now-15m',
+    to: (dash && a.timeRestore && a.timeTo) || 'now',
+    seconds,
+    tz: ctx.tz || null,
+    notes: [],
+    groups: []
+  };
+  // Un panneau, quel que soit l’objet : son analyse, puis son apparence
+  const draw = (obj, extra) => {
+    const run = {
+      visualization: analyzeVisualization,
+      markdown: analyzeVisualization,
+      vega: analyzeVisualization,
+      lens: analyzeLens,
+      search: analyzeSearch
+    }[obj.type];
+    const src =
+      obj.type === 'markdown' || obj.type === 'vega'
+        ? Object.assign({}, obj, {
+            attributes: { title: obj.attributes.title, visState: { type: obj.type, params: obj.attributes.params } }
+          })
+        : obj;
+    let e;
+    try {
+      e = run ? run(src, ctx, Object.assign({ defaultRange: seconds }, extra))[0] : null;
+    } catch (err) {
+      e = makeEntry('other', obj.id, obj.attributes.title);
+      e.issues.push({ kind: 'todo', label: 'objet illisible', detail: err.message });
+    }
+    if (!e) {
+      e = makeEntry(obj.type, obj.id, obj.attributes.title);
+      e.issues.push(
+        obj.type === 'map' ? mapIssue() : { kind: 'todo', label: `panneau ${obj.type}`, detail: 'Type à recréer.' }
+      );
+    }
+    scoreEntry(e);
+    const look = boardLook(src);
+    return {
+      key: `${obj.type}:${obj.id}`,
+      title: e.title,
+      kind: e.kind,
+      verdict: e.verdict,
+      chart: e.queries.length || look.chart === 'text' ? look.chart : 'none',
+      stacked: look.stacked,
+      text: look.text,
+      issues: e.issues,
+      // Le tracé des visualisations agrégées vient de l’objet ; celui de Lens et de TSVB, de chaque couche
+      queries: e.queries.map(q =>
+        look.mark && q.shape
+          ? Object.assign(q, { shape: Object.assign(q.shape, { mark: look.mark, stacked: look.stacked }) })
+          : q
+      )
+    };
+  };
+  if (!dash) {
+    board.groups.push({ title: '', panels: [Object.assign(draw(o, {}), { grid: { x: 0, y: 0, w: 48, h: 20 } })] });
+    return board;
+  }
+  const base = kbEnv(ctx, null, seconds);
+  base.issues = [];
+  const src = searchSourceOf(o, a, null, ctx.views, base.issues);
+  const dq = queryDSL(src.query, base, base.issues);
+  const df = src.filters.map(f => filterDSL(f, base.issues)).filter(Boolean);
+  board.notes.push(...base.issues);
+  if (readControls(o).some(c => (c.selectedOptions || []).length || (Array.isArray(c.value) && c.value.some(Boolean))))
+    board.notes.push({
+      kind: 'review',
+      label: 'sélection des contrôles',
+      detail: 'La valeur enregistrée dans les contrôles du tableau de bord n’est pas appliquée aux panneaux.'
+    });
+  // Sections : écrites à part (sections, gridData.sectionId) ou portant leurs panneaux (forme de l’API)
+  const raw = [].concat(jsonAttr(a.panelsJSON) || a.panels || []).filter(isObj);
+  const sections = new Map([['', { title: '', panels: [] }]]);
+  for (const s of [].concat(jsonAttr(a.sections) || []).filter(isObj))
+    sections.set(String((s.gridData && s.gridData.i) || s.id), { title: s.title || '', panels: [] });
+  for (const p of raw) {
+    if (Array.isArray(p.panels) && !p.type)
+      sections.set(`api:${sections.size}`, { title: p.title || '', panels: p.panels.filter(isObj) });
+    else {
+      const id = String((p.gridData && p.gridData.sectionId) || '');
+      sections.get(sections.has(id) ? id : '').panels.push(p);
+    }
+  }
+  let n = 0;
+  for (const s of sections.values()) {
+    if (!s.panels.length) continue;
+    const panels = s.panels.map(p => {
+      const i = n++;
+      const { type, cfg: cp, prefix, ref, title } = normalizePanel(p, o, i);
+      const g = p.gridData || p.grid || {};
+      const num = (v, d) => (Number.isFinite(+v) && v !== null && v !== undefined ? +v : d);
+      // Sans position lisible (6.x), deux panneaux par ligne
+      const grid = { x: num(g.x, (i % 2) * 24), y: num(g.y, (i >> 1) * 15), w: num(g.w, 24), h: num(g.h, 15) };
+      const target = ref ? ctx.byKey.get(`${ref.type || type}:${ref.id}`) : null;
+      if (ref && !target)
+        return {
+          key: `${o.id}/${prefix}`,
+          title: title || `Panneau ${i + 1}`,
+          grid,
+          chart: 'none',
+          verdict: 'todo',
+          issues: [{ kind: 'todo', label: 'panneau absent de l’export', detail: 'Exportez les objets liés.' }],
+          queries: []
+        };
+      let obj = target;
+      if (!obj) {
+        const sv = cp.savedVis;
+        const data = (isObj(sv) && sv.data) || {};
+        obj = {
+          type: type === 'DASHBOARD_MARKDOWN' ? 'markdown' : type || 'other',
+          id: `${o.id}/${prefix}`,
+          references: ((isObj(cp.attributes) && cp.attributes.references) || []).concat(o.references || []),
+          attributes: isObj(sv)
+            ? {
+                title: sv.title,
+                visState: { type: sv.type, params: sv.params || {}, aggs: data.aggs || [] },
+                kibanaSavedObjectMeta: { searchSourceJSON: data.searchSource || {} },
+                savedSearchRefName: data.savedSearchRefName || sv.savedSearchRefName,
+                savedSearchId: data.savedSearchId || sv.savedSearchId
+              }
+            : isObj(cp.attributes)
+              ? cp.attributes
+              : { title, params: { markdown: cp.content } }
+        };
+      }
+      // Un texte sans titre n’en reçoit pas : Kibana l’affiche nu
+      const plain = type === 'markdown' || (isObj(cp.savedVis) && cp.savedVis.type === 'markdown');
+      const d = draw(obj, {
+        title: title || obj.attributes.title || (plain ? ' ' : `Panneau ${i + 1}`),
+        prefix: target ? undefined : prefix,
+        queries: dq ? [dq] : [],
+        filters: df
+      });
+      // La clé de l’inventaire, pour ouvrir le panneau depuis son rendu ; un même objet peut paraître deux fois
+      return Object.assign(d, plain && !title && !obj.attributes.title ? { title: '' } : {}, {
+        source: d.key,
+        key: `${o.id}/${prefix}`,
+        grid,
+        hideTitle: !!cp.hidePanelTitles
+      });
+    });
+    board.groups.push({ title: s.title, panels });
+  }
+  return board;
+}
+// Apparence d’un objet : { chart, stacked, text }. chart : xy, hbar, pie, table, metric, heat, text, none
+function boardLook(o) {
+  const a = o.attributes;
+  if (o.type === 'search') return { chart: 'table' };
+  if (o.type === 'lens') {
+    const t = a.visualizationType;
+    return {
+      chart:
+        {
+          lnsXY: 'xy',
+          lnsPie: 'pie',
+          lnsDatatable: 'table',
+          lnsMetric: 'metric',
+          lnsLegacyMetric: 'metric',
+          lnsGauge: 'metric',
+          lnsHeatmap: 'heat',
+          lnsTagcloud: 'hbar',
+          lnsMosaic: 'pie',
+          lnsWaffle: 'pie',
+          lnsTreemap: 'pie'
+        }[t] || 'table'
+    };
+  }
+  const vs = jsonAttr(a.visState) || {};
+  const p = vs.params || {};
+  const mode = Array.isArray(p.seriesParams) && isObj(p.seriesParams[0]) ? p.seriesParams[0] : {};
+  switch (vs.type) {
+    case 'markdown':
+      return { chart: 'text', text: String(p.markdown || '') };
+    case 'metrics':
+      return {
+        chart:
+          { timeseries: 'xy', top_n: 'hbar', gauge: 'metric', metric: 'metric', table: 'table' }[
+            p.type || 'timeseries'
+          ] || 'none'
+      };
+    case 'histogram':
+    case 'line':
+    case 'area': {
+      const mark = { histogram: 'bar', line: 'line', area: 'area' }[mode.type || vs.type] || 'bar';
+      return { chart: 'xy', mark, stacked: (mode.mode || (mark === 'line' ? 'normal' : 'stacked')) === 'stacked' };
+    }
+    case 'horizontal_bar':
+    case 'tagcloud':
+      return { chart: 'hbar' };
+    case 'pie':
+      return { chart: 'pie' };
+    case 'heatmap':
+      return { chart: 'heat' };
+    case 'metric':
+    case 'gauge':
+    case 'goal':
+      return { chart: 'metric' };
+    case 'table':
+    case 'region_map':
+    case 'tile_map':
+      return { chart: 'table' };
+    default:
+      return { chart: 'none' };
+  }
 }
 function scoreEntry(x) {
   const seen = new Set();

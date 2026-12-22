@@ -1,0 +1,245 @@
+/* Passerelle — Node.js : tableaux de bord Kibana rejoués sur Elasticsearch et sur ClickHouse (passerelle verify dashboards) */
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  BOARD_STATES,
+  boardCompareDocs,
+  boardEsRows,
+  boardReportHTML,
+  boardStatement,
+  eqBindTime,
+  eqEsError,
+  eqRunCase,
+  eqStateOf,
+  eqWindow,
+  kibanaBoard,
+  kibanaInventory,
+  translateDSL,
+  verdictOf
+} from '../engine/index.js';
+import { collect, expand, fail, outDir, VERSION } from './common.js';
+import { loadCfgOrFail } from './config.js';
+
+/*
+ * Chaque panneau est rejoué comme Kibana l’exécute, filtres du tableau de bord compris : la requête d’origine sur
+ * Elasticsearch, son SQL sur ClickHouse, sur la même fenêtre close. Les résultats passent par le comparateur du banc
+ * différentiel, puis sont dessinés côte à côte. Lecture seule des deux côtés (voir verify.js).
+ */
+
+// Centiles et valeurs distinctes : les deux moteurs les estiment, chacun à sa façon ; même marge que le banc différentiel
+const APPROX = 0.05;
+/*
+ * Sur une tranche de peu de documents, l’écart dépasse cette marge sans que la traduction soit en cause : Elasticsearch 8
+ * et suivants interpolent entre (n − 1) · q et son voisin, quantilesTDigest et Elasticsearch 7 autour de n · q − ½.
+ * quantilesExactInclusive suit la première règle : s’il retrouve les valeurs d’Elasticsearch, seul l’estimateur diffère.
+ */
+const exactQuantiles = sql => sql.replace(/\bquantilesTDigest/g, 'quantilesExactInclusive');
+const ESTIMATOR =
+  'centiles : même calcul, autre estimateur. Sur les tranches de peu de documents, quantilesTDigest s’écarte de plus de 5 % ; quantilesExactInclusive rend les valeurs d’Elasticsearch';
+
+/*
+ * Rejoue un tableau de bord. io : { search(index, dsl) ou null, sql(sql) } ; win : { from, to } en millisecondes.
+ * Rend { clé du panneau: { state, reason, diffs, queries: [{ es, ch, es_error, ch_error }] } }.
+ */
+export async function boardRun(board, cfg, win, io, onPanel) {
+  const results = {};
+  for (const group of board.groups)
+    for (const p of group.panels) {
+      const res = { queries: [] };
+      const states = [];
+      for (const q of p.queries) {
+        const out = {};
+        res.queries.push(out);
+        if (!q.shape) {
+          states.push({ state: 'not_compared', reason: 'requête sans rendu' });
+          continue;
+        }
+        const dsl = eqBindTime(q.dsl, win.from, win.to);
+        const translate = d => translateDSL(JSON.stringify(d), cfg, { index: q.pattern });
+        const t = translate(dsl);
+        if (t.error) {
+          out.ch_error = t.error;
+          states.push({ state: 'error', reason: `traduction : ${t.error}` });
+          continue;
+        }
+        // Les réponses sont gardées au passage : elles servent à la comparaison, puis au dessin
+        const rows = new Map();
+        const sql = async s => {
+          if (!rows.has(s)) rows.set(s, await io.sql(s));
+          return rows.get(s);
+        };
+        let body = null;
+        const asked = new Map();
+        const search = async d => {
+          const id = JSON.stringify(d);
+          if (!asked.has(id)) asked.set(id, await io.search(q.pattern, d));
+          const r = asked.get(id);
+          if (r.status === 200) body = r.body;
+          else out.es_error = eqEsError(r);
+          return r;
+        };
+        const main = boardStatement({ shape: q.shape, statements: t.statements });
+        const got = main
+          ? await sql(main.sql)
+          : { error: 'à reprendre : la traduction n’a pas de SQL pour ce panneau' };
+        if (got.error) out.ch_error = got.error;
+        else out.ch = got.rows;
+        if (!io.search) {
+          states.push(got.error ? { state: 'error', reason: got.error } : { state: 'not_compared', reason: '' });
+          continue;
+        }
+        const bound = Object.assign({}, q, { dsl });
+        if (q.shape.docs) {
+          const r = await search(dsl);
+          if (body) out.es = boardEsRows(bound, body);
+          const diffs = out.es && out.ch ? boardCompareDocs(q, out.es, out.ch) : [];
+          states.push(
+            r.status !== 200 || got.error
+              ? { state: 'error', reason: out.es_error || got.error }
+              : !out.es.length && !out.ch.length
+                ? { state: 'inconclusive', reason: 'aucun document dans la fenêtre' }
+                : { state: diffs.length ? 'different' : 'identical', reason: '', diffs }
+          );
+          continue;
+        }
+        const approx = (q.shape.values || []).some(v => v.approx);
+        const compare = run =>
+          eqRunCase(
+            { dsl, tol: approx ? APPROX : 1e-9, skipTodo: false, noProbe: true },
+            { translate, search, searchPit: search, sql: run }
+          );
+        const c = await compare(sql);
+        if (body) out.es = boardEsRows(bound, body);
+        let st = eqStateOf(c);
+        if (st.state === 'different' && main && exactQuantiles(main.sql) !== main.sql) {
+          const again = eqStateOf(await compare(s => sql(exactQuantiles(s))));
+          if (again.state === 'identical') st = { state: 'inconclusive', reason: ESTIMATOR };
+        }
+        states.push(
+          verdictOf(t) === 'todo' && st.state !== 'identical'
+            ? { state: 'not_compared', reason: 'traduction à reprendre' }
+            : { state: st.state, reason: st.reason, diffs: c.diffs, approx }
+        );
+      }
+      // Le panneau vaut sa pire requête ; un panneau que la traduction laisse à reprendre n’est jamais « identique »
+      const order = ['error', 'different', 'not_compared', 'inconclusive', 'identical'];
+      const worst = order.map(s => states.find(x => x.state === s)).find(Boolean);
+      const todo = p.issues.find(i => i.kind === 'todo');
+      if (worst && io.search) {
+        const partial = worst.state === 'identical' && todo;
+        res.state = partial ? 'inconclusive' : worst.state;
+        res.reason = partial
+          ? `partie traduite identique ; reste : ${todo.label}`
+          : worst.reason ||
+            (worst.approx && worst.state === 'identical'
+              ? `à ${APPROX * 100} % près : centiles ou valeurs distinctes estimés des deux côtés`
+              : '');
+        res.diffs = states.flatMap(s => (s.diffs || []).map(d => d.text)).slice(0, 3);
+      } else if (worst && worst.state === 'error') Object.assign(res, { state: 'error', reason: worst.reason });
+      else if (io.search && p.chart !== 'text')
+        Object.assign(res, { state: 'not_compared', reason: todo ? todo.label : 'aucune requête' });
+      results[p.key] = res;
+      if (onPanel) onPanel(p, res);
+    }
+  return results;
+}
+
+const MARK = { identical: '✓', different: '≠', error: '✗', inconclusive: '~', not_compared: '-' };
+export function boardSummary(boards) {
+  const byState = Object.fromEntries(Object.keys(BOARD_STATES).map(k => [k, 0]));
+  let panels = 0;
+  for (const b of boards)
+    for (const r of Object.values(b.results)) {
+      panels++;
+      if (r.state) byState[r.state]++;
+    }
+  return { panels, byState };
+}
+
+export async function verifyDashboards(o, { esClient, clickhouseReader }) {
+  const files = collect(o._, /\.ndjson$/i);
+  if (!files.length)
+    fail(
+      'aucun export Kibana (.ndjson). Exemple : passerelle verify dashboards export.ndjson --last 24h --out rapport/'
+    );
+  if (!o.out)
+    fail('--out DOSSIER est nécessaire : le rapport porte des données et des graphiques, il s’écrit en fichiers');
+  const cfg = loadCfgOrFail(o);
+  const now = Date.now();
+  const win = eqWindow(
+    { from: o.from, to: o.to, length: o.last || cfg.verify.window.length, lag: o.lag || cfg.verify.window.lag },
+    now
+  );
+  if (win.error) fail(win.error);
+  const texts = files.map(f => fs.readFileSync(f, 'utf8'));
+  const names = files.map(f => path.basename(f));
+  const inv = kibanaInventory(texts, cfg, { names, timeZone: o.timezone || null });
+  const dashes = inv.entries
+    .filter(e => e.type === 'dashboard')
+    .filter(e => !o.title || e.title.toLowerCase().includes(String(o.title).toLowerCase()));
+  if (!dashes.length)
+    fail(
+      o.title ? `aucun tableau de bord dont le titre contient « ${o.title} »` : 'aucun tableau de bord dans l’export'
+    );
+  let es = null;
+  let chr;
+  const engines = {};
+  try {
+    chr = clickhouseReader(cfg);
+    if (!o['no-es']) es = esClient(cfg, o.es);
+  } catch (e) {
+    fail(`${e.message}${/elasticsearch/.test(e.message) ? ' ; --no-es dessine les tableaux sur ClickHouse seul' : ''}`);
+  }
+  if (es) {
+    const info = await es.info();
+    if (info.status !== 200) fail(`Elasticsearch ne répond pas sur ${es.endpoint} (${eqEsError(info)})`);
+    engines.Elasticsearch = info.body.version ? info.body.version.number : '?';
+  }
+  const ver = await chr.query('SELECT version() AS v');
+  if (ver.error) fail(ver.error);
+  engines.ClickHouse = `${ver.rows[0] ? ver.rows[0].v : '?'}, base ${expand(cfg.clickhouse.database) || 'default'}`;
+  const io = { search: es ? (index, dsl) => es.search(o.index || index, dsl) : null, sql: s => chr.query(s) };
+  const boards = [];
+  for (const d of dashes) {
+    process.stderr.write(`${d.title}\n`);
+    const board = kibanaBoard(texts, cfg, {
+      key: d.key,
+      names,
+      timeZone: o.timezone || null,
+      seconds: (win.to - win.from) / 1000
+    });
+    board.results = await boardRun(board, cfg, win, io, (p, r) => {
+      if (r.state)
+        process.stderr.write(
+          `  ${MARK[r.state]} ${BOARD_STATES[r.state]} : ${p.title}${r.reason ? ` — ${r.reason}` : ''}\n`
+        );
+    });
+    boards.push(board);
+  }
+  const rep = {
+    kind: 'dashboards',
+    generated_at: new Date(now).toISOString(),
+    passerelle: VERSION,
+    engines,
+    window: { from: new Date(win.from).toISOString(), to: new Date(win.to).toISOString() },
+    notes: [...new Set(boards.flatMap(b => b.notes.map(n => `${n.label} : ${n.detail}`)))],
+    boards
+  };
+  rep.summary = boardSummary(boards);
+  outDir(o.out);
+  const base = path.join(o.out, `tableaux-${rep.generated_at.replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}`);
+  // Le JSON se rouvre dans la page (Autres › Kibana, onglet Rendu) : mêmes panneaux, mêmes valeurs
+  const slim = (k, v) =>
+    ['statements', 'holes', 'notes', 'coverage', 'parameters', 'sentence'].includes(k) && k !== '' ? undefined : v;
+  fs.writeFileSync(`${base}.html`, boardReportHTML(rep), { mode: 0o600 });
+  fs.writeFileSync(
+    `${base}.json`,
+    `${JSON.stringify(Object.assign({}, rep, { notes: undefined, remarks: rep.notes }), slim)}\n`,
+    { mode: 0o600 }
+  );
+  process.stderr.write(`rapport → ${base}.{html,json} (des données y figurent : fichiers lisibles par vous seul)\n`);
+  const s = rep.summary.byState;
+  if (s.different) process.exit(2);
+  if (s.error) process.exit(1);
+  if (o.strict && (s.inconclusive || s.not_compared)) process.exit(2);
+}

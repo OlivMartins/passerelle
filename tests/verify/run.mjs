@@ -782,8 +782,9 @@ const dateMath = s => {
 function esMatch(d, q) {
   if (!q || q.match_all) return true;
   if (q.bool) return [].concat(q.bool.must || [], q.bool.filter || []).every(x => esMatch(d, x));
-  if (q.term) {
-    const [f, v] = Object.entries(q.term)[0];
+  const exact = q.term || q.match_phrase;
+  if (exact) {
+    const [f, v] = Object.entries(exact)[0];
     return d[FIELD[f]] === v;
   }
   if (q.range) {
@@ -1428,7 +1429,101 @@ const states = rep => Object.fromEntries(rep.items.map(i => [i.title, i.state]))
   r = await cli(['verify', 'nope']);
   check(r.code === 1 && /sous-commande inconnue : verify nope/.test(r.stderr), 'sous-commande inconnue : refusée');
   r = await cli(['verify']);
-  check(r.code === 1 && /queries ou pipelines/.test(r.stderr), 'verify seul : refusé avec les sous-commandes');
+  check(
+    r.code === 1 && /queries, dashboards ou pipelines/.test(r.stderr),
+    'verify seul : refusé avec les sous-commandes'
+  );
+
+  // Un panneau Kibana attend la période de son sélecteur : la fenêtre comparée la lui donne, des deux côtés
+  const KB = join(TMP, 'kibana.ndjson');
+  const lens = {
+    type: 'lens',
+    id: 'n',
+    references: [{ type: 'index-pattern', id: 'v', name: 'indexpattern-datasource-layer-l' }],
+    attributes: {
+      title: 'Requêtes',
+      visualizationType: 'lnsMetric',
+      state: {
+        visualization: { layerId: 'l', metricAccessor: 'c' },
+        query: { query: 'service.name: "svc-alpha-7f3"', language: 'kuery' },
+        datasourceStates: {
+          formBased: {
+            layers: {
+              l: {
+                columnOrder: ['c'],
+                columns: {
+                  c: { label: 'Requêtes', operationType: 'count', sourceField: '___records___', isBucketed: false }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+  writeFileSync(
+    KB,
+    [
+      {
+        type: 'index-pattern',
+        id: 'v',
+        attributes: { title: 'logs-app', timeFieldName: '@timestamp' },
+        references: []
+      },
+      lens,
+      {
+        type: 'dashboard',
+        id: 'd',
+        references: [{ type: 'lens', id: 'n', name: 'a:panel_a' }],
+        attributes: {
+          title: 'Suivi',
+          panelsJSON: J([
+            { type: 'lens', panelIndex: 'a', panelRefName: 'panel_a', gridData: { x: 0, y: 0, w: 24, h: 8, i: 'a' } }
+          ])
+        }
+      }
+    ]
+      .map(x => J(x))
+      .join('\n')
+  );
+  esLog.length = 0;
+  r = await cli(['verify', 'queries', KB, ...WINDOW]);
+  check(
+    r.code === 0 && /✓ identique : Requêtes/.test(r.stderr) && esLog.every(x => !/time_from/.test(x.body)),
+    'export Kibana : un panneau est comparé sur la fenêtre, plus « non comparé » faute de période',
+    r.stderr
+  );
+  const BOUT = join(TMP, 'tableaux');
+  r = await cli(['verify', 'dashboards', KB, ...WINDOW, '--out', BOUT]);
+  const made = existsSync(BOUT) ? readdirSync(BOUT).sort() : [];
+  check(
+    r.code === 0 && made.length === 2 && /\.html$/.test(made[0]) && /\.json$/.test(made[1]),
+    'verify dashboards : un rapport HTML et son JSON',
+    r.stderr
+  );
+  if (made.length === 2) {
+    const html = readFileSync(join(BOUT, made[0]), 'utf8');
+    const rep = JSON.parse(readFileSync(join(BOUT, made[1]), 'utf8'));
+    check(
+      />Elasticsearch<\/p>.*>ClickHouse<\/p>/s.test(html) && rep.summary.byState.identical === 1,
+      'verify dashboards : avant et après dans le rapport, panneau identique'
+    );
+    check(
+      made.every(f => (statSync(join(BOUT, f)).mode & 0o77) === 0) && !/mdp-ch-91/.test(html + J(rep)),
+      'verify dashboards : fichiers lisibles par leur seul auteur, sans mot de passe'
+    );
+  }
+  world.ch = DOCS.slice(0, 2);
+  r = await cli(['verify', 'dashboards', KB, ...WINDOW, '--out', BOUT]);
+  world.ch = DOCS;
+  check(r.code === 2 && /≠ écart : Requêtes/.test(r.stderr), 'verify dashboards : un écart donne le code 2', r.stderr);
+  r = await cli(['verify', 'dashboards', KB, ...WINDOW]);
+  check(r.code === 1 && /--out DOSSIER est nécessaire/.test(r.stderr), 'verify dashboards sans --out : refusé');
+  r = await cli(['verify', 'dashboards', KB, ...WINDOW, '--title', 'absent', '--out', BOUT]);
+  check(
+    r.code === 1 && /dont le titre contient « absent »/.test(r.stderr),
+    'verify dashboards --title : aucun tableau, dit'
+  );
 
   // Au total, rien d’autre que de la lecture n’a jamais été demandé
   const post = x => x.method === 'POST' && /^\/[^/?]+\/_search\?/.test(x.url);
