@@ -70,6 +70,8 @@ export function eqMetricColumns(name, a, type) {
     if (Array.isArray(a.keys)) o[`${name}_key`] = a.keys[0];
     return o;
   }
+  // boxplot : les cinq valeurs dans l’ordre ; les moustaches (lower, upper) ne sont pas traduites, une remarque le dit
+  if ('q1' in a && 'q3' in a) return { [name]: [a.min, a.q1, a.q2, a.q3, a.max] };
   // top_metrics avec une seule mesure : la valeur, ou la liste des valeurs quand size > 1
   if (Array.isArray(a.top)) {
     const vals = a.top.map(t => Object.values(t.metrics)[0]);

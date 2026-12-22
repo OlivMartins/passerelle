@@ -19,7 +19,7 @@
  *   sansSchema raison d’un résultat faux et non signalé quand la traduction ne connaît pas les colonnes (variante S)
  *   pit        requête jouée sous un point-in-time côté Elasticsearch (tri sur _shard_doc)
  */
-import { BASE, DAY, dataset } from './dataset.mjs';
+import { BASE, DAY, dataset, SALES } from './dataset.mjs';
 
 const TS = '@timestamp';
 const T10 = BASE + 2 * DAY; // 2026-03-10T00:00:00Z
@@ -2412,5 +2412,247 @@ export const CASES = [
       query: { term: { service: 'Search' } },
       aggs: { t: { top_metrics: { metrics: { field: 'latency_ms' }, sort: { [TS]: 'desc' }, size: 3 } } }
     }
+  },
+
+  /*
+   * Formes que rien ne comparait à Elasticsearch jusqu’à la 1.11.2, alors que Passerelle les disait « prêtes ».
+   * scripts/test.mjs refuse désormais une telle forme sans cas ici, ou sans raison écrite (NON_COMPARES).
+   */
+  {
+    id: 'q_constant_score',
+    dsl: { size: 0, query: { constant_score: { filter: { term: { env: 'prod' } }, boost: 2 } } }
+  },
+  {
+    id: 'q_dis_max',
+    dsl: {
+      size: 0,
+      query: { dis_max: { queries: [{ match: { title: 'payment' } }, { term: { status: 503 } }], tie_breaker: 0.3 } }
+    }
+  },
+  {
+    id: 'q_boosting',
+    dsl: {
+      size: 0,
+      query: {
+        boosting: { positive: { term: { env: 'prod' } }, negative: { term: { level: 'DEBUG' } }, negative_boost: 0.2 }
+      }
+    }
+  },
+  {
+    id: 'q_function_score',
+    dsl: {
+      size: 0,
+      query: {
+        function_score: {
+          query: { term: { level: 'ERROR' } },
+          functions: [{ filter: { term: { service: 'api' } }, weight: 3 }],
+          boost_mode: 'multiply'
+        }
+      }
+    }
+  },
+  {
+    id: 'q_script_score',
+    dsl: {
+      size: 0,
+      query: { script_score: { query: { term: { user: 'alice' } }, script: { source: "doc['bytes'].value" } } }
+    }
+  },
+  {
+    id: 'q_combined_fields_et',
+    dsl: {
+      size: 0,
+      query: { combined_fields: { query: 'timeout payment', fields: ['message', 'title'], operator: 'and' } }
+    }
+  },
+  {
+    id: 'q_combined_fields_ou',
+    dsl: { size: 0, query: { combined_fields: { query: 'reset disk', fields: ['message', 'title'] } } }
+  },
+  {
+    id: 'q_combined_fields_minimum',
+    dsl: {
+      size: 0,
+      query: {
+        combined_fields: {
+          query: 'timeout payment upstream',
+          fields: ['message', 'title'],
+          minimum_should_match: 2
+        }
+      }
+    }
+  },
+  {
+    id: 'q_combined_fields_sans_mot',
+    dsl: { size: 0, query: { combined_fields: { query: '--', fields: ['message', 'title'] } } }
+  },
+  {
+    id: 'q_match_none',
+    dsl: { size: 0, query: { bool: { should: [{ match_none: {} }, { term: { service: 'cart' } }] } } }
+  },
+  { id: 'q_match_all', dsl: { size: 0, query: { match_all: {} } } },
+  { id: 'q_ip_cidr', dsl: { size: 0, query: { term: { client_ip: '10.0.0.0/28' } } } },
+  { id: 'q_ip_exclue', dsl: { size: 0, query: { bool: { must_not: { term: { client_ip: '10.0.0.0/28' } } } } } },
+  { id: 'q_ip_liste', dsl: { size: 0, query: { terms: { client_ip: ['10.0.1.17', '10.0.0.0/30', '10.0.1.32/29'] } } } },
+  { id: 'q_ip_match', dsl: { size: 0, query: { match_phrase: { client_ip: '10.0.1.0/24' } } } },
+  {
+    id: 'q_ip_query_string',
+    dsl: {
+      size: 0,
+      query: { query_string: { query: 'client_ip:"10.0.0.0/28" OR client_ip:[10.0.1.30 TO 10.0.1.33]' } }
+    }
+  },
+  { id: 'q_ip_plage', dsl: { size: 0, query: { range: { client_ip: { gte: '10.0.0.9', lt: '10.0.1.3' } } } } },
+  {
+    id: 'agg_ip_range',
+    dsl: {
+      size: 0,
+      aggs: {
+        r: {
+          ip_range: {
+            field: 'client_ip',
+            ranges: [{ to: '10.0.0.9' }, { from: '10.0.0.9', to: '10.0.1.0' }, { from: '10.0.1.0' }]
+          },
+          aggs: { b: { sum: { field: 'bytes' } } }
+        }
+      }
+    }
+  },
+  {
+    id: 'agg_ip_range_masque',
+    dsl: {
+      size: 0,
+      aggs: { r: { ip_range: { field: 'client_ip', ranges: [{ mask: '10.0.0.0/28' }, { mask: '10.0.1.16/28' }] } } }
+    }
+  },
+  {
+    id: 'agg_rare_terms',
+    dsl: {
+      size: 0,
+      query: { range: { latency_ms: { lt: 60 } } },
+      aggs: { r: { rare_terms: { field: 'host', max_doc_count: 6 } } }
+    }
+  },
+  { id: 'agg_boxplot', tol: 0.02, dsl: { size: 0, aggs: { b: { boxplot: { field: 'latency_ms' } } } } },
+  ...['avg', 'sum', 'min', 'max', 'stats', 'extended_stats', 'percentiles'].map(t => ({
+    id: `pipeline_${t}_bucket_moyenne`,
+    dsl: {
+      size: 0,
+      aggs: {
+        h: { terms: { field: 'host', size: 20 }, aggs: { lat: { avg: { field: 'latency_ms' } } } },
+        z: { [`${t}_bucket`]: { buckets_path: 'h>lat' } }
+      }
+    }
+  })),
+  // Tranches sans document : Elasticsearch les saute, même pour une somme, ou les compte pour 0 avec insert_zeros
+  ...['skip', 'insert_zeros'].map(gap => ({
+    id: `pipeline_stats_bucket_tranches_vides_${gap}`,
+    dsl: {
+      size: 0,
+      query: { term: { service: 'Search' } },
+      aggs: {
+        h: {
+          date_histogram: { field: TS, fixed_interval: '1h', min_doc_count: 0 },
+          aggs: { s: { sum: { field: 'bytes' } } }
+        },
+        z: { stats_bucket: { buckets_path: 'h>s', gap_policy: gap } },
+        n: { stats_bucket: { buckets_path: 'h>_count' } }
+      }
+    }
+  })),
+  // Chemin vers une valeur d’une mesure à plusieurs valeurs
+  {
+    id: 'pipeline_max_bucket_stats_avg',
+    dsl: {
+      size: 0,
+      aggs: {
+        h: { terms: { field: 'host', size: 20 }, aggs: { st: { stats: { field: 'latency_ms' } } } },
+        z: { max_bucket: { buckets_path: 'h>st.avg' } }
+      }
+    }
+  },
+  {
+    id: 'pipeline_max_bucket_centile',
+    tol: 0.05,
+    dsl: {
+      size: 0,
+      aggs: {
+        h: {
+          terms: { field: 'service', size: 20 },
+          aggs: { p: { percentiles: { field: 'latency_ms', percents: [50, 95] } } }
+        },
+        z: { stats_bucket: { buckets_path: 'h>p[95.0]' } }
+      }
+    }
+  },
+  {
+    id: 'pipeline_sum_bucket_filtre',
+    dsl: {
+      size: 0,
+      aggs: {
+        h: {
+          terms: { field: 'host', size: 20 },
+          aggs: { f: { filter: { term: { level: 'ERROR' } }, aggs: { b: { sum: { field: 'bytes' } } } } }
+        },
+        z: { sum_bucket: { buckets_path: 'h>f>b' } },
+        n: { sum_bucket: { buckets_path: 'h>f>_count' } }
+      }
+    }
+  },
+  {
+    id: 'q_script_filtre',
+    dsl: {
+      size: 0,
+      query: {
+        bool: { filter: { script: { script: { source: "doc['bytes'].value > 50000 && doc['status'].value >= 400" } } } }
+      }
+    }
+  },
+
+  /* ---------- Données sales : échappement et valeurs négatives ---------- */
+  { id: 'sale_terms', dsl: { size: 0, aggs: { v: { terms: { field: 'sale', size: 20 } } } } },
+  ...SALES.map((v, i) => ({ id: `sale_term_${i}`, dsl: { size: 0, query: { term: { sale: v } } } })),
+  { id: 'sale_exclue', dsl: { size: 0, query: { bool: { must_not: { terms: { sale: SALES.slice(0, 5) } } } } } },
+  { id: 'sale_prefix_antislash', dsl: { size: 0, query: { prefix: { sale: 'C:\\te' } } } },
+  { id: 'sale_prefix_pourcent', dsl: { size: 0, query: { prefix: { sale: '100%_' } } } },
+  { id: 'sale_wildcard_joker', dsl: { size: 0, query: { wildcard: { sale: '*%_s*' } } } },
+  { id: 'sale_wildcard_echappe', dsl: { size: 0, query: { wildcard: { sale: 'a\\*b\\?c' } } } },
+  { id: 'sale_wildcard_saut_de_ligne', dsl: { size: 0, query: { wildcard: { sale: 'deux*lignes' } } } },
+  { id: 'sale_wildcard_emoji', dsl: { size: 0, query: { wildcard: { sale: '? ok' } } } },
+  { id: 'sale_regexp', dsl: { size: 0, query: { regexp: { sale: '\\{x:[0-9]\\} 5 \\$' } } } },
+  { id: 'sale_regexp_emoji', dsl: { size: 0, query: { regexp: { sale: '. ok' } } } },
+  {
+    id: 'sale_query_string',
+    dsl: { size: 0, query: { query_string: { query: 'sale:"C:\\\\temp\\\\log" OR sale:"l\'été"' } } }
+  },
+  {
+    id: 'negatif_histogram',
+    dsl: {
+      size: 0,
+      aggs: { h: { histogram: { field: 'delta', interval: 150 }, aggs: { s: { stats: { field: 'delta' } } } } }
+    }
+  },
+  {
+    id: 'negatif_histogram_offset',
+    dsl: { size: 0, aggs: { h: { histogram: { field: 'delta', interval: 100, offset: 30 } } } }
+  },
+  {
+    id: 'negatif_range',
+    dsl: { size: 0, query: { range: { delta: { gt: -120, lte: -7 } } }, aggs: { s: { sum: { field: 'delta' } } } }
+  },
+  {
+    id: 'negatif_range_agg',
+    dsl: {
+      size: 0,
+      aggs: { r: { range: { field: 'delta', ranges: [{ to: -100 }, { from: -100, to: 0 }, { from: 0 }] } } }
+    }
+  },
+  {
+    id: 'negatif_tri',
+    dsl: { size: 5, query: { term: { service: 'cart' } }, sort: [{ delta: 'asc' }, { [TS]: 'asc' }] }
+  },
+  {
+    id: 'negatif_script',
+    dsl: { size: 0, aggs: { m: { max: { field: 'delta', script: { source: 'Math.abs(_value)' } } } } }
   }
 ];

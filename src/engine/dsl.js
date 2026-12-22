@@ -47,6 +47,7 @@ import {
   restoreSQL,
   restoreTemplates
 } from './dsl-params.js';
+import { parseCIDR, parseIP } from './ip.js';
 
 const DM_UNIT = { y: 'YEAR', M: 'MONTH', w: 'WEEK', d: 'DAY', h: 'HOUR', H: 'HOUR', m: 'MINUTE', s: 'SECOND' };
 const DM_ROUND = {
@@ -421,6 +422,40 @@ function onValues(ctx, field, predicate) {
   const f = mapField(ctx, field);
   return isArrayField(ctx, field) ? `arrayExists(x -> ${predicate('x')}, ${f})` : predicate(f);
 }
+/*
+ * Champ comparé à des adresses. Une colonne IPv4 ou IPv6 se compare telle quelle. Sinon l’adresse est lue dans le texte
+ * (toIPv6 range aussi les adresses IPv4, dans le même ordre qu’Elasticsearch) et rien ne dit que le champ est de type ip :
+ * une remarque le signale, sauf pour un nom que la convention ECS réserve aux adresses (source.ip).
+ */
+function ipColumn(ctx, field, family, sure) {
+  const t = fieldType(ctx, field);
+  const name = String(field).replace(/\.keyword$/, '');
+  if (!sure && !(t && t.ip) && !/(^|\.)ip$/.test(name)) {
+    ctx.stats.approx++;
+    ctx.notes.add(
+      'warn',
+      `Adresse IP supposée (${name})`,
+      'La valeur est lue comme une adresse ou un réseau, ce que fait Elasticsearch sur un champ « ip ». Sur un champ « keyword », il comparerait le texte. Déclarez la colonne en IPv4 ou IPv6 dans clickhouse.columns, ou relisez la condition.'
+    );
+  }
+  const four = !!t && t.ip === 4 && family === 4;
+  const read = x => {
+    if (t && t.ip) return t.ip === 4 && family === 6 ? `toIPv6(${x})` : x;
+    return `toIPv6OrNull(${ctx.schema || (t && t.kind === 'string') ? x : `toString(${x})`})`;
+  };
+  return { read, literal: v => `${four ? 'toIPv4' : 'toIPv6'}(${chStr(v)})` };
+}
+function cidrClause(ctx, field, net) {
+  const ip = ipColumn(ctx, field, net.family);
+  return onValues(ctx, field, x => `${ip.read(x)} BETWEEN ${ip.literal(net.first)} AND ${ip.literal(net.last)}`);
+}
+// Réseau écrit dans une valeur de term ou de match (source.ip: "10.0.0.0/8"), sauf sur un champ texte, nombre ou date
+function cidrOf(ctx, field, v) {
+  const net = typeof v === 'string' && !ctx.runtime[String(field).replace(/\.keyword$/, '')] ? parseCIDR(v) : null;
+  if (!net || isTextField(ctx, field)) return null;
+  const t = fieldType(ctx, field);
+  return !t || t.kind === 'string' ? net : null;
+}
 // Une chaîne vide représente-t-elle un champ absent dans cette colonne ? (convention clickhouse.empty_as_missing)
 const emptyIsMissing = (ctx, t) =>
   !!t && !t.attr && !t.nullable && !t.array && t.kind === 'string' && !!ctx.cfg.clickhouse.empty_as_missing;
@@ -639,6 +674,8 @@ function splitTopAnd(s) {
  * NOT NULL reste NULL : la ligne est écartée, alors qu’Elasticsearch garde un document qui n’a pas le champ.
  */
 export function mayBeNull(ctx, s) {
+  // toIPv6OrNull vaut NULL pour un texte qui n’est pas une adresse, même dans une colonne qui n’est pas Nullable
+  if (/\btoIPv6OrNull\(/.test(s)) return true;
   if (!ctx.nullableCols.size) return false;
   const bare = String(s).replace(/'(?:[^'\\]|\\.)*'/g, "''");
   for (const col of ctx.nullableCols) {
@@ -1090,6 +1127,13 @@ function rangeClause(ctx, field, spec0) {
   const numeric = OPS.some(
     ([op]) => typeof spec[op] === 'number' || (typeof spec[op] === 'string' && /^-?\d+(\.\d+)?$/.test(spec[op]))
   );
+  const bounds = OPS.map(([op]) => spec[op]).filter(v => v !== undefined && v !== null);
+  const addresses = bounds.map(v => (typeof v === 'string' ? parseIP(v) : null));
+  const colType = fieldType(ctx, field);
+  const ip =
+    !dateField && bounds.length && addresses.every(Boolean) && (!colType || colType.kind === 'string')
+      ? ipColumn(ctx, field, addresses.some(a => a.family === 6) ? 6 : 4)
+      : null;
   const f = fieldAs(ctx, field, dateField ? 'date' : numeric ? 'num' : null);
   // Tableau de bord Grafana : la période entière ($__from, $__to) devient la macro $__timeFilter du plugin ClickHouse,
   // à la milliseconde sur une colonne DateTime64
@@ -1174,9 +1218,10 @@ function rangeClause(ctx, field, spec0) {
     } else if (typeof v === 'string' && /^now|\|\|/.test(v.trim())) {
       // Elasticsearch refuse aussi une expression de date qu’il ne sait pas lire
       throw new Error(`expression de date non reconnue pour ${field} : ${v}`);
-    } else sql = chVal(v);
+    } else sql = ip ? ip.literal(v) : chVal(v);
     if (date) isDate = true;
-    parts.push(`${multi ? 'x' : f} ${s} ${sql}`);
+    const lhs = multi ? 'x' : f;
+    parts.push(`${ip ? ip.read(lhs) : lhs} ${s} ${sql}`);
     // time_key : colonne DateTime égale à toDateTime(time_field), placée dans la clé primaire (TimestampTime des anciens
     // schémas OpenTelemetry). La borne s’y reporte, arrondie à la seconde, pour que ClickHouse écarte les blocs hors période.
     const timeKey = ctx.cfg.clickhouse.time_key;
@@ -1192,7 +1237,7 @@ function rangeClause(ctx, field, spec0) {
   } else H(ctx, 'filters', `${field} ${hum.join(' et ')}`);
   ctx.stats.ok++;
   if (multi) return `arrayExists(x -> ${parts.join(' AND ')}, ${f})`;
-  if (parts.length === 2 && spec.gte !== undefined && spec.lte !== undefined && !isDate)
+  if (parts.length === 2 && spec.gte !== undefined && spec.lte !== undefined && !isDate && !ip)
     return `${f} BETWEEN ${chVal(spec.gte)} AND ${chVal(spec.lte)}`;
   return andJoin(parts);
 }
@@ -1301,6 +1346,8 @@ function matchClause(ctx, field, o, type) {
       return `startsWith(${f}, ${chStr(q)})`;
     }
     H(ctx, 'filters', `${field} = ${q}`);
+    const net = cidrOf(ctx, field, q);
+    if (net) return cidrClause(ctx, field, net);
     return `${f} = ${valueFor(ctx, field, q)}`;
   }
   textIndexNote(ctx, f);
@@ -1439,6 +1486,8 @@ function clauseSQL(ctx, q) {
         const t = esTokens(String(v));
         return t.length === 1 && t[0] === String(v) ? wordCond(ctx, f, t[0]) : 'false';
       }
+      const net = cidrOf(ctx, field, v);
+      if (net) return cidrClause(ctx, field, net);
       if (ci) return onValues(ctx, field, x => `lower(${x}) = ${chStr(asciiLower(v))}`);
       // Date donnée en epoch millis, comme dans range
       if (typeof v === 'number' && isDateField(ctx, field)) return `${f} = ${epochMillisSQL(v)}`;
@@ -1464,6 +1513,14 @@ function clauseSQL(ctx, q) {
         return sources;
       }
       const f = mapField(ctx, field);
+      const nets = vals.map(v => cidrOf(ctx, field, v));
+      if (nets.some(Boolean)) {
+        const alone = vals.filter((_, i) => !nets[i]);
+        const clauses = nets.filter(Boolean).map(net => cidrClause(ctx, field, net));
+        if (alone.length) clauses.unshift(tq(ctx, { terms: { [field]: alone } }));
+        else ctx.stats.ok++;
+        return orJoin(clauses);
+      }
       ctx.stats.ok++;
       if (isArrayField(ctx, field))
         return vals.length === 1 ? `has(${f}, ${chVal(vals[0])})` : `hasAny(${f}, [${vals.map(chVal).join(', ')}])`;
@@ -1673,10 +1730,22 @@ function clauseSQL(ctx, q) {
         const kf = fields.filter(f => !isTextField(ctx, f));
         ctx.stats.ok++;
         tf.forEach(f => textIndexNote(ctx, mapField(ctx, f)));
-        H(ctx, 'text', `${fields.join(', ')} contiennent ${toks.map(t => `« ${t} »`).join(' et ')}`);
-        const tokConds = tf.length
-          ? andJoin(toks.map(t => orJoin(tf.map(f => wordCond(ctx, mapField(ctx, f), t)))))
-          : null;
+        // Sans mot à chercher, aucun document, sauf zero_terms_query: all
+        if (tf.length && !toks.length && !kf.length) return body.zero_terms_query === 'all' ? null : 'false';
+        H(
+          ctx,
+          'text',
+          `${fields.join(', ')} contiennent ${toks.map(t => `« ${t} »`).join(op === 'and' ? ' et ' : ' ou ')}`
+        );
+        const conds = tf.length ? toks.map(t => orJoin(tf.map(f => wordCond(ctx, mapField(ctx, f), t)))) : [];
+        const k = op === 'and' ? conds.length : msmCount(body.minimum_should_match, conds.length) || 1;
+        const tokConds = !conds.length
+          ? null
+          : k >= conds.length
+            ? andJoin(conds)
+            : k > 1
+              ? `${conds.map(c => countable(ctx, c)).join(' + ')} >= ${k}`
+              : orJoin(conds);
         return orJoin(
           [tokConds].concat(kf.map(f => `${mapField(ctx, f)} = ${chVal(body.query)}`)).filter(x => x !== null)
         );
@@ -2324,6 +2393,11 @@ function metricDef(ctx, name, type, body, parent) {
     }
     case 'boxplot': {
       ctx.stats.ok++;
+      ctx.notes.add(
+        'info',
+        `boxplot « ${name} » : cinq valeurs`,
+        'La colonne donne [minimum, q1, médiane, q3, maximum]. Les moustaches lower et upper d’Elasticsearch n’y sont pas : elles se déduisent de q1 et q3 (1,5 fois leur écart).'
+      );
       const x = valueExpr(ctx, body, 'num');
       return [
         {
@@ -2439,7 +2513,7 @@ function computedTarget(ctx, L, path, { steps, key, count }) {
       throw esRefusal(`chemin « ${path} » : « ${steps.at(-1)} » ne se lit que par son nombre de documents`);
     const c = andJoin(conds);
     const sql = c ? `countIf(${c})` : 'count()';
-    return { sql, inline: sql };
+    return { sql, inline: sql, computed: true };
   } finally {
     ctx.humanOff--;
     Object.assign(ctx.stats, stats);
@@ -2456,7 +2530,7 @@ function metricTarget(ctx, L, path, name, type, body, key, cond) {
     : metrics.find(x => key !== null && x.alias === aliasOf(`${name}_${pathKeySuffix(key)}`));
   if (!m) throw esRefusal(`chemin « ${path} » : la mesure ${type} se lit par l’une de ses valeurs (nom.clé)`);
   const sql = `${m.render(cond, true)}${type === 'percentiles' ? '[1]' : ''}`;
-  return { sql, inline: sql, empty: cond || m.nullable ? m.empty : undefined };
+  return { sql, inline: sql, computed: true, empty: cond || m.nullable ? m.empty : undefined };
 }
 function resolveBucketsPath(ctx, L, path) {
   const p = String(path);
@@ -2782,17 +2856,22 @@ function buildLevel(ctx, name, def) {
         type === 'ip_range' ? mapField(ctx, body.field) : fieldAs(ctx, body.field, type === 'range' ? 'num' : 'date');
       const tz = body.time_zone;
       const bound = v => {
-        if (type !== 'date_range') return type === 'ip_range' ? `toIPv4(${chStr(v)})` : chVal(v);
+        if (type !== 'date_range') return ip ? ip.literal(v) : chVal(v);
         return dateBoundSQL(ctx, v, tz);
       };
-      const lhs = type === 'ip_range' ? `toIPv4(${f})` : f;
+      const sixes = (body.ranges || []).some(r => [r.from, r.to, r.mask].some(v => /:/.test(String(v))));
+      const ip = type === 'ip_range' ? ipColumn(ctx, body.field, sixes ? 6 : 4, true) : null;
+      const lhs = ip ? ip.read(f) : f;
       // Clé par défaut d’une plage numérique : Elasticsearch écrit ses bornes comme des doubles (« *-100.0 »)
       const edge = v => (v === undefined || v === null ? '*' : type === 'range' ? javaDouble(v) : v);
       const items = (body.ranges || []).map(r => {
         const key = r.key || (r.mask ? r.mask : `${edge(r.from)}-${edge(r.to)}`);
         let cond;
-        if (r.mask) cond = `isIPAddressInRange(toString(${f}), ${chStr(r.mask)})`;
-        else
+        if (r.mask) {
+          const net = parseCIDR(r.mask);
+          if (!net) throw esRefusal(`ip_range : « ${r.mask} » n’est pas un réseau (adresse/préfixe)`);
+          cond = `${lhs} BETWEEN ${ip.literal(net.first)} AND ${ip.literal(net.last)}`;
+        } else
           cond =
             andJoin([
               r.from !== undefined && r.from !== null ? `${lhs} >= ${bound(r.from)}` : null,
@@ -3445,7 +3524,8 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
           title: `Agrégation ${path.map(p => p.name).join(' › ')}`,
           sql: aggQuery(ctx, env, path),
           path: path.map(p => p.name),
-          keyAlias: L.keys.length ? L.keys[L.keys.length - 1].alias : null
+          keyAlias: L.keys.length ? L.keys[L.keys.length - 1].alias : null,
+          level: L
         });
       } catch (e) {
         todo(ctx, `agrégation ${name}`, e.message, {
@@ -3503,6 +3583,67 @@ function topHitsQuery(ctx, env, path, th) {
     limit: keys.length ? null : n
   });
 }
+/*
+ * Agrégation sur les groupes d’une autre (avg_bucket, percentiles_bucket…) : les colonnes à calculer et la requête des
+ * groupes qui les nourrit. Le chemin se lit comme partout ailleurs (nom.clé, nom[centile], filtre>mesure) ; une mesure
+ * sans colonne dans cette requête lui est ajoutée.
+ */
+function siblingPipe(ctx, env, s, out) {
+  const bp = String(s.body.buckets_path || '');
+  const [, aggName, count, metric] = /^([^>]+?)(?:(\._count)|>(.+))?$/.exec(bp) || [];
+  const target = out.find(q => q.level && q.path.length === 1 && q.path[0] === aggName);
+  if (!target) throw new Error(`buckets_path « ${bp} » ne mène pas à un regroupement traduit du premier niveau.`);
+  const L = target.level;
+  const A = aliasOf(s.name);
+  let from = target.sql;
+  let col = 'doc_count';
+  if (!count && metric && metric !== '_count') {
+    const t = pathTarget(ctx, L, metric);
+    col = t.sql;
+    if (t.computed) {
+      col = aliasOf(`${s.name}_source`);
+      const stats = { ...ctx.stats };
+      ctx.humanOff++;
+      from = aggQuery(ctx, env, [{ ...L, metrics: [...L.metrics, { alias: col, render: () => t.inline }] }]);
+      ctx.humanOff--;
+      Object.assign(ctx.stats, stats);
+    }
+    // Un groupe sans document n’a pas de valeur, même pour une somme : Elasticsearch le saute, ou le compte pour 0
+    const zero = String(s.body.gap_policy || 'skip').toLowerCase() === 'insert_zeros';
+    if (zero) col = `ifNull(if(doc_count > 0, ${col}, NULL), 0)`;
+    else if (L.buckets || (L.fill && !L.pipes.length)) col = `if(doc_count > 0, ${col}, NULL)`;
+  }
+  const key = target.keyAlias || aliasOf(aggName);
+  const as = (suffix, sql) => `${sql} AS ${aliasOf(`${s.name}_${suffix}`)}`;
+  const stats = [
+    as('count', `count(${col})`),
+    as('min', `min(${col})`),
+    as('max', `max(${col})`),
+    as('avg', `avg(${col})`),
+    as('sum', `sum(${col})`)
+  ];
+  // Elasticsearch n’interpole pas entre les groupes : il prend la valeur du groupe de rang arrondi
+  const rank = p => `toUInt32(floor(${chNum(p, 'percents')} / 100 * (count(${col}) - 1) + 0.5)) + 1`;
+  const sel = {
+    avg_bucket: () => [`avg(${col}) AS ${A}`],
+    sum_bucket: () => [`sum(${col}) AS ${A}`],
+    min_bucket: () => [`min(${col}) AS ${A}`, as('key', `argMin(${key}, ${col})`)],
+    max_bucket: () => [`max(${col}) AS ${A}`, as('key', `argMax(${key}, ${col})`)],
+    stats_bucket: () => stats,
+    extended_stats_bucket: () => [
+      ...stats,
+      as('variance', `varPop(${col})`),
+      as('std_deviation', `stddevPop(${col})`),
+      as('sum_of_squares', `sum(pow(${col}, 2))`)
+    ],
+    percentiles_bucket: () => [
+      `[\n${(s.body.percents || [1, 5, 25, 50, 75, 95, 99])
+        .map(p => `        arraySort(groupArray(${col}))[${rank(p)}]`)
+        .join(',\n')}\n    ] AS ${A}`
+    ]
+  }[s.type]();
+  return { sel, from };
+}
 function rootAggs(ctx, env, aggs) {
   const out = [];
   const metrics = [];
@@ -3538,44 +3679,21 @@ function rootAggs(ctx, env, aggs) {
     });
   walkAggs(ctx, env, rest, [], out);
   for (const s of siblings) {
-    const bp = String(s.body.buckets_path || '');
-    const [aggName, metric] = bp.split('>');
-    const target = out.find(q => q.path && q.path.length === 1 && q.path[0] === aggName);
-    if (!target || bp.split('>').length > 2) {
-      todo(ctx, `pipeline ${s.type}`, `buckets_path « ${bp} » trop profond pour une traduction automatique.`, {
+    let sel, from;
+    try {
+      ({ sel, from } = siblingPipe(ctx, env, s, out));
+    } catch (e) {
+      todo(ctx, `pipeline ${s.type}`, e.message, {
+        invalid: e.esRefusal,
         emit: 'statement',
         kind: s.type,
         source: { [s.name]: { [s.type]: s.body } }
       });
       continue;
     }
-    const m = metric ? aliasOf(metric.replace(/\..*$/, '')) : 'doc_count';
-    const col = metric === '_count' ? 'doc_count' : m;
-    const key = target.keyAlias || aliasOf(aggName);
-    const A = aliasOf(s.name);
-    const sel = {
-      avg_bucket: [`avg(${col}) AS ${A}`],
-      sum_bucket: [`sum(${col}) AS ${A}`],
-      min_bucket: [`min(${col}) AS ${A}`, `argMin(${key}, ${col}) AS ${aliasOf(s.name + '_key')}`],
-      max_bucket: [`max(${col}) AS ${A}`, `argMax(${key}, ${col}) AS ${aliasOf(s.name + '_key')}`],
-      stats_bucket: [
-        `count() AS ${aliasOf(s.name + '_count')}`,
-        `min(${col}) AS ${aliasOf(s.name + '_min')}`,
-        `max(${col}) AS ${aliasOf(s.name + '_max')}`,
-        `avg(${col}) AS ${aliasOf(s.name + '_avg')}`,
-        `sum(${col}) AS ${aliasOf(s.name + '_sum')}`
-      ],
-      extended_stats_bucket: [
-        `avg(${col}) AS ${aliasOf(s.name + '_avg')}`,
-        `stddevPop(${col}) AS ${aliasOf(s.name + '_std_deviation')}`
-      ],
-      percentiles_bucket: [
-        `quantilesTDigest(${(s.body.percents || [1, 5, 25, 50, 75, 95, 99]).map(p => chNum(p, 'percents') / 100).join(', ')})(${col}) AS ${A}`
-      ]
-    }[s.type];
     out.push({
       title: `Pipeline ${s.name}`,
-      sql: `SELECT\n${sel.map(x => '    ' + x).join(',\n')}\nFROM (\n${indent(target.sql, '    ')}\n)`
+      sql: `SELECT\n${sel.map(x => '    ' + x).join(',\n')}\nFROM (\n${indent(from, '    ')}\n)`
     });
     ctx.stats.ok++;
   }

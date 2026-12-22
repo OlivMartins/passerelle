@@ -98,7 +98,10 @@ const ATTRS = [
   'user',
   'http.method',
   'retries',
-  'title'
+  'title',
+  'client_ip',
+  'sale',
+  'delta'
 ];
 const OTEL_DDL = (attributes, extra) => `CREATE DATABASE IF NOT EXISTS otel;
 CREATE DATABASE IF NOT EXISTS logs;
@@ -179,9 +182,12 @@ const otelProfile = (preset, types) => ({
 // Map : bytes n’est pas déclaré, il est converti à la lecture (avec remarque) ; JSON : ratio non plus
 const mapCfg = E.mergeConfig(
   flatCfg,
-  otelProfile('otel', { status: 'Int64', latency_ms: 'Int64', ratio: 'Float64', retries: 'Int64' })
+  otelProfile('otel', { status: 'Int64', latency_ms: 'Int64', ratio: 'Float64', retries: 'Int64', delta: 'Int64' })
 );
-const jsonCfg = E.mergeConfig(flatCfg, otelProfile('otel-json', { bytes: 'Int64', latency_ms: 'Int64' }));
+const jsonCfg = E.mergeConfig(
+  flatCfg,
+  otelProfile('otel-json', { bytes: 'Int64', latency_ms: 'Int64', delta: 'Int64' })
+);
 
 /* ---------- Comparaison ---------- */
 // Un alias qui masquerait une colonne de la table plate y reçoit le suffixe _agg : il est retiré des deux côtés

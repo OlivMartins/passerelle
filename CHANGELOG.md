@@ -11,8 +11,22 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 - **Sans schéma, une colonne est supposée pouvoir être `NULL`** : un regroupement écarte les lignes sans le champ, un `must_not` les garde, comme Elasticsearch. Le SQL est juste que la colonne soit `Nullable` ou non ; il s’allège quand le schéma arrive. 260 requêtes du banc sont prêtes sans schéma, avec le même résultat qu’avec lui.
 - **« À vérifier » dit ce qui dépend vraiment du schéma** : la présence d’un champ (`exists`, `missing`, `value_count`), et les champs que la convention ECS déclare multivalués (`tags`, `host.ip`…). Une exclusion n’y suffit plus.
 
+### Corrigé
+
+- **Agrégations sur les groupes d’une autre** (`avg_bucket`, `sum_bucket`, `min_bucket`, `max_bucket`, `stats_bucket`, `extended_stats_bucket`, `percentiles_bucket`), annoncées « prêtes » sans avoir jamais été comparées à Elasticsearch :
+  - `svc>latence.95` prenait la liste entière des centiles et rendait un faux maximum ; `svc>stats.avg` donnait un SQL refusé ;
+  - `percentiles_bucket` interpolait entre les groupes : Elasticsearch prend la valeur d’un groupe ;
+  - `extended_stats_bucket` ne rendait que la moyenne et l’écart type ;
+  - une tranche vide comptait pour 0 dans une somme ; elle est sautée, ou compte pour 0 avec `gap_policy: insert_zeros`, désormais traduit ;
+  - les chemins à travers un filtre (`svc>erreurs>_count`) et `svc._count` sont traduits, un chemin qui n’existe pas est refusé.
+- **Réseaux CIDR** (`source.ip: "10.0.0.0/8"`), dans `term`, `terms`, `match`, `query_string` et KQL : la valeur était comparée comme un texte. Une colonne `String` rendait zéro ligne, avec un verdict « prête » ; une colonne `IPv4`, une erreur. C’est maintenant une plage d’adresses.
+- **Plages d’adresses** (`range`, `ip_range`) sur une colonne `String` : comparées par valeur, plus par ordre alphabétique (10.0.0.9 vient avant 10.0.0.10). IPv6 compris. Une colonne dont rien ne dit qu’elle porte des adresses donne une remarque « à vérifier ».
+- **`combined_fields`** exigeait tous les mots, même avec l’opérateur par défaut `or` ; `minimum_should_match` était ignoré.
+- `boxplot` : une remarque dit que les moustaches `lower` et `upper` ne sont pas rendues.
+
 ### Ajouté
 
+- Banc différentiel : les formes « prêtes » que rien ne comparait à Elasticsearch, un champ `ip`, des valeurs que l’échappement abîme et des mesures négatives. `npm test` refuse maintenant qu’une forme sorte « prête » sans y être comparée.
 - **Lot : les mappings déposés servent aussitôt de schéma** aux autres fichiers. La vue le dit, et un bouton permet de ne pas les appliquer.
 - Banc différentiel : variante **S**, chaque cas rejoué sans schéma contre Elasticsearch. Une réponse fausse annoncée « prête » est un échec.
 

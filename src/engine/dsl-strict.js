@@ -178,8 +178,7 @@ export const QUERY_SPECS = {
       'minimum_should_match',
       'zero_terms_query',
       'auto_generate_synonyms_phrase_query'
-    ],
-    todo: { minimum_should_match: always }
+    ]
   },
   query_string: {
     params: [
@@ -286,6 +285,8 @@ const BOOL_KEYS = new Set([
 const METRIC = ['field', 'script', 'missing', 'format', 'value_type'];
 const PIPE = ['buckets_path', 'gap_policy', 'format'];
 const gapPolicy = { gap_policy: notDefault('skip') };
+// Agrégations sur les groupes d’une autre : insert_zeros est traduit (siblingPipe)
+const siblingGap = { gap_policy: v => !/^(skip|insert_zeros)$/i.test(String(v)) };
 export const AGG_SPECS = {
   avg: { params: METRIC },
   sum: { params: METRIC },
@@ -451,13 +452,13 @@ export const AGG_SPECS = {
   serial_diff: { params: [...PIPE, 'lag'], review: gapPolicy },
   moving_fn: { params: ['buckets_path', 'window', 'script', 'shift', 'gap_policy'], review: gapPolicy },
   moving_avg: { params: [...PIPE, 'model', 'window', 'predict', 'settings', 'minimize'], review: gapPolicy },
-  avg_bucket: { params: PIPE, review: gapPolicy },
-  sum_bucket: { params: PIPE, review: gapPolicy },
-  min_bucket: { params: PIPE, review: gapPolicy },
-  max_bucket: { params: PIPE, review: gapPolicy },
-  stats_bucket: { params: PIPE, review: gapPolicy },
-  extended_stats_bucket: { params: [...PIPE, 'sigma'], review: gapPolicy },
-  percentiles_bucket: { params: [...PIPE, 'percents', 'keyed'], review: gapPolicy }
+  avg_bucket: { params: PIPE, review: siblingGap },
+  sum_bucket: { params: PIPE, review: siblingGap },
+  min_bucket: { params: PIPE, review: siblingGap },
+  max_bucket: { params: PIPE, review: siblingGap },
+  stats_bucket: { params: PIPE, review: siblingGap },
+  extended_stats_bucket: { params: [...PIPE, 'sigma'], review: siblingGap },
+  percentiles_bucket: { params: [...PIPE, 'percents', 'keyed'], review: siblingGap }
 };
 const COMPOSITE_SOURCES = {
   terms: ['field', 'script', 'missing_bucket', 'missing_order', 'order', 'value_type'],
