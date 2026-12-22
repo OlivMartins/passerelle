@@ -280,6 +280,9 @@ function hl(text, lang) {
 }
 
 /* ---------- Éditeur ---------- */
+// Un fichier ouvert : deux boutons voisins, le choisir et le fermer (un bouton dans un bouton n’a pas de touche)
+const fileChip = (f, i, active) =>
+  `<span class="file-chip${i === active ? ' on' : ''}"><button type="button" data-file="${i}" aria-pressed="${i === active}"><i class="${f.status || 'ok'}"></i>${esc(f.name)}</button><button class="x" type="button" data-close="${i}" aria-label="Fermer ${esc(f.name)}">×</button></span>`;
 function makeEditor(host, lang, label, placeholder, onInput) {
   host.innerHTML =
     '<pre aria-hidden="true"><code></code></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>';
@@ -586,12 +589,7 @@ function render(kind) {
   // fichiers
   const files = $('[data-role="files"]', view);
   files.hidden = st.files.length < 2;
-  files.innerHTML = st.files
-    .map(
-      (f, i) =>
-        `<button class="file-chip" type="button" data-file="${i}" aria-pressed="${i === st.active}"><i class="${f.status || 'ok'}"></i>${esc(f.name)}<span class="x" data-close="${i}" role="button" aria-label="Fermer ${esc(f.name)}">×</span></button>`
-    )
-    .join('');
+  files.innerHTML = st.files.map((f, i) => fileChip(f, i, st.active)).join('');
   $('[data-role="fname"]', view).textContent = st.files[st.active] ? st.files[st.active].name : '';
   if (kind === 'dsl') $('[data-role="table"]', view).textContent = r.table || cfg.clickhouse.default_table || '';
   // verdict
@@ -669,7 +667,7 @@ const LEVEL = { err: 'À reprendre', warn: 'À vérifier', opt: 'Optimisation', 
 function notesHTML(notes) {
   if (!notes.length)
     return '<div class="empty"><strong>Aucune remarque</strong><span>La traduction est directe, sans approximation.</span></div>';
-  return `<ul class="notes">${notes.map(n => `<li class="note ${n.level}"><span class="note-kind">${LEVEL[n.level]}</span><h3>${esc(n.title)}</h3>${n.detail ? `<p>${esc(n.detail)}</p>` : ''}${n.code ? `<pre class="code boxed">${hl(n.code, /^(ALTER|--|PARTITION)/.test(n.code) ? 'sql' : 'vrl')}</pre>` : ''}</li>`).join('')}</ul>`;
+  return `<ul class="notes">${notes.map(n => `<li class="note ${n.level}"><span class="note-kind">${LEVEL[n.level]}</span><h2>${esc(n.title)}</h2>${n.detail ? `<p>${esc(n.detail)}</p>` : ''}${n.code ? `<pre class="code boxed">${hl(n.code, /^(ALTER|--|PARTITION)/.test(n.code) ? 'sql' : 'vrl')}</pre>` : ''}</li>`).join('')}</ul>`;
 }
 function anatomyHTML(r) {
   const h = r.human;
@@ -1530,7 +1528,7 @@ function renderAPI() {
   $('#view-api').innerHTML =
     `<header class="view-head"><div><h1>API et infrastructure as code</h1></div>${docSeg('api')}</header>
   <div class="doc">
-    <section><h2>Contrat d’API</h2><p>Service sans état, authentifié par jeton, documenté en OpenAPI. Les réponses reprennent exactement ce qu’affiche l’interface : SQL ou configuration, remarques et taux de couverture.</p>
+    <section><h2>Contrat d’API</h2><p>Service sans état, protégé par des jetons à portée. Les réponses reprennent exactement ce qu’affiche l’interface : SQL ou configuration, remarques et taux de couverture.</p>
       <div class="endpoints">${[
         [
           'POST',
@@ -1588,7 +1586,9 @@ function renderAPI() {
           'Vérifie les tables lues (EXPLAIN AST), puis exécute EXPLAIN indexes = 1 sur le ClickHouse de recette et renvoie le plan. Paramètres : param_nom=… dans l’adresse.'
         ],
         ['POST', '/v1/validate/vector', 'Compile la configuration et son VRL avec vector validate.'],
-        ['GET', '/v1/config', 'Configuration active, secrets masqués.']
+        ['GET', '/v1/config', 'Configuration active, secrets masqués.'],
+        ['GET', '/metrics', 'Compteurs et durées au format Prometheus (portée metrics).'],
+        ['GET', '/healthz', 'État du service et sa version, sans jeton.']
       ]
         .map(
           ([vb, p, d]) => `<div class="endpoint"><span class="verb">${vb}</span><code>${esc(p)}</code><p>${d}</p></div>`
@@ -1626,7 +1626,7 @@ passerelle schema analyzers modeles/catalogue.txt --text "Les téléviseurs d’
 
 traduire:
   stage: traduire
-  image: registry.internal/passerelle-cli:1
+  image: registry.internal/passerelle:1.11 # l’image du dépôt (Dockerfile)
   script:
     - passerelle dsl2sql requetes/ --config passerelle.yaml --out build/sql --fail-on todo
     - passerelle ls2vector pipelines/ --config passerelle.yaml --out build/vector --fail-on todo
@@ -1663,8 +1663,7 @@ function codeCard(title, code, lang) {
 function renderArch() {
   const L = (name, sub, boxes, note) =>
     `<div class="layer"><div class="layer-name">${name}<small>${sub}</small></div><div class="boxes">${boxes.map(([b, s, core]) => `<div class="box${core ? ' core' : ''}"><b>${b}</b><span>${s}</span></div>`).join('')}</div>${note ? `<div class="layer-note">${note}</div>` : ''}</div>`;
-  $('#view-arch').innerHTML =
-    `<header class="view-head"><div><h1>Architecture cible</h1></div>${docSeg('arch')}</header>
+  $('#view-arch').innerHTML = `<header class="view-head"><div><h1>Architecture</h1></div>${docSeg('arch')}</header>
   <div class="doc">
     <section class="layers">
       ${L('Entrées', 'qui soumet', [
@@ -1674,18 +1673,21 @@ function renderArch() {
       ])}
       ${L(
         'Moteur',
-        'bibliothèque TypeScript',
+        'bibliothèque JavaScript',
         [
           ['Analyseurs', 'DSL, Lucene, Painless, grammaire Logstash.', 1],
-          ['Modèle intermédiaire', 'Types, dépendances entre champs, conditions.', 1],
+          ['Règles de traduction', 'Types des colonnes, champs absents, tableaux, fuseaux.', 1],
           ['Générateurs', 'SQL ClickHouse optimisé, Vector et VRL typé.', 1]
         ],
         'Le même code tourne dans le navigateur, l’API et la CLI : un résultat identique partout.'
       )}
       ${L('Validation', 'avant déploiement', [
-        ['ClickHouse de recette', 'clickhouse format, puis EXPLAIN indexes = 1.'],
+        ['ClickHouse de recette', 'EXPLAIN AST, puis EXPLAIN indexes = 1.'],
         ['Vector CLI', 'vector validate compile le VRL ; vector test rejoue des événements.'],
-        ['Tests différentiels', 'Mêmes données en entrée, sorties comparées à Elasticsearch et Logstash.']
+        [
+          'passerelle verify',
+          'Vos requêtes et vos pipelines rejoués sur les deux moteurs, en lecture seule, résultats comparés.'
+        ]
       ])}
       ${L('Exécution', 'production', [
         ['ClickHouse', 'MergeTree partitionné par jour, index de tokens pour le texte.'],
@@ -1704,14 +1706,73 @@ function renderArch() {
       </ol></section>
     <section><h2>Choix techniques</h2>
       <div class="table-wrap"><table class="stack"><thead><tr><th>Domaine</th><th>Choix</th><th>Pourquoi</th></tr></thead><tbody>
-        <tr><td>Interface</td><td>React, TypeScript, Vite, éditeur Monaco</td><td>Monaco apporte l’autocomplétion et le signalement d’erreurs de VS Code. Ce prototype fonctionne sans dépendance.</td></tr>
-        <tr><td>Moteur</td><td>TypeScript isomorphe, grammaires Peggy</td><td>Un seul code pour le navigateur, l’API et la CLI, testé une fois.</td></tr>
-        <tr><td>API</td><td>Fastify, OpenAPI, conteneur sans état</td><td>Montée en charge horizontale, contrat documenté et testable.</td></tr>
-        <tr><td>Validation</td><td>clickhouse-local et Vector CLI en conteneurs annexes</td><td>La vérification passe par les moteurs réels, pas par une imitation.</td></tr>
-        <tr><td>IaC</td><td>passerelle.yaml dans Git, CI GitLab ou GitHub, Argo CD</td><td>Chaque traduction est relue en merge request et déployée de façon traçable.</td></tr>
-        <tr><td>Sécurité</td><td>SSO OIDC, secrets en variables d’environnement ou Vault, journal d’audit</td><td>Aucun mot de passe dans les fichiers générés ; chaque traduction est attribuée.</td></tr>
+        <tr><td>Interface</td><td>Une page autonome, sans cadriciel</td><td>Elle s’ouvre depuis un fichier, hors ligne ; ce que vous y déposez ne quitte pas le navigateur.</td></tr>
+        <tr><td>Moteur</td><td>Modules JavaScript purs, sans dépendance</td><td>Le même code pour la page, l’API et la ligne de commande.</td></tr>
+        <tr><td>Service</td><td>Node.js 24 et ses seuls modules : binaire autonome, image conteneur ou chart Helm</td><td>Rien à installer à côté, peu à mettre à jour.</td></tr>
+        <tr><td>Preuve</td><td>Bancs rejoués par la CI : Elasticsearch 7.17, 8.19 et 9.5 contre ClickHouse, Logstash contre Vector</td><td>« Prête » veut dire « même résultat », pas « ça compile ».</td></tr>
+        <tr><td>Exploitation</td><td>Métriques Prometheus, traces OpenTelemetry, journal d’audit</td><td>Chaque traduction servie est comptée et attribuée à un jeton.</td></tr>
+        <tr><td>Sécurité</td><td>Jetons à portée, identité transmise par un proxy de confiance, secrets en variables d’environnement</td><td>Aucun mot de passe dans les fichiers générés.</td></tr>
       </tbody></table></div></section>
   </div>`;
+}
+
+/* ---------- Accès au clavier et aux lecteurs d’écran ---------- */
+/*
+ * Après chaque rendu : l’onglet choisi désigne son panneau, et une zone qui défile entre dans l’ordre de tabulation, sans
+ * quoi son contenu caché est hors d’atteinte au clavier. Une zone qui tient en entier n’ajoute pas d’arrêt.
+ */
+const SCROLLS = 'pre.code, .out-body, .tw, .table-wrap, .bd-table';
+function linkRegions() {
+  $$('[role="tablist"]').forEach((list, n) => {
+    const panel = list.parentElement.querySelector('[data-role="out"]');
+    const tabs = $$('[role="tab"]', list);
+    if (!panel || !tabs.length) return;
+    panel.id = panel.id || `panneau-${n}`;
+    for (const t of tabs) {
+      const on = t.getAttribute('aria-selected') === 'true';
+      t.id = `onglet-${n}-${t.dataset.tab}`;
+      t.tabIndex = on ? 0 : -1;
+      if (on) {
+        t.setAttribute('aria-controls', panel.id);
+        panel.setAttribute('aria-labelledby', t.id);
+      }
+    }
+    panel.setAttribute('role', 'tabpanel');
+  });
+  const zones = $$(SCROLLS).filter(z => z.offsetParent);
+  // Toutes les mesures d’abord, les écritures ensuite : une seule mise en page
+  const long = zones.map(z => z.scrollWidth > z.clientWidth + 1 || z.scrollHeight > z.clientHeight + 1);
+  zones.forEach((z, i) => {
+    if (long[i]) z.tabIndex = 0;
+    else z.removeAttribute('tabindex');
+  });
+}
+function setupRegions() {
+  let due = 0;
+  const soon = () => {
+    if (!due)
+      due = requestAnimationFrame(() => {
+        due = 0;
+        linkRegions();
+      });
+  };
+  new MutationObserver(soon).observe(document.body, { childList: true, subtree: true, attributeFilter: ['hidden'] });
+  window.addEventListener('resize', soon);
+  soon();
+  // Flèches, Début et Fin dans une liste d’onglets
+  document.addEventListener('keydown', e => {
+    const list = e.target.closest('[role="tablist"]');
+    if (!list || !['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const ids = $$('[role="tab"]', list).map(t => t.dataset.tab);
+    const i = ids.indexOf(($('[aria-selected="true"]', list) || e.target).dataset.tab);
+    const j = { Home: 0, End: ids.length - 1, ArrowRight: i + 1, ArrowLeft: i - 1 + ids.length }[e.key];
+    const id = ids[j % ids.length];
+    $(`[data-tab="${id}"]`, list).click();
+    // Le clic redessine la liste : le bouton d’avant n’existe plus
+    const next = $(`[data-tab="${id}"]`, list);
+    if (next) next.focus();
+  });
 }
 
 /* ---------- Navigation et événements ---------- */
@@ -2337,12 +2398,7 @@ function renderKibana() {
   if (!view) return;
   const files = $('[data-role="files"]', view);
   files.hidden = st.files.length < 2;
-  files.innerHTML = st.files
-    .map(
-      (f, i) =>
-        `<button class="file-chip" type="button" data-file="${i}" aria-pressed="${i === st.active}"><i class="${f.status || 'ok'}"></i>${esc(f.name)}<span class="x" data-close="${i}" role="button" aria-label="Fermer ${esc(f.name)}">×</span></button>`
-    )
-    .join('');
+  files.innerHTML = st.files.map((f, i) => fileChip(f, i, st.active)).join('');
   $('[data-role="fname"]', view).textContent =
     st.files.length > 1 ? `${st.files.length} fichiers` : st.files[0] ? st.files[0].name : '';
   $$('[data-mode]', view).forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === st.mode));
@@ -2694,7 +2750,7 @@ function kbNotes(sel) {
 function kbNotesHTML(notes) {
   if (!notes.length)
     return '<div class="empty"><strong>Aucune remarque</strong><span>Traduction directe, sans approximation.</span></div>';
-  return `<ul class="notes">${notes.map(n => `<li class="note ${n.level}"><span class="note-kind">${LEVEL[n.level]}</span><h3>${esc(n.title)}</h3>${n.detail ? `<p>${esc(n.detail)}</p>` : ''}${n.where.length ? `<p class="kb-where">${n.where.length > 1 || /›/.test(n.where[0]) || !/\d/.test(n.where[0]) ? 'Concerne : ' : ''}${esc(n.where.join(' ; '))}</p>` : ''}${n.code ? `<pre class="code boxed">${hl(n.code, /^(ALTER|--|PARTITION)/.test(n.code) ? 'sql' : 'vrl')}</pre>` : ''}</li>`).join('')}</ul>`;
+  return `<ul class="notes">${notes.map(n => `<li class="note ${n.level}"><span class="note-kind">${LEVEL[n.level]}</span><h2>${esc(n.title)}</h2>${n.detail ? `<p>${esc(n.detail)}</p>` : ''}${n.where.length ? `<p class="kb-where">${n.where.length > 1 || /›/.test(n.where[0]) || !/\d/.test(n.where[0]) ? 'Concerne : ' : ''}${esc(n.where.join(' ; '))}</p>` : ''}${n.code ? `<pre class="code boxed">${hl(n.code, /^(ALTER|--|PARTITION)/.test(n.code) ? 'sql' : 'vrl')}</pre>` : ''}</li>`).join('')}</ul>`;
 }
 function kbAnatomyHTML(sel) {
   const x = sel.x;
@@ -2935,15 +2991,6 @@ function setupKibana() {
           ? rows.length - 1
           : Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
     kbSelect(rows[j].dataset.key, true);
-  });
-  $('[data-role="tabs"]', view).addEventListener('keydown', e => {
-    if (!['ArrowRight', 'ArrowLeft'].includes(e.key)) return;
-    const ids = $$('[data-tab]', view).map(b => b.dataset.tab);
-    const i = ids.indexOf(kbTab(kbSelection()));
-    st.tab = ids[(i + (e.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length];
-    renderKbOut(view);
-    const b = $(`[data-tab="${st.tab}"]`, view);
-    if (b) b.focus();
   });
   // Rendu : feuille de style, infobulle, données d’un rapport, et tracé à la largeur du panneau
   const css = document.createElement('style');
@@ -3307,7 +3354,8 @@ function setupHome() {
  * traduit), et la vue Lot donne un verdict par fichier et une seule archive, un dossier par section et un rapport.
  * Un passerelle.yaml dans un lot n’est pas importé : la configuration se change sur sa page, explicitement.
  */
-const LOT = { rows: [], root: '', schema: null };
+// saved : l’archive a été téléchargée ; quitter la page ne perd plus rien
+const LOT = { rows: [], root: '', schema: null, saved: true };
 const kbVerdict = inv => (inv.entries.length ? worstOf(inv.entries.map(e => e.verdict)) : 'unrecognized');
 // Verdict de chaque fichier du lot. Un gros export Kibana a le sien plus tard, sans bloquer les autres.
 function lotJudge() {
@@ -3384,6 +3432,7 @@ function openLot(all, refusedAll) {
   rows.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'fr'));
   LOT.rows = rows;
   LOT.root = root;
+  LOT.saved = false;
   lotJudge();
   renderLot();
   show('lot');
@@ -3475,8 +3524,13 @@ async function lotZip() {
   files.push({ name: 'RAPPORT.md', content: batchReport(LOT.rows).markdown });
   files.push({ name: 'passerelle.yaml', content: configToYAML(cfg) });
   saveFile('passerelle-lot.zip', makeZip(batchUnique(files)));
+  LOT.saved = true;
 }
 function setupLot() {
+  // Rien n’est gardé dans le navigateur : fermer l’onglet perd le lot, sauf si son archive est téléchargée
+  window.addEventListener('beforeunload', e => {
+    if (!LOT.saved) e.preventDefault();
+  });
   const view = $('#view-lot');
   view.addEventListener('click', e => {
     const b = e.target.closest('[data-lot-open],[data-act]');
@@ -3647,15 +3701,6 @@ function setupBench(kind) {
       return;
     }
     if (t.dataset.loadExample !== undefined) loadBenchExample(kind, +t.dataset.loadExample);
-  });
-  $('[data-role="tabs"]', view).addEventListener('keydown', e => {
-    if (!['ArrowRight', 'ArrowLeft'].includes(e.key)) return;
-    const ids = TABS[kind].map(x => x[0]);
-    const i = ids.indexOf(st.tab);
-    st.tab = ids[(i + (e.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length];
-    render(kind);
-    const b = $(`[data-tab="${st.tab}"]`, view);
-    if (b) b.focus();
   });
 }
 /* ---------- Ingestion : pipelines Elasticsearch et Logstash, un en-tête, deux bancs ---------- */
@@ -3882,6 +3927,7 @@ window.addEventListener('resize', () => {
 });
 
 setupTheme();
+setupRegions();
 setupBench('dsl');
 setupBench('ls');
 setupBench('ingest');

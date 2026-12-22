@@ -33,8 +33,16 @@ Un export Kibana de 30 Mo bloquait le service 18 secondes, montait à 1,7 Go de 
 - Au-delà de 400 objets, la liste Kibana ne déplie que le tableau de bord choisi ; la recherche par titre trouve les autres.
 - La page servie autorise `worker-src blob:` dans sa politique de sécurité (CSP), pour ce calcul.
 
+### Accessibilité
+
+- Textes secondaires et commentaires de code : contraste d’au moins 4,5, en clair et en sombre (3,3 et 3,8 avant).
+- Au clavier : la croix d’un fichier se prend et se presse, les zones qui défilent aussi, Début et Fin parcourent les onglets. Chaque onglet est relié à son panneau.
+- axe-core passe sur 76 écrans dans la CI, sans violation admise.
+
 ### Ajouté
 
+- La page affiche sa version, et demande confirmation avant de quitter un lot dont l’archive n’est pas téléchargée.
+- Page Docs réécrite : elle décrivait des technologies que le projet n’utilise pas (React, Fastify, OpenAPI). Un test vérifie que chaque route citée existe.
 - Banc de charge (`npm run test:charge`), joué par la CI.
 - Banc différentiel : les formes « prêtes » que rien ne comparait à Elasticsearch, un champ `ip`, des valeurs que l’échappement abîme et des mesures négatives. `npm test` refuse maintenant qu’une forme sorte « prête » sans y être comparée.
 - **Lot : les mappings déposés servent aussitôt de schéma** aux autres fichiers. La vue le dit, et un bouton permet de ne pas les appliquer.

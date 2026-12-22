@@ -39,6 +39,7 @@ async function buildUI() {
   const script = await bundleUI();
   const html = rd('src/ui/index.html')
     .replace('/* @@STYLES@@ */', () => rd('src/ui/styles.css').trimEnd())
+    .replace('@@VERSION@@', VERSION)
     .replace('/* @@SCRIPT@@ */', () => script.replace(/<\/script/gi, '<\\/script').trimEnd());
   writeFileSync(join(DIST, 'passerelle.html'), html);
   step(`dist/passerelle.html (${Math.round(html.length / 1024)} Kio)`);
