@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /*
- * Ce que la documentation dit de télécharger existe-t-il ? La 1.11.1 a été fusionnée, citée par le README, et jamais
- * publiée : la commande d’installation répondait 404 et la version téléchargeable gardait une faille corrigée.
+ * Ce que la documentation dit de télécharger existe-t-il ? La 1.11.1 a été fusionnée et citée par le
+ * README huit jours avant d’être publiée : la commande d’installation répondait 404, et la version téléchargeable
+ * gardait une faille corrigée.
  *
  *   node scripts/publication.mjs                contrôle les liens de téléchargement du dépôt, et l’archive de la version
  *   node scripts/publication.mjs --tag v1.2.3   contrôle que l’étiquette porte la version de package.json (release.yml)

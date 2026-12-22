@@ -2,11 +2,9 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
-## Non publié
+## [1.11.2] - 2026-12-22
 
-**Un fichier piégé ne devient plus du code.** Un export, un pipeline ou une requête écrits par un tiers pouvaient glisser du SQL ou du VRL dans les fichiers générés (audit de sécurité n° 1, 5 et 6). Un nouveau banc le vérifie sur chaque chaîne et chaque clé des exemples.
-
-**Les tableaux de bord Kibana se voient, avant et après.** Un export déposé s’ouvre sur son rendu, et chaque panneau se compare entre Elasticsearch et ClickHouse.
+**Correctif de sécurité : un fichier piégé ne devient plus du code.** Un export, un pipeline ou une requête écrits par un tiers pouvaient glisser du SQL ou du VRL dans les fichiers générés (audit de sécurité n° 1, 5 et 6). Un nouveau banc le vérifie sur chaque chaîne et chaque clé des exemples.
 
 ### Sécurité
 
@@ -19,33 +17,28 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 ### À savoir avant de mettre à jour
 
 - Service à jeton, sans proxy qui transmet l’identité : vos utilisateurs saisissent un jeton pour retrouver leurs tables dans la page (voir [INSTALL](docs/INSTALL.md)).
+- Service derrière un proxy de confiance : l’en-tête d’identité ouvre aussi la configuration dans la page. Le proxy doit l’écrire lui-même à chaque requête, jamais laisser passer celui du client.
 - Un motif Logstash ou Painless qui écrit `\'` pour une apostrophe la reconnaît enfin : la traduction cherchait une barre en plus.
 
 ### Ajouté
 
 - **Banc d’injection** (`npm run test:injection`, dans `npm test` ; toutes les positions en CI) : chaque chaîne et chaque clé des cas et des exemples reçoit des charges, et un analyseur lexical indépendant du moteur vérifie qu’aucune ne devient du code.
 - **Contrôle de publication** (workflow « Publication ») : chaque jour, la version et les téléchargements annoncés par le README doivent exister. La release refuse une étiquette qui ne porte pas la version de `package.json`.
-- **Onglet « Rendu »** (Autres › Kibana), premier onglet d’un tableau de bord ou d’une visualisation : disposition de Kibana (`gridData`, sections), un graphique par panneau (courbes, aires, barres, secteurs, chiffres, cartes de chaleur, tableaux), infobulle, vue « Valeurs », thème sombre, téléphone. Le titre d’un panneau ouvre son SQL. Les données sont fictives tant qu’aucun rapport n’est chargé, et la page le dit.
-- **`passerelle verify dashboards export.ndjson --out rapport/`** : chaque panneau rejoué sur Elasticsearch et sur ClickHouse, filtres du tableau de bord compris, comparé par le comparateur du banc, puis dessiné côte à côte dans un rapport HTML autonome. Le JSON du rapport s’ouvre dans la page. `--no-es` : ClickHouse seul ; `--title` : un tableau de bord. Codes de sortie de `verify`.
-- **Banc des tableaux de bord** (`npm run test:boards`), joué par la CI contre les trois versions d’Elasticsearch, avec deux contre-épreuves.
-- Moteur : `kibanaBoard` (disposition et forme de chaque résultat), `board.js` (tracés SVG, sans dépendance), `eqBindTime`.
 
 ### Corrigé
 
 - Une longue liste qui contient un modèle `{{…}}` n’est plus rangée dans une table nommée : la valeur n’est connue qu’à l’exécution.
 - « Log vers Vector » : un horodatage illisible dans l’échantillon ne fait plus échouer la traduction.
-- **`verify queries` compare enfin les panneaux d’un export Kibana** : leur période (`{{time_from}}`, `{{time_to}}`) reçoit la fenêtre comparée. Ils étaient tous « non comparés » (14 requêtes sur 19 dans l’exemple).
-- `verify queries` : des documents dont le SQL ne rend pas `_id` sont « non concluants », plus « différents ».
 
 ### À savoir
 
-- Poids de la page : +61 Ko (budget porté à 1 513 000 octets).
-- Centiles sur peu de documents : Elasticsearch 8 et suivants n’interpolent pas comme `quantilesTDigest` (5 % d’écart mesuré sur 50 documents). Le panneau est « non concluant », avec la raison, quand `quantilesExactInclusive` retrouve la valeur d’Elasticsearch.
-- Le groupe « Autres », la sélection enregistrée des contrôles et les décalages temporels de Lens ne sont pas rejoués.
+- Poids de la page : +4 Ko (budget porté à 1 513 000 octets).
 
-## [1.11.1] - 2026-12-14
+## [1.11.1] - 2026-12-22
 
 **Correctif de sécurité : la validation Vector du service ne fait plus rien lire, lancer ni exécuter à Vector** (audit de sécurité n° 3). Le constat a été rejoué avec Vector 0.59 avant d’être corrigé, et il était plus large que ne le disait l’audit.
+
+**Les tableaux de bord Kibana se voient, avant et après.** Un export déposé s’ouvre sur son rendu, et chaque panneau se compare entre Elasticsearch et ClickHouse.
 
 ### Sécurité
 
@@ -70,9 +63,24 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ### Ajouté
 
+- **Onglet « Rendu »** (Autres › Kibana), premier onglet d’un tableau de bord ou d’une visualisation : disposition de Kibana (`gridData`, sections), un graphique par panneau (courbes, aires, barres, secteurs, chiffres, cartes de chaleur, tableaux), infobulle, vue « Valeurs », thème sombre, téléphone. Le titre d’un panneau ouvre son SQL. Les données sont fictives tant qu’aucun rapport n’est chargé, et la page le dit.
+- **`passerelle verify dashboards export.ndjson --out rapport/`** : chaque panneau rejoué sur Elasticsearch et sur ClickHouse, filtres du tableau de bord compris, comparé par le comparateur du banc, puis dessiné côte à côte dans un rapport HTML autonome. Le JSON du rapport s’ouvre dans la page. `--no-es` : ClickHouse seul ; `--title` : un tableau de bord. Codes de sortie de `verify`.
+- **Banc des tableaux de bord** (`npm run test:boards`), joué par la CI contre les trois versions d’Elasticsearch, avec deux contre-épreuves.
+- Moteur : `kibanaBoard` (disposition et forme de chaque résultat), `board.js` (tracés SVG, sans dépendance), `eqBindTime`.
 - `tests/server/garde-vector.mjs`, contre un vrai Vector (CI, job « Compilation du VRL des pipelines d’ingestion ») : une contre-épreuve montre qu’un `vector validate` direct fait sortir l’environnement d’un autre processus du même compte ; chaque configuration dangereuse est refusée sans fuite ni commande lancée ; les 68 configurations générées pour `examples/logs` (YAML et TOML) restent valides.
 - Image AI help (CI, job « Image conteneur ») : `/v1/validate/vector` sur `/proc/1/environ` est refusé et le jeton ne sort pas ; une configuration ordinaire reste validée par le vrai Vector.
 - `tests/server/run.mjs` : la règle sur des arbres tels que les rend `convert-config`, l’interpolation des `${…}`, et le refus par l’API sans lancer `vector validate`.
+
+### Corrigé
+
+- **`verify queries` compare enfin les panneaux d’un export Kibana** : leur période (`{{time_from}}`, `{{time_to}}`) reçoit la fenêtre comparée. Ils étaient tous « non comparés » (14 requêtes sur 19 dans l’exemple).
+- `verify queries` : des documents dont le SQL ne rend pas `_id` sont « non concluants », plus « différents ».
+
+### À savoir
+
+- Poids de la page : +57 Ko (budget porté à 1 510 000 octets).
+- Centiles sur peu de documents : Elasticsearch 8 et suivants n’interpolent pas comme `quantilesTDigest` (5 % d’écart mesuré sur 50 documents). Le panneau est « non concluant », avec la raison, quand `quantilesExactInclusive` retrouve la valeur d’Elasticsearch.
+- Le groupe « Autres », la sélection enregistrée des contrôles et les décalages temporels de Lens ne sont pas rejoués.
 
 ## [1.11.0] - 2026-12-13
 
@@ -735,6 +743,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.11.2]: https://github.com/OlivMartins/passerelle/compare/v1.11.1...v1.11.2
 [1.11.1]: https://github.com/OlivMartins/passerelle/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/OlivMartins/passerelle/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/OlivMartins/passerelle/compare/v1.9.0...v1.10.0
