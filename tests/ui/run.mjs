@@ -36,6 +36,18 @@ try {
   process.exit(2);
 }
 
+// axe-core s’installe à côté de Playwright (voir la CI) ; il est lu, puis exécuté dans la page
+let AXE;
+try {
+  AXE = readFileSync(
+    createRequire(join(process.env.PLAYWRIGHT_FROM || ROOT, '/')).resolve('axe-core/axe.min.js'),
+    'utf8'
+  );
+} catch (e) {
+  console.error('axe-core introuvable (npm install --no-save axe-core, ou PLAYWRIGHT_FROM) :', e.message);
+  process.exit(2);
+}
+
 let failed = 0;
 const check = (ok, name, detail) => {
   console.log(`${ok ? '✓' : '✗'} ${name}${ok ? '' : ` — ${detail}`}`);
@@ -1624,6 +1636,144 @@ server:
   srv.kill();
   await fake.close();
   rmSync(TMP, { recursive: true, force: true });
+}
+
+// Accessibilité : chaque vue et chaque onglet, en clair et en sombre, contre les règles d’axe-core
+{
+  const found = new Map();
+  let states = 0;
+  for (const colorScheme of ['light', 'dark']) {
+    const pa = await browser.newPage({ viewport: { width: 1300, height: 900 }, colorScheme });
+    await pa.goto(`file://${page_}`);
+    await pa.evaluate(AXE);
+    const audit = async where => {
+      await pa.waitForTimeout(250);
+      states++;
+      const violations = await pa.evaluate(async () =>
+        (await window.axe.run(document, { resultTypes: ['violations'] })).violations.map(v => ({
+          id: `${v.impact} ${v.id}`,
+          nodes: v.nodes.map(n => n.target.join(' '))
+        }))
+      );
+      for (const v of violations) if (!found.has(v.id)) found.set(v.id, `${where} (${colorScheme}) : ${v.nodes[0]}`);
+    };
+    const tabs = async where => {
+      const list = pa.locator('.view:not([hidden]) [role="tab"]:visible');
+      for (let i = 0; i < (await list.count()); i++) {
+        await list.nth(i).click();
+        await audit(`${where}, onglet ${i + 1}`);
+      }
+    };
+    await audit('accueil');
+    for (const v of ['dsl', 'logs', 'ingest', 'tools', 'config', 'api']) {
+      await pa.click(`.nav-item[data-view="${v}"]`);
+      await audit(v);
+      await tabs(v);
+    }
+    await pa.click('#view-api [data-doc="arch"]');
+    await audit('architecture');
+    await pa.click('.nav-item[data-view="tools"]');
+    for (const t of ['grafana', 'watcher', 'schema', 'analyzers']) {
+      await pa.click(`[data-tool="${t}"]`);
+      await tabs(t);
+    }
+    await pa.click('.nav-item[data-view="home"]');
+    const [chooser] = await Promise.all([pa.waitForEvent('filechooser'), pa.click('[data-act="home-files"]')]);
+    await chooser.setFiles(
+      ['kibana/supervision_web.ndjson', 'dsl/erreurs_5xx.json', 'schema/logs_app.txt'].map(f =>
+        join(ROOT, 'examples', f)
+      )
+    );
+    await pa.waitForSelector('#view-lot:not([hidden])');
+    await audit('lot');
+    await pa.close();
+  }
+  check(
+    found.size === 0 && states > 60,
+    `accessibilité : aucune violation axe-core sur ${states} écrans, en clair et en sombre`,
+    [...found].map(([k, v]) => `${k} — ${v}`).join(' | ')
+  );
+
+  // Au clavier
+  const pk = await browser.newPage({ viewport: { width: 1300, height: 700 } });
+  await pk.goto(`file://${page_}`);
+  await pk.click('.nav-item[data-view="dsl"]');
+  await pk.setInputFiles('#view-dsl input[type="file"]', [
+    join(ROOT, 'examples', 'dsl', 'erreurs_5xx.json'),
+    join(ROOT, 'examples', 'dsl', 'recherche_texte.json')
+  ]);
+  await pk.waitForTimeout(500);
+  const chips = pk.locator('#view-dsl .file-chip');
+  const n = await chips.count();
+  await chips.last().locator('.x').focus();
+  await pk.keyboard.press('Enter');
+  await pk.waitForTimeout(200);
+  check(
+    n >= 2 && (await chips.count()) < n,
+    'clavier : la croix d’un fichier se prend et se presse',
+    `${n} puis ${await chips.count()}`
+  );
+  await pk.locator('#view-dsl [role="tab"][aria-selected="true"]').focus();
+  const seen = [];
+  for (const k of ['ArrowRight', 'End', 'ArrowRight', 'ArrowLeft', 'Home']) {
+    await pk.keyboard.press(k);
+    await pk.waitForTimeout(80);
+    seen.push(
+      await pk.evaluate(() => {
+        const t = document.activeElement;
+        const panel = document.getElementById(t.getAttribute('aria-controls'));
+        return t.getAttribute('aria-selected') === 'true' && panel && panel.getAttribute('aria-labelledby') === t.id
+          ? t.dataset.tab
+          : '?';
+      })
+    );
+  }
+  check(
+    seen[0] !== seen[1] && seen[2] === seen[4] && seen[1] === seen[3] && !seen.includes('?'),
+    'clavier : flèches, Début et Fin parcourent les onglets, reliés à leur panneau',
+    seen.join(' ')
+  );
+  // La version affichée, et une page Docs qui ne décrit que ce qui existe
+  const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  const shownVersion = await pk.locator('.version').innerText();
+  await pk.click('.nav-item[data-view="api"]');
+  const routes = await pk.locator('#view-api .endpoint code').allInnerTexts();
+  const code = ['src/server.js', 'src/node/routes.js'].map(f => readFileSync(join(ROOT, f), 'utf8')).join('\n');
+  const unknown = routes.map(r => r.split('?')[0]).filter(r => !code.includes(`'${r}'`));
+  await pk.click('#view-api [data-doc="arch"]');
+  const arch = await pk.locator('#view-arch').innerText();
+  check(shownVersion === version, 'la page affiche sa version', shownVersion);
+  check(
+    routes.length > 12 && !unknown.length && !/React|Fastify|TypeScript|Peggy|OpenAPI|Monaco/.test(arch),
+    'Docs : chaque route décrite existe, aucune technologie absente du projet',
+    `inconnues : ${unknown.join(', ')}`
+  );
+  await pk.close();
+
+  // Quitter avec un lot non téléchargé : le navigateur demande confirmation ; sans lot, ou une fois l’archive prise, non
+  const leaves = async lot => {
+    const pq = await browser.newPage({ viewport: { width: 1300, height: 800 }, acceptDownloads: true });
+    await pq.goto(`file://${page_}`);
+    let asked = false;
+    pq.on('dialog', d => {
+      asked = d.type() === 'beforeunload';
+      d.accept().catch(() => {});
+    });
+    await pq.click('.nav-item[data-view="dsl"]');
+    if (lot) {
+      await pq.click('.nav-item[data-view="home"]');
+      const [chooser] = await Promise.all([pq.waitForEvent('filechooser'), pq.click('[data-act="home-files"]')]);
+      await chooser.setFiles(['dsl/erreurs_5xx.json', 'logstash/routage.conf'].map(f => join(ROOT, 'examples', f)));
+      await pq.waitForSelector('#view-lot:not([hidden])');
+      if (lot === 'saved') await Promise.all([pq.waitForEvent('download'), pq.click('[data-act="lot-zip"]')]);
+    }
+    await pq.goto('about:blank').catch(() => {});
+    await pq.waitForTimeout(200);
+    await pq.close();
+    return asked;
+  };
+  const got = [await leaves(false), await leaves(true), await leaves('saved')];
+  check(got.join() === 'false,true,false', 'quitter avec un lot non téléchargé : confirmation demandée', got.join());
 }
 
 check(errs.length === 0, 'aucune erreur de page ni de console', errs.join(' | '));
