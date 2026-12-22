@@ -949,6 +949,7 @@ Utilisation :
   passerelle watcher     <watches.json|dossier>... [--config FICHIER] [--format md|html|csv|json] [--out DOSSIER] [--fail-on todo|review]
   passerelle watcher pull [--config FICHIER] [--es URL] [--format md|html|csv|json] [--out DOSSIER] [--fail-on todo|review]
   passerelle verify queries   <fichier|dossier|export.ndjson>... --index MOTIF [--config FICHIER] [--from DATE --to DATE | --last 1h --lag 10m] [--out DOSSIER] [--format md|html|csv|json] [--no-values] [--strict]
+  passerelle verify dashboards <export.ndjson>... --out DOSSIER [--config FICHIER] [--title TEXTE] [--from DATE --to DATE | --last 24h --lag 10m] [--es URL | --no-es] [--timezone FUSEAU] [--strict]
   passerelle verify pipelines <pipeline.conf|dossier>... --sample FICHIER (--logstash-bin CHEMIN | --reference FICHIER|DOSSIER) [--ecs v8|disabled] [--config FICHIER] [--out DOSSIER] [--no-values] [--strict]
   passerelle assist ruby     <pipeline.conf|dossier>... [--sample FICHIER (--logstash-bin CHEMIN | --reference FICHIER|DOSSIER)] [--local-model] [--ignore CHAMP]... [--out DOSSIER] [--no-values] [--strict]
   passerelle assist painless <pipeline.yml|dossier>... [--sample FICHIER --reference FICHIER] [--local-model] [--ignore CHAMP]... [--out DOSSIER] [--no-values] [--strict]
@@ -1016,6 +1017,8 @@ const OPTIONS = {
   'max-queries': { type: 'string' },
   'no-values': { type: 'boolean' },
   'no-window': { type: 'boolean' },
+  'no-es': { type: 'boolean' },
+  title: { type: 'string' },
   keep: { type: 'boolean' },
   strict: { type: 'boolean' },
   'local-model': { type: 'boolean' },

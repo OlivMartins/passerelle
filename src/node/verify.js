@@ -7,6 +7,7 @@ import {
   coverage,
   EQ_ECS_MODES,
   EQ_STATES,
+  eqBindTime,
   eqBoundWindow,
   eqComparePipelineOutputs,
   eqLogstashSource,
@@ -32,6 +33,7 @@ import {
   translateLogstash,
   verdictOf
 } from '../engine/index.js';
+import { verifyDashboards } from './boards.js';
 import { collect, expand, fail, outDir, VERSION } from './common.js';
 import { loadCfgOrFail } from './config.js';
 
@@ -321,6 +323,8 @@ async function verifyQueries(o) {
   const items = [];
   const fields = new Set();
   for (const q of queries) {
+    // Un panneau Kibana attend la période de son sélecteur : c’est la fenêtre comparée
+    if (q.dsl) q.dsl = eqBindTime(q.dsl, win.from, win.to);
     const t0 = Date.now();
     const item = { title: q.title, source: q.source, index: q.index || '' };
     items.push(item);
@@ -704,5 +708,6 @@ export function verifyCommand(o) {
   const sub = o._.shift();
   if (sub === 'queries') return verifyQueries(o).catch(e => fail(e.message));
   if (sub === 'pipelines') return verifyPipelines(o).catch(e => fail(e.message));
-  return fail(`sous-commande inconnue : verify ${sub || ''}`.trim() + ' (queries ou pipelines)');
+  if (sub === 'dashboards') return verifyDashboards(o, { esClient, clickhouseReader }).catch(e => fail(e.message));
+  return fail(`sous-commande inconnue : verify ${sub || ''}`.trim() + ' (queries, dashboards ou pipelines)');
 }

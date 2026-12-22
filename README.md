@@ -190,6 +190,18 @@ Chaque traduction reçoit un verdict, affiché avant le pourcentage, dans l’in
 
 Passerelle lit la requête comme Elasticsearch la lit. Une clé inconnue (`qeury`, `filtre` dans un `bool`, deux clauses dans un même objet) fait refuser la requête. Un paramètre inconnu, ou une option qui change le résultat sans être traduite (`knn`, `min_score`, `operator` d’un `match_bool_prefix`), la rend « à reprendre ». Les options sans effet sur le résultat (`highlight`, `profile`, `boost`) sont simplement signalées.
 
+### Vos tableaux de bord Kibana, dessinés
+
+Un export Kibana déposé s’ouvre sur son **rendu** : la disposition de Kibana, un graphique par panneau, tracé d’après le SQL traduit. Le titre d’un panneau ouvre sa requête. Sans connexion, les données sont fictives, et la page le dit ; pour voir les vôtres, avant et après :
+
+```bash
+passerelle verify dashboards export.ndjson --config passerelle.yaml --last 24h --out rapport/
+```
+
+Chaque panneau est rejoué sur Elasticsearch et sur ClickHouse, filtres du tableau de bord compris, en lecture seule, et reçoit un état : identique, écart, non concluant. Le rapport HTML les montre côte à côte ; son JSON s’ouvre dans la page (« Vos données »). `--no-es` dessine les tableaux sur ClickHouse seul. Ces fichiers portent vos données : ils ne sont lisibles que par vous.
+
+Courbes, aires, barres, secteurs, chiffres, cartes de chaleur et tableaux sont dessinés (Visualize, Lens, TSVB, Discover). Vega, Maps et les panneaux applicatifs ne le sont pas : le panneau dit pourquoi.
+
 ### Requêtes d’alertes et de tableaux de bord
 
 Les valeurs remplies à l’exécution deviennent des paramètres ClickHouse. Une condition de Watcher :

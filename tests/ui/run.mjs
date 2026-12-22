@@ -19,6 +19,7 @@ import { inflateRawSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { bundleServer } from '../../scripts/bundle.mjs';
 import { fakeModel } from '../aihelp/fake-model.mjs';
+import { boardFixture } from '../boards/fixture.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const page_ = join(ROOT, 'dist', 'passerelle.html');
@@ -271,6 +272,62 @@ await p.waitForTimeout(500);
     `${shown} ${generic} ${pressed}`
   );
   const v = await text('#kb [data-role="verdict"]');
+  // Le rendu d’abord : la grille de Kibana, un graphique par panneau, l’origine des données dite en toutes lettres
+  const board = await p.evaluate(() => ({
+    cards: document.querySelectorAll('#kb .bd-card').length,
+    svg: document.querySelectorAll('#kb .bd-svg').length,
+    bad: [...document.querySelectorAll('#kb .bd-svg *')].filter(n =>
+      [...n.attributes].some(a => /NaN|undefined|Infinity/.test(a.value))
+    ).length,
+    src: document.querySelector('#kb .bd-src').textContent,
+    over: [...document.querySelectorAll('#kb .bd-card')].filter(c => c.scrollWidth > c.clientWidth + 1).length
+  }));
+  check(
+    board.cards === 11 && board.svg === 7 && !board.bad && !board.over && /^Données fictives/.test(board.src),
+    'kibana, rendu : onze panneaux, sept graphiques, données fictives annoncées',
+    JSON.stringify(board)
+  );
+  await p.hover('#kb .bd-hit >> nth=5');
+  const tip = await p.locator('.bd-tip').innerText();
+  check(/service-a/.test(tip) && /\d/.test(tip), 'kibana, rendu : l’infobulle donne la valeur de chaque série', tip);
+  await p.click('#kb [data-bd-table] >> nth=0');
+  check(
+    (await p.locator('#kb .bd-card >> nth=0').locator('table').count()) === 1,
+    'kibana, rendu : un graphique se lit aussi en tableau'
+  );
+  await p.click('#kb [data-bd-table] >> nth=0');
+  // Un rapport « verify dashboards » : mêmes panneaux, avant et après ; un autre JSON est refusé
+  const dir = mkdtempSync(join(tmpdir(), 'passerelle-rendu-'));
+  const rep = join(dir, 'rapport.json');
+  const exK = f => readFileSync(join(ROOT, 'examples', 'kibana', f), 'utf8');
+  writeFileSync(rep, JSON.stringify(boardFixture(exK('supervision_web.ndjson'), exK('passerelle.yaml'))));
+  await p.setInputFiles('#kb-data', rep);
+  await p.waitForTimeout(200);
+  const duo = await p.evaluate(() => ({
+    noms: [...document.querySelectorAll('#kb .bd-card:first-child .bd-h')].map(h => h.textContent).join(),
+    states: document.querySelectorAll('#kb .bd-identical').length,
+    src: document.querySelector('#kb .bd-src').textContent
+  }));
+  check(
+    duo.noms === 'Elasticsearch,ClickHouse' && duo.states === 1 && !/fictives/.test(duo.src),
+    'kibana, rendu : rapport chargé, Elasticsearch et ClickHouse côte à côte',
+    JSON.stringify(duo)
+  );
+  await p.setInputFiles('#kb-data', join(ROOT, 'examples', 'dsl', 'erreurs_5xx.json'));
+  await p.waitForTimeout(150);
+  check(/non reconnu/.test(await text('#toast')), 'kibana, rendu : un JSON quelconque est refusé, avec ce qu’il faut');
+  await p.click('#kb [data-bd="drop"]');
+  rmSync(dir, { recursive: true, force: true });
+  // Le titre d’un panneau ouvre sa requête
+  await p.click('#kb .bd-title:has-text("Requêtes par service")');
+  await p.waitForTimeout(150);
+  check(
+    /toStartOfInterval/.test(await text('#kb [data-role="out"]')),
+    'kibana, rendu : le titre d’un panneau ouvre son SQL'
+  );
+  await p.click('#kb .kb-row.dash');
+  await p.click('#kb [data-tab="sql"]');
+  await p.waitForTimeout(150);
   const o = await text('#kb [data-role="out"]');
   check(
     VERDICT.test(v) &&
