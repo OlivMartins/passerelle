@@ -3,7 +3,8 @@
  * Déterministe (graine fixe), deux jours, avec un creux nocturne et une panne d’une heure : de quoi distinguer deux
  * graphiques qui se ressemblent. Les mêmes documents vont dans Elasticsearch (imbriqués) et dans ClickHouse (à plat).
  */
-export const INDEX = 'logs-web-banc';
+// Pas de « logs-*-* » : ce nom relève du modèle intégré d’Elasticsearch, réservé aux flux de données
+export const INDEX = 'passerelle-tableaux';
 export const TABLE = 'logs.web';
 export const END = Date.UTC(2026, 9, 3); // 2026-10-03T00:00:00Z
 export const DAY = 86400000;
