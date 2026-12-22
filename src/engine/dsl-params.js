@@ -109,7 +109,7 @@ function mapSQL(sql, fn) {
  */
 export function restoreSQL(sql, params) {
   if (!params.length || !sql.includes('\uE000')) return sql;
-  return mapSQL(sql, (text, kind) =>
+  const whole = mapSQL(sql, (text, kind) =>
     text.replace(PARAM_ANY, (m, i) => {
       if (!params[+i]) return '';
       const source = params[+i].source;
@@ -118,6 +118,8 @@ export function restoreSQL(sql, params) {
       return source.replace(/\\/g, '\\\\').replace(kind === 'string' ? /'/g : /[`"]/g, '\\$&');
     })
   );
+  // Marqueur coupé par la traduction (préfixe d’une recherche floue) : le modèle est perdu, son reste n’a pas de sens
+  return whole.replace(/\uE000(?:[Pp]\d*|(?='))/g, '');
 }
 
 // Littéraux SQL qui portent un marqueur → {nom:String}, seul ou dans un concat()
