@@ -24,8 +24,18 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 - **`combined_fields`** exigeait tous les mots, même avec l’opérateur par défaut `or` ; `minimum_should_match` était ignoré.
 - `boxplot` : une remarque dit que les moustaches `lower` et `upper` ne sont pas rendues.
 
+### Modifié (gros exports)
+
+Un export Kibana de 30 Mo bloquait le service 18 secondes, montait à 1,7 Go de mémoire pour un plafond de 1 Go, et figeait la page 20 secondes.
+
+- **Service : un gros corps est calculé par un processus à part.** `/healthz` répond en moins de 100 ms pendant le calcul, et la mémoire reste sous 850 Mio. Un export trop gros reçoit `413`, un calcul trop long `503`, une file pleine `429` : le service continue. Si le client part, le calcul s’arrête. Réglages : `PASSERELLE_CALCUL_PROCESSES`, `PASSERELLE_CALCUL_MEMORY_MB`, `PASSERELLE_CALCUL_TIMEOUT_S`.
+- **Page : un gros export est calculé à part**, avec un bouton pour arrêter. Le plus long blocage passe de 20 s à moins d’une seconde. Dans un lot, les autres fichiers ont leur verdict tout de suite.
+- Au-delà de 400 objets, la liste Kibana ne déplie que le tableau de bord choisi ; la recherche par titre trouve les autres.
+- La page servie autorise `worker-src blob:` dans sa politique de sécurité (CSP), pour ce calcul.
+
 ### Ajouté
 
+- Banc de charge (`npm run test:charge`), joué par la CI.
 - Banc différentiel : les formes « prêtes » que rien ne comparait à Elasticsearch, un champ `ip`, des valeurs que l’échappement abîme et des mesures négatives. `npm test` refuse maintenant qu’une forme sorte « prête » sans y être comparée.
 - **Lot : les mappings déposés servent aussitôt de schéma** aux autres fichiers. La vue le dit, et un bouton permet de ne pas les appliquer.
 - Banc différentiel : variante **S**, chaque cas rejoué sans schéma contre Elasticsearch. Une réponse fausse annoncée « prête » est un échec.

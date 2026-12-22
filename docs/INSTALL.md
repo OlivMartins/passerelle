@@ -8,7 +8,7 @@ Passerelle traduit les requêtes DSL Elasticsearch en SQL ClickHouse et les pipe
 |---|---|
 | Système | Linux x86_64 avec glibc 2.28 ou plus récente : RHEL, Rocky ou Alma 8+, Debian 10+, Ubuntu 20.04+. Les distributions musl (Alpine) ne sont pas prises en charge. |
 | Service | systemd (pour l’unité fournie) et un accès root pour l’installation. |
-| Ressources | 130 Mo de disque ; environ 55 Mo de mémoire au repos et 75 Mo en charge, plafonnés à 1 Go par l’unité. |
+| Ressources | 130 Mo de disque ; environ 55 Mo de mémoire au repos et 75 Mo en charge pour les traductions courantes. Un export Kibana de 30 Mo monte à 800 Mo environ, sous le plafond de 1 Go de l’unité ([gros exports](#gros-exports)). |
 | Réseau | Aucun accès Internet requis. Le port 8080 est ouvert sur 127.0.0.1 uniquement. |
 | Navigateur | Chrome, Edge, Firefox ou Safari de 2023 ou plus récent. |
 
@@ -274,6 +274,18 @@ curl -sS -X POST "http://127.0.0.1:8080/v1/translate/dsl?index=logs-*" \
 Chaque traduction porte un `verdict` : `ready` (prête), `review` (à vérifier), `todo` (à reprendre : le SQL s’arrête sur `throwIf`). Une entrée que Passerelle refuse, comme Elasticsearch la refuserait, répond 422 avec `verdict: "unrecognized"`.
 
 Les corps de requête sont limités à 2 Mio, et à 32 Mio pour `/v1/inventory/kibana`, `/v1/translate/watcher`, `/v1/translate/grafana`, `/v1/translate/ingest`, `/v1/translate/logstash/pipelines`, `/v1/schema/ddl` et `/v1/schema/analyzers`. Au plus deux validations, Vector et SQL confondues, tournent en parallèle.
+
+### Gros exports
+
+Sur les sept routes qui acceptent 32 Mio, un corps de plus de 128 Kio est calculé par un processus à part (`passerelle __calcul`), jamais par celui qui répond à `/healthz`, à `/metrics` et aux traductions courantes. Il naît à la demande, ne reçoit pas les secrets de l’environnement, et s’arrête quand il n’a plus de travail. La réponse arrive par morceaux, au rythme où le client la lit.
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `PASSERELLE_CALCUL_PROCESSES` | 1 | Calculs simultanés (1 à 16). Les suivants attendent, jusqu’à 16 ; au-delà, `429`. |
+| `PASSERELLE_CALCUL_MEMORY_MB` | 512 | Mémoire JavaScript d’un calcul. Un export qui en demande plus reçoit `413`, et le service continue. |
+| `PASSERELLE_CALCUL_TIMEOUT_S` | 100 | Durée maximale d’un calcul (1 à 3600). Au-delà, `503`. Réglez aussi le délai de votre reverse proxy. |
+
+Le plafond `MemoryMax` de l’unité (1 Go) suffit au réglage par défaut. Si vous augmentez la mémoire ou le nombre de calculs, comptez `PASSERELLE_CALCUL_MEMORY_MB` plus 100 Mo par calcul, et 200 Mo pour le service.
 
 Un navigateur ne peut pas appeler l’API depuis un autre site : `/v1/*` refuse les requêtes intersites. Sans jeton, cas d’un `passerelle serve` lancé sur un poste, le service n’écoute que sur la boucle locale (il refuse de démarrer sur `0.0.0.0` ou une autre adresse), n’accepte que les connexions de la boucle locale, et ne répond qu’aux requêtes adressées à `localhost`, `127.0.0.1` ou `[::1]`.
 

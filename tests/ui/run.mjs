@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { bundleServer } from '../../scripts/bundle.mjs';
 import { fakeModel } from '../aihelp/fake-model.mjs';
 import { boardFixture } from '../boards/fixture.mjs';
+import { exportKibana } from '../charge/export.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const page_ = join(ROOT, 'dist', 'passerelle.html');
@@ -1265,6 +1266,85 @@ server:
     null,
     2
   );
+  // Gros export : calculé par un travailleur, la page répond pendant ce temps (servie : la CSP doit l’admettre)
+  const GROS = join(TMP, 'gros.ndjson');
+  writeFileSync(GROS, exportKibana(4));
+  for (const [how, url] of [
+    ['ouverte depuis un fichier', `file://${page_}`],
+    ['servie', `http://127.0.0.1:${port}/`]
+  ]) {
+    const pg = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    pg.on('pageerror', e => perrs.push(`pageerror ${e.message}`));
+    pg.on('console', m => m.type() === 'error' && perrs.push(`console ${m.text()}`));
+    await pg.goto(url);
+    await pg.click('[data-view="tools"]');
+    await pg.click('[data-tool="kibana"]');
+    await pg.waitForTimeout(300);
+    await pg.evaluate(() => {
+      window.gel = 0;
+      let last = performance.now();
+      setInterval(() => {
+        const now = performance.now();
+        window.gel = Math.max(window.gel, now - last);
+        last = now;
+      }, 20);
+    });
+    const t0 = Date.now();
+    await pg.setInputFiles('#view-tools [data-role="file"]', GROS);
+    const waiting = await pg
+      .waitForSelector('#kb [data-kb-stop]', { timeout: 10000 })
+      .then(() => pg.locator('#kb [data-role="out"]').innerText())
+      .catch(() => '');
+    await pg.waitForSelector('#kb .kb-row.dash', { timeout: 90000 }).catch(() => null);
+    const took = Date.now() - t0;
+    const g = await pg.evaluate(() => ({
+      gel: Math.round(window.gel),
+      dash: document.querySelectorAll('#kb .kb-row.dash').length,
+      rows: document.querySelectorAll('#kb .kb-row').length,
+      verdict: document.querySelector('#kb [data-role="verdict"]').innerText
+    }));
+    check(
+      /Calcul en cours/.test(waiting) && g.dash > 10 && g.rows < 1000 && VERDICT.test(g.verdict),
+      `gros export, page ${how} : attente annoncée, puis inventaire`,
+      JSON.stringify({ waiting, ...g })
+    );
+    check(
+      g.gel < took / 2 && g.gel < 1500,
+      `gros export, page ${how} : la page n’est pas figée`,
+      `${g.gel} ms sur ${took}`
+    );
+    if (how === 'servie') {
+      await pg.setInputFiles('#view-tools [data-role="file"]', GROS);
+      await pg.click('#kb [data-kb-stop]');
+      const stopped = await pg.locator('#kb [data-role="out"]').innerText();
+      await pg.waitForTimeout(1500);
+      check(
+        /Calcul arrêté/.test(stopped) && /Calcul arrêté/.test(await pg.locator('#kb [data-role="out"]').innerText()),
+        'gros export : « Arrêter » abandonne le calcul',
+        stopped
+      );
+      // Un lot : les autres fichiers ont leur verdict tout de suite, le gros export le sien ensuite
+      await pg.click('[data-view="home"]');
+      const [chooser] = await Promise.all([pg.waitForEvent('filechooser'), pg.click('[data-act="home-files"]')]);
+      await chooser.setFiles([GROS, join(ROOT, 'examples', 'dsl', 'erreurs_5xx.json')]);
+      await pg.waitForSelector('#view-lot:not([hidden])', { timeout: 10000 }).catch(() => null);
+      const early = await pg.locator('#view-lot').innerText();
+      await pg
+        .waitForFunction(() => !/Calcul en cours/.test(document.querySelector('#view-lot').innerText), null, {
+          timeout: 90000
+        })
+        .catch(() => null);
+      const late = await pg.locator('#view-lot').innerText();
+      check(
+        /Calcul en cours/.test(early) &&
+          !/Calcul en cours/.test(late) &&
+          /gros\.ndjson[\s\S]*(À vérifier|À reprendre|Prête)/i.test(late),
+        'lot avec un gros export : son verdict arrive sans bloquer les autres',
+        `${early.slice(0, 200)} // ${late.slice(0, 200)}`
+      );
+    }
+    await pg.close();
+  }
   const ps = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   const perrs = [];
   ps.on('pageerror', e => perrs.push(`pageerror ${e.message}`));
