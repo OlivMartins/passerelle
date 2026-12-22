@@ -2470,6 +2470,23 @@ export const CASES = [
     dsl: { size: 0, query: { combined_fields: { query: 'reset disk', fields: ['message', 'title'] } } }
   },
   {
+    id: 'q_combined_fields_minimum',
+    dsl: {
+      size: 0,
+      query: {
+        combined_fields: {
+          query: 'timeout payment upstream',
+          fields: ['message', 'title'],
+          minimum_should_match: 2
+        }
+      }
+    }
+  },
+  {
+    id: 'q_combined_fields_sans_mot',
+    dsl: { size: 0, query: { combined_fields: { query: '--', fields: ['message', 'title'] } } }
+  },
+  {
     id: 'q_match_none',
     dsl: { size: 0, query: { bool: { should: [{ match_none: {} }, { term: { service: 'cart' } }] } } }
   },

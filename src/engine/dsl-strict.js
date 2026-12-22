@@ -178,8 +178,7 @@ export const QUERY_SPECS = {
       'minimum_should_match',
       'zero_terms_query',
       'auto_generate_synonyms_phrase_query'
-    ],
-    todo: { minimum_should_match: always }
+    ]
   },
   query_string: {
     params: [

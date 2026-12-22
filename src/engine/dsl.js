@@ -1730,10 +1730,22 @@ function clauseSQL(ctx, q) {
         const kf = fields.filter(f => !isTextField(ctx, f));
         ctx.stats.ok++;
         tf.forEach(f => textIndexNote(ctx, mapField(ctx, f)));
-        H(ctx, 'text', `${fields.join(', ')} contiennent ${toks.map(t => `« ${t} »`).join(' et ')}`);
-        const tokConds = tf.length
-          ? andJoin(toks.map(t => orJoin(tf.map(f => wordCond(ctx, mapField(ctx, f), t)))))
-          : null;
+        // Sans mot à chercher, aucun document, sauf zero_terms_query: all
+        if (tf.length && !toks.length && !kf.length) return body.zero_terms_query === 'all' ? null : 'false';
+        H(
+          ctx,
+          'text',
+          `${fields.join(', ')} contiennent ${toks.map(t => `« ${t} »`).join(op === 'and' ? ' et ' : ' ou ')}`
+        );
+        const conds = tf.length ? toks.map(t => orJoin(tf.map(f => wordCond(ctx, mapField(ctx, f), t)))) : [];
+        const k = op === 'and' ? conds.length : msmCount(body.minimum_should_match, conds.length) || 1;
+        const tokConds = !conds.length
+          ? null
+          : k >= conds.length
+            ? andJoin(conds)
+            : k > 1
+              ? `${conds.map(c => countable(ctx, c)).join(' + ')} >= ${k}`
+              : orJoin(conds);
         return orJoin(
           [tokConds].concat(kf.map(f => `${mapField(ctx, f)} = ${chVal(body.query)}`)).filter(x => x !== null)
         );

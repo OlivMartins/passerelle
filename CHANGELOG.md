@@ -21,6 +21,7 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
   - les chemins à travers un filtre (`svc>erreurs>_count`) et `svc._count` sont traduits, un chemin qui n’existe pas est refusé.
 - **Réseaux CIDR** (`source.ip: "10.0.0.0/8"`), dans `term`, `terms`, `match`, `query_string` et KQL : la valeur était comparée comme un texte. Une colonne `String` rendait zéro ligne, avec un verdict « prête » ; une colonne `IPv4`, une erreur. C’est maintenant une plage d’adresses.
 - **Plages d’adresses** (`range`, `ip_range`) sur une colonne `String` : comparées par valeur, plus par ordre alphabétique (10.0.0.9 vient avant 10.0.0.10). IPv6 compris. Une colonne dont rien ne dit qu’elle porte des adresses donne une remarque « à vérifier ».
+- **`combined_fields`** exigeait tous les mots, même avec l’opérateur par défaut `or` ; `minimum_should_match` était ignoré.
 - `boxplot` : une remarque dit que les moustaches `lower` et `upper` ne sont pas rendues.
 
 ### Ajouté
