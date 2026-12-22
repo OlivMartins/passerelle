@@ -684,7 +684,9 @@ check(
   '--fail-on todo : code 0 sans élément à reprendre, verdict dans le SQL',
   `code ${c.status}`
 );
-c = cli('dsl2sql', 'examples/dsl/erreurs_5xx.json', '--fail-on', 'review');
+const toReview = join(TMP, 'presence.json');
+writeFileSync(toReview, JSON.stringify({ query: { exists: { field: 'user' } } }));
+c = cli('dsl2sql', toReview, '--fail-on', 'review');
 check(
   c.status === 2 && /à vérifier/.test(c.stderr),
   '--fail-on review : code 2 sur un fichier à vérifier',

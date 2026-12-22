@@ -98,16 +98,18 @@ Le SQL généré vise ClickHouse 26.9 et les versions suivantes. Le banc refuse 
 
 Côté Elasticsearch, le banc donne le même bilan sur trois versions majeures : `ES_VERSION=7.17.29`, `8.19.22` et `9.5.4`. La CI les joue toutes les trois, à chaque changement et avant chaque release.
 
-Options : `--only=<regex>` pour ne lancer que certains cas, `--variant=N` ou `D` pour un seul schéma, `--verbose` pour le détail de chaque cas, `--sql` pour afficher le SQL traduit.
+Options : `--only=<regex>` pour ne lancer que certains cas, `--variant=N`, `D` ou `S` pour un seul schéma, `--verbose` pour le détail de chaque cas, `--sql` pour afficher le SQL traduit.
 
 ### Ce que le banc couvre
 
 Le jeu de données (`dataset.mjs`) est déterministe et contient exprès ce qui fait diverger les deux moteurs : champs absents, chaînes vides, champs multivalués, documents autour de minuit en UTC et en Europe/Paris, textes avec ponctuation, accents et casse mixte.
 
-Chaque cas est joué sur deux schémas ClickHouse, parce que les deux conventions sont courantes et ne se trompent pas aux mêmes endroits :
+Chaque cas est joué trois fois. Deux schémas ClickHouse d’abord, parce que les deux conventions sont courantes et ne se trompent pas aux mêmes endroits :
 
 - **N** : les champs facultatifs sont `Nullable` ;
 - **D** : les champs facultatifs ont une valeur par défaut.
+
+Puis **S**, la situation d’un nouvel utilisateur : la table de N, mais une traduction qui ne connaît pas ses colonnes. Une réponse fausse n’y est admise que si la traduction se dit « à vérifier » ou si ClickHouse refuse la requête. Un cas annoncé « prête » doit donner le résultat d’Elasticsearch ; les rares exceptions portent leur raison (`sansSchema`).
 
 Les cas sensibles au fuseau sont aussi joués avec un serveur ClickHouse en `Europe/Paris`. Les agrégations `composite` sont paginées jusqu’au bout des deux côtés.
 

@@ -5,6 +5,7 @@ import {
   chIdent,
   chStr,
   clone,
+  ECS_ARRAYS,
   isObj,
   makeNotes,
   OTEL_RESOURCE,
@@ -269,24 +270,6 @@ const ES_SCALAR = {
 };
 const ES_TEXT = new Set(['text', 'match_only_text', 'search_as_you_type', 'completion']);
 const ES_KEYWORD = new Set(['keyword', 'constant_keyword', 'wildcard']);
-// Champs que la convention ECS déclare multivalués
-const ECS_ARRAYS = new Set([
-  'tags',
-  'event.category',
-  'event.type',
-  'related.hash',
-  'related.hosts',
-  'related.ip',
-  'related.user',
-  'host.ip',
-  'host.mac',
-  'process.args',
-  'threat.tactic.id',
-  'threat.technique.id',
-  'vulnerability.category',
-  'user.roles',
-  'file.attributes'
-]);
 // Noms de feuille dont la cardinalité est faible par nature : LowCardinality(String) leur convient
 const LOW_CARD =
   /(^|\.)(level|severity|severity_text|status|state|outcome|method|protocol|scheme|env|environment|region|zone|availability_zone|cluster|namespace|dataset|module|type|kind|category|action|service|version|os|platform|provider|family|country_iso_code|continent_name|facility|logger|language|tier|stage|app|application|team|tenant|datacenter|direction|transport|channel|priority|name)$/;

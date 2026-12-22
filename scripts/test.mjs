@@ -992,7 +992,8 @@ check(
   readmeOut.sql.replace(/^-- .*\n/, '').trim() === readme.match(/```sql\n([\s\S]*?)```/)[1].trim(),
   'README : le SQL de l’exemple est celui que produit le moteur'
 );
-// Sans schéma des colonnes, la traduction garde ses formes simples mais signale ce qui en dépend
+// Sans schéma des colonnes, une colonne peut être NULL : le SQL est juste dans les deux cas. Seule la présence d’un champ
+// dépend encore du type, et la remarque le dit
 const noSchema = E.mergeConfig(benchConfig, { clickhouse: { columns: {} } });
 const blind = E.translateDSL(
   JSON.stringify({
@@ -1002,10 +1003,44 @@ const blind = E.translateDSL(
   { index: INDEX }
 );
 check(
-  /env != 'staging'\n/.test(blind.sql) &&
+  /\(env != 'staging' OR env IS NULL\)\n/.test(blind.sql) &&
     blind.notes.some(n => n.level === 'warn' && n.title === 'Schéma des colonnes non fourni'),
-  'sans schéma : must_not et exists traduits simplement, avec une remarque « à vérifier »'
+  'sans schéma : must_not garde les lignes NULL, exists reste « à vérifier »'
 );
+{
+  // Sans schéma, le SQL est celui d’une table dont toutes les colonnes simples sont Nullable. Un cas annoncé « prête » ne
+  // change donc pas de résultat quand le schéma arrive ; le banc différentiel le rejoue contre Elasticsearch (variante S)
+  const cols = configOverride('N').clickhouse.columns;
+  const nullable = Object.fromEntries(
+    Object.entries(cols).map(([k, t]) => [
+      k,
+      k === 'timestamp' || /Nullable|Array|Point/.test(t)
+        ? t
+        : t.replace(/^(LowCardinality\()?(\w+(?:\(\d+\))?)/, '$1Nullable($2)')
+    ])
+  );
+  const without = configOverride('N');
+  delete without.clickhouse.columns;
+  const blindCfg = E.mergeConfig(E.DEFAULT_CONFIG, without);
+  const fullCfg = E.mergeConfig(E.DEFAULT_CONFIG, Object.assign(configOverride('N'), {}));
+  fullCfg.clickhouse.columns = nullable;
+  const wrong = [];
+  let ready = 0;
+  for (const c of CASES) {
+    // Un tableau hors convention ECS ne se devine pas : ClickHouse refuse alors la requête (voir sansSchema dans cases.mjs)
+    if (c.config || /"(tags|nums|location)"/.test(JSON.stringify(c.dsl))) continue;
+    const a = E.translateDSL(JSON.stringify(c.dsl), blindCfg, { index: INDEX });
+    const b = E.translateDSL(JSON.stringify(c.dsl), fullCfg, { index: INDEX });
+    if (E.verdictOf(a) !== 'ready' || b.error) continue;
+    ready++;
+    if (a.sql !== b.sql) wrong.push(c.id);
+  }
+  check(
+    ready > 200 && !wrong.length,
+    `sans schéma : ${ready} cas du banc annoncés « prête », même SQL qu’avec des colonnes Nullable`,
+    wrong.join(', ')
+  );
+}
 const blindDiv = E.translateDSL(
   JSON.stringify({
     size: 0,
@@ -2380,7 +2415,7 @@ check(
 );
 const chHorsListe = chemin(chTri({ 'p.70': 'desc' }, { p: { percentiles: { field: 'latency_ms', percents: [99] } } }));
 check(
-  chHorsListe.sql.includes('quantilesTDigest(0.7)(latency_ms))[1] DESC, svc ASC'),
+  chHorsListe.sql.includes('quantilesTDigest(0.7)(latency_ms))[1] DESC NULLS FIRST, svc ASC'),
   'chemin de tri : un centile absent de la liste est calculé pour le tri, comme le fait Elasticsearch'
 );
 const chRangHorsListe = chemin(
@@ -2449,11 +2484,12 @@ check(
 );
 const chMin = chTri({ mn: 'desc' }, { mn: { min: { field: 'retries' } } });
 check(
-  chemin(chMin).sql.includes('ORDER BY mn DESC, svc ASC') &&
+  chemin(chMin, E.mergeConfig(E.DEFAULT_CONFIG, configOverride('D'))).sql.includes('ORDER BY mn DESC, svc ASC') &&
+    chemin(chMin).sql.includes('ORDER BY mn DESC NULLS FIRST, svc ASC') &&
     chemin(chMin, E.mergeConfig(E.DEFAULT_CONFIG, configOverride('N'))).sql.includes(
       'ORDER BY mn DESC NULLS FIRST, svc ASC'
     ),
-  'chemin de tri : min d’une colonne qui peut être NULL → même règle ; colonne sans NULL → rien à préciser'
+  'chemin de tri : min d’une colonne qui peut être NULL, ou au type inconnu → même règle ; sans NULL → rien à préciser'
 );
 const chEcarte = (aggs, sort, extra) =>
   chemin(chTri({ _key: 'asc' }, { ...chFiltre(aggs), top: { bucket_sort: { sort, ...extra } } })).sql;

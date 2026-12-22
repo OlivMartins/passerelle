@@ -9,6 +9,7 @@ import {
   chStr,
   chVal,
   columnType,
+  ECS_ARRAYS,
   escRe,
   guessType,
   hasSchema,
@@ -335,8 +336,26 @@ function fieldColumn(ctx, field) {
 export function fieldType(ctx, field) {
   if (ctx.runtime[String(field).replace(/\.keyword$/, '')]) return null;
   const t = fieldTarget(ctx, field);
-  return t.kind === 'attr' ? t.type : columnType(ctx.cfg, ctx.table, t.column);
+  if (t.kind === 'attr') return t.type;
+  const type = columnType(ctx.cfg, ctx.table, t.column);
+  // Un champ que la convention ECS déclare multivalué : en colonne Array, il se lit autrement
+  if (!type && !ctx.schema && ECS_ARRAYS.has(String(field).replace(/\.keyword$/, ''))) ctx.schemaGaps.add('multi');
+  return type;
 }
+/*
+ * Sans schéma, rien ne dit si une colonne est Nullable. Elle est traitée comme si elle l’était : le SQL est juste dans
+ * les deux cas (isNotNull() d’une colonne qui ne l’est pas vaut toujours vrai, sans coût), au lieu de rendre un groupe
+ * NULL ou d’écarter des lignes en silence. La colonne temporelle, clé de tri de la table, n’est pas concernée.
+ */
+const assumedNullable = (ctx, column) => !ctx.schema && column !== ctx.cfg.clickhouse.time_field;
+const fieldMayBeNull = (ctx, field) => {
+  const t = fieldType(ctx, field);
+  return t ? t.nullable : assumedNullable(ctx, fieldColumn(ctx, field));
+};
+// Présence ou absence du champ : une colonne sans NULL ne la garde pas, et rien ne dit ici si c’est le cas
+const absenceGap = (ctx, field) => {
+  if (!ctx.schema && !ctx.runtime[String(field).replace(/\.keyword$/, '')]) ctx.schemaGaps.add('absence');
+};
 export const isArrayField = (ctx, field) => {
   const t = fieldType(ctx, field);
   return !!t && t.array;
@@ -462,7 +481,7 @@ export function mapField(ctx, field) {
     );
   ctx.columns.add(name);
   const type = columnType(ctx.cfg, ctx.table, name);
-  if (type && type.nullable) ctx.nullableCols.add(chIdent(name));
+  if (type ? type.nullable : assumedNullable(ctx, name)) ctx.nullableCols.add(chIdent(name));
   // Schéma déclaré : une colonne qu’il ne connaît pas ferait échouer la requête (UNKNOWN_IDENTIFIER)
   if (!type && ctx.schema && ctx.table) {
     if (!ctx.unknownCols) ctx.unknownCols = new Set();
@@ -764,16 +783,25 @@ function runtimeFilter(ctx, field, values) {
 }
 const BOUND = /^(.+) (>=|>|<=|<) (-?\d+(?:\.\d+)?)$/;
 // Parmi les comparaisons d’une même expression à des nombres, garde la borne basse et la borne haute les plus strictes
-function tightenBounds(conds) {
+// (la même avec « OU la colonne est NULL » reste à part : elle garde les lignes sans valeur)
+const BOUND_OR_NULL = /^\((.+) (>=|>|<=|<) (-?\d+(?:\.\d+)?) OR \1 IS NULL\)$/;
+function tightenBounds(list) {
+  // « x n’est pas NULL » dans la même conjonction : « … OU x est NULL » n’y ajoute rien
+  const present = new Set(list.map(c => (/^isNotNull\((.+)\)$/.exec(c) || [])[1]).filter(Boolean));
+  const conds = list.map(c => {
+    const m = BOUND_OR_NULL.exec(c);
+    return m && present.has(m[1]) ? `${m[1]} ${m[2]} ${m[3]}` : c;
+  });
   const out = [];
   const bounds = new Map();
   for (const c of conds) {
-    const m = topHas(c, /^ (AND|OR) /) ? null : BOUND.exec(c);
+    const orNull = BOUND_OR_NULL.exec(c);
+    const m = orNull || (topHas(c, /^ (AND|OR) /) ? null : BOUND.exec(c));
     if (!m) {
       out.push(c);
       continue;
     }
-    const lhs = m[1];
+    const lhs = orNull ? `${m[1]}?` : m[1];
     const lower = m[2][0] === '>';
     const strict = m[2].length === 1;
     const n = Number(m[3]);
@@ -994,7 +1022,6 @@ function boolParts(ctx, b) {
     // Chaque clause est niée séparément : (a != x) AND (b != y) se lit mieux que NOT (a = x OR b = y)
     if (ns.some(n => n === null)) parts.push('false');
     else parts.push(...[...new Set(ns)].map(n => negate(ctx, n)));
-    ctx.schemaGaps.add('must_not');
   }
   if (should.length) {
     let k = msmCount(b.minimum_should_match, should.length);
@@ -1481,7 +1508,7 @@ function clauseSQL(ctx, q) {
         return `isNotNull(${f})`;
       }
       ctx.stats.ok++;
-      if (!type && !ctx.runtime[String(body.field).replace(/\.keyword$/, '')]) ctx.schemaGaps.add('exists');
+      if (!type) absenceGap(ctx, body.field);
       return `isNotNull(${f})`;
     }
     case 'prefix': {
@@ -1818,7 +1845,6 @@ function luceneSQL(ctx, n, defFields, leaf) {
   if (n.op === 'or') return anyOf(ctx, operands('or'));
   if (n.op === 'not') {
     const s = luceneSQL(ctx, n.a[0], defFields, leaf);
-    ctx.schemaGaps.add('must_not');
     return s === null ? 'false' : negate(ctx, s);
   }
   const fields = n.field ? [n.field] : defFields;
@@ -2088,6 +2114,8 @@ function metricDef(ctx, name, type, body, parent) {
       return simple(type, type === 'sum' && !(colType && colType.array) && mayBeNull(ctx, x) ? `ifNull(${x}, 0)` : x);
     }
     case 'value_count': {
+      if (fieldName !== 'script' && body.missing === undefined && !fieldType(ctx, fieldName))
+        absenceGap(ctx, fieldName);
       // Nombre de valeurs : chaque élément d’un tableau compte, un champ absent ne compte pas
       ctx.stats.ok++;
       const x = valueExpr(ctx, body);
@@ -2571,7 +2599,7 @@ function buildLevel(ctx, name, def) {
       if (body.missing === undefined && !body.missing_bucket) {
         // Un champ runtime qui émet toujours une valeur n’a pas besoin de ce filtre
         const rtField = body.script ? null : ctx.runtime[String(body.field || '').replace(/\.keyword$/, '')];
-        if (body.script || (rtField && rtField.nullable !== false) || (colType && colType.nullable))
+        if (body.script || (rtField ? rtField.nullable !== false : fieldMayBeNull(ctx, body.field)))
           L.where.push(`isNotNull(${k})`);
         else if (attrAbsent) L.where.push(colType.presence);
         else if (absent) L.where.push(`${k} != ''`);
@@ -2616,7 +2644,8 @@ function buildLevel(ctx, name, def) {
         groupColumn(ctx, t.field);
         L.keys.push({ sql: k, alias: aliasOf(`${name}_${t.field}`) });
         // Comme terms : un document sans l’un des champs ne forme pas de groupe
-        if (ct && ct.nullable) L.where.push(`isNotNull(${k})`);
+        const rt = ctx.runtime[String(t.field).replace(/\.keyword$/, '')];
+        if (rt ? rt.nullable !== false : fieldMayBeNull(ctx, t.field)) L.where.push(`isNotNull(${k})`);
         else if (ct && ct.presence) L.where.push(ct.presence);
         else if (emptyIsMissing(ctx, ct)) L.where.push(`${k} != ''`);
       });
@@ -2835,6 +2864,7 @@ function buildLevel(ctx, name, def) {
     case 'missing': {
       const f = mapField(ctx, body.field);
       const colType = fieldType(ctx, body.field);
+      if (!colType) absenceGap(ctx, body.field);
       // « Sans le champ » : tableau vide, chaîne vide selon la convention, ou NULL
       if (colType && colType.array) L.where.push(`empty(${f})`);
       else if (colType && colType.absence) L.where.push(colType.absence);
@@ -4218,11 +4248,16 @@ function translateRequest(input, cfg, opts, columns) {
     );
   }
   if (!ctx.schema && ctx.schemaGaps.size) {
-    const labels = { must_not: 'une exclusion (must_not, NOT)', exists: 'exists' };
+    const why = {
+      absence:
+        'La requête teste ou compte la présence d’un champ (exists, missing, value_count). Une colonne Nullable la garde ; dans une autre, un champ absent vaut la valeur par défaut et compte comme présent.',
+      multi:
+        'La convention ECS déclare un des champs multivalué (tags, host.ip…). Si sa colonne est un Array, filtre et regroupement s’écrivent autrement.'
+    };
     ctx.notes.add(
       'warn',
       'Schéma des colonnes non fourni',
-      `La requête contient ${[...ctx.schemaGaps].map(g => labels[g]).join(' et ')}, dont le résultat dépend du type des colonnes. Sur une colonne Nullable, une exclusion écarte les lignes NULL qu’Elasticsearch garde ; sur une colonne non Nullable, exists est toujours vrai. Renseignez clickhouse.columns pour que la traduction en tienne compte.`
+      `${[...ctx.schemaGaps].map(g => why[g]).join(' ')} Fournissez le mapping de l’index (section Schéma) ou renseignez clickhouse.columns : la traduction suivra le type réel.`
     );
   }
   for (const [name, alias] of aliasGuard.renamed)

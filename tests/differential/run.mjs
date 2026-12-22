@@ -3,7 +3,7 @@
  * Banc différentiel : chaque requête DSL est exécutée sur Elasticsearch, sa traduction sur ClickHouse,
  * et les deux résultats sont comparés ligne à ligne.
  *
- *   node tests/differential/run.mjs [--es=URL] [--variant=N|D] [--only=regex] [--verbose] [--sql]
+ *   node tests/differential/run.mjs [--es=URL] [--variant=N|D|S] [--only=regex] [--verbose] [--sql]
  *
  *   ES_URL             adresse d’Elasticsearch (défaut http://127.0.0.1:9200 ; voir es.sh)
  *   CLICKHOUSE_LOCAL   commande ClickHouse locale (défaut clickhouse-local ; « clickhouse local » convient)
@@ -150,7 +150,9 @@ function knownFor(c, variant, tz) {
   const k = c.known;
   if (!k) return null;
   if (typeof k === 'string') return k;
-  return k[`${variant}@${tz}`] || k[`@${tz}`] || k[variant] || k[`es${esMajor}`] || null;
+  // La variante S lit la même table que N
+  const v = variant === 'S' ? 'N' : variant;
+  return k[`${v}@${tz}`] || k[`@${tz}`] || k[v] || k[`es${esMajor}`] || null;
 }
 
 /* ---------- Principal ---------- */
@@ -177,7 +179,7 @@ console.log(`Elasticsearch ${info.body.version.number} / ClickHouse ${chVersion}
 const docs = dataset();
 mkdirSync(WORK, { recursive: true });
 await loadElasticsearch(docs);
-const totals = { same: 0, known: 0, failed: 0 };
+const totals = { same: 0, known: 0, said: 0, failed: 0 };
 const failures = [];
 for (const variant of variants) {
   const dir = loadClickHouse(docs, variant);
@@ -202,8 +204,17 @@ for (const variant of variants) {
         ((stats && (stats.approx || stats.ko)) ||
           (res.t.notes || []).some(n => n.level === 'warn' || n.level === 'err'))
       );
+      // Schéma inconnu : la traduction peut se tromper si elle le dit (« à vérifier »), ou si ClickHouse refuse la requête.
+      // Une réponse fausse annoncée « prête » est un échec, sauf raison écrite dans le cas (sansSchema)
+      const said =
+        variant === 'S' &&
+        res.verdict !== '=' &&
+        (flagged || res.verdict === 'CH✗' ? 'dit par la traduction ou refusé par ClickHouse' : c.sansSchema);
       let status;
-      if (res.verdict === '=' && !known) {
+      if (said) {
+        status = 'dit  ';
+        totals.said++;
+      } else if (res.verdict === '=' && !known) {
         status = 'ok   ';
         totals.same++;
       } else if (res.verdict !== '=' && known) {
@@ -214,8 +225,9 @@ for (const variant of variants) {
         totals.failed++;
         failures.push(`${label} [${variant}]`);
       }
-      const why =
-        res.verdict === '='
+      const why = said
+        ? ` — ${said}`
+        : res.verdict === '='
           ? known
             ? ' — écart connu disparu : retirez « known » dans cases.mjs'
             : ''
@@ -235,6 +247,8 @@ for (const variant of variants) {
   }
   console.log('');
 }
-console.log(`Bilan : ${totals.same} identiques, ${totals.known} écarts connus, ${totals.failed} échecs.`);
+console.log(
+  `Bilan : ${totals.same} identiques, ${totals.known} écarts connus, ${totals.said} annoncés sans schéma, ${totals.failed} échecs.`
+);
 if (failures.length) console.log(`Échecs : ${failures.join(', ')}`);
 process.exit(totals.failed ? 1 : 0);

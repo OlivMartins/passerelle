@@ -16,6 +16,7 @@
  *   composite  nom de l’agrégation composite à paginer jusqu’au bout des deux côtés
  *   tol        tolérance relative pour les mesures approchées (cardinality, percentiles)
  *   config     options de configuration propres au cas, fusionnées avec celles du banc
+ *   sansSchema raison d’un résultat faux et non signalé quand la traduction ne connaît pas les colonnes (variante S)
  *   pit        requête jouée sous un point-in-time côté Elasticsearch (tri sur _shard_doc)
  */
 import { BASE, DAY, dataset } from './dataset.mjs';
@@ -2344,8 +2345,16 @@ export const CASES = [
     dsl: { size: 10, sort: [{ [TS]: 'desc' }, { _shard_doc: 'asc' }], search_after: [T10, 100] }
   },
   // Tri sur un champ multivalué : Elasticsearch prend le minimum en croissant ; un document sans valeur va à la fin
-  { id: 'audit_tri_tableau', dsl: { size: 10, sort: [{ nums: 'asc' }, { [TS]: 'asc' }] } },
-  { id: 'audit_tri_tableau_desc', dsl: { size: 10, sort: [{ nums: 'desc' }, { [TS]: 'asc' }] } },
+  {
+    id: 'audit_tri_tableau',
+    sansSchema: 'nums est un tableau hors convention ECS : rien ne le laisse deviner',
+    dsl: { size: 10, sort: [{ nums: 'asc' }, { [TS]: 'asc' }] }
+  },
+  {
+    id: 'audit_tri_tableau_desc',
+    sansSchema: 'nums est un tableau hors convention ECS : rien ne le laisse deviner',
+    dsl: { size: 10, sort: [{ nums: 'desc' }, { [TS]: 'asc' }] }
+  },
   // Tri sur l’horodatage, unique dans le jeu de données : sur latency_ms, deux documents de payment sont ex æquo
   // (10 ms) ; Elasticsearch ne définit pas leur ordre (il dépend des segments), le cas échouait au hasard
   {
@@ -2389,6 +2398,7 @@ export const CASES = [
   // Elasticsearch refuse un tri de top_metrics sur un champ keyword : la traduction aussi
   {
     id: 'audit_top_metrics_size_chaine',
+    sansSchema: 'Elasticsearch refuse de trier sur une chaîne : sans schéma, rien ne dit que host en est une',
     dsl: {
       size: 0,
       query: { term: { service: 'Search' } },

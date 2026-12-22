@@ -130,13 +130,15 @@ SELECT
 FROM logs.events
 WHERE timestamp >= toStartOfDay(now('UTC') - INTERVAL 7 DAY)
   AND hasToken(lowerUTF8(message), 'timeout')
-  AND env != 'staging'
+  AND (env != 'staging' OR env IS NULL)
 GROUP BY par_heure
 ORDER BY doc_count DESC, par_heure ASC
 LIMIT 24;
 ```
 
 Le script Painless devient une expression `WITH`. Le `match` plein texte devient une recherche par tokens, qu’un index peut accélérer. Le percentile garde l’algorithme t-digest d’Elasticsearch, donc des résultats comparables.
+
+`must_not` garde les documents sans `env`, comme Elasticsearch : d’où le `OR env IS NULL`. Sans schéma, Passerelle suppose qu’une colonne peut être `NULL`, et le résultat est juste dans les deux cas. Fournissez le mapping de l’index (section Schéma), et le SQL s’en passe là où il le peut.
 
 Les dates sont calculées en UTC, comme dans Elasticsearch, quel que soit le fuseau du serveur ClickHouse : c’est le rôle des `'UTC'` du SQL. Si votre serveur et vos colonnes sont déjà en UTC, déclarez `timezone: UTC` dans la configuration et le SQL s’en passe.
 

@@ -931,6 +931,15 @@ await p.waitForTimeout(600);
       'dossier : chaque fichier reconnu dans sa section (mappings compris), avec « Ouvrir »',
       rows.join(' || ')
     );
+    const note = (await pl.locator('[data-role="lot-schema"]').innerText()).replace(/\s+/g, ' ');
+    const tables = () => pl.evaluate(() => /log\.logger/.test(document.querySelector('#cfg-preview').textContent));
+    const on = await tables();
+    await pl.click('[data-act="lot-schema-off"]');
+    check(
+      /Schéma du lot appliqué : logs\.events \(\d+ colonnes\)/.test(note) && on && !(await tables()),
+      'dossier : le mapping du lot sert de schéma, la vue le dit, et on peut le retirer',
+      `${note} ${on}`
+    );
     const endpoint = await pl.evaluate(() => document.querySelector('#cfg-preview').textContent);
     check(!/piege\.example/.test(endpoint), 'dossier : un passerelle.yaml n’est pas importé', endpoint);
     const [dl] = await Promise.all([pl.waitForEvent('download'), pl.click('[data-act="lot-zip"]')]);

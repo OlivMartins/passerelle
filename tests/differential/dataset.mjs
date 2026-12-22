@@ -111,7 +111,12 @@ export const ES_INDEX = {
  *   D : les champs facultatifs ont une valeur par défaut (absent = chaîne vide).
  * Une traduction fiable doit donner le même résultat qu’Elasticsearch dans les deux cas.
  */
-export const VARIANTS = { N: 'colonnes Nullable', D: 'valeurs par défaut' };
+export const VARIANTS = {
+  N: 'colonnes Nullable',
+  D: 'valeurs par défaut',
+  // Un nouvel utilisateur : la table de la variante N, mais une traduction qui ne connaît pas ses colonnes
+  S: 'colonnes Nullable, schéma inconnu de la traduction'
+};
 
 export function columns(variant) {
   return {
@@ -119,18 +124,18 @@ export function columns(variant) {
     timestamp: 'DateTime64(3)',
     service: 'LowCardinality(String)',
     host: 'String',
-    env: variant === 'N' ? 'LowCardinality(Nullable(String))' : 'LowCardinality(String)',
+    env: variant !== 'D' ? 'LowCardinality(Nullable(String))' : 'LowCardinality(String)',
     level: 'LowCardinality(String)',
     status: 'UInt16',
     latency_ms: 'Int64',
     bytes: 'Int64',
     ratio: 'Float64',
-    user: variant === 'N' ? 'Nullable(String)' : 'String',
+    user: variant !== 'D' ? 'Nullable(String)' : 'String',
     tags: 'Array(String)',
     'http.method': 'LowCardinality(String)',
     message: 'String',
     nums: 'Array(Int64)',
-    retries: variant === 'N' ? 'Nullable(Int64)' : 'Int64',
+    retries: variant !== 'D' ? 'Nullable(Int64)' : 'Int64',
     title: 'String',
     location: 'Point'
   };
@@ -151,7 +156,7 @@ export function clickhouseDDL(variant) {
  * les tableaux et les entiers. Avec le schéma D, la chaîne vide représente un champ absent.
  */
 export function configOverride(variant = 'N') {
-  return {
+  const o = {
     clickhouse: {
       default_table: TABLE,
       time_field: 'timestamp',
@@ -162,6 +167,8 @@ export function configOverride(variant = 'N') {
       empty_as_missing: variant === 'D'
     }
   };
+  if (variant === 'S') delete o.clickhouse.columns;
+  return o;
 }
 
 export function esDocument(d) {
