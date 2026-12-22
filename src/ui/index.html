@@ -18,9 +18,10 @@
     <div class="nav">
       <button class="nav-item" data-view="home" title="Déposer, coller ou demander"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 9.2 10 3.8l6.5 5.4"/><path d="M5.5 8v8.2h9V8"/><path d="M8.6 16.2v-4h2.8v4"/></svg><b>Accueil</b></button>
       <button class="nav-item" data-view="dsl" title="Requêtes DSL vers SQL ClickHouse"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5"/><path d="M12.3 12.3 17 17"/></svg><b>Requêtes</b></button>
+      <button class="nav-item" data-view="kibana" title="Tableaux de bord Kibana vers ClickHouse"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.8" y="3.5" width="14.4" height="13" rx="2"/><path d="M6.5 13.2v-2.7M10 13.2V7.2M13.5 13.2V9.2"/></svg><b>Kibana</b></button>
       <button class="nav-item" data-view="logs" title="Un journal vers un pipeline Vector"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h9M3 8.5h6M3 12.5h8M3 16.5h5"/><path d="m13.5 11 3 3-3 3"/></svg><b>Logs</b></button>
       <button class="nav-item" data-view="ingest" title="Pipelines Logstash et Elasticsearch vers Vector"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h14l-5.2 6.2V16l-3.6-1.6v-4.2z"/></svg><b>Ingestion</b></button>
-      <button class="nav-item" data-view="tools" title="Kibana, Grafana, Watcher, schéma, analyseurs"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="11" y="3" width="6" height="6" rx="1"/><rect x="3" y="11" width="6" height="6" rx="1"/><path d="M11 14h6M14 11v6"/></svg><b>Autres</b></button>
+      <button class="nav-item" data-view="tools" title="Grafana, Watcher, schéma, analyseurs"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="11" y="3" width="6" height="6" rx="1"/><rect x="3" y="11" width="6" height="6" rx="1"/><path d="M11 14h6M14 11v6"/></svg><b>Autres</b></button>
     </div>
     <div class="nav nav-foot">
       <button class="nav-item" data-view="config" title="Configuration : ClickHouse, Kafka, Vector, AI help"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h8M15 5.5h2M3 14.5h2M9 14.5h8"/><circle cx="13" cy="5.5" r="2"/><circle cx="7" cy="14.5" r="2"/></svg><b>Réglages</b></button>
@@ -87,6 +88,7 @@
       </header>
       <div class="gauge lot-gauge" data-role="lot-gauge" role="img" aria-label="Verdicts du lot"></div>
       <p class="lot-note" data-role="lot-schema" hidden><span></span> <button class="btn quiet" type="button" data-act="lot-schema-off">Ne pas l’appliquer</button></p>
+      <section class="lot-causes" data-role="lot-causes" hidden></section>
       <section class="pane lot-pane">
         <table class="lot-table">
           <thead><tr><th>Fichier</th><th>Section</th><th>Verdict</th><th><span class="sr">Action</span></th></tr></thead>
@@ -115,7 +117,7 @@
             <div class="pane-tools">
               <label for="dsl-index">Index</label><input id="dsl-index" data-role="index" list="index-list" spellcheck="false">
               <datalist id="index-list"></datalist>
-              <span aria-hidden="true">→</span><b data-role="table"></b>
+              <span aria-hidden="true">→</span><b data-role="table"></b><span class="schema-chip" data-role="schema"></span><input type="file" accept=".json,.txt" hidden data-role="map-file">
               <button class="btn quiet" data-act="clear" type="button" style="height:30px;padding:0 9px">Effacer</button>
             </div>
           </div>
@@ -252,7 +254,7 @@
     <section class="view" id="view-tools" data-kind="tools" hidden>
       <header class="view-head">
         <div>
-          <h1>Kibana, Grafana, Watcher, schéma et analyseurs</h1>
+          <h1>Tableaux de bord Kibana</h1>
         </div>
         <div class="head-actions">
           <div class="seg" role="group" aria-label="Outil" data-role="tool-seg"></div>

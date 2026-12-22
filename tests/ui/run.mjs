@@ -67,6 +67,9 @@ p.on('console', m => {
 await p.goto(`file://${page_}`);
 
 const text = async sel => (await p.locator(sel).first().innerText()).replace(/\s+/g, ' ');
+// Kibana a son entrée dans le menu : vrai quand c’est elle qui est ouverte
+const onKibana = async pg =>
+  (await pg.locator('.nav-item[data-view="kibana"]').getAttribute('aria-current')) === 'page';
 const VERDICT = /(Prête|À vérifier|À reprendre|Non reconnue)/;
 
 await p.click('[data-view="dsl"]');
@@ -85,7 +88,7 @@ await p.waitForTimeout(400);
     s.split('\n')[0].trim()
   );
   check(
-    nav.join('|') === 'Accueil|Requêtes|Logs|Ingestion|Autres',
+    nav.join('|') === 'Accueil|Requêtes|Kibana|Logs|Ingestion|Autres',
     'navigation : un mot par section, « Accueil » en tête, « Logs » juste sous « Requêtes »',
     nav.join(' | ')
   );
@@ -219,14 +222,13 @@ await p.waitForTimeout(500);
 // Navigation : une icône et un mot par entrée, le détail dans l’infobulle ; API et architecture sous « Docs »
 {
   const navItems = await p.locator('.nav-item').count();
-  const kibanaNav = await p.locator('[data-view="kibana"]').count();
   const lsNav = await p.locator('[data-view="ls"]').count();
   const archNav = await p.locator('.nav-item[data-view="arch"]').count();
   const smalls = await p.locator('.rail small').count();
   check(
-    navItems === 7 && kibanaNav === 0 && lsNav === 0 && archNav === 0 && smalls === 0,
-    'navigation : 7 entrées d’un mot, sans sous-titre ; ni Kibana, ni Logstash, ni Architecture à part',
-    `${navItems} entrées, ${kibanaNav} Kibana, ${lsNav} Logstash, ${archNav} Architecture, ${smalls} sous-titres`
+    navItems === 8 && lsNav === 0 && archNav === 0 && smalls === 0,
+    'navigation : 8 entrées d’un mot, sans sous-titre ; ni Logstash, ni Architecture à part',
+    `${navItems} entrées, ${lsNav} Logstash, ${archNav} Architecture, ${smalls} sous-titres`
   );
   const tipIngest = await p.locator('[data-view="ingest"]').getAttribute('title');
   check(
@@ -235,7 +237,7 @@ await p.waitForTimeout(500);
     tipIngest
   );
   const tip = await p.locator('[data-view="tools"]').getAttribute('title');
-  check(/^Kibana, Grafana/.test(tip), 'navigation : l’infobulle d’« Autres » annonce Kibana en premier', tip);
+  check(/^Grafana, Watcher/.test(tip), 'navigation : l’infobulle d’« Autres » nomme ses outils', tip);
   // Les en-têtes de section se limitent au titre
   const paras = await p.locator('.view-head > div > p:not([data-role])').count();
   check(paras === 0, 'sections : un titre, sans paragraphe d’explication', String(paras));
@@ -266,24 +268,21 @@ await p.waitForTimeout(500);
   await p.waitForTimeout(200);
 }
 
-// Kibana : l’outil d’« Autres sources » ouvre l’exemple, chaque panneau montre son SQL et sa requête DSL reconstituée
-await p.click('[data-view="tools"]');
+// Kibana : l’exemple s’ouvre, chaque panneau montre son SQL et sa requête DSL reconstituée
+await p.click('.nav-item[data-view="kibana"]');
 await p.waitForTimeout(500);
 {
-  const seg = (await p.locator('#view-tools [data-role="tool-seg"] button').allInnerTexts()).map(s => s.trim());
   check(
-    seg[0] === 'Kibana' && !seg.some(s => /Inventaire/.test(s)),
-    'autres sources : l’outil s’appelle Kibana, plus « Inventaire Kibana »',
-    seg.join(' | ')
+    (await text('#view-tools h1')) === 'Tableaux de bord Kibana' &&
+      !(await p.locator('#view-tools [data-role="tool-seg"]').isVisible()) &&
+      (await p.evaluate(() => location.hash)) === '#kibana',
+    'Kibana : une entrée du menu, son titre, son adresse',
+    await text('#view-tools h1')
   );
   const shown = await p.locator('#kb').isVisible();
   const generic = await p.locator('#tools-bench').isVisible();
-  const pressed = await p.locator('#view-tools [data-tool="kibana"]').getAttribute('aria-pressed');
-  check(
-    shown && !generic && pressed === 'true',
-    'autres sources : Kibana ouvert par défaut avec son propre banc',
-    `${shown} ${generic} ${pressed}`
-  );
+  const pressed = await onKibana(p);
+  check(shown && !generic && pressed, 'Kibana : son propre banc', `${shown} ${generic} ${pressed}`);
   const v = await text('#kb [data-role="verdict"]');
   // Le rendu d’abord : la grille de Kibana, un graphique par panneau, l’origine des données dite en toutes lettres
   const board = await p.evaluate(() => ({
@@ -378,6 +377,7 @@ await p.waitForTimeout(500);
     'kibana : le menu d’exemples de l’en-tête propose ceux de Kibana',
     ex.join(' | ')
   );
+  await p.click('.nav-item[data-view="tools"]');
   await p.click('#view-tools [data-tool="grafana"]');
   await p.waitForTimeout(300);
   const exG = (await p.locator('#view-tools [data-act="example"] option').allInnerTexts()).join(' | ');
@@ -387,7 +387,7 @@ await p.waitForTimeout(500);
     'autres sources : Grafana remplace le banc Kibana et ses exemples',
     `${switched} ${exG}`
   );
-  await p.click('#view-tools [data-tool="kibana"]');
+  await p.click('.nav-item[data-view="kibana"]');
   await p.waitForTimeout(300);
   const kept = await p.locator('#kb .kb-row[aria-selected="true"]').first().innerText();
   check(
@@ -514,7 +514,7 @@ await p.waitForTimeout(600);
   await p.waitForTimeout(600);
   const visible = await p.locator('#view-tools').isVisible();
   const kb = await p.locator('#kb').isVisible();
-  const pressed = await p.locator('#view-tools [data-tool="kibana"]').getAttribute('aria-pressed');
+  const pressed = String(await onKibana(p));
   const after = await p.locator('#kb .file-chip').count();
   check(
     visible && kb && pressed === 'true' && after === before + 1,
@@ -522,11 +522,12 @@ await p.waitForTimeout(600);
     `${visible} ${kb} ${pressed} ${before}→${after} puces`
   );
   // Déposé pendant qu’un autre outil est affiché : l’outil change, et le menu d’exemples avec lui
+  await p.click('.nav-item[data-view="tools"]');
   await p.click('#view-tools [data-tool="grafana"]');
   await p.waitForTimeout(300);
   await drop('export.ndjson', ndjson);
   await p.waitForTimeout(600);
-  const pressedK = await p.locator('#view-tools [data-tool="kibana"]').getAttribute('aria-pressed');
+  const pressedK = String(await onKibana(p));
   const ex = (await p.locator('#view-tools [data-act="example"] option').allInnerTexts()).join(' | ');
   check(
     pressedK === 'true' && (await p.locator('#kb').isVisible()) && /Supervision web/.test(ex),
@@ -542,27 +543,25 @@ await p.waitForTimeout(600);
     'la vue Requêtes n’est pas affichée'
   );
 }
-// Une vue « kibana » mémorisée par une version précédente mène à l’outil Kibana
+// « Autres » reprend le dernier outil utilisé, jamais Kibana ; l’adresse #kibana ouvre Kibana
 {
   const p2 = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-  await p2.addInitScript(() => {
-    localStorage.setItem('passerelle:view', JSON.stringify('kibana'));
-    localStorage.setItem('passerelle:tool', JSON.stringify('grafana'));
-  });
+  await p2.addInitScript(() => localStorage.setItem('passerelle:tool', JSON.stringify('kibana')));
   p2.on('pageerror', e => errs.push(`pageerror ${e.message}`));
-  await p2.goto(`file://${page_}`);
+  await p2.goto(`file://${page_}#kibana`);
   await p2.waitForTimeout(500);
-  // L’arrivée se fait sur l’accueil ; Autres sources reprend l’outil Kibana
-  const home = await p2.locator('#view-home').isVisible();
-  await p2.click('[data-view="tools"]');
-  await p2.waitForTimeout(300);
-  const visible = await p2.locator('#view-tools').isVisible();
-  const pressed = await p2.locator('#view-tools [data-tool="kibana"]').getAttribute('aria-pressed');
-  const current = await p2.locator('.nav-item[aria-current="page"]').getAttribute('data-view');
+  const direct = (await p2.locator('#kb').isVisible()) && (await onKibana(p2));
+  await p2.click('.nav-item[data-view="tools"]');
+  await p2.click('#view-tools [data-tool="schema"]');
+  await p2.click('.nav-item[data-view="kibana"]');
+  await p2.click('.nav-item[data-view="tools"]');
+  const again = await p2.locator('#view-tools [data-tool="schema"]').getAttribute('aria-pressed');
+  await p2.goBack();
+  await p2.waitForTimeout(200);
   check(
-    home && visible && pressed === 'true' && current === 'tools',
-    'ancienne vue « kibana » mémorisée : l’accueil s’ouvre, Autres sources reprend l’outil Kibana',
-    `${home} ${visible} ${pressed} ${current}`
+    direct && again === 'true' && (await onKibana(p2)),
+    'navigation : #kibana ouvre Kibana, « Autres » reprend son dernier outil, Précédent revient',
+    `${direct} ${again}`
   );
   await p2.close();
 }
@@ -678,12 +677,12 @@ await p.waitForTimeout(600);
   await ph.keyboard.press('Enter');
   await ph.waitForTimeout(400);
   {
-    const kb = await ph.locator('#view-tools [data-tool="kibana"]').getAttribute('aria-pressed');
+    const kb = String(await onKibana(ph));
     const hash = await ph.evaluate(() => location.hash);
     const t = (await ph.locator('#kb [data-role="tabs"] .tab[aria-selected="true"]').first().innerText()).trim();
     check(
-      (await shown()) === 'tools' && kb === 'true' && hash === '#tools' && /^SQL/.test(t),
-      'accueil : Entrée ouvre Autres › Kibana, onglet SQL',
+      (await shown()) === 'tools' && kb === 'true' && hash === '#kibana' && /^SQL/.test(t),
+      'accueil : Entrée ouvre Kibana, onglet SQL',
       `${await shown()} ${kb} ${hash} ${t}`
     );
   }
@@ -1087,7 +1086,7 @@ await p.waitForTimeout(600);
   const p3 = await browser.newPage({ viewport: { width: 390, height: 844 } });
   p3.on('pageerror', e => errs.push(`pageerror ${e.message}`));
   await p3.goto(`file://${page_}`);
-  await p3.click('[data-view="tools"]');
+  await p3.click('.nav-item[data-view="kibana"]');
   await p3.waitForTimeout(500);
   const m = await p3.evaluate(() => ({
     items: document.querySelectorAll('.nav-item').length,
@@ -1095,8 +1094,8 @@ await p.waitForTimeout(600);
     h: Math.round(document.querySelector('#kb .pane-in').getBoundingClientRect().height)
   }));
   check(
-    m.items === 7 && m.overflow <= 0 && (await p3.locator('#kb').isVisible()) && m.h >= 380,
-    'mobile : 7 entrées, pas de débordement, banc Kibana affiché',
+    m.items === 8 && m.overflow <= 0 && (await p3.locator('#kb').isVisible()) && m.h >= 380,
+    'mobile : 8 entrées, pas de débordement, banc Kibana affiché',
     JSON.stringify(m)
   );
   await p3.click('[data-view="home"]');
@@ -1137,6 +1136,13 @@ await p.click('[data-view="config"]');
 await p.waitForTimeout(300);
 {
   const titles = (await p.locator('#cfg-form .form-section h2').allInnerTexts()).map(x => x.trim());
+  const closed = await p.locator('#cfg-form details[open]').count();
+  check(
+    titles[0] === 'L’essentiel' && closed === 0 && (await p.locator('#cfg-form input:visible').count()) < 12,
+    'réglages : l’essentiel visible, le reste replié',
+    `${titles.join(' | ')} ; ${closed} ouvertes`
+  );
+  await p.click('#cfg-aih summary');
   check(
     titles.indexOf('AI help') === titles.indexOf('Vector') + 1,
     'AI help : section de la page Réglages, juste après Vector',
@@ -1289,8 +1295,7 @@ server:
     pg.on('pageerror', e => perrs.push(`pageerror ${e.message}`));
     pg.on('console', m => m.type() === 'error' && perrs.push(`console ${m.text()}`));
     await pg.goto(url);
-    await pg.click('[data-view="tools"]');
-    await pg.click('[data-tool="kibana"]');
+    await pg.click('.nav-item[data-view="kibana"]');
     await pg.waitForTimeout(300);
     await pg.evaluate(() => {
       window.gel = 0;
@@ -1484,7 +1489,7 @@ server:
     );
     // Kibana : le panneau s’ouvre en liste des blocages de l’export, avec ses filtres
     await ps.keyboard.press('Escape');
-    await ps.click('[data-view="tools"]');
+    await ps.click('.nav-item[data-view="kibana"]');
     await ps.setInputFiles(
       '#view-tools [data-role="file"]',
       join(ROOT, 'examples', 'kibana', 'supervision_web.ndjson')
@@ -1594,7 +1599,7 @@ server:
     );
     await pa.keyboard.press('Enter');
     await pa.waitForTimeout(400);
-    const kb = await pa.locator('#view-tools [data-tool="kibana"]').getAttribute('aria-pressed');
+    const kb = String(await onKibana(pa));
     const stored = await pa.evaluate(() => JSON.stringify(localStorage));
     check(
       (await pa.locator('#view-tools').isVisible()) && kb === 'true' && !stored.includes(API_TOKEN),
@@ -1638,6 +1643,76 @@ server:
   rmSync(TMP, { recursive: true, force: true });
 }
 
+// Le verdict et sa raison ; le mapping ajouté sur place lève le doute
+{
+  const pm = await browser.newPage({ viewport: { width: 1300, height: 900 } });
+  pm.on('pageerror', e => errs.push(`pageerror ${e.message}`));
+  await pm.goto(`file://${page_}`);
+  await pm.click('.nav-item[data-view="dsl"]');
+  const verdict = async () => (await pm.locator('#view-dsl [data-role="verdict"]').innerText()).replace(/\s+/g, ' ');
+  await pm.waitForTimeout(400);
+  const ready = await verdict();
+  check(
+    /^Prête/.test(ready) && /sans approximation/.test(ready) && !/%/.test(ready) && !/À vérifier/.test(ready),
+    'verdict : prête, sans pourcentage ni compte vide',
+    ready.slice(0, 200)
+  );
+  await pm.fill(
+    '#view-dsl textarea',
+    JSON.stringify({
+      query: { bool: { must_not: { exists: { field: 'user' } }, filter: { term: { client_ip: '10.0.0.0/8' } } } }
+    })
+  );
+  await pm.waitForTimeout(400);
+  const before = await verdict();
+  const badge = await pm.locator('#view-dsl [data-tab="notes"] .badge').innerText();
+  const firstAction = await pm.locator('#view-dsl .why li').count();
+  await pm.click('.why li button:has-text("Schéma des colonnes")');
+  const more = pm.locator('#view-dsl .notes-more');
+  check(
+    /^À vérifier/.test(before) && firstAction === 2 && badge === '2' && !(await more.getAttribute('open')),
+    'verdict : la raison à côté, la pastille ne compte que les actions, les conseils sont repliés',
+    `${badge} ${before.slice(0, 200)}`
+  );
+  await pm.click('.why [data-act="map-open"]');
+  await pm.fill('.map-add textarea', '{"pas": "un mapping"}');
+  await pm.click('.map-add .primary');
+  const refused = await pm.locator('.map-add [role="alert"]').innerText();
+  await pm.fill(
+    '.map-add textarea',
+    JSON.stringify({ 'logs-1': { mappings: { properties: { user: { type: 'keyword' }, client_ip: { type: 'ip' } } } } })
+  );
+  await pm.click('.map-add .primary');
+  await pm.waitForTimeout(500);
+  const after = await verdict();
+  const chip = await pm.locator('#view-dsl [data-role="schema"]').innerText();
+  check(
+    /Aucun champ trouvé/.test(refused) && /^Prête/.test(after) && /2 colonnes connues/.test(chip),
+    'mapping collé depuis Requêtes : la même requête devient prête',
+    `${refused} // ${after.slice(0, 120)} // ${chip}`
+  );
+  await pm.click('#view-dsl [data-act="map-drop"]');
+  await pm.waitForTimeout(400);
+  check(/^À vérifier/.test(await verdict()), 'mapping oublié : le doute revient', await verdict());
+  // Lot : rangé par cause, chaque cause mène à ses fichiers
+  await pm.click('.nav-item[data-view="home"]');
+  const [chooser] = await Promise.all([pm.waitForEvent('filechooser'), pm.click('[data-act="home-files"]')]);
+  await chooser.setFiles(
+    ['logstash/batch.conf', 'logstash/routage.conf', 'dsl/erreurs_5xx.json'].map(f => join(ROOT, 'examples', f))
+  );
+  await pm.waitForSelector('#view-lot:not([hidden])');
+  const causes = await pm.locator('.lot-causes li').allInnerTexts();
+  await pm.click('.lot-causes li:has-text("ruby") [data-lot-open]');
+  check(
+    /Filtre ruby/.test(causes[0]) &&
+      causes.some(c => /2 fichiers/.test(c)) &&
+      (await pm.locator('#view-ingest').isVisible()),
+    'lot : les causes d’abord, la plus grave en tête, et chacune ouvre son fichier',
+    causes.join(' | ').replace(/\s+/g, ' ')
+  );
+  await pm.close();
+}
+
 // Accessibilité : chaque vue et chaque onglet, en clair et en sombre, contre les règles d’axe-core
 {
   const found = new Map();
@@ -1665,7 +1740,7 @@ server:
       }
     };
     await audit('accueil');
-    for (const v of ['dsl', 'logs', 'ingest', 'tools', 'config', 'api']) {
+    for (const v of ['dsl', 'kibana', 'logs', 'ingest', 'tools', 'config', 'api']) {
       await pa.click(`.nav-item[data-view="${v}"]`);
       await audit(v);
       await tabs(v);
@@ -1677,6 +1752,15 @@ server:
       await pa.click(`[data-tool="${t}"]`);
       await tabs(t);
     }
+    // Le verdict et sa raison, le mapping à coller, les réglages dépliés
+    await pa.click('.nav-item[data-view="dsl"]');
+    await pa.fill('#view-dsl textarea', '{"query":{"bool":{"must_not":{"exists":{"field":"user"}}}}}');
+    await pa.waitForTimeout(400);
+    await pa.click('.why [data-act="map-open"]');
+    await audit('mapping à ajouter');
+    await pa.click('.nav-item[data-view="config"]');
+    for (const s of await pa.locator('#cfg-form summary').all()) await s.click();
+    await audit('réglages dépliés');
     await pa.click('.nav-item[data-view="home"]');
     const [chooser] = await Promise.all([pa.waitForEvent('filechooser'), pa.click('[data-act="home-files"]')]);
     await chooser.setFiles(

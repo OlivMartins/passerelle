@@ -211,7 +211,7 @@ async function record(theme) {
   await click('#bench-ls [data-tab="flow"]', 2200);
 
   // 4. Autres sources : un export Kibana, un tableau de bord et les requêtes SQL d’un panneau
-  await click('[data-view="tools"]', 700);
+  await click('[data-view="kibana"]', 700);
   await page.locator('#kb [data-act="clear"]').click();
   await page.waitForTimeout(150);
   await shot(500);
@@ -318,6 +318,8 @@ async function stills(theme) {
   }, LOT_FILES);
   await page.waitForTimeout(800);
   await save('lot');
+  // La requête d’« Avant, après » se lit sans le schéma du lot
+  await page.click('[data-act="lot-schema-off"]');
   // Requêtes : la requête d’« Avant, après », ses onglets Lecture et Remarques
   await page.click('[data-view="dsl"]');
   await page.locator('#view-dsl [data-act="clear"]').click();
@@ -328,7 +330,9 @@ async function stills(theme) {
     ['anatomy', 'lecture'],
     ['notes', 'remarques']
   ]) {
-    await page.click(`#view-dsl [data-tab="${tab}"]`);
+    await page.click(`#view-dsl .tabs [data-tab="${tab}"]`);
+    // Les conseils sont repliés quand il reste des points à vérifier : l’image les montre
+    for (const d of await page.locator('#view-dsl .notes-more:not([open]) summary').all()) await d.click();
     await page.waitForTimeout(250);
     await save(name, { clip: pane });
   }

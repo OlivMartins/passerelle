@@ -38,7 +38,7 @@ export const INTENT_DESTINATIONS = [
     id: 'kibana',
     to: { view: 'tools', tool: 'kibana' },
     title: 'Traduire des tableaux de bord Kibana en SQL',
-    path: 'Autres › Kibana',
+    path: 'Kibana',
     needs: 'l’export .ndjson des objets sauvegardés (Stack Management › Saved Objects › Export)'
   },
   {

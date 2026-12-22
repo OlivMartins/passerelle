@@ -5,6 +5,7 @@ import {
   BATCH_LIMITS,
   BATCH_SECTIONS,
   batchBinary,
+  batchCauses,
   batchReport,
   batchSafeName,
   batchSkip,
@@ -14,6 +15,7 @@ import {
   boardGrid,
   boardHover,
   boardSample,
+  clone,
   configToYAML,
   coverage,
   DEFAULT_CONFIG,
@@ -104,7 +106,7 @@ document.addEventListener('click', async e => {
   if (!b) return;
   if (!SERVER_CFG) {
     show('config');
-    $('#cfg-aih').scrollIntoView({ block: 'start' });
+    openSection('aih');
     return;
   }
   try {
@@ -591,7 +593,14 @@ function render(kind) {
   files.hidden = st.files.length < 2;
   files.innerHTML = st.files.map((f, i) => fileChip(f, i, st.active)).join('');
   $('[data-role="fname"]', view).textContent = st.files[st.active] ? st.files[st.active].name : '';
-  if (kind === 'dsl') $('[data-role="table"]', view).textContent = r.table || cfg.clickhouse.default_table || '';
+  if (kind === 'dsl') {
+    const table = r.table || cfg.clickhouse.default_table || '';
+    $('[data-role="table"]', view).textContent = table;
+    const known = knownColumns(table);
+    $('[data-role="schema"]', view).innerHTML = known.all
+      ? `<span>${known.all} colonne${known.all > 1 ? 's' : ''} connue${known.all > 1 ? 's' : ''}</span>${known.own ? '<button class="icon-btn" type="button" data-act="map-drop" title="Oublier ce mapping" aria-label="Oublier ce mapping">×</button>' : ''}`
+      : '<button class="btn quiet small" type="button" data-act="map-open">Ajouter le mapping</button>';
+  }
   // verdict
   const v = $('[data-role="verdict"]', view);
   if (r.empty) {
@@ -602,24 +611,26 @@ function render(kind) {
   } else {
     v.hidden = false;
     const { ok, approx, ko } = r.stats;
-    const total = ok + approx + ko || 1;
     const verdict = verdictOf(r);
-    // Le verdict d’abord : il dit si la sortie part telle quelle ; le pourcentage compte des clauses
-    const okWord = BENCH[kind].ok || ['direct', 'directs'];
-    v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${verdict}"><i></i>${verdictLabel(verdict)}</span><span class="score">${coverage(r.stats).percent} %</span><span class="score-label">${BENCH[kind].score || 'traduit automatiquement'}${r.aihAccepted ? `, dont ${r.aihAccepted} élément${r.aihAccepted > 1 ? 's' : ''} par AI help` : ''}</span>
-      <span class="counts"><span><i class="c-ok"></i>${ok} ${okWord[ok > 1 ? 1 : 0]}</span><span><i class="c-approx"></i>${approx} à vérifier${r.aihAccepted ? `, dont ${r.aihAccepted} AI help` : ''}</span><span><i class="c-ko"></i>${ko} à reprendre</span></span>${aihBtn(r.holes, kind)}</div>
-      <div class="gauge" role="img" aria-label="${ok} éléments traduits directement, ${approx} à vérifier, ${ko} à reprendre"><span class="c-ok" style="width:${(100 * ok) / total}%"></span><span class="c-approx" style="width:${(100 * approx) / total}%"></span><span class="c-ko" style="width:${(100 * ko) / total}%"></span></div>
+    // Le verdict, puis sa raison. Le compte des éléments vient en petit : « 97 % » à côté de « À vérifier » ne disait rien
+    const okWord = BENCH[kind].ok || ['élément traduit', 'éléments traduits'];
+    const count = (n, words, cls) => (n ? `<span><i class="c-${cls}"></i>${n} ${words[n > 1 ? 1 : 0]}</span>` : '');
+    const byAI = r.aihAccepted ? `, dont ${r.aihAccepted} par AI help` : '';
+    v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${verdict}"><i></i>${verdictLabel(verdict)}</span>
+      <span class="counts">${BENCH[kind].score ? `<span>${coverage(r.stats).percent} % ${BENCH[kind].score}</span>` : ''}${count(ok, okWord, 'ok')}${count(approx, [`à vérifier${byAI}`, `à vérifier${byAI}`], 'approx')}${count(ko, ['à reprendre', 'à reprendre'], 'ko')}</span>${aihBtn(r.holes, kind)}</div>
+      ${whyHTML(r, kind)}${kind === 'dsl' ? mappingHTML() : ''}
       <p class="sentence">${esc(r.sentence || '')}</p>`;
   }
   // onglets
   const tabs = $('[data-role="tabs"]', view);
   tabs.hidden = !!(r.empty || r.error);
-  const nNotes = r.notes ? r.notes.length : 0;
-  const nErr = r.notes ? r.notes.filter(n => n.level === 'err').length : 0;
+  // La pastille compte ce qui demande une action, pas les conseils
+  const actions = actionsOf(r.notes);
+  const nErr = actions.filter(n => n.level === 'err').length;
   tabs.innerHTML = TABS[kind]
     .map(
       ([id, label]) =>
-        `<button class="tab" role="tab" type="button" data-tab="${id}" aria-selected="${st.tab === id}">${label}${id === 'notes' && nNotes ? `<span class="badge ${nErr ? 'err' : ''}">${nNotes}</span>` : ''}</button>`
+        `<button class="tab" role="tab" type="button" data-tab="${id}" aria-selected="${st.tab === id}">${label}${id === 'notes' && actions.length ? `<span class="badge ${nErr ? 'err' : ''}">${actions.length}</span>` : ''}</button>`
     )
     .join('');
   // corps
@@ -657,6 +668,108 @@ function render(kind) {
     requestAnimationFrame(() => drawEdges(out, r.graph));
   }
 }
+// Ce qui empêche un résultat de partir tel quel, le plus grave d’abord
+const actionsOf = notes =>
+  (notes || [])
+    .filter(n => n.level === 'err' || n.level === 'warn')
+    .sort((x, y) => (x.level === 'err' ? 0 : 1) - (y.level === 'err' ? 0 : 1));
+const WHY_SHOWN = 3;
+function whyHTML(r, kind) {
+  const list = actionsOf(r.notes);
+  if (verdictOf(r) === 'ready') return '<p class="why-ok">Traduction directe, sans approximation.</p>';
+  if (!list.length) return '';
+  const item = n =>
+    `<li class="${n.level}"><button type="button" data-tab="notes" title="Lire la remarque">${esc(n.title)}</button>${n.id === 'SCHEMA_MISSING' && kind === 'dsl' ? '<button class="btn small" type="button" data-act="map-open">Ajouter le mapping</button>' : ''}</li>`;
+  const left = list.length - WHY_SHOWN;
+  return `<ul class="why">${list.slice(0, WHY_SHOWN).map(item).join('')}${left > 0 ? `<li><button type="button" data-tab="notes">${left} autre${left > 1 ? 's' : ''}</button></li>` : ''}</ul>`;
+}
+
+/* ---------- Le mapping de l’index, ajouté depuis Requêtes ---------- */
+// Colonnes connues de la table visée : son profil (tables), ou les types donnés pour toutes les tables
+function knownColumns(table) {
+  const profile = (cfg.clickhouse.tables || {})[table];
+  const own = Object.keys((profile && profile.columns) || {}).length;
+  return { own, all: own || Object.keys(cfg.clickhouse.columns || {}).length };
+}
+function mappingHTML() {
+  const m = S.dsl.mapping;
+  if (!m) return '';
+  const cmd = `GET ${S.dsl.index || 'logs-*'}/_mapping`;
+  return `<form class="map-add" data-role="map-add"><p>Dans Kibana, Dev Tools, lancez <code>${esc(cmd)}</code> <button class="icon-btn" type="button" data-copy-raw="${esc(cmd)}" title="Copier" aria-label="Copier la commande">${ICON_COPY}</button> et collez la réponse ici. Elle reste dans votre navigateur.</p>
+    <textarea rows="3" spellcheck="false" aria-label="Mapping de l’index" placeholder='{ "logs-000001": { "mappings": { "properties": { … } } } }'>${esc(m.text.length > 20000 ? '' : m.text)}</textarea>
+    ${m.error ? `<p class="bad" role="alert">${esc(m.error)}</p>` : ''}
+    <div><button class="btn primary" type="submit">Appliquer</button><button class="btn" type="button" data-act="map-file">Ouvrir un fichier</button><button class="btn quiet" type="button" data-act="map-close">Annuler</button></div></form>`;
+}
+function openMapping() {
+  S.dsl.mapping = { text: '', error: '' };
+  render('dsl');
+  $('#view-dsl .map-add textarea').focus();
+}
+// Le mapping décrit les colonnes de la table que la requête lit, quel que soit le nom de l’index qui l’a rendu
+function applyMapping(text) {
+  const st = S.dsl;
+  const table = (st.res && st.res.table) || cfg.clickhouse.default_table;
+  const r = text.trim() ? schemaFromElastic(schemaText(text), cfg, { table }) : { empty: true };
+  const made = !r.error && !r.empty && r.profiles.clickhouse && Object.values(r.profiles.clickhouse.tables || {})[0];
+  if (!made || !Object.keys(made.columns || {}).length) {
+    st.mapping = {
+      text,
+      error: r.error
+        ? `Mapping illisible : ${r.error}`
+        : 'Aucun champ trouvé. La réponse attendue contient "mappings" et "properties".'
+    };
+    render('dsl');
+    return;
+  }
+  st.mapping = null;
+  const next = clone(cfg);
+  next.clickhouse.tables = Object.assign({}, next.clickhouse.tables, { [table]: made });
+  store.set(CFG_KEY, next);
+  useConfig(next);
+  const n = Object.keys(made.columns).length;
+  toast(`${table} : ${n} colonne${n > 1 ? 's' : ''} connue${n > 1 ? 's' : ''}`);
+}
+function dropMapping() {
+  const table = (S.dsl.res && S.dsl.res.table) || cfg.clickhouse.default_table;
+  const next = clone(cfg);
+  delete next.clickhouse.tables[table];
+  store.set(CFG_KEY, next);
+  useConfig(next);
+}
+function setupMapping() {
+  const view = $('#view-dsl');
+  const file = $('[data-role="map-file"]', view);
+  view.addEventListener('click', e => {
+    const b = e.target.closest('[data-act^="map-"]');
+    if (!b) return;
+    if (b.dataset.act === 'map-open') openMapping();
+    else if (b.dataset.act === 'map-file') file.click();
+    else if (b.dataset.act === 'map-drop') dropMapping();
+    else if (b.dataset.act === 'map-close') {
+      S.dsl.mapping = null;
+      render('dsl');
+    }
+  });
+  view.addEventListener('submit', e => {
+    if (!e.target.matches('.map-add')) return;
+    e.preventDefault();
+    applyMapping($('textarea', e.target).value);
+  });
+  // Une réponse collée en entier s’applique aussitôt
+  view.addEventListener('paste', e => {
+    if (!e.target.closest('.map-add')) return;
+    e.stopPropagation();
+    const t = (e.clipboardData && e.clipboardData.getData('text')) || '';
+    if (!/"(?:mappings|properties)"/.test(t)) return;
+    e.preventDefault();
+    applyMapping(t);
+  });
+  file.addEventListener('change', async () => {
+    const [f] = await readFiles(file.files);
+    file.value = '';
+    if (f) applyMapping(f.text);
+  });
+}
 function emptyState(kind) {
   const ex = EXAMPLES[kind];
   return `<div class="empty"><strong>${BENCH[kind].empty}</strong>
@@ -664,10 +777,17 @@ function emptyState(kind) {
     <div class="row">${ex.map((e, i) => `<button class="btn" type="button" data-load-example="${i}">${esc(e.title)}</button>`).join('')}</div></div>`;
 }
 const LEVEL = { err: 'À reprendre', warn: 'À vérifier', opt: 'Optimisation', info: 'Information' };
+const noteItem = n =>
+  `<li class="note ${n.level}"><span class="note-kind">${LEVEL[n.level]}</span><h2>${esc(n.title)}</h2>${n.detail ? `<p>${esc(n.detail)}</p>` : ''}${n.where && n.where.length ? `<p class="kb-where">${n.where.length > 1 || /›/.test(n.where[0]) || !/\d/.test(n.where[0]) ? 'Concerne : ' : ''}${esc(n.where.join(' ; '))}</p>` : ''}${n.code ? `<pre class="code boxed">${hl(n.code, /^(ALTER|--|PARTITION)/.test(n.code) ? 'sql' : 'vrl')}</pre>` : ''}</li>`;
+// Ce qui demande une action d’abord ; informations et conseils repliés, sauf s’il n’y a qu’eux
 function notesHTML(notes) {
   if (!notes.length)
-    return '<div class="empty"><strong>Aucune remarque</strong><span>La traduction est directe, sans approximation.</span></div>';
-  return `<ul class="notes">${notes.map(n => `<li class="note ${n.level}"><span class="note-kind">${LEVEL[n.level]}</span><h2>${esc(n.title)}</h2>${n.detail ? `<p>${esc(n.detail)}</p>` : ''}${n.code ? `<pre class="code boxed">${hl(n.code, /^(ALTER|--|PARTITION)/.test(n.code) ? 'sql' : 'vrl')}</pre>` : ''}</li>`).join('')}</ul>`;
+    return '<div class="empty"><strong>Aucune remarque</strong><span>Traduction directe, sans approximation.</span></div>';
+  const todo = actionsOf(notes);
+  const rest = notes.filter(n => !todo.includes(n));
+  const list = l => `<ul class="notes">${l.map(noteItem).join('')}</ul>`;
+  if (!todo.length) return `<p class="notes-none">Rien à vérifier. Pour information :</p>${list(rest)}`;
+  return `${list(todo)}${rest.length ? `<details class="notes-more"><summary>${rest.length} information${rest.length > 1 ? 's' : ''} et conseil${rest.length > 1 ? 's' : ''}</summary>${list(rest)}</details>` : ''}`;
 }
 function anatomyHTML(r) {
   const h = r.human;
@@ -1182,10 +1302,35 @@ window.addEventListener('drop', e => {
 });
 
 /* ---------- Configuration ---------- */
+// Trois réglages changent vraiment le SQL : la table, le schéma, le fuseau. Le reste est replié.
 const CFG_FORM = [
   {
+    essential: true,
+    title: 'L’essentiel',
+    intro: 'La table, ses colonnes et le fuseau : ce qui change le SQL. Le mapping s’ajoute aussi depuis Requêtes.',
+    fields: [
+      ['clickhouse.default_table', 'Table par défaut', 'text'],
+      ['clickhouse.time_field', 'Colonne temporelle', 'text', 'Tri par défaut des documents.'],
+      [
+        'clickhouse.timezone',
+        'Fuseau du serveur',
+        'text',
+        'UTC si le serveur et les colonnes de date sont en UTC. Vide : le SQL précise « UTC » dans chaque calcul de date, comme le fait Elasticsearch.'
+      ]
+    ],
+    maps: [
+      ['clickhouse.index_mapping', 'Index ou motif Elasticsearch', 'Table ClickHouse', 'Correspondance index → table'],
+      [
+        'clickhouse.columns',
+        'Colonne ClickHouse',
+        'Type, par exemple Nullable(String)',
+        'Types des colonnes : champs facultatifs (Nullable), multivalués (Array), entiers et dates'
+      ]
+    ]
+  },
+  {
     title: 'ClickHouse',
-    intro: 'Utilisé pour résoudre les tables cibles, renommer les champs et générer les commandes de vérification.',
+    intro: 'Connexion, écriture par Vector et forme du SQL généré.',
     fields: [
       ['clickhouse.endpoint', 'Endpoint HTTP(S)', 'text', 'Port 8443 en TLS, 8123 en clair.'],
       ['clickhouse.database', 'Base de données', 'text'],
@@ -1198,15 +1343,7 @@ const CFG_FORM = [
         'Compte qui a INSERT, pour vector.elasticsearch_output: clickhouse. Vide : l’utilisateur ci-dessus.'
       ],
       ['clickhouse.sink_password', 'Mot de passe d’écriture', 'text', 'Gardez ${CLICKHOUSE_SINK_PASSWORD}.'],
-      ['clickhouse.default_table', 'Table par défaut', 'text'],
       ['clickhouse.cluster', 'Cluster (optionnel)', 'text', 'Pour cibler des tables Distributed.'],
-      ['clickhouse.time_field', 'Colonne temporelle', 'text', 'Tri par défaut des documents.'],
-      [
-        'clickhouse.timezone',
-        'Fuseau du serveur',
-        'text',
-        'UTC si le serveur et les colonnes de date sont en UTC. Vide : le SQL précise « UTC » dans chaque calcul de date, comme le fait Elasticsearch.'
-      ],
       [
         'clickhouse.composite_mode',
         'Agrégations composite',
@@ -1235,16 +1372,7 @@ const CFG_FORM = [
         'Séparés par des virgules. Recherche par tokens (hasToken).'
       ]
     ],
-    maps: [
-      ['clickhouse.index_mapping', 'Index ou motif Elasticsearch', 'Table ClickHouse', 'Correspondance index → table'],
-      ['clickhouse.field_mapping', 'Champ Elasticsearch', 'Colonne ClickHouse', 'Renommage des champs'],
-      [
-        'clickhouse.columns',
-        'Colonne ClickHouse',
-        'Type, par exemple Nullable(String)',
-        'Types des colonnes : champs facultatifs (Nullable), multivalués (Array), entiers et dates'
-      ]
-    ],
+    maps: [['clickhouse.field_mapping', 'Champ Elasticsearch', 'Colonne ClickHouse', 'Renommage des champs']],
     toggles: [
       [
         'clickhouse.empty_as_missing',
@@ -1384,9 +1512,11 @@ const setPath = (o, p, v) => {
   const last = ks.pop();
   ks.reduce((a, k) => (a[k] = a[k] || {}), o)[last] = v;
 };
+// Sections avancées ouvertes : gardées quand le formulaire est redessiné
+const CFG_OPEN = new Set();
 function renderConfigForm() {
   $('#cfg-form').innerHTML = CFG_FORM.map(
-    sec => `<section class="form-section"${sec.id ? ` id="cfg-${sec.id}"` : ''}><h2>${sec.title}</h2><p>${sec.intro}</p>
+    sec => `${sec.essential ? '<section class="form-section">' : `<details class="form-section"${sec.id ? ` id="cfg-${sec.id}"` : ''}${CFG_OPEN.has(sec.title) ? ' open' : ''} data-section="${sec.title}"><summary>`}<h2>${sec.title}</h2>${sec.essential ? '' : '</summary>'}<p>${sec.intro}</p>
     ${sec.toggles ? `<div class="toggles">${sec.toggles.map(([p, t, d]) => `<label class="toggle"><input type="checkbox" data-path="${p}" ${getPath(cfg, p) ? 'checked' : ''}><div><b>${t}</b><span>${d}</span></div></label>`).join('')}</div>` : ''}
     <div class="fields">${sec.fields
       .map(([p, label, type, help, opts]) => {
@@ -1415,7 +1545,7 @@ function renderConfigForm() {
       )
       .join('')}
     ${sec.id === 'aih' ? aihConfigRow() : ''}
-  </section>`
+  ${sec.essential ? '</section><h2 class="cfg-more">Avancé</h2>' : '</details>'}`
   ).join('');
   renderConfigPreview();
 }
@@ -1425,6 +1555,13 @@ const aihConfigRow = () =>
   SERVER_CFG
     ? '<div class="aih-testrow"><button class="btn" type="button" data-act="aih-test">Tester la connexion</button><small data-role="aih-said">Le diagnostic est celui du service : sa configuration, pas celle de cette page.</small></div><pre class="aih-diag" data-role="aih-diag" hidden></pre>'
     : '<p class="help">Fichier HTML autonome : AI help passe par le service (passerelle serve). Configurez ici la section ai_help à exporter.</p>';
+// Déplie une section des réglages et y mène
+function openSection(id) {
+  const sec = $(`#cfg-${id}`);
+  if (!sec) return;
+  sec.open = true;
+  sec.scrollIntoView({ block: 'start' });
+}
 const mapRow = (k, v, a, b) =>
   `<div class="map-row"><input value="${esc(k)}" aria-label="${a}" placeholder="${a}" spellcheck="false"><span class="arrow" aria-hidden="true">→</span><input value="${esc(v)}" aria-label="${b}" placeholder="${b}" spellcheck="false"><button class="icon-btn" type="button" data-del-map aria-label="Supprimer la correspondance">×</button></div>`;
 function readMaps() {
@@ -2030,6 +2167,8 @@ function renderTools() {
   $$('[data-tool]', view).forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === st.tool));
   // Kibana a son propre banc ; les autres outils se partagent le banc générique
   const kb = t.bench === 'kibana';
+  $('h1', view).textContent = kb ? 'Tableaux de bord Kibana' : 'Grafana, Watcher, schéma et analyseurs';
+  $('[data-role="tool-seg"]', view).hidden = kb;
   $('#kb', view).hidden = !kb;
   $('#tools-bench', view).hidden = kb;
   $('[data-role="file"]', view).accept = kb ? '.ndjson,.json,.txt' : '';
@@ -2111,6 +2250,7 @@ function setupTools() {
     }
   );
   $('[data-role="tool-seg"]', view).innerHTML = Object.entries(TOOLS)
+    .filter(([, t]) => !t.bench)
     .map(([k, t]) => `<button type="button" data-tool="${k}" aria-pressed="false">${esc(t.label)}</button>`)
     .join('');
   // L’en-tête (exemples, ouverture de fichiers) sert tous les outils : pour Kibana, il alimente le banc Kibana
@@ -2124,12 +2264,6 @@ function setupTools() {
     if (!e) return;
     st.texts[st.tool] = e.text;
     st.ed.value = e.text;
-    runTool();
-  };
-  const pick = k => {
-    st.tool = k;
-    store.set('tool', k);
-    st.ed.value = st.texts[k] || '';
     runTool();
   };
   const sel = $('[data-act="example"]', view);
@@ -2156,7 +2290,7 @@ function setupTools() {
     if (e.target.closest('#kb')) return; // le banc Kibana a ses propres gestionnaires (setupKibana)
     const t = e.target.closest('[data-tool],[data-tab],[data-load-example],[data-act="clear"]');
     if (!t) return;
-    if (t.dataset.tool) pick(t.dataset.tool);
+    if (t.dataset.tool) pickTool(t.dataset.tool);
     else if (t.dataset.tab) {
       st.tab[st.tool] = t.dataset.tab;
       renderTools();
@@ -2619,19 +2753,20 @@ function renderKbOut(view) {
   const list = kbTabs(sel);
   const tab = kbTab(sel);
   const notes = kbNotes(sel);
-  const nErr = notes.filter(n => n.level === 'err').length;
+  const actions = actionsOf(notes);
+  const nErr = actions.filter(n => n.level === 'err').length;
   tabs.hidden = false;
   tabs.innerHTML = list
     .map(
       ([id, label]) =>
-        `<button class="tab" role="tab" type="button" data-tab="${id}" aria-selected="${tab === id}">${label}${id === 'notes' && notes.length ? `<span class="badge ${nErr ? 'err' : ''}">${notes.length}</span>` : ''}</button>`
+        `<button class="tab" role="tab" type="button" data-tab="${id}" aria-selected="${tab === id}">${label}${id === 'notes' && actions.length ? `<span class="badge ${nErr ? 'err' : ''}">${actions.length}</span>` : ''}</button>`
     )
     .join('');
   $('#kb').classList.toggle('kb-wide', st.wide && tab === 'board');
   if (tab === 'board') out.innerHTML = kbBoardHTML(sel, out.clientWidth - 24);
   else if (tab === 'sql') out.innerHTML = kbQueriesHTML(sel, 'sql');
   else if (tab === 'dsl') out.innerHTML = kbQueriesHTML(sel, 'dsl');
-  else if (tab === 'notes') out.innerHTML = kbNotesHTML(notes);
+  else if (tab === 'notes') out.innerHTML = notesHTML(notes);
   else if (tab === 'anatomy') out.innerHTML = kbAnatomyHTML(sel);
   else if (tab === 'synth') out.innerHTML = mdHTML(kbSynthesisMD(st.inv));
 }
@@ -2746,11 +2881,6 @@ function kbNotes(sel) {
         );
   }
   return [...map.values()].sort((a, b) => KB_RANK[a.level] - KB_RANK[b.level]);
-}
-function kbNotesHTML(notes) {
-  if (!notes.length)
-    return '<div class="empty"><strong>Aucune remarque</strong><span>Traduction directe, sans approximation.</span></div>';
-  return `<ul class="notes">${notes.map(n => `<li class="note ${n.level}"><span class="note-kind">${LEVEL[n.level]}</span><h2>${esc(n.title)}</h2>${n.detail ? `<p>${esc(n.detail)}</p>` : ''}${n.where.length ? `<p class="kb-where">${n.where.length > 1 || /›/.test(n.where[0]) || !/\d/.test(n.where[0]) ? 'Concerne : ' : ''}${esc(n.where.join(' ; '))}</p>` : ''}${n.code ? `<pre class="code boxed">${hl(n.code, /^(ALTER|--|PARTITION)/.test(n.code) ? 'sql' : 'vrl')}</pre>` : ''}</li>`).join('')}</ul>`;
 }
 function kbAnatomyHTML(sel) {
   const x = sel.x;
@@ -3036,7 +3166,7 @@ const ASK_EXAMPLES = INTENT_PHRASES.filter(p => p.ex).map(p => ({
 const ASK_BENCH = { dsl: 'dsl', logs: 'logs', 'ingest-ls': 'ls', 'ingest-es': 'ingest' };
 // L’icône d’une destination : celle de sa section dans la navigation
 const askIcon = id => {
-  const s = $(`.nav-item[data-view="${navOf(intentDestination(id).to.view)}"] svg`);
+  const s = $(`.nav-item[data-view="${id === 'kibana' ? 'kibana' : navOf(intentDestination(id).to.view)}"] svg`);
   return s ? s.outerHTML : '';
 };
 const askTabLabel = (id, tab) => {
@@ -3153,7 +3283,7 @@ function askGo(id, o = {}) {
   if (!d) return;
   const { view, tool, ingestTool, anchor } = d.to;
   if (ingestTool && S.ingestTool !== ingestTool) $(`#view-ingest [data-ingest="${ingestTool}"]`).click();
-  if (tool && S.tools.tool !== tool) $(`#view-tools [data-tool="${tool}"]`).click();
+  if (tool && S.tools.tool !== tool) pickTool(tool);
   if (o.text) {
     if (ASK_BENCH[id]) addFiles(ASK_BENCH[id], [{ name: BENCH[ASK_BENCH[id]].file, text: o.text }]);
     else if (id === 'kibana') addKibanaFiles([{ name: 'export.ndjson', text: o.text }]);
@@ -3172,7 +3302,7 @@ function askGo(id, o = {}) {
     renderKibana();
   }
   show(view);
-  if (anchor) $(`#${anchor}`).scrollIntoView({ block: 'start' });
+  if (anchor) openSection(anchor.replace(/^cfg-/, ''));
   const pane = anchor ? $(`#${anchor}`) : dropPane();
   if (pane) {
     pane.classList.remove('arrive');
@@ -3356,6 +3486,11 @@ function setupHome() {
  */
 // saved : l’archive a été téléchargée ; quitter la page ne perd plus rien
 const LOT = { rows: [], root: '', schema: null, saved: true };
+// Causes d’un fichier : [{ id, level, title }], une fois chacune, pour ranger le lot par ce qui reste à faire
+const kbCauses = inv =>
+  inv.blockers
+    .map(b => ({ id: b.label, level: 'err', title: ucfirst(b.label) }))
+    .concat(actionsOf(inv.entries.flatMap(e => e.queries.flatMap(q => q.notes))));
 const kbVerdict = inv => (inv.entries.length ? worstOf(inv.entries.map(e => e.verdict)) : 'unrecognized');
 // Verdict de chaque fichier du lot. Un gros export Kibana a le sien plus tard, sans bloquer les autres.
 function lotJudge() {
@@ -3363,14 +3498,15 @@ function lotJudge() {
   for (const r of rows) {
     if (!r.kind) continue;
     if (r.kind !== 'kibana' || !isLarge([r.file])) {
-      r.verdict = lotVerdict(r.kind, r.file);
+      Object.assign(r, lotVerdict(r.kind, r.file));
       continue;
     }
     r.verdict = 'pending';
+    r.causes = [];
     inventoryAsync([r.file], cfg).then(
       inv => {
         if (LOT.rows !== rows) return;
-        r.verdict = inv ? kbVerdict(inv) : 'unrecognized';
+        Object.assign(r, inv ? { verdict: kbVerdict(inv), causes: kbCauses(inv) } : { verdict: 'unrecognized' });
         renderLot();
       },
       () => {
@@ -3381,14 +3517,33 @@ function lotJudge() {
   }
 }
 function lotVerdict(kind, f) {
+  const of = r => ({ verdict: verdictOf(r), causes: actionsOf(r.notes) });
   try {
-    if (BENCH[kind]) return verdictOf(translate(kind, f));
-    if (kind === 'kibana') return kbVerdict(kibanaInventory([f.text], cfg, { names: [f.name] }));
+    if (BENCH[kind]) return of(translate(kind, f));
+    if (kind === 'kibana') {
+      const inv = kibanaInventory([f.text], cfg, { names: [f.name] });
+      return { verdict: kbVerdict(inv), causes: kbCauses(inv) };
+    }
     const r = TOOLS[kind].run(f.text);
-    return r.error ? 'unrecognized' : r.verdict || 'review';
+    return { verdict: r.error ? 'unrecognized' : r.verdict || 'review', causes: actionsOf(r.notes) };
   } catch {
-    return 'unrecognized';
+    return { verdict: 'unrecognized', causes: [] };
   }
+}
+// Le même manque dans vingt fichiers se règle une fois : les causes, de la plus répandue à la plus rare
+const LOT_CAUSES = 5;
+function lotCausesHTML() {
+  const causes = batchCauses(LOT.rows);
+  if (!causes.length) return '';
+  const fileList = files =>
+    files
+      .slice(0, 3)
+      .map(i => `<button type="button" data-lot-open="${i}">${esc(LOT.rows[i].name)}</button>`)
+      .join('') + (files.length > 3 ? `<span>et ${files.length - 3} autre${files.length > 4 ? 's' : ''}</span>` : '');
+  const item = c =>
+    `<li class="${c.level}"><b>${esc(c.title)}</b><span class="n">${c.files.length} fichier${c.files.length > 1 ? 's' : ''}</span><span class="lot-files">${fileList(c.files)}</span></li>`;
+  const rest = causes.slice(LOT_CAUSES);
+  return `<h2>Par où commencer</h2><ol>${causes.slice(0, LOT_CAUSES).map(item).join('')}</ol>${rest.length ? `<details><summary>${rest.length} autre${rest.length > 1 ? 's' : ''}</summary><ol>${rest.map(item).join('')}</ol></details>` : ''}`;
 }
 function openLot(all, refusedAll) {
   // Un dossier : son nom en titre, retiré des chemins (affichage et archive)
@@ -3449,6 +3604,9 @@ function renderLot() {
   const total = n - counts.skipped || 1;
   $('[data-role="lot-gauge"]', view).innerHTML =
     `<span class="c-ok" style="width:${(100 * counts.ready) / total}%"></span><span class="c-approx" style="width:${(100 * counts.review) / total}%"></span><span class="c-ko" style="width:${(100 * (counts.todo + counts.unrecognized)) / total}%"></span>`;
+  const causes = $('[data-role="lot-causes"]', view);
+  causes.innerHTML = lotCausesHTML();
+  causes.hidden = !causes.innerHTML;
   $('[data-role="lot-rows"]', view).innerHTML = LOT.rows
     .map((r, i) =>
       r.kind
@@ -3483,7 +3641,7 @@ function lotOpen(i) {
   if (S.tools.tool === k && k !== 'kibana') {
     S.tools.ed.value = r.file.text;
     runTool();
-  } else $(`#view-tools [data-tool="${k}"]`).click();
+  } else pickTool(k);
   show('tools');
 }
 // L’archive du lot : un dossier par section (ses traductions, ses remarques), le rapport, la configuration
@@ -3566,15 +3724,32 @@ const APP = {
   zip: makeZip,
   save: saveFile
 };
-const VIEWS = ['home', 'dsl', 'logs', 'ingest', 'tools', 'config', 'api', 'arch', 'lot'];
+const VIEWS = ['home', 'kibana', 'dsl', 'logs', 'ingest', 'tools', 'config', 'api', 'arch', 'lot'];
 // L’entrée de navigation d’une vue : l’architecture est sous « Docs », un lot vient de l’accueil
+// Kibana et « Autres sources » partagent une vue : l’outil choisi dit laquelle des deux entrées est ouverte
 const NAV_OF = { arch: 'api', lot: 'home' };
-const navOf = view => NAV_OF[view] || view;
+const navOf = view => (view === 'tools' && S.tools.tool === 'kibana' ? 'kibana' : NAV_OF[view] || view);
+// Ouvre l’une des deux entrées ; « Autres » reprend le dernier outil qui n’est pas Kibana
+function pickTool(k) {
+  const st = S.tools;
+  st.tool = k;
+  if (k !== 'kibana') store.set('tool', k);
+  st.ed.value = st.texts[k] || '';
+  runTool();
+}
+const otherTool = () => {
+  const k = store.get('tool', 'grafana');
+  return TOOLS[k] && k !== 'kibana' ? k : 'grafana';
+};
 // history : 'push' (défaut), 'replace' ou 'none'. L’adresse suit la section (#dsl, #tools…) : le bouton Précédent du
 // navigateur ramène à l’accueil après un aiguillage, et un lien peut ouvrir une section précise
 function show(view, history = 'push') {
   // Un lot n’existe que le temps de la session : une adresse #lot sans lot mène à l’accueil
   if (view === 'lot' && !LOT.rows.length) view = 'home';
+  if (view === 'kibana') {
+    if (S.tools.tool !== 'kibana') pickTool('kibana');
+    view = 'tools';
+  }
   S.view = view;
   store.set('view', view);
   $$('.view').forEach(v => (v.hidden = v.id !== `view-${view}`));
@@ -3583,9 +3758,10 @@ function show(view, history = 'push') {
       ? b.setAttribute('aria-current', 'page')
       : b.removeAttribute('aria-current')
   );
-  if (history !== 'none' && location.hash !== `#${view}`)
+  const hash = view === 'tools' ? navOf(view) : view;
+  if (history !== 'none' && location.hash !== `#${hash}`)
     try {
-      window.history[history === 'replace' ? 'replaceState' : 'pushState'](null, '', `#${view}`);
+      window.history[history === 'replace' ? 'replaceState' : 'pushState'](null, '', `#${hash}`);
     } catch {
       /* adresse non modifiable (aperçu dans un cadre) */
     }
@@ -3792,6 +3968,14 @@ function setupLogs() {
 function setupConfig() {
   renderConfigForm();
   const form = $('#cfg-form');
+  form.addEventListener(
+    'toggle',
+    e => {
+      const { section } = e.target.dataset;
+      if (section) CFG_OPEN[e.target.open ? 'add' : 'delete'](section);
+    },
+    true
+  );
   form.addEventListener('input', e => {
     const el = e.target;
     if (el.dataset.path) {
@@ -3903,7 +4087,12 @@ document.addEventListener('click', e => {
   const c = e.target.closest('[data-copy-raw]');
   if (c) copyText(c.getAttribute('data-copy-raw'), 'Code');
 });
-$$('.nav-item').forEach(b => b.addEventListener('click', () => show(b.getAttribute('data-view'))));
+// Aller à une section depuis le menu ou l’adresse
+function goTo(view, history) {
+  if (view === 'tools' && S.tools.tool === 'kibana') pickTool(otherTool());
+  show(view, history);
+}
+$$('.nav-item').forEach(b => b.addEventListener('click', () => goTo(b.getAttribute('data-view'))));
 document.addEventListener('click', e => {
   const d = e.target.closest('[data-doc]');
   if (d && d.getAttribute('aria-pressed') !== 'true') show(d.getAttribute('data-doc'));
@@ -3918,7 +4107,7 @@ $('.brand').addEventListener('keydown', e => {
 });
 window.addEventListener('popstate', () => {
   const v = location.hash.slice(1);
-  show(VIEWS.includes(v) ? v : 'home', 'none');
+  goTo(VIEWS.includes(v) ? v : 'home', 'none');
 });
 window.addEventListener('resize', () => {
   const k = S.view === 'ingest' ? S.ingestTool : S.view;
@@ -3936,6 +4125,7 @@ setupLogs();
 setupIngest();
 setupKibana();
 setupTools();
+setupMapping();
 setupConfig();
 setupConfigLock();
 setupHome();
@@ -3944,12 +4134,6 @@ run('dsl');
 run('ls');
 run('ingest');
 run('logs');
-// La section « Kibana » est devenue l’outil Kibana d’« Autres sources » : une vue mémorisée par une version précédente y mène
-if (S.view === 'kibana') {
-  S.view = 'tools';
-  S.tools.tool = 'kibana';
-  store.set('tool', 'kibana');
-}
 // La section « Pipelines » est devenue l’outil Logstash d’« Ingestion » : une vue mémorisée par une version précédente y mène
 if (S.view === 'ls') {
   S.view = 'ingest';
@@ -3960,7 +4144,7 @@ if (S.view === 'ls') {
 // L’arrivée se fait sur l’accueil, sauf adresse qui désigne une section (#dsl, #tools…)
 {
   const v = location.hash.slice(1);
-  show(VIEWS.includes(v) ? v : 'home', 'replace');
+  goTo(VIEWS.includes(v) ? v : 'home', 'replace');
 }
 // Téléchargement classique par le navigateur (page servie par le binaire ou ouverte en local)
 downloads = {
