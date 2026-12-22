@@ -1,5 +1,4 @@
 -- Couverture : 9 directs, 0 à vérifier, 0 à reprendre
--- À vérifier : Schéma des colonnes non fourni
 
 -- Agrégation par_service
 SELECT
@@ -11,7 +10,8 @@ WHERE timestamp >= now() - INTERVAL 24 HOUR
   AND timestamp <= now()
   AND http.response.status_code >= 500
   AND service.name IN ('checkout', 'payment', 'cart')
-  AND env != 'staging'
+  AND (env != 'staging' OR env IS NULL)
+  AND isNotNull(service.name)
 GROUP BY par_service
 ORDER BY doc_count DESC, par_service ASC
 LIMIT 10;
@@ -26,12 +26,13 @@ WITH
           AND timestamp <= now()
           AND http.response.status_code >= 500
           AND service.name IN ('checkout', 'payment', 'cart')
-          AND env != 'staging'
+          AND (env != 'staging' OR env IS NULL)
     ),
     top_par_service AS (
         SELECT
             service.name AS par_service
         FROM base
+        WHERE isNotNull(service.name)
         GROUP BY par_service
         ORDER BY count() DESC, par_service ASC
         LIMIT 10
@@ -44,6 +45,7 @@ SELECT
     avgOrNull(latency_ms) AS latence_moy,
     sum(count()) OVER (PARTITION BY par_service) AS par_service_doc_count
 FROM base
-WHERE service.name IN (SELECT par_service FROM top_par_service)
+WHERE isNotNull(service.name)
+  AND service.name IN (SELECT par_service FROM top_par_service)
 GROUP BY par_service, par_heure
 ORDER BY par_service_doc_count DESC, par_service, par_heure ASC WITH FILL STEP INTERVAL 1 HOUR;

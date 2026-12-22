@@ -387,6 +387,24 @@ export function columnType(cfg, table, column) {
   const raw = qualified !== undefined ? qualified : columns[column];
   return raw === undefined || raw === null || raw === '' ? null : parseColumnType(raw);
 }
+// Champs que la convention ECS déclare multivalués
+export const ECS_ARRAYS = new Set([
+  'tags',
+  'event.category',
+  'event.type',
+  'related.hash',
+  'related.hosts',
+  'related.ip',
+  'related.user',
+  'host.ip',
+  'host.mac',
+  'process.args',
+  'threat.tactic.id',
+  'threat.technique.id',
+  'vulnerability.category',
+  'user.roles',
+  'file.attributes'
+]);
 export const hasSchema = cfg => isObj(cfg.clickhouse.columns) && Object.keys(cfg.clickhouse.columns).length > 0;
 
 // Profondeur d’imbrication d’une valeur JSON, mesurée sans récursion

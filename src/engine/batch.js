@@ -101,6 +101,25 @@ export function batchUnique(files) {
   });
 }
 
+/*
+ * Configuration d’un lot qui apporte ses mappings : les tables et colonnes qu’ils décrivent s’ajoutent à celles de la
+ * page. profiles : ce que rend schemaFromElastic. Un motif du lot, plus précis, passe avant ceux de la configuration ;
+ * une table déjà décrite par la configuration garde sa description. Rend null si les mappings n’apportent rien.
+ */
+export function batchConfig(cfg, profiles) {
+  const ch = (profiles && profiles.clickhouse) || {};
+  const known = cfg.clickhouse.tables || {};
+  const added = Object.entries(ch.tables || {}).filter(([name]) => !known[name]);
+  if (!added.length) return null;
+  const out = JSON.parse(JSON.stringify(cfg));
+  out.clickhouse.tables = Object.assign({}, known, Object.fromEntries(added));
+  out.clickhouse.index_mapping = Object.assign({}, ch.index_mapping, cfg.clickhouse.index_mapping);
+  return {
+    cfg: out,
+    tables: added.map(([name, t]) => ({ name, columns: Object.keys(t.columns || {}).length }))
+  };
+}
+
 const VERDICT_LABEL = {
   ready: 'prêt',
   review: 'à vérifier',

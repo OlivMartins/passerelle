@@ -1,5 +1,6 @@
 /* Passerelle — interface */
 import {
+  batchConfig,
   anReport,
   BATCH_LIMITS,
   BATCH_SECTIONS,
@@ -1461,17 +1462,21 @@ function setupConfigLock() {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       BASE_CFG = mergeConfig(DEFAULT_CONFIG, j);
-      cfg = mergeConfig(BASE_CFG, {});
       form.hidden = true;
-      renderConfigForm();
-      for (const k of ['dsl', 'ls', 'ingest', 'logs']) run(k);
-      runKibana();
+      useConfig(mergeConfig(BASE_CFG, {}));
       toast('Configuration du service chargée');
     } catch (err) {
       toast(`Configuration non chargée : ${err.message}`, 5000);
       field.select();
     }
   });
+}
+// Configuration en vigueur dans l’onglet, sans l’enregistrer dans le navigateur
+function useConfig(next) {
+  cfg = next;
+  renderConfigForm();
+  for (const k of ['dsl', 'ls', 'ingest', 'logs']) run(k);
+  runKibana();
 }
 function importConfig(f) {
   try {
@@ -3211,7 +3216,7 @@ function setupHome() {
  * traduit), et la vue Lot donne un verdict par fichier et une seule archive, un dossier par section et un rapport.
  * Un passerelle.yaml dans un lot n’est pas importé : la configuration se change sur sa page, explicitement.
  */
-const LOT = { rows: [], root: '' };
+const LOT = { rows: [], root: '', schema: null };
 function lotVerdict(kind, f) {
   try {
     if (BENCH[kind]) return verdictOf(translate(kind, f));
@@ -3243,6 +3248,16 @@ function openLot(all, refusedAll) {
     if (k === 'tools') k = S.tools.tool;
     (groups[k] = groups[k] || []).push(f);
     rows.push({ name: f.name, kind: k, file: f });
+  }
+  // Les mappings du lot disent le type des colonnes : ils servent aussitôt à ses requêtes, et la vue Lot le dit
+  LOT.schema = null;
+  if (groups.schema) {
+    const r = schemaFromElastic(groups.schema.map(f => schemaText(f.text)).join('\n'), cfg, {});
+    const made = r.error || r.empty ? null : batchConfig(cfg, r.profiles);
+    if (made) {
+      LOT.schema = { tables: made.tables, before: cfg };
+      useConfig(made.cfg);
+    }
   }
   // Chaque fichier entre aussi dans sa section ; un outil d’« Autres sources » ne garde que le dernier
   for (const [k, list] of Object.entries(groups)) {
@@ -3280,6 +3295,11 @@ function renderLot() {
         : `<tr class="skipped"><td class="mono">${esc(r.name)}</td><td colspan="2">Écarté : ${esc(r.reason)}</td><td></td></tr>`
     )
     .join('');
+  const box = $('[data-role="lot-schema"]', view);
+  box.hidden = !LOT.schema;
+  if (LOT.schema)
+    $('span', box).innerHTML =
+      `<b>Schéma du lot appliqué :</b> ${LOT.schema.tables.map(t => `<code>${esc(t.name)}</code> (${t.columns} colonne${t.columns > 1 ? 's' : ''})`).join(', ')}. Les traductions suivent le type réel des colonnes.`;
   $('[data-act="lot-zip"]', view).disabled = !LOT.rows.some(r => r.kind);
 }
 // Ouvre un fichier du lot dans sa section
@@ -3348,7 +3368,12 @@ function setupLot() {
     if (!b) return;
     if (b.dataset.lotOpen !== undefined) lotOpen(+b.dataset.lotOpen);
     else if (b.dataset.act === 'lot-zip') lotZip();
-    else if (b.dataset.act === 'lot-home') show('home');
+    else if (b.dataset.act === 'lot-schema-off') {
+      useConfig(LOT.schema.before);
+      LOT.schema = null;
+      for (const r of LOT.rows) if (r.kind) r.verdict = lotVerdict(r.kind, r.file);
+      renderLot();
+    } else if (b.dataset.act === 'lot-home') show('home');
   });
 }
 

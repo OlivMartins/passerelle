@@ -9,10 +9,14 @@ import {
   BATCH_LIMITS,
   BATCH_SECTIONS,
   batchBinary,
+  batchConfig,
   batchReport,
   batchSafeName,
   batchSkip,
-  batchUnique
+  batchUnique,
+  DEFAULT_CONFIG,
+  schemaFromElastic,
+  translateDSL
 } from '../../src/engine/index.js';
 
 let failures = 0;
@@ -102,6 +106,26 @@ check(
     markdown
   );
   check(/aucun de ces fichiers n’a quitté le poste/.test(markdown), 'rapport : rien n’a quitté le poste');
+}
+// Mappings d’un lot : ils décrivent les tables des autres fichiers, sans rien retirer à la configuration
+{
+  const mapping = 'PUT /logs-app\n{"mappings":{"properties":{"@timestamp":{"type":"date"},"user":{"type":"keyword"}}}}';
+  const { profiles } = schemaFromElastic(mapping, DEFAULT_CONFIG, {});
+  const made = batchConfig(DEFAULT_CONFIG, profiles);
+  const ask = cfg =>
+    translateDSL('{"query":{"exists":{"field":"user"}}}', cfg, { index: 'logs-app' }).notes.some(n =>
+      /Schéma des colonnes non fourni/.test(n.title)
+    );
+  check(
+    made && made.tables.length === 1 && ask(DEFAULT_CONFIG) && !ask(made.cfg),
+    'mapping du lot : ses requêtes connaissent le type des colonnes',
+    JSON.stringify(made && made.tables)
+  );
+  check(
+    Object.keys(DEFAULT_CONFIG.clickhouse.index_mapping).every(k => k in made.cfg.clickhouse.index_mapping),
+    'mapping du lot : la correspondance d’index de la configuration reste'
+  );
+  check(batchConfig(made.cfg, profiles) === null, 'mapping du lot : une table déjà décrite garde sa description');
 }
 check(
   Object.values(BATCH_SECTIONS).every(s => /^[a-z]+$/.test(s.dir)),

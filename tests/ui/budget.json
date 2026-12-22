@@ -1,4 +1,4 @@
 {
-  "max_bytes": 1513000,
-  "reason": "1.10.0 (1 379 616 o) + 130 Ko : l’accueil (49 Ko), le dépôt, le collage et la vue Lot (19 Ko), l’amorce d’AI help et sa part dans le moteur (4 Ko), moins l’épuration de la page (−6 Ko), et le rendu des tableaux de bord Kibana (lecture de la disposition et des formes, graphiques SVG, données fictives, onglet Rendu : 57 Ko), et les échappements et le chargement de la configuration par jeton (4 Ko) ; le module d’AI help reste servi à part (/ui/aihelp.js)"
+  "max_bytes": 1516000,
+  "reason": "1.10.0 (1 379 616 o) + 130 Ko : l’accueil (49 Ko), le dépôt, le collage et la vue Lot (19 Ko), l’amorce d’AI help et sa part dans le moteur (4 Ko), moins l’épuration de la page (−6 Ko), et le rendu des tableaux de bord Kibana (lecture de la disposition et des formes, graphiques SVG, données fictives, onglet Rendu : 57 Ko), et les échappements et le chargement de la configuration par jeton (4 Ko), le schéma du lot (3 Ko) ; le module d’AI help reste servi à part (/ui/aihelp.js)"
 }
