@@ -50,19 +50,19 @@ const call = (method, path, body) =>
     req.end(body);
   });
 const sleep = ms => new Promise(ok => setTimeout(ok, ms));
-// Mémoire résidente du service et de ses processus fils (Linux)
+// Mémoire résidente du service, puis de ses processus fils, en Mio (Linux)
 function memory() {
   try {
     const children = readFileSync(`/proc/${service.pid}/task/${service.pid}/children`, 'utf8').trim().split(' ');
-    return [service.pid, ...children.filter(Boolean)].reduce((sum, pid) => {
+    return [service.pid, ...children.filter(Boolean)].map(pid => {
       try {
-        return sum + Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))[1]) / 1024;
+        return Math.round(Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))[1]) / 1024);
       } catch {
-        return sum;
+        return 0;
       }
-    }, 0);
+    });
   } catch {
-    return 0;
+    return [];
   }
 }
 
@@ -85,6 +85,7 @@ try {
   for (const format of ['csv', 'json']) {
     const latencies = [];
     let peak = 0;
+    let parts = [];
     let done = false;
     const start = Date.now();
     const pending = call('POST', `/v1/inventory/kibana?format=${format}`, body).finally(() => {
@@ -94,7 +95,9 @@ try {
       const t = performance.now();
       await call('GET', '/healthz');
       latencies.push(performance.now() - t);
-      peak = Math.max(peak, memory());
+      const now = memory();
+      const total = now.reduce((a, b) => a + b, 0);
+      if (total > peak) [peak, parts] = [total, now];
       await sleep(20);
     }
     const r = await pending;
@@ -112,7 +115,11 @@ try {
       `${name} : /healthz répond pendant le calcul`,
       `${latencies.length} sondages, p99 ${Math.round(p99)} ms, pire ${Math.round(worst)} ms`
     );
-    check(peak < MEMOIRE_MIO, `${name} : mémoire du service et du calcul`, `pic ${Math.round(peak)} Mio`);
+    check(
+      peak < MEMOIRE_MIO,
+      `${name} : mémoire du service et du calcul`,
+      `pic ${peak} Mio (service ${parts[0]}, calcul ${parts.slice(1).join(' + ')})`
+    );
   }
 } finally {
   service.kill();

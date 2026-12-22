@@ -32,8 +32,10 @@ export function calculMain() {
   process.on('message', async m => {
     if (m.read) return read && read();
     try {
-      const { path, search, body, cfg, accepted } = m;
-      const r = heavyReply(path, search, Buffer.from(body).toString('utf8'), cfg, accepted);
+      const { path, search, cfg, accepted } = m;
+      const input = Buffer.from(m.body).toString('utf8');
+      m.body = null; // les octets ne servent plus : trente Mio de moins pendant le calcul
+      const r = heavyReply(path, search, input, cfg, accepted);
       await send({ head: { status: r.status, headers: r.headers, verdict: r.verdict } });
       for (const piece of r.body) {
         const written = new Promise(ok => {
@@ -71,7 +73,8 @@ export function calculPool({ size = 1, memoryMb = 512, timeoutMs = 100000, queue
     child.proc.kill('SIGKILL');
   };
   function start() {
-    const env = { NODE_OPTIONS: `--max-old-space-size=${memoryMb}` };
+    // Le tas des objets jeunes grandit avec le nombre de cœurs : borné, la mémoire ne dépend plus de la machine
+    const env = { NODE_OPTIONS: `--max-old-space-size=${memoryMb} --max-semi-space-size=16` };
     for (const k of ['PATH', 'TZ', 'LANG', 'LC_ALL', 'SystemRoot']) if (process.env[k]) env[k] = process.env[k];
     const child = { proc: null, job: null, ready: false, idle: null };
     child.proc = spawn(process.execPath, isSea ? ['__calcul'] : [process.argv[1], '__calcul'], {
