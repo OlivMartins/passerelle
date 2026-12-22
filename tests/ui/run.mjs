@@ -1195,6 +1195,7 @@ function unzip(buf) {
           : { content: JSON.stringify({ status: 'ok', code: CODE, assumptions: ['hypothèse de test'] }) }
   });
   const API_TOKEN = 'jeton-aide-ui-5f1e';
+  const PAGE_TOKEN = 'jeton-page-ui-77c2';
   const yaml = join(TMP, 'passerelle.yaml');
   writeFileSync(
     yaml,
@@ -1209,6 +1210,7 @@ ai_help:
 server:
   tokens:
     - { name: aide, token: \${T_AIDE}, scopes: [ai_help] }
+    - { name: page, token: \${T_PAGE}, scopes: [translate] }
 `
   );
   const port = await new Promise(r => {
@@ -1218,7 +1220,13 @@ server:
     });
   });
   const srv = spawn(process.execPath, [BIN, 'serve', '--listen', `127.0.0.1:${port}`], {
-    env: { PATH: process.env.PATH, PASSERELLE_UI: page_, PASSERELLE_CONFIG: yaml, T_AIDE: API_TOKEN },
+    env: {
+      PATH: process.env.PATH,
+      PASSERELLE_UI: page_,
+      PASSERELLE_CONFIG: yaml,
+      T_AIDE: API_TOKEN,
+      T_PAGE: PAGE_TOKEN
+    },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let srvOut = '';
@@ -1259,6 +1267,10 @@ server:
   });
   try {
     await ps.goto(`http://127.0.0.1:${port}/`);
+    // Même schéma que la ligne de commande plus bas : la page le tient du service
+    await ps.fill('#cfg-lock input', PAGE_TOKEN);
+    await ps.press('#cfg-lock input', 'Enter');
+    await ps.waitForSelector('#cfg-lock', { state: 'hidden', timeout: 4000 });
     await ps.click('[data-view="dsl"]');
     await ps.fill('#view-dsl textarea', MLT);
     await ps.waitForTimeout(600);
@@ -1410,6 +1422,36 @@ server:
     await ps.keyboard.press('Escape');
   } catch (e) {
     check(false, 'AI help servi : parcours complet', `${e.message.split('\n')[0]} — ${srvOut.slice(-400)}`);
+  }
+  // Service à jeton : la page dit qu’elle traduit avec les valeurs par défaut, et charge la configuration sur demande
+  {
+    const pc = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    await pc.goto(`http://127.0.0.1:${port}/#config`);
+    const conf = () => pc.locator('#cfg-preview').innerText();
+    const shown = await pc.isVisible('#cfg-lock');
+    const before = await conf();
+    await pc.fill('#cfg-lock input', 'faux');
+    await pc.press('#cfg-lock input', 'Enter');
+    await pc
+      .waitForFunction(() => /non chargée/.test(document.body.innerText), null, { timeout: 4000 })
+      .catch(() => null);
+    const kept = await pc.isVisible('#cfg-lock');
+    await pc.fill('#cfg-lock input', PAGE_TOKEN);
+    await pc.press('#cfg-lock input', 'Enter');
+    await pc.waitForSelector('#cfg-lock', { state: 'hidden', timeout: 4000 }).catch(() => null);
+    const after = await conf();
+    const stored = await pc.evaluate(() => JSON.stringify(Object.assign({}, localStorage)));
+    check(
+      shown &&
+        kept &&
+        !/DateTime64\(3\)/.test(before) &&
+        /DateTime64\(3\)/.test(after) &&
+        !(await pc.isVisible('#cfg-lock')),
+      'page servie : sans jeton, configuration par défaut annoncée ; un bon jeton charge celle du service',
+      `${shown} ${kept} ${after.slice(0, 160)}`
+    );
+    check(!stored.includes(PAGE_TOKEN), 'page servie : le jeton n’est pas gardé dans le navigateur');
+    await pc.close();
   }
   // Accueil servi : quand l’aiguillage local ne trouve rien, AI help est proposé ; le jeton se saisit sous la barre
   {

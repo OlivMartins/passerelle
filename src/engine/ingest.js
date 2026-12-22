@@ -1,5 +1,17 @@
 /* Passerelle — moteur partie 5 : ingest pipelines Elasticsearch → VRL */
-import { dissectRegex, isObj, makeNotes, P_ANG, P_TYPES, ptokens, segName, verdictOf, vq, vraw } from './base.js';
+import {
+  dissectRegex,
+  isObj,
+  makeNotes,
+  oneLine,
+  P_ANG,
+  P_TYPES,
+  ptokens,
+  segName,
+  verdictOf,
+  vq,
+  vraw
+} from './base.js';
 import { compName, isoParse, joda2strf, lsList, uniq, vectorDocument } from './logstash.js';
 import { clickhouseOutput } from './sink.js';
 import { aihHoles, AIH_ANCHOR } from './aihelp/holes.js';
@@ -1441,8 +1453,8 @@ class IngestGen {
   }
   comment(c) {
     String(c)
-      .split('\n')
-      .forEach(l => this.emit('# ' + l));
+      .split(/\r?\n/)
+      .forEach(l => this.emit('# ' + oneLine(l)));
   }
   tmp(base) {
     return `${base}_${++this.t.k}`;

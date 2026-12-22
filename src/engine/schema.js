@@ -1,5 +1,16 @@
 /* Passerelle — moteur : schéma ClickHouse tiré d’Elasticsearch (mappings, modèles d’index, politiques ILM) */
-import { CH_KW, chIdent, chStr, clone, isObj, makeNotes, OTEL_RESOURCE, painlessToSQL, PRESETS } from './base.js';
+import {
+  CH_KW,
+  chComment,
+  chIdent,
+  chStr,
+  clone,
+  isObj,
+  makeNotes,
+  OTEL_RESOURCE,
+  painlessToSQL,
+  PRESETS
+} from './base.js';
 import { globToRe, makeDslCtx, mayBeNull, preprocessDSL } from './dsl.js';
 import { toYAML } from './logstash.js';
 import { aihHolesFromNotes } from './aihelp/holes.js';
@@ -860,7 +871,7 @@ function buildTable(cfg, src, opts) {
   const lines = cols.map(columnSQL).concat(indexes);
   const sql =
     [
-      `-- Table tirée ${src.kind === 'index_template' ? 'du modèle d’index' : src.kind === 'legacy' ? 'du modèle d’index hérité' : 'de l’index'} ${src.name || src.patterns.join(', ')}${src.patterns.length && src.patterns.join(', ') !== src.name ? ` (${src.patterns.join(', ')})` : ''}`,
+      `-- ${chComment(`Table tirée ${src.kind === 'index_template' ? 'du modèle d’index' : src.kind === 'legacy' ? 'du modèle d’index hérité' : 'de l’index'} ${src.name || src.patterns.join(', ')}${src.patterns.length && src.patterns.join(', ') !== src.name ? ` (${src.patterns.join(', ')})` : ''}`)}`,
       `CREATE TABLE IF NOT EXISTS ${table}${cluster}`,
       '(',
       lines.map((l, i) => `    ${l}${i < lines.length - 1 ? ',' : ''}`).join('\n'),
@@ -997,7 +1008,7 @@ function buildOtelTable(cfg, src, opts) {
   ];
   const sql =
     [
-      `-- Table OpenTelemetry (${preset}) pour ${src.name || src.patterns.join(', ')}`,
+      `-- Table OpenTelemetry (${preset}) pour ${chComment(src.name || src.patterns.join(', '))}`,
       `CREATE TABLE IF NOT EXISTS ${table}${cluster}`,
       '(',
       lines.map((l, i) => `    ${l}${i < lines.length - 1 ? ',' : ''}`).join('\n'),

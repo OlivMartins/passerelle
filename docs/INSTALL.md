@@ -1,4 +1,4 @@
-# Passerelle 1.11.1 — Linux x86_64
+# Passerelle 1.11.2 — Linux x86_64
 
 Passerelle traduit les requêtes DSL Elasticsearch en SQL ClickHouse et les pipelines Logstash (Kafka vers Kafka) en configurations Vector. Un seul binaire fournit l’interface web, l’API REST et la ligne de commande. Le moteur Node.js 24 LTS est embarqué : rien d’autre à installer.
 
@@ -35,13 +35,13 @@ SHA256SUMS                     sommes de contrôle
 ## Installation
 
 ```bash
-sha256sum -c passerelle-1.11.1-linux-x86_64.tar.gz.sha256
-tar xzf passerelle-1.11.1-linux-x86_64.tar.gz
-cd passerelle-1.11.1-linux-x86_64
+sha256sum -c passerelle-1.11.2-linux-x86_64.tar.gz.sha256
+tar xzf passerelle-1.11.2-linux-x86_64.tar.gz
+cd passerelle-1.11.2-linux-x86_64
 sudo ./install.sh
 ```
 
-La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.11.1-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
+La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.11.2-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
 
 Le script vérifie l’architecture, la glibc et l’intégrité des fichiers. Il crée ensuite l’utilisateur système `passerelle` et installe `/usr/local/bin/passerelle`, `/etc/passerelle/` et l’unité systemd. Un jeton d’API aléatoire est écrit dans `/etc/passerelle/passerelle.env`, puis le service est démarré.
 
@@ -227,7 +227,7 @@ server {
 }
 ```
 
-L’interface ne contient aucun secret, car la configuration diffusée masque les mots de passe. Elle est donc servie sans jeton. Pour en restreindre l’accès, placez une authentification SSO devant le proxy, par exemple oauth2-proxy.
+L’interface est servie sans jeton, mais, dès qu’un jeton est configuré, **sans la configuration du service** : celle-ci masque les mots de passe, mais nomme des tables, des adresses et des comptes. L’utilisateur la charge depuis la page, avec un jeton de portée `translate`, gardé en mémoire le temps de l’onglet ; sinon, la page traduit avec les valeurs par défaut et le dit. Derrière un proxy de confiance qui transmet l’[identité](#identité-transmise-par-le-reverse-proxy) de l’utilisateur, la page arrive avec sa configuration. Pour restreindre l’accès à la page elle-même, placez une authentification SSO devant le proxy, par exemple oauth2-proxy.
 
 ## Watches d’un cluster
 
@@ -335,6 +335,8 @@ proxy_set_header X-Forwarded-User $remote_user;     # ou $upstream_http_x_auth_r
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 proxy_set_header X-Request-Id $request_id;
 ```
+
+L’identité ouvre aussi la configuration du service dans la page (tables, adresses, comptes). Le proxy doit donc écrire l’en-tête à chaque requête, comme ci-dessus : s’il laissait passer celui du client, n’importe qui se dirait authentifié.
 
 Seuls les pairs listés dans `trusted_proxies` sont crus : leur en-tête d’identité est repris (200 caractères au plus), leur `X-Forwarded-For` donne l’adresse du client (le premier saut, en partant de la droite, qui n’est pas lui-même un proxy de confiance), et leur `X-Request-Id` devient l’identifiant de la requête, celui de leur journal d’accès. Venant de tout autre pair, ces trois en-têtes sont ignorés : l’identifiant du client est gardé à part (`client_request_id`), et l’audit note `identity_untrusted` quand une identité a été refusée. L’identité n’est jamais une preuve d’accès : c’est le jeton qui ouvre les routes.
 

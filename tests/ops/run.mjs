@@ -862,6 +862,24 @@ let dsrv;
     everything.slice(0, 300)
   );
   check(!('server' in (await call(TOK.ci, 'GET', '/v1/config')).json()), '/v1/config n’a pas de section server');
+  // La page ne dit pas sans jeton ce que /v1/config protège (audit de sécurité n° 5)
+  const TABLE = Object.values((await call(TOK.ci, 'GET', '/v1/config')).json().clickhouse.index_mapping)[0];
+  const pageOf = async headers => (await request(dsrv, 'GET', '/', { headers })).body;
+  const configOf = html => JSON.parse(/id="server-config"[^>]*>([^<]*)</.exec(html)[1]);
+  const bare = await pageOf({});
+  check(
+    J(configOf(bare)) === '{}' && /id="server-config" data-locked="1"/.test(bare),
+    'page sans jeton : servie sans la configuration du service'
+  );
+  check(J(configOf(await pageOf(bearer(TOK.ops)))) === '{}', 'page avec un jeton sans la portée translate : idem');
+  check(
+    J(configOf(await pageOf(bearer(TOK.ci)))).includes(J(TABLE)),
+    'page avec un jeton de portée translate : la configuration y est'
+  );
+  check(
+    J(configOf(await pageOf({ 'x-forwarded-user': 'alice' }))) === '{}',
+    'page : un en-tête d’identité sans proxy de confiance n’ouvre rien'
+  );
   r = await request(dsrv, 'GET', '/healthz');
   check(r.status === 200, '/healthz reste ouvert aux sondes sans jeton');
   const started = dsrv.logs().find(l => l.msg === 'exploitation');
@@ -927,6 +945,18 @@ section('E. Identité transmise par le reverse proxy');
     J(line)
   );
   await stop(trusted);
+  // Service à jeton derrière le même proxy : un utilisateur qu’il a authentifié reçoit la page avec sa configuration
+  const sso = await start(
+    Object.assign({ trusted_proxies: ['127.0.0.1'], identity_header: 'X-Forwarded-User' }, tokenServer),
+    tokenEnv
+  );
+  const locked = html => /id="server-config" data-locked="1"/.test(html);
+  check(
+    !locked((await request(sso, 'GET', '/', { headers: { 'x-forwarded-user': 'alice@example.org' } })).body) &&
+      locked((await request(sso, 'GET', '/')).body),
+    'page derrière un proxy de confiance : la configuration part avec une identité, pas sans'
+  );
+  await stop(sso);
 
   const AUDIT_E2 = join(TMP, 'audit-e2.jsonl');
   const untrusted = await start({
@@ -1293,6 +1323,11 @@ section('G. /metrics');
   );
   r = await request(open, 'GET', '/metrics', { headers: { host: 'attaquant.example' } });
   check(r.status === 403, 'sans jeton configuré : /metrics refuse une requête adressée à un autre nom (DNS rebinding)');
+  const bare = async host => !/data-locked/.test((await request(open, 'GET', '/', { headers: { host } })).body);
+  check(
+    (await bare('localhost')) && !(await bare('attaquant.example')),
+    'sans jeton configuré : la page donne sa configuration à localhost, pas à un autre nom (DNS rebinding)'
+  );
   r = await request(open, 'POST', '/metrics', { body: 'x' });
   check(r.status === 405, '/metrics n’accepte que GET');
   await stop(open);

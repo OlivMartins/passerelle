@@ -14,7 +14,7 @@
  * (?P<nom>…), pas de retour arrière (\1) ni d’assertion (?=…) ; \z (fin du texte, sans $ que Vector pourrait prendre
  * pour une variable d’environnement) devient $ côté JavaScript.
  */
-import { isObj, makeNotes, segName, vq, vraw } from './base.js';
+import { isObj, makeNotes, oneLine, segName, vq, vraw } from './base.js';
 import { toTOML, toYAML } from './logstash.js';
 import { AIH_ANCHOR, aihHoles } from './aihelp/holes.js';
 
@@ -269,9 +269,10 @@ function guessYear(p, zone, now) {
 function tsValue(kind, s, zone, now) {
   if (kind === 'epochDec') {
     const m = TS_KINDS.epochDec.re.exec(s);
+    if (!m) return null;
     return new LogTime(BigInt(m[1]) * 1000000000n + BigInt((m[2] || '').padEnd(9, '0')));
   }
-  if (kind === 'epochMicro') return new LogTime(BigInt(s) * 1000n);
+  if (kind === 'epochMicro') return /^-?\d+$/.test(s) ? new LogTime(BigInt(s) * 1000n) : null;
   const p = tsParts(kind, s);
   if (!p) return null;
   const yearless = p.y === null;
@@ -2079,7 +2080,7 @@ export function logToVRL(text, cfg, options) {
       : 'Essai : vector --config <fichier> < echantillon.log',
     'En production : remplacez la source « journaux » (file, kafka, journald, opentelemetry…) et la sortie « sortie »'
   ]
-    .map(l => '# ' + l)
+    .map(l => '# ' + oneLine(l))
     .join('\n');
   const yaml = `${head}\n\n${toYAML(config)}\n`;
   const toml = `${head}\n\n${toTOML(config)}\n`;

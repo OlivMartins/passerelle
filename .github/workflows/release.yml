@@ -45,6 +45,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: L'étiquette porte la version du code
+        run: node scripts/publication.mjs --tag "$TAG"
       - run: npm ci
       - name: Construire le binaire et l'archive
         run: |
