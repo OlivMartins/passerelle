@@ -391,7 +391,7 @@ export function mappingOf(u, known, ecs, hints, series) {
                           ? 'ip'
                           : hint === 'geo_point'
                             ? 'geo_point'
-                            : best.includes('most') && w !== 'str'
+                            : best.includes('most') && w !== 'str' && !(series && /(^|\.)attributes\./.test(f))
                               ? 'double'
                               : 'keyword';
       if (u.counters.has(f) || u.longs.has(f)) type = 'long';

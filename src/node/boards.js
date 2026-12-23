@@ -81,6 +81,9 @@ async function viewRun(q, cfg, win, io, out) {
     if (again.rows && !boardCompareRows(q, es.rows, again.rows, 1e-6).length)
       return { state: 'inconclusive', reason: estimator() };
   }
+  // Un terms réparti sur plusieurs index : Elasticsearch additionne les meilleurs groupes de chacun et annonce sa marge
+  if (diffs.length && es.estimate)
+    return { state: 'inconclusive', reason: fr`Elasticsearch estime ces comptes, à ${es.estimate} près (doc_count_error_upper_bound) ; ClickHouse les compte tous` };
   return { state: diffs.length ? 'different' : 'identical', reason: '', diffs, approx };
 }
 // Une requête ES|QL, avec ce que Kibana y joint : période, filtres du tableau de bord et valeurs de ses contrôles
@@ -121,7 +124,7 @@ async function esqlRun(q, cfg, win, io, out) {
   if (diffs.length && out.es.length >= Math.min(t.limit, out.ch.length)) {
     const wide = translateESQL(q.esql, cfg, { index: q.pattern, filter, vars: q.vars, bindVars: true, time, peers: true });
     const all = wide.statements && (await io.sql(wide.statements[0].sql));
-    if (all && all.rows && boardPeers(r.body.columns, out.es, all.rows, t.limit, t.order, approx ? APPROX : 1e-6)) diffs = [];
+    if (all && all.rows && boardPeers(r.body.columns, out.es, all.rows, t.limit, t.order, approx ? APPROX : fine)) diffs = [];
   }
   if (diffs.length && t.random) return { state: 'inconclusive', reason: fr`SAMPLE tire au hasard, et CATEGORIZE est approché : deux résultats ne se comparent pas ligne à ligne` };
   if (diffs.length && t.unordered) return { state: 'inconclusive', reason: fr`VALUES n’a pas d’ordre : MV_FIRST et MV_LAST rendent l’une ou l’autre de ses valeurs` };

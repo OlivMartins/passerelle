@@ -117,7 +117,8 @@ export function boardEsRows(q, body) {
 export function docRow(sh, row) {
   const read = [...new Set(sh.read || sh.docs)];
   if (read.every(f => f in row)) return row;
-  const values = Object.values(row);
+  // Derniers documents par entité : la clé de l’entité vient en premier, en plus des colonnes demandées
+  const values = Object.entries(row).filter(([k]) => !sh.top || k !== sh.top[0]).map(([, v]) => v);
   return Object.fromEntries(read.map((f, i) => [f, values[i]]));
 }
 /*

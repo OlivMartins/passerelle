@@ -865,7 +865,8 @@ class Query {
     const cited = n => {
       if (!isObj(n)) return;
       // Une mesure compte quand la fonction d’agrégation la lit telle quelle : dans un CASE, elle est calculée avant
-      const direct = n.t === 'call' ? n.args[0] : null;
+      const arg = n.t === 'call' ? n.args[0] : null;
+      const direct = arg && arg.t === 'cast' && /histogram|tdigest/.test(arg.type) ? arg.a : arg;
       if (direct && direct.t === 'field' && !l.cols.has(direct.v) && direct.v !== (this.opts.timeField || '@timestamp')) {
         const v = this.field(l, direct.v);
         if (['int', 'float', 'any', 'hist'].includes(v.t) && !v.arr && !dims.includes(v.sql))

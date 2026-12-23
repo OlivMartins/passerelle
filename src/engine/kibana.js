@@ -2473,6 +2473,12 @@ function controlQueries(entry, controls, o, base, views, cfg, board) {
           null,
           board
         );
+      else if (!c.options.length)
+        entry.issues.push({
+          kind: 'todo',
+          label: fr`contrôle ES|QL « ${title} »`,
+          detail: fr`Ses valeurs viennent d’ES|QL, mais sa requête n’est pas dans l’export : à recréer avec une variable de l’outil cible.`
+        });
       continue;
     }
     // Un type de contrôle que Passerelle ne connaît pas reste visible : jamais perdu en silence
@@ -3142,8 +3148,8 @@ function analyzeDashboard(o, ctx) {
         kit,
         isObj(cfgP.attributes) ? cfgP.attributes.spec : cfgP.spec
       );
-    else if (OTHER_PANELS[type])
-      entries = OTHER_PANELS[type](
+    else if (OTHER_PANELS.has(type))
+      entries = OTHER_PANELS.get(type)(
         synth(type, isObj(cfgP.attributes) ? cfgP.attributes : cfgP, isObj(cfgP.attributes) ? cfgP.attributes.references : null),
         ctx,
         Object.assign(opts, {
@@ -3234,15 +3240,15 @@ const kit = {
   autoStep: seconds => autoInterval(seconds)
 };
 // Panneaux qui portent leurs requêtes hors de Visualize et de Lens, par type (forme enregistrée et forme de l’API)
-const OTHER_PANELS = {
-  map: analyzeMap,
-  custom_content: analyzeCustom,
-  ml_anomaly_swimlane: analyzeSwimlane,
-  aiopsPatternAnalysisEmbeddable: analyzePatterns,
-  aiops_pattern_analysis: analyzePatterns,
-  aiopsLogRateAnalysisEmbeddable: analyzeLogRate,
-  aiops_log_rate_analysis: analyzeLogRate
-};
+const OTHER_PANELS = new Map([
+  ['map', analyzeMap],
+  ['custom_content', analyzeCustom],
+  ['ml_anomaly_swimlane', analyzeSwimlane],
+  ['aiopsPatternAnalysisEmbeddable', analyzePatterns],
+  ['aiops_pattern_analysis', analyzePatterns],
+  ['aiopsLogRateAnalysisEmbeddable', analyzeLogRate],
+  ['aiops_log_rate_analysis', analyzeLogRate]
+]);
 const STATIC_PANELS = new Set(['links', 'image']);
 // Contrôle posé comme un panneau : sa liste de valeurs
 const CONTROL_PANELS = new Set(['optionsListControl', 'rangeSliderControl', 'esqlControl', 'timeSlider', 'timeSliderControl', 'options_list_control', 'range_slider_control', 'esql_control', 'time_slider_control']);
@@ -3463,7 +3469,7 @@ export function kibanaBoard(text, cfg, opts) {
       vega: analyzeVisualization,
       lens: analyzeLens,
       search: analyzeSearch
-    }[obj.type] || (OTHER_PANELS[obj.type] && ((x, c, y) => OTHER_PANELS[obj.type](x, c, y, kit))) || (CONTROL_PANELS.has(obj.type) && analyzeControlPanel);
+    }[obj.type] || (OTHER_PANELS.has(obj.type) && ((x, c, y) => OTHER_PANELS.get(obj.type)(x, c, y, kit))) || (CONTROL_PANELS.has(obj.type) && analyzeControlPanel);
     const src =
       obj.type === 'markdown' || obj.type === 'vega'
         ? Object.assign({}, obj, {
@@ -3608,7 +3614,7 @@ function boardLook(o, linkTitle) {
   if (o.type === 'links') return { chart: 'text', text: linksText(a, linkTitle(o.references)) };
   if (o.type === 'image') return { chart: 'text', text: imageText(a) };
   if (/^aiops.?log/i.test(o.type) || o.type === 'ml_anomaly_swimlane') return { chart: 'xy' };
-  if (OTHER_PANELS[o.type] || CONTROL_PANELS.has(o.type)) {
+  if (OTHER_PANELS.has(o.type) || CONTROL_PANELS.has(o.type)) {
     const c = CONTROL_PANELS.has(o.type) ? readControl(o, '', Object.assign({}, a, { type: o.type })) : null;
     // Contrôle dont les choix sont écrits dans l’objet : rien à demander à la base
     return c && c.esqlQuery === null && c.options.length ? { chart: 'text', text: c.options.map(x => `- ${isObj(x) ? x.text || x.value || x.key : x}`).join('\n') } : { chart: 'table' };

@@ -2,7 +2,7 @@
 import { clone, isObj } from './base.js';
 import { boardColumn } from './board.js';
 import { rawAlias } from './dsl.js';
-import { eqBucketRows, eqLeafMetrics } from './equivalence.js';
+import { eqBucketRows, eqEsEstimate, eqLeafMetrics } from './equivalence.js';
 import { tableRows } from './kibana-table.js';
 
 /*
@@ -135,6 +135,7 @@ export async function kibanaReplay(q, bound, search, opts) {
       targets.get(key).push(Object.assign({}, b, { key: label, __filter: filters[key] }));
     }
   }
+  const estimate = eqEsEstimate(main.body.aggregations);
   const total = body.hits && isObj(body.hits.total) ? body.hits.total.value : 0;
   const raw = names.length
     ? eqBucketRows(body.aggregations || {}, dsl.aggs, names)
@@ -151,7 +152,7 @@ export async function kibanaReplay(q, bound, search, opts) {
       r.m
     )
   );
-  if (!view.table) return { rows };
+  if (!view.table) return { rows, estimate };
   const t = view.table;
   const date = t.date ? defs[names.indexOf(t.date)] : null;
   const step = date ? stepOf(date.date_histogram) : () => opts.to - opts.from;
@@ -169,6 +170,7 @@ export async function kibanaReplay(q, bound, search, opts) {
     { from: opts.from, to: opts.to, now: opts.now || Date.now(), step, steps: keys => sizes.get(JSON.stringify(keys)) ?? 2 }
   );
   return {
+    estimate,
     rows: out.map(r => {
       const line = {};
       for (const k of Object.keys(r)) if (k !== 'read' && !/^c\d+$/.test(k)) line[k] = r[k];

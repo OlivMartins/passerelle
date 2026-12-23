@@ -33,6 +33,8 @@ export function eqSame(a, b, tol) {
   if (isObj(a) && Array.isArray(a.geo)) return eqSamePoints(a.geo, b);
   if (a === undefined) a = null;
   if (b === undefined) b = null;
+  // Centile d’un groupe sans aucune valeur : null dans Elasticsearch, nan dans ClickHouse
+  if (b === 'nan' && a === null) b = null;
   if (eqIsDate(b)) b = Date.parse(b);
   if (eqIsDate(a)) a = Date.parse(a);
   if (a === null || b === null) return a === b;
@@ -379,7 +381,7 @@ const eqDetail = diffs => diffs.map(d => d.text).join(' || ');
 
 // Plus grande marge d’erreur annoncée par un terms (doc_count_error_upper_bound) : un écart peut alors venir de
 // l’estimation par shard d’Elasticsearch, pas de la traduction
-function eqEsEstimate(node) {
+export function eqEsEstimate(node) {
   let max = 0;
   (function walk(v) {
     if (Array.isArray(v)) {

@@ -230,6 +230,9 @@ function documents(s, win, seed) {
     if (q.dsl.aggs) m.branches(q.dsl.aggs, doc);
     if (q.ast) m.scenario(q.ast, q.vars, doc);
     if (q.dsl.query) m.dsl(q.dsl.query, doc, true);
+    // Date de tri d’un top_metrics : toujours là. Sans elle, Elasticsearch 9.5.4 coupe la connexion en écrivant sa réponse
+    for (const [, f] of JSON.stringify(q.dsl.aggs || {}).matchAll(/"top_metrics":\{[^}]*\}\],"sort":\{"([^"]+)"/g))
+      if (doc[f] === undefined && s.mapping.properties[f] && s.mapping.properties[f].type === 'date') doc[f] = m.random(f);
     delete doc['@timestamp'];
     m.stream(doc);
     return doc;
@@ -349,6 +352,7 @@ function show(x, r, p) {
   });
 }
 export async function runPackage(pkg, now, kept, hooks = {}) {
+  await fetch(`${CH}/`, { method: 'POST', body: `CREATE DATABASE IF NOT EXISTS ${DB}` });
   const p = prepare(pkg, now, hooks.naming);
   const iso = new Date(now).toISOString();
   const tape = kept || {};
@@ -414,7 +418,7 @@ export async function runPackage(pkg, now, kept, hooks = {}) {
       const r = await run(query);
       // Elasticsearch 9.5.4 échoue (500, class_cast_exception) sur LAST(x, CASE(x IS NOT NULL, date, NULL)) : même mesure, écrite avec WHERE
       if (r.status !== 500 || !/class_cast/.test(JSON.stringify(r.body))) return r;
-      return run(query.replace(/LAST\(([\w.`]+), CASE\(\1 IS NOT NULL, ([\w.`@]+), NULL\)\)/g, 'LAST($1, $2) WHERE $1 IS NOT NULL'));
+      return run(query.replace(/LAST\(([^(),]+), CASE\(([^(),]+), ([\w.`@]+), NULL\)\)/g, 'LAST($1, $3) WHERE $2'));
     }
   };
   const lines = [];
@@ -465,7 +469,6 @@ function report(pkg, b, p) {
   );
 }
 async function main() {
-  await fetch(`${CH}/`, { method: 'POST', body: `CREATE DATABASE IF NOT EXISTS ${DB}` });
   const names = process.argv.slice(2).filter(a => !a.startsWith('--'));
   let list = names.length ? names : packages(SRC);
   if (opt('part')) {
