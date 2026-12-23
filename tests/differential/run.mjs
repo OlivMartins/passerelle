@@ -27,6 +27,7 @@ import {
   configOverride
 } from './dataset.mjs';
 import { CASES } from './cases.mjs';
+import { estAdmis } from '../admis.mjs';
 import * as E from '../../src/engine/index.js';
 
 const args = Object.fromEntries(
@@ -210,6 +211,8 @@ for (const variant of variants) {
         variant === 'S' &&
         res.verdict !== '=' &&
         (flagged || res.verdict === 'CH✗' ? 'dit par la traduction ou refusé par ClickHouse' : c.sansSchema);
+      // « Prêt » promet le même résultat : un écart que la traduction ne signale pas doit être admis (tests/admis.mjs)
+      const silent = !!known && !flagged && !estAdmis('dsl', c.id, [variant, `es${esMajor}`]);
       let status;
       if (said) {
         status = 'dit  ';
@@ -217,7 +220,7 @@ for (const variant of variants) {
       } else if (res.verdict === '=' && !known) {
         status = 'ok   ';
         totals.same++;
-      } else if (res.verdict !== '=' && known) {
+      } else if (res.verdict !== '=' && known && !silent) {
         status = 'connu';
         totals.known++;
       } else {
@@ -232,7 +235,9 @@ for (const variant of variants) {
             ? ' — écart connu disparu : retirez « known » dans cases.mjs'
             : ''
           : known
-            ? ` — ${known}${flagged ? '' : ' (non signalé par la traduction)'}`
+            ? silent
+              ? ` — ${known}. ANNONCÉ « PRÊT » : signalez-le (remarque « à vérifier »), ou décrivez-le dans tests/admis.mjs`
+              : ` — ${known}${flagged ? '' : ' (admis : tests/admis.mjs)'}`
             : ' — RÉGRESSION';
       console.log(`${status} ${res.verdict.padEnd(3)} ${label}${why}`);
       if (res.detail && (status === 'ÉCHEC' || args.verbose)) console.log(`          ${res.detail}`);

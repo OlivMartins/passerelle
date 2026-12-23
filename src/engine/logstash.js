@@ -338,6 +338,145 @@ function lsSettings(p) {
   }
   return o;
 }
+/*
+ * Options d’un greffon dont la traduction ne tient pas compte. Plutôt qu’une liste à tenir pour chaque greffon, les
+ * lectures sont suivies : une option écrite dans le pipeline et que rien n’a lue est signalée au lieu de disparaître.
+ */
+function tracked(settings) {
+  const read = new Set();
+  const s = new Proxy(settings, {
+    get(o, k) {
+      read.add(k);
+      return o[k];
+    }
+  });
+  return { s, unread: noEffect => Object.keys(settings).filter(k => !read.has(k) && !noEffect.includes(k)) };
+}
+// Options sans effet sur les événements : réglages d’exécution, de réseau et de reprise
+const NO_EFFECT = ['id', 'enable_metric', 'periodic_flush', 'ecs_compatibility'];
+const FILTER_NO_EFFECT = {
+  grok: ['timeout_millis', 'timeout_scope', 'tag_on_timeout', 'patterns_files_glob'],
+  translate: ['refresh_interval', 'refresh_behaviour'],
+  geoip: ['cache_size'],
+  useragent: ['lru_cache_size'],
+  json: ['skip_on_invalid_json'],
+  throttle: ['max_age', 'max_counters']
+};
+const KAFKA_NO_EFFECT = [
+  'client_dns_lookup',
+  'client_id',
+  'client_rack',
+  'connections_max_idle_ms',
+  'metadata_max_age_ms',
+  'receive_buffer_bytes',
+  'reconnect_backoff_ms',
+  'request_timeout_ms',
+  'retry_backoff_ms',
+  'send_buffer_bytes',
+  'sasl_mechanism',
+  'sasl_jaas_config',
+  'ssl_truststore_password',
+  'ssl_truststore_type'
+];
+const INPUT_NO_EFFECT = {
+  kafka: [
+    ...KAFKA_NO_EFFECT,
+    'auto_commit_interval_ms',
+    'check_crcs',
+    'enable_auto_commit',
+    'exclude_internal_topics',
+    'fetch_max_bytes',
+    'fetch_max_wait_ms',
+    'fetch_min_bytes',
+    'group_instance_id',
+    'heartbeat_interval_ms',
+    'max_partition_fetch_bytes',
+    'max_poll_interval_ms',
+    'partition_assignment_strategy',
+    'poll_timeout_ms'
+  ],
+  beats: ['client_inactivity_timeout', 'executor_threads', 'event_loop_threads', 'ssl_handshake_timeout'],
+  tcp: ['tcp_keep_alive', 'dns_reverse_lookup_enabled'],
+  udp: ['buffer_size', 'queue_size', 'receive_buffer_bytes', 'workers'],
+  http: ['threads', 'max_pending_requests', 'max_content_length'],
+  file: [
+    'sincedb_path',
+    'sincedb_write_interval',
+    'sincedb_clean_after',
+    'start_position',
+    'stat_interval',
+    'discover_interval',
+    'close_older',
+    'max_open_files',
+    'mode',
+    'exit_after_read',
+    'file_completed_action',
+    'file_completed_log_path',
+    'file_chunk_count',
+    'file_chunk_size',
+    'file_sort_by',
+    'file_sort_direction',
+    'check_archive_validity'
+  ]
+};
+const KAFKA_OUTPUT_NO_EFFECT = [
+  ...KAFKA_NO_EFFECT,
+  'workers',
+  'buffer_memory',
+  'max_request_size',
+  'retries',
+  'partitioner',
+  'key_serializer',
+  'value_serializer'
+];
+function unreadOptions(v, what, options) {
+  if (!options.length) return;
+  v.stats.approx++;
+  v.note(
+    'warn',
+    options.length > 1 ? fr`${what} : options non reprises` : fr`${what} : option non reprise`,
+    fr`${options.join(', ')} : la traduction n’en tient pas compte. Vérifiez que le résultat n’en dépend pas.`
+  );
+}
+// Codec d’une entrée ou d’une sortie : un format que la traduction n’écrit pas, ou une option du codec qu’elle ignore
+function checkCodec(v, what, codec, output) {
+  const name = codecOf(codec);
+  if (!name) return;
+  if (!['json', 'json_lines', 'plain', 'line'].includes(name)) {
+    v.stats.ko++;
+    v.note(
+      'err',
+      fr`${what} : codec ${name} non traduit`,
+      output
+        ? fr`Vector écrit ici en JSON. Choisissez le codec du sink (encoding.codec) qui correspond.`
+        : name === 'multiline'
+          ? fr`Chaque ligne devient un événement. Réglez l’option multiline de la source Vector (file), ou assemblez les lignes avec le transform reduce.`
+          : fr`Les données arrivent telles quelles dans message. Choisissez le codec de la source Vector (decoding.codec) qui correspond.`
+    );
+    return;
+  }
+  const text = name === 'plain' || name === 'line';
+  const o = isObj(codec) ? codec : {};
+  unreadOptions(
+    v,
+    fr`${what}, codec ${name}`,
+    Object.keys(o).filter(
+      k =>
+        k !== '__plugin' &&
+        !NO_EFFECT.includes(k) &&
+        !(k === 'charset' && String(o[k]).toUpperCase() === 'UTF-8') &&
+        !(k === 'format' && output && text && String(o[k]) === '%{message}')
+    )
+  );
+  if (output && text && o.format === undefined) {
+    v.stats.approx++;
+    v.note(
+      'warn',
+      fr`${what} : codec ${name} sans format`,
+      fr`Sans format, Logstash écrit la date, l’hôte et le message ; Vector n’écrit que le message.`
+    );
+  }
+}
 function lsPairs(v) {
   if (isObj(v)) return Object.entries(v);
   if (Array.isArray(v)) {
@@ -525,6 +664,49 @@ export function joda2strf(f) {
   }
   return out;
 }
+/*
+ * parse_timestamp de VRL refuse un format sans heure, sans jour ou sans mois (« yyyy-MM-dd » échoue toujours) ; Joda et
+ * java.time les complètent : 1er janvier, minuit. La partie manquante est donc ajoutée au texte et au format.
+ * De même, « %z » de VRL ne lit pas « Z », et « %Z » fait toujours échouer la lecture.
+ *   text : expression VRL du texte à lire ; rend les deux premiers arguments de parse_timestamp
+ *   zulu : l’écriture d’origine lit « Z » pour un décalage nul
+ */
+const ZONE_NAMES = [
+  ['GMT|UTC|UT', '+0000'],
+  ['EDT', '-0400'],
+  ['EST|CDT', '-0500'],
+  ['CST|MDT', '-0600'],
+  ['MST|PDT', '-0700'],
+  ['PST', '-0800']
+];
+export function dateArgs(text, sf, zulu) {
+  if (sf.includes('%Z')) {
+    sf = sf.replace('%Z', '%#z');
+    text = ZONE_NAMES.reduce((x, [names, offset]) => `replace(${x}, r'\\b(?:${names})\\b', "${offset}")`, text);
+  }
+  if (zulu) sf = sf.replace(/%:?z/g, '%#z');
+  const has = c => new RegExp(`%[-_0]?[${c}]`).test(sf.replace(/%%/g, ''));
+  const more = [];
+  if (!has('mbBj')) more.push(['01', '%m']);
+  if (!has('dj')) more.push(['01', '%d']);
+  if (!has('HI')) more.push(['00', '%H']);
+  else if (has('I') && !has('p')) more.push(['AM', '%p']);
+  if (!has('M')) more.push(['00', '%M']);
+  if (!more.length) return `${text}, ${vq(sf)}`;
+  const joined = k => more.map(m => ` ${m[k]}`).join('');
+  return `${text} + ${vq(joined(0))}, ${vq(sf + joined(1))}`;
+}
+export const zoneNote = f =>
+  fr`Dans « ${f} », le fuseau est un nom : la traduction lit GMT, UTC et les abréviations des États-Unis (EST, PDT…). Un autre nom fait échouer la lecture de la date.`;
+// Lettres d’un format de date que la traduction n’écrit pas (semaine, trimestre…), hors texte entre apostrophes
+export const dateLetters = f => [
+  ...new Set(
+    f
+      .replace(/'[^']*'/g, '')
+      .replace(/[yYuMdDHkhKmsSZXxzaEe]/g, '')
+      .match(/[A-Za-z]/g) || []
+  )
+];
 export function compName(s) {
   return (
     String(s)
@@ -545,6 +727,10 @@ function commonTypes(paths) {
   return merged;
 }
 
+// Tableau joint comme par Ruby : tableaux imbriqués aplatis, un élément nul compte pour une chaîne vide. encode_json écrit
+// les nombres comme Ruby (« 1.0 », là où to_string écrit « 1 »). known : VRL sait déjà que x est un tableau.
+const joined = (x, known, sep) =>
+  `join(map_values(flatten(${known ? x : `array!(${x})`})) -> |item| { if item == null { "" } else { string(item) ?? encode_json(item) } }, ${vq(sep)})`;
 class VrlGen {
   constructor(v) {
     this.v = v;
@@ -645,9 +831,7 @@ class VrlGen {
         const p = this.path(ref);
         const t = this.tget(p);
         const lit = vq(m[0]);
-        // KeyNode.join : les tableaux imbriqués sont aplatis, un élément nul compte pour une chaîne vide
-        const list = (x, known) =>
-          `(join(map_values(flatten(${known ? x : `array!(${x})`})) -> |item| { if item == null { "" } else { to_string(item) ?? encode_json(item) } }, ",") ?? "")`;
+        const list = (x, known) => `(${joined(x, known, ',')} ?? "")`;
         if (t === 'str') parts.push(p);
         else if (t === 'null') parts.push(lit);
         else if (t === 'arr') parts.push(list(p, true));
@@ -655,7 +839,7 @@ class VrlGen {
           // VRL n’accepte pas un if au milieu d’une expression : la valeur est calculée juste avant la ligne qui l’emploie
           const v = `ref_${++this.v.refN}`;
           this.emit(
-            `${v} = if ${p} == null { ${lit} } else if is_array(${p}) { ${list(p)} } else { to_string(${p}) ?? encode_json(${p}) }`
+            `${v} = if ${p} == null { ${lit} } else if is_array(${p}) { ${list(p)} } else if is_float(${p}) { encode_json(${p}) } else { to_string(${p}) ?? encode_json(${p}) }`
           );
           parts.push(v);
         }
@@ -925,7 +1109,7 @@ class VrlGen {
     return 'false';
   }
   plugin(p) {
-    const s = lsSettings(p);
+    const { s, unread } = tracked(lsSettings(p));
     this.plugins.push(p.name);
     this.comment(`${p.name}${s.id ? ` · ${s.id}` : ''}`);
     const fn = this['f_' + p.name];
@@ -935,9 +1119,81 @@ class VrlGen {
         KO_HINTS[p.name] || fr`Le filtre « ${p.name} » n’a pas d’équivalent automatique.`,
         p.name === 'ruby' ? String(s.code || '') : ''
       );
+    const { ko } = this.v.stats;
     fn.call(this, s, p);
+    // Un filtre laissé « à reprendre » l’est en entier, options comprises
+    if (this.v.stats.ko === ko)
+      unreadOptions(
+        this.v,
+        fr`Filtre ${p.name} (ligne ${p.line})`,
+        unread([...NO_EFFECT, ...(FILTER_NO_EFFECT[p.name] || [])])
+      );
   }
   /* ----- filtres ----- */
+  // Valeur d’une capture grok posée sur un champ : une capture dont le champ existe déjà s’y ajoute, et le champ devient
+  // un tableau ; un champ qui n’est ni un texte ni un tableau garde sa valeur
+  grokAdd(old) {
+    return `if is_string(${old}) || is_array(${old}) { push(array(${old}) ?? [${old}], val) } else { ${old} }`;
+  }
+  /*
+   * Pose les captures d’un motif comme Logstash : une capture vide n’est pas gardée (sauf keep_empty_captures), les
+   * conversions se font avant l’écriture, et overwrite remplace la valeur au lieu de s’y ajouter.
+   */
+  grokLand(parsed, { s, pats0, conv, moves, tgt, under, overwrite }) {
+    const found = truthy(s.keep_empty_captures) ? parsed : `compact(${parsed})`;
+    // Un nom capturé plusieurs fois (HTTPD_ERRORLOG, « %{A:x}|%{B:x} ») revient de parse_grok sous « x », « x[1] »…
+    const twice = pats0.some(
+      x =>
+        /%\{HTTPD_ERRORLOG\}/.test(x) ||
+        [...String(x).matchAll(/%\{\w+:([^:}]+)/g)].map(m => m[1]).some((n, i, a) => a.indexOf(n) !== i)
+    );
+    if (twice) {
+      this.emit('caps = {}');
+      this.open(`for_each(${found}) -> |k, val|`);
+      this.emit('name = replace(k, r\'\\[\\d+\\]\\z\', "")');
+      this.emit('old = get!(caps, [name])');
+      this.emit('both = if old == null { val } else { push(array(old) ?? [old], val) }');
+      this.emit('caps = object!(set!(caps, [name], both))');
+      this.close();
+    } else this.emit(`caps = ${found}`);
+    for (const [f, t] of conv) {
+      const c = `caps.${segName(f)}`;
+      this.emit(
+        `if ${c} != null { ${c} = ${t === 'int' ? `to_int(${c}) ?? to_int(to_float(${c}) ?? 0)` : `to_float(${c}) ?? 0.0`} }`
+      );
+    }
+    for (const [tmp, f] of moves) {
+      const at = under(f);
+      this.emit(`val = del(caps.${segName(tmp)})`);
+      if (overwrite.includes(f) || this.tget(at) === 'null') this.assignIf('val != null', at, 'val');
+      else {
+        this.open('if val != null');
+        this.emit(`old = ${at}`);
+        this.assign(at, `if old == null { val } else ${this.grokAdd('old')}`);
+        this.close();
+        this.tset(at, 'any');
+      }
+    }
+    this.emit('dup = {}');
+    this.open('for_each(caps) -> |k, val|');
+    this.emit(tgt ? `old = get(${tgt}, [k]) ?? null` : 'old = get!(., [k])');
+    this.open(`if old != null${overwrite.length ? ` && !includes([${overwrite.map(vq).join(', ')}], k)` : ''}`);
+    this.emit(`both = ${this.grokAdd('old')}`);
+    this.emit('dup = set!(dup, [k], both)');
+    this.close();
+    this.close();
+    if (tgt) this.assign(tgt, `merge(object(${tgt}) ?? {}, merge(caps, dup))`);
+    else this.mergeRoot('merge(caps, dup)');
+    if (this.ecsOn(s)) this.grokEcs(pats0, under);
+  }
+  // Fin d’un filtre dont le bloc de réussite est ouvert : options communes, ou étiquettes d’échec
+  success(s, failTags) {
+    this.common(s);
+    if (!failTags.length) return;
+    this.close('} else {');
+    this.ind++;
+    this.failTags(failTags);
+  }
   f_grok(s, p) {
     const custom = Object.assign({}, s.pattern_definitions || {});
     if (s.patterns_dir)
@@ -949,76 +1205,77 @@ class VrlGen {
     const failTags = s.tag_on_failure !== undefined ? lsList(s.tag_on_failure) : ['_grokparsefailure'];
     let matches = isObj(s.match) ? Object.entries(s.match) : lsPairs(s.match);
     if (!matches.length) return this.ko(p, fr`grok sans option match.`);
-    for (const [field, pats0] of matches) {
-      const conv = [];
+    // break_on_match (vrai par défaut) : le premier motif qui correspond arrête tout, champs suivants compris
+    const every = s.break_on_match !== undefined && !truthy(s.break_on_match);
+    if (s.named_captures_only !== undefined && !truthy(s.named_captures_only))
+      this.approx(
+        fr`grok named_captures_only`,
+        fr`Avec named_captures_only => false, Logstash garde aussi les motifs sans nom ; la traduction ne garde que les captures nommées.`
+      );
+    // Avec target, les captures sont posées sous ce champ plutôt qu’à la racine
+    const tgt = s.target ? this.path(s.target) : '';
+    const under = f => (tgt ? `${tgt}.${fieldSegs(f).map(segName).join('.')}` : this.path(f));
+    const overwrite = lsList(s.overwrite);
+    // Une suite de motifs du même champ, essayés jusqu’au premier qui correspond
+    const steps = matches.flatMap(([field, pats0]) =>
+      every ? lsList(pats0).map((x, n) => [field, [x], n > 0]) : [[field, lsList(pats0), false]]
+    );
+    const several = steps.length > 1;
+    if (several) this.emit('matched = false');
+    steps.forEach(([field, pats0, again], step) => {
+      const conv = new Map();
       const moves = [];
-      const pats = lsList(pats0).map(pat => {
+      // Clé d’une capture dans le résultat de parse_grok : un nom [a][b] passe par un nom plat
+      const keyOf = f => {
+        if (!String(f).startsWith('[')) return f;
+        const tmp =
+          'ls__' +
+          fieldSegs(f)
+            .map(z => z.replace(/\W/g, '_'))
+            .join('__');
+        if (!moves.some(m => m[0] === tmp)) moves.push([tmp, f]);
+        return tmp;
+      };
+      const pats = pats0.map(pat => {
         let x = String(pat);
         for (const [name, def] of Object.entries(custom))
-          x = x.replace(new RegExp(`%\\{${escRe(name)}(?::([^:}]+))?(?::(int|float))?\\}`, 'g'), (m, f) =>
-            f ? `(?<${f}>${def})` : `(?:${def})`
-          );
+          x = x.replace(new RegExp(`%\\{${escRe(name)}(?::([^:}]+))?(?::(int|float))?\\}`, 'g'), (m, f, t) => {
+            if (f && t) conv.set(keyOf(f), t);
+            return f ? `(?<${keyOf(f)}>${def})` : `(?:${def})`;
+          });
         x = x.replace(/%\{(\w+):([^:}]+):(int|float)\}/g, (m, pn, f, t) => {
-          conv.push([f, t]);
-          return `%{${pn}:${f}}`;
+          conv.set(keyOf(f), t);
+          return `%{${pn}:${keyOf(f)}}`;
         });
-        x = x.replace(/%\{(\w+):(\[[^}]+\])\}/g, (m, pn, f) => {
-          const tmp =
-            'ls__' +
-            fieldSegs(f)
-              .map(z => z.replace(/\W/g, '_'))
-              .join('__');
-          moves.push([tmp, f]);
-          return `%{${pn}:${tmp}}`;
-        });
-        return x;
+        return x.replace(/%\{(\w+):(\[[^}]+\])\}/g, (m, pn, f) => `%{${pn}:${keyOf(f)}}`);
       });
+      if (step && !every) this.open('if !matched');
+      // Logstash lit le champ comme du texte, un champ absent comme un texte vide
       const src = this.path(field);
-      // Avec target, les captures sont posées sous ce champ plutôt qu’à la racine
-      const tgt = s.target ? this.path(s.target) : '';
-      const under = f => (tgt ? `${tgt}.${fieldSegs(f).map(segName).join('.')}` : this.path(f));
-      // Comme Logstash : une capture dont le champ existe déjà s’y ajoute, et le champ devient un tableau (sauf overwrite)
-      const overwrite = lsList(s.overwrite);
-      const landRoot = x => {
-        this.emit('dup = {}');
-        this.open(`for_each(${x}) -> |k, val|`);
-        this.emit('old = get!(., [k])');
-        this.emit(
-          `if old != null${overwrite.length ? ` && !includes([${overwrite.map(vq).join(', ')}], k)` : ''} { dup = set!(dup, [k], push(array(old) ?? [old], val)) }`
-        );
-        this.close();
-        this.mergeRoot(`merge(${x}, dup)`);
-      };
-      const land = x => (tgt ? this.assign(tgt, `merge(object(${tgt}) ?? {}, ${x})`) : landRoot(x));
-      // Un nom capturé dans plusieurs branches d’une alternative (HTTPD_ERRORLOG, ou « %{A:x}|%{B:x} ») revient de
-      // parse_grok sous le nom « x[1] » pour la seconde branche ; Logstash le range sous son nom
-      const alt = lsList(pats0).some(
-        x =>
-          /%\{HTTPD_ERRORLOG\}/.test(x) ||
-          [...String(x).matchAll(/%\{\w+:([^:}]+)/g)].map(m => m[1]).some((n, i, a) => a.indexOf(n) !== i)
-      );
-      const names = x => (alt ? `map_keys(${x}) -> |k| { replace(k, r'\\[\\d+\\]$', "") }` : x);
+      let text = this.tget(src) === 'str' ? src : this.tget(src) === 'null' ? '""' : `to_string(${src}) ?? ""`;
+      if (every ? several : pats.length > 1 && text !== src) {
+        if (!again) this.emit(`text = ${text}`);
+        text = 'text';
+      }
       if (pats.length === 1) {
-        this.emit(`parsed, err = parse_grok(${src}, ${vraw(pats[0], 's')})`);
+        this.emit(`parsed, err = parse_grok(${text}, ${vraw(pats[0], 's')})`);
         this.open('if err == null');
-        land(names('parsed'));
       } else {
-        this.emit(`parsed = ${pats.map(x => `parse_grok(${src}, ${vraw(x, 's')})`).join(' ?? ')} ?? null`);
+        this.emit(`parsed = ${pats.map(x => `parse_grok(${text}, ${vraw(x, 's')})`).join(' ?? ')} ?? null`);
         this.open('if parsed != null');
-        land(names('object!(parsed)'));
       }
-      if (this.ecsOn(s)) this.grokEcs(lsList(pats0), under);
-      for (const [tmp, f] of moves) this.assign(under(f), `del(${tgt}.${tmp})`);
-      for (const [f, t] of conv) {
-        const fp = under(f);
-        this.assign(fp, `${t === 'int' ? 'to_int' : 'to_float'}(${fp}) ?? ${fp}`);
-      }
-      this.common(s);
-      if (failTags.length) {
-        this.close('} else {');
-        this.ind++;
-        this.failTags(failTags);
-      }
+      this.grokLand(pats.length === 1 ? 'parsed' : 'object!(parsed)', { s, pats0, conv, moves, tgt, under, overwrite });
+      if (several) this.emit('matched = true');
+      else this.success(s, failTags);
+      this.close();
+      if (step && !every) this.close();
+    });
+    const then = ['add_field', 'remove_field', 'add_tag', 'remove_tag'].some(k => s[k] !== undefined);
+    if (several && (then || failTags.length)) {
+      // VRL refuse un bloc vide
+      this.open(then ? 'if matched' : 'if !matched');
+      if (then) this.success(s, failTags);
+      else this.failTags(failTags);
       this.close();
     }
     if (moves_note(matches))
@@ -1044,6 +1301,13 @@ class VrlGen {
         this.approx(fr`Format TAI64N`, fr`Non pris en charge par parse_timestamp : format ignoré.`);
       } else {
         const sf = joda2strf(f);
+        const odd = dateLetters(f);
+        if (odd.length)
+          this.approx(
+            fr`Format de date`,
+            fr`Dans « ${f} », ${odd.join(', ')} n’a pas d’équivalent dans parse_timestamp : la date ne sera pas lue.`
+          );
+        if (sf.includes('%Z')) this.approx(fr`Format de date`, zoneNote(f));
         if (!/%[Yy]/.test(sf)) {
           lines.push({ yearless: sf });
           this.v.note(
@@ -1051,7 +1315,7 @@ class VrlGen {
             fr`Date sans année`,
             fr`Le format « ${f} » n’a pas d’année : comme Logstash, la traduction prend l’année en cours, celle d’avant pour un événement de décembre lu en janvier, celle d’après pour un événement de janvier lu en décembre.`
           );
-        } else lines.push(`ts = parse_timestamp(${src}, ${vq(sf)}${tz}) ?? null`);
+        } else lines.push({ sf });
       }
     }
     // Champ absent ou nul : Logstash ne fait rien, pas même signaler un échec
@@ -1060,8 +1324,11 @@ class VrlGen {
     this.emit('ts = null');
     lines.forEach(l => {
       this.open('if ts == null');
-      if (typeof l === 'string') this.emit(l);
-      else if (l.iso) {
+      if (l.sf) {
+        const args = dateArgs('\0', l.sf, true);
+        const text = args.startsWith('\0,') || this.tget(src) === 'str' ? src : `(string(${src}) ?? "")`;
+        this.emit(`ts = parse_timestamp(${args.replace('\0', text)}${tz}) ?? null`);
+      } else if (l.iso) {
         // Formes ISO8601 que Logstash lit : avec ou sans fuseau, espace ou T, secondes et décimales facultatives
         // (point ou virgule), ou le jour seul, à minuit
         this.emit(`iso = replace(${this.tget(src) === 'str' ? src : `string(${src}) ?? ""`}, ",", ".")`);
@@ -1070,7 +1337,7 @@ class VrlGen {
         // Format sans année : l’année en cours, corrigée d’un an quand décembre et janvier se croisent
         const zone = s.timezone ? tz : ', timezone: "local"';
         const parse = year =>
-          `parse_timestamp(to_string(${year}) + " " + text, ${vq('%Y ' + l.yearless)}${tz}) ?? null`;
+          `parse_timestamp(${dateArgs(`to_string(${year}) + " " + text`, '%Y ' + l.yearless, true)}${tz}) ?? null`;
         this.emit(`text = ${this.tget(src) === 'str' ? src : `to_string(${src}) ?? ""`}`);
         this.emit(`year = to_int!(format_timestamp!(now(), format: "%Y"${zone}))`);
         this.emit(`ts = ${parse('year')}`);
@@ -1305,22 +1572,37 @@ class VrlGen {
         case 'join':
           lsPairs(v).forEach(([f, sep]) => {
             const x = this.path(f);
-            if (this.tget(x) !== 'null') this.assignIf(`is_array(${x})`, x, `join(${x}, ${vq(sep)}) ?? ${x}`);
+            const t = this.tget(x);
+            if (t === 'arr') this.assign(x, `${joined(x, true, sep)} ?? ""`, 'str');
+            else if (t === 'any') this.assignIf(`is_array(${x})`, x, `${joined(x, false, sep)} ?? ${x}`);
           });
           break;
         // Deux objets réunissent leurs clés, un objet et autre chose ne donnent rien, le reste devient un tableau
         case 'merge':
-          lsPairs(v).forEach(([dst, src]) => {
-            const d = this.path(dst),
-              sp = this.path(src);
-            this.open(`if is_object(${d})`);
-            this.emit(`${d} = merge(${d}, ${sp}) ?? ${d}`);
-            this.close(`} else if !is_object(${sp}) {`);
-            this.ind++;
-            this.emit(`${d} = compact(flatten([${d}, ${sp}]))`);
-            this.close();
-            this.tset(d, 'any');
-          });
+          lsPairs(v).forEach(([dst, srcs]) =>
+            lsList(srcs).forEach(src => {
+              const d = this.path(dst),
+                sp = this.path(src);
+              // Array(x) de Ruby : rien pour un nul, le tableau tel quel, un tableau d’un élément pour le reste
+              const list = x => {
+                const t = this.tget(x);
+                return t === 'null'
+                  ? '[]'
+                  : t === 'arr'
+                    ? x
+                    : t === 'str'
+                      ? `[${x}]`
+                      : `array(${x}) ?? compact([${x}], string: false)`;
+              };
+              this.open(`if is_object(${d})`);
+              this.emit(`${d} = merge(${d}, ${sp}) ?? ${d}`);
+              this.close(`} else if !is_object(${sp}) {`);
+              this.ind++;
+              this.emit(`${d} = append(${list(d)}, ${list(sp)})`);
+              this.close();
+              this.tset(d, 'any');
+            })
+          );
           break;
         // Un champ absent ou nul n’est pas copié
         case 'copy':
@@ -1719,8 +2001,15 @@ class VrlGen {
   }
   f_csv(s) {
     const src = this.path(s.source || 'message');
-    this.emit(`row, err = parse_csv(${src}, delimiter: ${vq(s.separator || ',')})`);
-    this.open('if err == null');
+    const sep = String(s.separator || ',');
+    this.emit(`row, err = parse_csv(${src}, delimiter: ${vq(sep)})`);
+    // parse_csv devine une ligne mal formée (guillemet non fermé, ou au milieu d’une valeur) ; Logstash la refuse
+    const plain = `[^"\\r\\n${sep.replace(/[\\\]^-]/g, '\\$&')}]*`;
+    const value = `(?:"(?:[^"]|"")*"|${plain})`;
+    const row = vraw(`^${value}(?:${escRe(sep)}${value})*(?:[\\r\\n]|\\z)`, 'r');
+    this.open(
+      `if err == null && ${this.tget(src) === 'str' ? `match(${src}, ${row})` : `(match(${src}, ${row}) ?? false)`}`
+    );
     // Comme Logstash : les colonnes nommées dans l’ordre, column<n> au-delà (ou sans columns), une valeur vide à null,
     // rien pour une colonne sans valeur, le tout sous target s’il est donné
     this.emit(`names = [${lsList(s.columns).map(vq).join(', ')}]`);
@@ -1738,6 +2027,9 @@ class VrlGen {
       this.assign(x, `${{ integer: 'to_int', float: 'to_float', boolean: 'to_bool' }[t] || 'to_string'}(${x}) ?? ${x}`);
     }
     this.common(s);
+    this.close(this.present(src) ? '} else {' : `} else if ${src} != null {`);
+    this.ind++;
+    this.failTags(['_csvparsefailure']);
     this.close();
     this.ok();
   }
@@ -2280,7 +2572,17 @@ function codecOf(c) {
   return null;
 }
 function buildSource(v, st, cfg, idx, used, opts) {
-  const s = lsSettings(st);
+  const { s, unread } = tracked(lsSettings(st));
+  const r = sourceOf(v, st, s, cfg, used, opts);
+  if (r) {
+    const what = fr`Entrée ${st.name} (ligne ${st.line})`;
+    checkCodec(v, what, s.codec);
+    // type, tags et add_field sont posés à l’étape de préparation de la source
+    unreadOptions(v, what, unread([...NO_EFFECT, 'type', 'tags', 'add_field', ...(INPUT_NO_EFFECT[st.name] || [])]));
+  }
+  return r;
+}
+function sourceOf(v, st, s, cfg, used, opts) {
   const name = uniq(used, compName(s.id || (st.name === 'kafka' ? 'kafka_in' : st.name + '_in')));
   let src;
   // Entrée pipeline { address } : les événements viennent d’un autre pipeline du même pipelines.yml
@@ -2376,11 +2678,12 @@ function buildSource(v, st, cfg, idx, used, opts) {
     src.__detail = fr`groupe ${group}`;
     v.stats.ok++;
   } else {
+    const listen = port => `${s.host || '0.0.0.0'}:${s.port || port}`;
     const map = {
-      beats: () => ({ type: 'logstash', address: `0.0.0.0:${s.port || 5044}` }),
-      tcp: () => ({ type: 'socket', mode: 'tcp', address: `0.0.0.0:${s.port || 5000}` }),
-      udp: () => ({ type: 'socket', mode: 'udp', address: `0.0.0.0:${s.port || 5000}` }),
-      http: () => ({ type: 'http_server', address: `0.0.0.0:${s.port || 8080}` }),
+      beats: () => ({ type: 'logstash', address: listen(5044) }),
+      tcp: () => ({ type: 'socket', mode: 'tcp', address: listen(5000) }),
+      udp: () => ({ type: 'socket', mode: 'udp', address: listen(5000) }),
+      http: () => ({ type: 'http_server', address: listen(8080) }),
       file: () => ({ type: 'file', include: lsList(s.path) }),
       stdin: () => ({ type: 'stdin' }),
       generator: () => ({ type: 'demo_logs', format: 'shuffle', lines: lsList(s.lines || s.message || 'Hello world') })
@@ -2496,7 +2799,7 @@ export function uniq(used, base) {
   return n;
 }
 function buildSink(v, st, cfg, used, singleKafka, opts) {
-  const s = lsSettings(st);
+  const { s, unread } = tracked(lsSettings(st));
   const tplOf = t =>
     String(t).replace(/%\{([^}]+)\}/g, (m, ref) => {
       if (ref.startsWith('+')) return joda2strf(ref.slice(1));
@@ -2551,6 +2854,9 @@ function buildSink(v, st, cfg, used, singleKafka, opts) {
     kafkaSecurity(v, s, cfg, sink);
     if (cfg.vector.acknowledgements) sink.acknowledgements = { enabled: true };
     sink.__label = topic;
+    const what = fr`Sortie kafka (ligne ${st.line})`;
+    checkCodec(v, what, s.codec, true);
+    unreadOptions(v, what, unread([...NO_EFFECT, ...KAFKA_OUTPUT_NO_EFFECT]));
     v.stats.ok++;
     return { name, sink };
   }
@@ -2659,6 +2965,8 @@ function buildSink(v, st, cfg, used, singleKafka, opts) {
   sink = others[st.name]();
   sink.__label = st.name;
   v.stats.ok++;
+  // elasticsearch n’emploie pas de codec, et la sortie standard ne sert qu’à regarder
+  if (st.name === 'file' || st.name === 'http') checkCodec(v, fr`Sortie ${st.name} (ligne ${st.line})`, s.codec, true);
   unhandledOptions(v, st, s);
   return { name, sink };
 }

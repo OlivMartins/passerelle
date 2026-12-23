@@ -222,11 +222,27 @@ The first is covered by a case that turns it off (field `exact`) and lists what 
 
 Same rule as for the differential bench: a case that differs carries a `known` field with the reason, for both modes or for one (`{ v8: '…' }`). The bench fails if a case expected to be identical differs, or if a known difference disappears without `known` being removed. A configuration that Vector refuses is a difference; a pipeline that Logstash refuses is a badly written case, and therefore always a failure.
 
-The reason of a difference is followed by “non signalé par la traduction” (not reported by the translation) when Passerelle gave neither a note nor a “to review” element for this pipeline: the user then has no way to suspect it.
+“Ready” promises the same result. A difference that the translation does not report (neither “to review” nor “to rework”) therefore makes this bench and the differential bench fail, unless it is described in `tests/admis.mjs`; that list is copied to the coverage page.
 
 ### Adding a case
 
 Add an entry in `tests/pipelines/cases.mjs`, run `npm run test:pipelines -- --only=<id> --verbose`, then `npm run test:update` to create its snapshot. A snapshot only keeps the transforms that belong to the case: the transport of the bench is the same everywhere.
+
+## Full chain bench: `npm run test:chaine`
+
+The benches above compare one link at a time, on data they write themselves. This one plays everything a user migrates, end to end:
+
+- **before**: Logstash runs the pipeline and writes to Elasticsearch, with the mapping of the index; Elasticsearch answers the DSL queries;
+- **after**: the table comes from the translated mapping, Vector writes to it with the translated pipeline, and the translated SQL reads that table on a ClickHouse server.
+
+The number of rows and every answer must be identical. A column name, a type or a date that one writes and the other does not read only shows up here. The CI plays it with Logstash and Elasticsearch 7.17, 8.19 and 9.5.
+
+```bash
+tests/differential/es.sh up
+CLICKHOUSE_LOCAL="$PWD/clickhouse local" VECTOR_BIN=vector npm run test:chaine
+```
+
+`--apres-seul` plays the “after” half without Docker or Elasticsearch, hence without comparison. Kafka is not played: a file and standard input stand in for it. The index, the pipeline, the lines and the queries are in `tests/chaine/jeu.mjs`.
 
 ## Elasticsearch ingest benches
 
@@ -239,13 +255,14 @@ node tests/ingest/jouer.mjs pipeline.yml documents.json --yaml      # translate 
 export ELASTIC_INTEGRATIONS=~/src/integrations                      # clone of github.com/elastic/integrations
 export MAXMIND_TEST_DATA=~/src/MaxMind-DB/test-data                 # GeoLite2-*-Test.mmdb databases
 node tests/ingest/integration.mjs packages/nginx/data_stream/access # pipeline tests of a data stream, field by field
+node tests/ingest/integration.mjs --tous                            # those of integrations.txt, with their expected number (played by the CI)
 node tests/ingest/corpus.mjs                                        # every data stream: verdicts and causes
 VECTOR_BIN=vector node tests/ingest/painless.mjs                    # Painless scripts: documents replayed, expected result written by hand
 ```
 
 `painless.mjs` replays in Vector the cases of `tests/ingest/cas/` (regular expressions, lambdas, sets, dates, bits, `throw`, recursive function) and compares each field with what Java would give. The CI plays it in the `ingest` job.
 
-Coverage of the 1,154 data streams of the Elastic integrations (clone pinned by the CI, shared `.yml.link` pipelines included), measured by `corpus.mjs`: **225 ready, 801 to review, 128 to rework**. Before the Painless translator was extended: 224 ready, 447 to review, 481 to rework (without the shared pipelines). A “to review” data stream is translated with reported differences (`corpus.mjs` gives their causes); only “ready” promises identical documents. On the data streams that have pipeline tests, `integration.mjs` measures the share of documents identical to those of Elasticsearch.
+Coverage of the 1,154 data streams of the Elastic integrations (clone pinned by the CI, shared `.yml.link` pipelines included), measured by `corpus.mjs`: **221 ready, 812 to review, 121 to rework**. Before the Painless translator was extended: 224 ready, 447 to review, 481 to rework (without the shared pipelines). A “to review” data stream is translated with reported differences (`corpus.mjs` gives their causes); only “ready” promises identical documents. On the data streams that have pipeline tests, `integration.mjs` measures the share of documents identical to those of Elasticsearch. On 23 December 2026, all the 132 “ready” data streams that have some were played: 127 give identical documents, 3 depend on routing rules written outside the pipeline (`routing_rules.yml`), and 2 carry a difference described in the coverage page.
 
 `PASSERELLE_INGEST_WORK` chooses the working folder (a temporary folder by default).
 

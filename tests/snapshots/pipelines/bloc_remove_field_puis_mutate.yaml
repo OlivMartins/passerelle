@@ -8,14 +8,18 @@ transforms:
     source: |
       if .t == "x" {
         # grok
-        parsed, err = parse_grok(.message, s'%{IP:ip}')
+        parsed, err = parse_grok(to_string(.message) ?? "", s'%{IP:ip}')
         if err == null {
+          caps = compact(parsed)
           dup = {}
-          for_each(parsed) -> |k, val| {
+          for_each(caps) -> |k, val| {
             old = get!(., [k])
-            if old != null { dup = set!(dup, [k], push(array(old) ?? [old], val)) }
+            if old != null {
+              both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+              dup = set!(dup, [k], both)
+            }
           }
-          . = merge(object!(.), merge(parsed, dup))
+          . = merge(object!(.), merge(caps, dup))
           del(.message)
         } else {
           .tags = compact(flatten([.tags, "_grokparsefailure"]))

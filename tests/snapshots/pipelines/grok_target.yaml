@@ -6,9 +6,18 @@ transforms:
     inputs: [stdin_in_init]
     source: |
       # grok
-      parsed, err = parse_grok(.message, s'%{WORD:verb} %{URIPATH:chemin}')
+      parsed, err = parse_grok(to_string(.message) ?? "", s'%{WORD:verb} %{URIPATH:chemin}')
       if err == null {
-        .http = merge(object(.http) ?? {}, parsed)
+        caps = compact(parsed)
+        dup = {}
+        for_each(caps) -> |k, val| {
+          old = get(.http, [k]) ?? null
+          if old != null {
+            both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+            dup = set!(dup, [k], both)
+          }
+        }
+        .http = merge(object(.http) ?? {}, merge(caps, dup))
       } else {
         .tags = compact(flatten([.tags, "_grokparsefailure"]))
       }

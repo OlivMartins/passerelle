@@ -46,10 +46,10 @@ for (const pkg of readdirSync(base).sort()) {
         const why = n.detail.replace(/« [^»]*»/g, '«…»').slice(0, 110);
         reasons[why] = (reasons[why] || 0) + 1;
       }
-    for (const p of r.pipelines) {
-      verdicts[p.verdict] = (verdicts[p.verdict] || 0) + 1;
-      procs += p.processors;
-    }
+    // Un data stream vaut son pipeline le moins bien traduit
+    const worst = ['todo', 'review', 'ready'].find(v => r.pipelines.some(p => p.verdict === v));
+    verdicts[worst] = (verdicts[worst] || 0) + 1;
+    for (const p of r.pipelines) procs += p.processors;
     writeFileSync(join(out, `${pkg}__${ds}.yaml`), r.yaml);
     bytes += r.yaml.length;
   }

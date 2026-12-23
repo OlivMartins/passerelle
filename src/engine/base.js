@@ -716,7 +716,8 @@ function dissectParts(pattern) {
 /* Renvoie { regex, fields:[{group, field}], warnings } */
 export function dissectRegex(pattern, target, named) {
   const ps = dissectParts(pattern);
-  let out = '^';
+  // Une valeur peut contenir un saut de ligne, que « . » ne lit pas en VRL
+  let out = named ? '^(?s:' : '^';
   const fields = [];
   const warnings = [];
   const keyIdx = ps.map((p, i) => (p.key !== undefined ? i : -1)).filter(i => i >= 0);
@@ -750,7 +751,9 @@ export function dissectRegex(pattern, target, named) {
       out += `(?P<${grp}>${g})`;
     } else out += k === target ? `(${g})` : `(?:${g})`;
   });
-  return { regex: out + '$', fields, warnings };
+  // Un motif qui finit par un délimiteur s’arrête à lui : ce qui suit dans le texte est ignoré
+  const open = !!ps[ps.length - 1].lit;
+  return { regex: out + (named ? ')' : '') + (open ? '' : '$'), fields, warnings };
 }
 
 /* ---------- Painless → expression ClickHouse ---------- */

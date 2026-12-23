@@ -316,22 +316,24 @@ transforms:
             fail = "field [" + "url.original" + "] of type [" + jt + "] cannot be cast to [java.lang.String]"
           } else {
             m = parse_regex(string!(v), r'^(?:(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*):)?(?://(?P<authority>[^/?#]*))?(?P<path>[^?#]*)(?:\?(?P<query>[^#]*))?(?:#(?P<fragment>.*))?$$') ?? null
-            if m == null || match(string!(v), r'\s') {
+            odd = match(string!(v), r'[\s"<>\\^`{|}]|%(?:[^0-9A-Fa-f]|[0-9A-Fa-f](?:[^0-9A-Fa-f]|\z)|\z)') || match(string(m.path) ?? "", r'[\[\]]')
+            a = parse_regex(string(m.authority) ?? "", r'^(?:(?P<ui>[^@]*)@)?(?P<host>\[[^\]]*\]|[^:]*)(?::(?P<port>\d*))?$$') ?? null
+            if m == null || (odd && (a == null || !match(string!(v), r'^(?i:https?|ftp|file|jar):'))) {
               fail = "unable to parse URI [" + string!(v) + "]"
             } else {
               u = {}
-              a = parse_regex(string(m.authority) ?? "", r'^(?:(?P<ui>[^@]*)@)?(?P<host>\[[^\]]*\]|[^:]*)(?::(?P<port>\d*))?$$') ?? {}
+              a = object(a) ?? {}
               if a.host != null && a.host != "" { u.domain = a.host }
-              if m.fragment != null { u.fragment = decode_percent(string!(m.fragment)) }
-              p = decode_percent(string(m.path) ?? "")
+              if m.fragment != null { u.fragment = if odd { string!(m.fragment) } else { decode_percent(string!(m.fragment)) } }
+              p = if odd { (string(m.path) ?? "") } else { decode_percent((string(m.path) ?? "")) }
               if m.authority != null || p != "" { u.path = p }
               last = replace(p, r'^.*/', "")
               if contains(p, "/") && contains(last, ".") { u.extension = replace(last, r'^.*\.', "") }
               if a.port != null && a.port != "" { u.port = to_int(a.port) ?? null }
-              if m.query != null { u.query = decode_percent(string!(m.query)) }
+              if m.query != null { u.query = if odd { string!(m.query) } else { decode_percent(string!(m.query)) } }
               if m.scheme != null { u.scheme = m.scheme }
               if a.ui != null {
-                ui = decode_percent(string!(a.ui))
+                ui = if odd { string!(a.ui) } else { decode_percent(string!(a.ui)) }
                 u.user_info = ui
                 if contains(ui, ":") { parts = split(ui, ":", limit: 2); u.username = parts[0]; u.password = parts[1] }
               }

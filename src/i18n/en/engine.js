@@ -1226,6 +1226,11 @@ export default catalogue({
   'date locale': 'date locale',
   'Les noms de mois et de jours en « {0} » ne sont pas reconnus : parse_timestamp ne lit que l’anglais.':
     'Month and day names in “{0}” are not recognized: parse_timestamp only reads English.',
+  'Format de date': 'Date format',
+  'Dans « {0} », {1} n’a pas d’équivalent dans parse_timestamp : la date ne sera pas lue.':
+    'In “{0}”, {1} has no equivalent in parse_timestamp: the date will not be read.',
+  'Dans « {0} », le fuseau est un nom : la traduction lit GMT, UTC et les abréviations des États-Unis (EST, PDT…). Un autre nom fait échouer la lecture de la date.':
+    'In “{0}”, the time zone is a name: the translation reads GMT, UTC and the abbreviations of the United States (EST, PDT…). Any other name makes the date unreadable.',
   'Date sans année': 'Date without a year',
   'Le format « {0} » n’a pas d’année : comme Elasticsearch, la traduction prend l’année en cours.':
     'The format “{0}” has no year: like Elasticsearch, the translation takes the current year.',
@@ -1234,8 +1239,8 @@ export default catalogue({
     'Elasticsearch’s ECS patterns (v1) differ from VRL’s historical patterns for a few field names (SYSLOGBASE, HTTPD…).',
   'motifs personnalisés en boucle': 'custom patterns in a loop',
   'grok : plusieurs motifs': 'grok: several patterns',
-  'Elasticsearch réunit les motifs en une seule alternative et garde la correspondance la plus à gauche du texte ; la traduction essaie les motifs dans l’ordre. Les résultats ne diffèrent que si un motif suivant correspond plus tôt dans le texte.':
-    'Elasticsearch joins the patterns into a single alternation and keeps the leftmost match in the text; the translation tries the patterns in order. The results only differ if a later pattern matches earlier in the text.',
+  'Elasticsearch réunit les motifs en une seule alternative et garde la correspondance la plus à gauche du texte ; la traduction essaie d’abord chaque motif au début du texte, puis n’importe où, dans l’ordre. Les résultats ne diffèrent que si aucun ne correspond au début et qu’un motif suivant correspond plus tôt dans le texte.':
+    'Elasticsearch joins the patterns into a single alternation and keeps the leftmost match in the text; the translation first tries each pattern at the start of the text, then anywhere, in order. The results only differ if none matches at the start and a later pattern matches earlier in the text.',
   'option pattern absente': 'option pattern missing',
   'Le motif dissect est converti en expression régulière ancrée avec groupes nommés.':
     'The dissect pattern is converted to an anchored regular expression with named groups.',
@@ -1260,8 +1265,8 @@ export default catalogue({
   'Séparateur avec anticipation': 'Separator with a lookaround',
   'Le séparateur « {0} » est rendu sans anticipation ni rétrospection, à l’aide de caractères de contrôle (\u001d, \u001e) : un texte qui en contient serait mal découpé.':
     'The separator “{0}” is rendered without a lookaround, with the help of control characters (\u001d, \u001e): a text that contains them would be split wrongly.',
-  'Le découpage suit la RFC 3986 et décode les parties comme java.net.URI ; une adresse que java.net.URI refuse mais que java.net.URL accepte peut donner un résultat différent.':
-    'The split follows RFC 3986 and decodes the parts like java.net.URI; an address that java.net.URI refuses but java.net.URL accepts may give a different result.',
+  'Le découpage suit la RFC 3986, comme java.net.URI, et à défaut java.net.URL. Une adresse mal formée peut donner un résultat différent.':
+    'The split follows RFC 3986, like java.net.URI, and otherwise java.net.URL. A malformed address may give a different result.',
   'La liste des suffixes publics de VRL peut différer de celle d’Elasticsearch selon les versions : un suffixe récent peut être classé autrement.':
     'VRL’s list of public suffixes may differ from Elasticsearch’s depending on the versions: a recent suffix may be classified differently.',
   'Le calcul suit la spécification Community ID v1 (fonction community_id de VRL) ; pour l’ICMP, Elasticsearch apparie les types requête/réponse avant le calcul, ce que la traduction ne fait pas.':
@@ -1920,6 +1925,28 @@ export default catalogue({
   'Entrée {0}': 'Input {0}',
   'Traduite en source {0}. Le sujet de la migration étant Kafka, vérifiez les options réseau.':
     'Translated to a {0} source. The migration is about Kafka: check the network options.',
+  'Entrée {0} (ligne {1})': 'Input {0} (line {1})',
+  'Filtre {0} (ligne {1})': 'Filter {0} (line {1})',
+  'Sortie {0} (ligne {1})': 'Output {0} (line {1})',
+  'Sortie kafka (ligne {0})': 'Output kafka (line {0})',
+  '{0}, codec {1}': '{0}, codec {1}',
+  '{0} : option non reprise': '{0}: option not carried over',
+  '{0} : options non reprises': '{0}: options not carried over',
+  '{0} : la traduction n’en tient pas compte. Vérifiez que le résultat n’en dépend pas.':
+    '{0}: the translation ignores this. Check that the result does not depend on it.',
+  '{0} : codec {1} non traduit': '{0}: codec {1} not translated',
+  'Vector écrit ici en JSON. Choisissez le codec du sink (encoding.codec) qui correspond.':
+    'Vector writes JSON here. Choose the matching codec of the sink (encoding.codec).',
+  'Chaque ligne devient un événement. Réglez l’option multiline de la source Vector (file), ou assemblez les lignes avec le transform reduce.':
+    'Each line becomes an event. Set the multiline option of the Vector source (file), or join the lines with the reduce transform.',
+  'Les données arrivent telles quelles dans message. Choisissez le codec de la source Vector (decoding.codec) qui correspond.':
+    'The data arrives as is in message. Choose the matching codec of the Vector source (decoding.codec).',
+  '{0} : codec {1} sans format': '{0}: codec {1} without format',
+  'Sans format, Logstash écrit la date, l’hôte et le message ; Vector n’écrit que le message.':
+    'Without format, Logstash writes the date, the host and the message; Vector writes only the message.',
+  'grok named_captures_only': 'grok named_captures_only',
+  'Avec named_captures_only => false, Logstash garde aussi les motifs sans nom ; la traduction ne garde que les captures nommées.':
+    'With named_captures_only => false, Logstash also keeps unnamed patterns; the translation only keeps named captures.',
   'Entrée {0} sans TLS': 'Input {0} without TLS',
   'Vector écoutera sur {0} en clair, comme le pipeline d’origine : tout hôte qui atteint ce port peut y envoyer des événements. Activez ssl_enabled (ssl_certificate, ssl_key) côté Logstash, ou limitez l’adresse d’écoute et le pare-feu.':
     'Vector will listen on {0} in clear text, like the original pipeline: any host that reaches this port can send events to it. Enable ssl_enabled (ssl_certificate, ssl_key) on the Logstash side, or restrict the listening address and the firewall.',

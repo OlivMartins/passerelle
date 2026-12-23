@@ -6,17 +6,29 @@ transforms:
     inputs: [stdin_in_init]
     source: |
       # grok
-      parsed, err = parse_grok(.message, s'%{IP:ls__client__ip} %{NUMBER:ls__http__status}')
+      parsed, err = parse_grok(to_string(.message) ?? "", s'%{IP:ls__client__ip} %{NUMBER:ls__http__status}')
       if err == null {
-        dup = {}
-        for_each(parsed) -> |k, val| {
-          old = get!(., [k])
-          if old != null { dup = set!(dup, [k], push(array(old) ?? [old], val)) }
+        caps = compact(parsed)
+        if caps.ls__http__status != null { caps.ls__http__status = to_int(caps.ls__http__status) ?? to_int(to_float(caps.ls__http__status) ?? 0) }
+        val = del(caps.ls__http__status)
+        if val != null {
+          old = .http.status
+          .http.status = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
         }
-        . = merge(object!(.), merge(parsed, dup))
-        .client.ip = del(.ls__client__ip)
-        .http.status = del(.ls__http__status)
-        .http.status = to_int(.http.status) ?? .http.status
+        val = del(caps.ls__client__ip)
+        if val != null {
+          old = .client.ip
+          .client.ip = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        dup = {}
+        for_each(caps) -> |k, val| {
+          old = get!(., [k])
+          if old != null {
+            both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+            dup = set!(dup, [k], both)
+          }
+        }
+        . = merge(object!(.), merge(caps, dup))
       } else {
         .tags = compact(flatten([.tags, "_grokparsefailure"]))
       }

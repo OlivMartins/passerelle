@@ -17,5 +17,5 @@ transforms:
         .f = split(replace!(.f, r',+$$', ""), ",")
         if .f == [""] { .f = [] }
       }
-      if is_array(.g) { .g = join(.g, ",") ?? .g }
+      if is_array(.g) { .g = join(map_values(flatten(array!(.g))) -> |item| { if item == null { "" } else { string(item) ?? encode_json(item) } }, ",") ?? .g }
       if .h != null { .i = .h }

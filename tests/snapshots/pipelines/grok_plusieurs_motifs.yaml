@@ -6,14 +6,19 @@ transforms:
     inputs: [stdin_in_init]
     source: |
       # grok
-      parsed = parse_grok(.message, s'%{IP:ip} %{WORD:action}') ?? parse_grok(.message, s'%{WORD:action} depuis %{IP:ip}') ?? null
+      text = to_string(.message) ?? ""
+      parsed = parse_grok(text, s'%{IP:ip} %{WORD:action}') ?? parse_grok(text, s'%{WORD:action} depuis %{IP:ip}') ?? null
       if parsed != null {
+        caps = compact(object!(parsed))
         dup = {}
-        for_each(object!(parsed)) -> |k, val| {
+        for_each(caps) -> |k, val| {
           old = get!(., [k])
-          if old != null { dup = set!(dup, [k], push(array(old) ?? [old], val)) }
+          if old != null {
+            both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+            dup = set!(dup, [k], both)
+          }
         }
-        . = merge(object!(.), merge(object!(parsed), dup))
+        . = merge(object!(.), merge(caps, dup))
       } else {
         .tags = compact(flatten([.tags, "_grokparsefailure"]))
       }

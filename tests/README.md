@@ -202,11 +202,27 @@ La première est portée par un cas qui la désactive (champ `exact`) et en fait
 
 Même règle que pour le banc différentiel : un cas qui diverge porte un champ `known` avec la raison, pour les deux modes ou pour un seul (`{ v8: '…' }`). Le banc échoue si un cas attendu identique diverge, ou si un écart connu disparaît sans que `known` soit retiré. Une configuration que Vector refuse est un écart ; un pipeline que Logstash refuse est un cas mal écrit, donc toujours un échec.
 
-La raison d’un écart est suivie de « non signalé par la traduction » quand Passerelle n’a émis ni remarque ni élément « à vérifier » pour ce pipeline : l’utilisateur n’a alors aucun moyen de s’en douter.
+« Prêt » promet le même résultat. Un écart que la traduction ne signale pas (ni « à vérifier », ni « à reprendre ») fait donc échouer ce banc et le banc différentiel, sauf s’il est décrit dans `tests/admis.mjs` ; cette liste est recopiée dans la page de couverture.
 
 ### Ajouter un cas
 
 Ajoutez une entrée dans `tests/pipelines/cases.mjs`, lancez `npm run test:pipelines -- --only=<id> --verbose`, puis `npm run test:update` pour créer son instantané. Un instantané ne garde que les transforms propres au cas : le transport du banc est le même partout.
+
+## Banc de la chaîne complète : `npm run test:chaine`
+
+Les bancs ci-dessus comparent un maillon à la fois, sur des données qu’ils écrivent eux-mêmes. Celui-ci joue tout ce qu’un utilisateur migre, d’un bout à l’autre :
+
+- **avant** : Logstash joue le pipeline et écrit dans Elasticsearch, avec le mapping de l’index ; Elasticsearch répond aux requêtes DSL ;
+- **après** : la table vient du mapping traduit, Vector y écrit avec le pipeline traduit, et le SQL traduit lit cette table sur un serveur ClickHouse.
+
+Le nombre de lignes et chaque réponse doivent être identiques. Un nom de colonne, un type ou une date que l’un écrit et que l’autre ne lit pas ne se voit qu’ici. La CI le joue avec Logstash et Elasticsearch 7.17, 8.19 et 9.5.
+
+```bash
+tests/differential/es.sh up
+CLICKHOUSE_LOCAL="$PWD/clickhouse local" VECTOR_BIN=vector npm run test:chaine
+```
+
+`--apres-seul` joue la moitié « après » sans Docker ni Elasticsearch, donc sans comparaison. Kafka n’est pas joué : un fichier et l’entrée standard le remplacent. L’index, le pipeline, les lignes et les requêtes sont dans `tests/chaine/jeu.mjs`.
 
 ## Bancs d’ingestion Elasticsearch
 
@@ -219,13 +235,14 @@ node tests/ingest/jouer.mjs pipeline.yml documents.json --yaml      # traduire u
 export ELASTIC_INTEGRATIONS=~/src/integrations                      # clone de github.com/elastic/integrations
 export MAXMIND_TEST_DATA=~/src/MaxMind-DB/test-data                 # bases GeoLite2-*-Test.mmdb
 node tests/ingest/integration.mjs packages/nginx/data_stream/access # tests de pipeline d’un data stream, champ par champ
+node tests/ingest/integration.mjs --tous                            # ceux d’integrations.txt, avec leur nombre attendu (joué par la CI)
 node tests/ingest/corpus.mjs                                        # tous les data streams : verdicts et causes
 VECTOR_BIN=vector node tests/ingest/painless.mjs                    # scripts Painless : documents rejoués, résultat attendu écrit à la main
 ```
 
 `painless.mjs` rejoue dans Vector les cas de `tests/ingest/cas/` (expressions régulières, lambdas, ensembles, dates, bits, `throw`, fonction récursive) et compare chaque champ à ce que Java donnerait. La CI le joue dans le job `ingest`.
 
-Couverture sur les 1 154 data streams des intégrations Elastic (clone épinglé de la CI, pipelines partagés `.yml.link` compris), mesurée par `corpus.mjs` : **225 prêts, 801 à vérifier, 128 à reprendre**. Avant l’extension du traducteur Painless : 224 prêts, 447 à vérifier, 481 à reprendre (sans les pipelines partagés). Un flux « à vérifier » est traduit avec des écarts signalés (`corpus.mjs` en donne les causes) ; seul « prêt » promet des documents identiques. Sur les flux qui ont des tests de pipeline, `integration.mjs` mesure la part de documents identiques à ceux d’Elasticsearch.
+Couverture sur les 1 154 data streams des intégrations Elastic (clone épinglé de la CI, pipelines partagés `.yml.link` compris), mesurée par `corpus.mjs` : **221 prêts, 812 à vérifier, 121 à reprendre**. Avant l’extension du traducteur Painless : 224 prêts, 447 à vérifier, 481 à reprendre (sans les pipelines partagés). Un flux « à vérifier » est traduit avec des écarts signalés (`corpus.mjs` en donne les causes) ; seul « prêt » promet des documents identiques. Sur les flux qui ont des tests de pipeline, `integration.mjs` mesure la part de documents identiques à ceux d’Elasticsearch. Le 23 décembre 2026, les 132 flux « prêts » qui en ont ont tous été joués : 127 donnent des documents identiques, 3 dépendent de règles de routage écrites hors du pipeline (`routing_rules.yml`), et 2 portent un écart décrit dans la page de couverture.
 
 `PASSERELLE_INGEST_WORK` choisit le dossier de travail (par défaut, un dossier temporaire).
 
