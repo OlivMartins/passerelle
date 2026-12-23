@@ -259,6 +259,21 @@ export const CASES = [
   { id: 'agg_terms_tri_filtre_point_count', dsl: triService({ 'f._count': 'desc' }, sousErreurs({ m: LATENCE })) },
   // Groupe vide : NaN pour avg et les centiles, +∞ pour min, −∞ pour max, 0 pour sum. Elasticsearch 8 et 9 les classent
   // par Double.compare : NaN et +∞ en tête d’un tri décroissant, −∞ en tête d’un tri croissant
+  // shard_size : 1 ne change rien à cet ordre dans Elasticsearch 8 et 9 : le shard garde le groupe sans valeur (issue 29)
+  ...[
+    ['avg', { m: LATENCE }, 'f>m'],
+    ['centile', { p: { percentiles: { field: 'latency_ms', percents: [50] } } }, 'f>p.50']
+  ].map(([id, aggs, path]) => ({
+    id: `agg_terms_tri_vide_shard_${id}`,
+    known: NAN_ES7,
+    tol: 0.05,
+    dsl: {
+      size: 0,
+      aggs: {
+        svc: { terms: { field: 'service', size: 1, shard_size: 1, order: { [path]: 'desc' } }, aggs: sansApi(aggs) }
+      }
+    }
+  })),
   { id: 'agg_terms_tri_vide_avg_desc', known: NAN_ES7, dsl: triService({ 'f>m': 'desc' }, sansApi({ m: LATENCE })) },
   {
     id: 'agg_terms_tri_vide_stats_avg_desc',

@@ -618,7 +618,7 @@ function render(kind) {
     const byAI = r.aihAccepted ? `, dont ${r.aihAccepted} par AI help` : '';
     v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${verdict}"><i></i>${verdictLabel(verdict)}</span>
       <span class="counts">${BENCH[kind].score ? `<span>${coverage(r.stats).percent} % ${BENCH[kind].score}</span>` : ''}${count(ok, okWord, 'ok')}${count(approx, [`à vérifier${byAI}`, `à vérifier${byAI}`], 'approx')}${count(ko, ['à reprendre', 'à reprendre'], 'ko')}</span>${aihBtn(r.holes, kind)}</div>
-      ${whyHTML(r, kind)}${kind === 'dsl' ? mappingHTML() : ''}
+      ${whyHTML(verdict, r.notes, kind)}${kind === 'dsl' ? mappingHTML() : ''}
       <p class="sentence">${esc(r.sentence || '')}</p>`;
   }
   // onglets
@@ -674,12 +674,17 @@ const actionsOf = notes =>
     .filter(n => n.level === 'err' || n.level === 'warn')
     .sort((x, y) => (x.level === 'err' ? 0 : 1) - (y.level === 'err' ? 0 : 1));
 const WHY_SHOWN = 3;
-function whyHTML(r, kind) {
-  const list = actionsOf(r.notes);
-  if (verdictOf(r) === 'ready') return '<p class="why-ok">Traduction directe, sans approximation.</p>';
+// Première phrase d’une remarque, pour dire en une ligne ce que son titre nomme
+const firstSentence = s =>
+  (/^[\s\S]*?[.:!?](?=\s|$)/.exec(String(s || '')) || [String(s || '')])[0].replace(/ ?:$/, '.');
+function whyHTML(verdict, notes, kind) {
+  const list = actionsOf(notes);
+  if (verdict === 'ready') return '<p class="why-ok">Traduction directe, sans approximation.</p>';
   if (!list.length) return '';
-  const item = n =>
-    `<li class="${n.level}"><button type="button" data-tab="notes" title="Lire la remarque">${esc(n.title)}</button>${n.id === 'SCHEMA_MISSING' && kind === 'dsl' ? '<button class="btn small" type="button" data-act="map-open">Ajouter le mapping</button>' : ''}</li>`;
+  const item = n => {
+    const why = n.where && n.where.length ? n.where.slice(0, 2).join(', ') : firstSentence(n.detail);
+    return `<li class="${n.level}"><button type="button" data-tab="notes" title="Lire la remarque">${esc(n.title)}</button>${n.id === 'SCHEMA_MISSING' && kind === 'dsl' ? '<button class="btn small" type="button" data-act="map-open">Ajouter le mapping</button>' : why ? `<small>${esc(why)}</small>` : ''}</li>`;
+  };
   const left = list.length - WHY_SHOWN;
   return `<ul class="why">${list.slice(0, WHY_SHOWN).map(item).join('')}${left > 0 ? `<li><button type="button" data-tab="notes">${left} autre${left > 1 ? 's' : ''}</button></li>` : ''}</ul>`;
 }
@@ -1541,7 +1546,7 @@ function renderConfigForm() {
             .map(([k, v]) => mapRow(k, v, a, b))
             .join(
               ''
-            )}</div><button class="btn quiet" type="button" data-add-map="${p}" data-a="${a}" data-b="${b}" style="justify-self:start">Ajouter une correspondance</button></div>`
+            )}</div><button class="btn quiet" type="button" data-add-map="${p}" data-a="${a}" data-b="${b}" style="justify-self:start">${p === 'clickhouse.columns' ? 'Ajouter une colonne' : 'Ajouter une correspondance'}</button></div>`
       )
       .join('')}
     ${sec.id === 'aih' ? aihConfigRow() : ''}
@@ -2739,6 +2744,7 @@ function renderKbOut(view) {
     return;
   }
   const sel = kbSelection();
+  const notes = kbNotes(sel);
   v.hidden = false;
   foot.hidden = false;
   const c = sel.counts;
@@ -2749,10 +2755,10 @@ function renderKbOut(view) {
     ${c ? `<span class="counts"><span><i class="c-ok"></i>${ready(c.ok)}</span><span><i class="c-approx"></i>${c.approx} à vérifier</span><span><i class="c-ko"></i>${c.ko} à reprendre</span></span>${aihBtn(kbHoles(sel), 'kibana')}` : ''}</div>
     ${c ? `<div class="gauge" role="img" aria-label="${ready(c.ok)}, ${c.approx} à vérifier, ${c.ko} à reprendre"><span class="c-ok" style="width:${(100 * c.ok) / total}%"></span><span class="c-approx" style="width:${(100 * c.approx) / total}%"></span><span class="c-ko" style="width:${(100 * c.ko) / total}%"></span></div>` : ''}
     <p class="kb-meta"><b>${esc(sel.overview ? sel.title : sel.x.title)}</b>${sel.meta ? ` · ${esc(sel.meta)}` : ''}</p>
-    <p class="sentence">${esc(sel.sentence)}</p>${kbIssuesLine(sel)}`;
+    ${sel.overview ? '' : whyHTML(sel.verdict, notes, 'kibana')}
+    <p class="sentence">${esc(sel.sentence)}</p>`;
   const list = kbTabs(sel);
   const tab = kbTab(sel);
-  const notes = kbNotes(sel);
   const actions = actionsOf(notes);
   const nErr = actions.filter(n => n.level === 'err').length;
   tabs.hidden = false;
@@ -2770,7 +2776,6 @@ function renderKbOut(view) {
   else if (tab === 'anatomy') out.innerHTML = kbAnatomyHTML(sel);
   else if (tab === 'synth') out.innerHTML = mdHTML(kbSynthesisMD(st.inv));
 }
-// Ce qui pèse sur l’objet lui-même, hors de ses requêtes : le verdict peut être plus sévère que celui des requêtes
 // AI help : les trous de la sélection (tous ceux de l’inventaire en vue d’ensemble, sinon ceux de l’objet et de ses panneaux)
 function kbHoles(sel) {
   const inv = S.kibana.inv;
@@ -2778,15 +2783,6 @@ function kbHoles(sel) {
   if (sel.overview) return inv.holes;
   const keys = new Set([sel.x.key, ...(sel.x.children || [])]);
   return inv.holes.filter(h => h.objects.some(k => keys.has(k)));
-}
-function kbIssuesLine(sel) {
-  if (sel.overview) return '';
-  const part = (kind, label) => {
-    const l = [...new Set(sel.x.issues.filter(i => i.kind === kind).map(i => i.label))];
-    return l.length ? `<span><b class="v-${kind}">${label}</b> ${esc(l.join(', '))}</span>` : '';
-  };
-  const html = part('todo', 'À reprendre :') + part('review', 'À vérifier :');
-  return html ? `<p class="kb-issues">${html}</p>` : '';
 }
 // Corps de recherche reconstitué, au format de la console Kibana
 const kbConsole = q => `GET ${q.pattern || '_all'}/_search\n${JSON.stringify(q.dsl, null, 2)}`;
@@ -3609,8 +3605,17 @@ function renderLot() {
   $('[data-role="lot-title"]', view).textContent = LOT.root
     ? `Lot « ${LOT.root} » : ${n} fichier${n > 1 ? 's' : ''}`
     : `Lot de ${n} fichier${n > 1 ? 's' : ''}`;
-  $('[data-role="lot-sub"]', view).textContent =
-    `${counts.ready} prêt${counts.ready > 1 ? 's' : ''}, ${counts.review} à vérifier, ${counts.todo} à reprendre, ${counts.unrecognized} non reconnu${counts.unrecognized > 1 ? 's' : ''}, ${counts.skipped} écarté${counts.skipped > 1 ? 's' : ''}${counts.pending ? `, ${counts.pending} en cours de calcul` : ''}.`;
+  $('[data-role="lot-sub"]', view).textContent = `${[
+    [counts.ready, `prêt${counts.ready > 1 ? 's' : ''}`],
+    [counts.review, 'à vérifier'],
+    [counts.todo, 'à reprendre'],
+    [counts.unrecognized, `non reconnu${counts.unrecognized > 1 ? 's' : ''}`],
+    [counts.skipped, `écarté${counts.skipped > 1 ? 's' : ''}`],
+    [counts.pending, 'en cours de calcul']
+  ]
+    .filter(([n]) => n)
+    .map(([n, what]) => `${n} ${what}`)
+    .join(', ')}.`;
   const total = n - counts.skipped || 1;
   $('[data-role="lot-gauge"]', view).innerHTML =
     `<span class="c-ok" style="width:${(100 * counts.ready) / total}%"></span><span class="c-approx" style="width:${(100 * counts.review) / total}%"></span><span class="c-ko" style="width:${(100 * (counts.todo + counts.unrecognized)) / total}%"></span>`;
@@ -3760,6 +3765,7 @@ function show(view, history = 'push') {
     if (S.tools.tool !== 'kibana') pickTool('kibana');
     view = 'tools';
   }
+  const changed = S.view !== view;
   S.view = view;
   store.set('view', view);
   $$('.view').forEach(v => (v.hidden = v.id !== `view-${view}`));
@@ -3780,6 +3786,8 @@ function show(view, history = 'push') {
     renderAsk();
     if (matchMedia('(pointer: fine)').matches) $('#ask-input').focus({ preventScroll: true });
   }
+  // Sur téléphone, c’est la page entière qui défile : une section s’ouvre en haut, pas là où la précédente en était
+  if (changed) scrollTo(0, 0);
   if (view === 'api') renderAPI();
   if (view === 'arch') renderArch();
   if (view === 'ingest') renderIngest();

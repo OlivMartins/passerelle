@@ -2165,9 +2165,9 @@ const kbVOrdered = kbVOne(
 );
 check(
   kbVOrdered.verdict === 'ready' &&
-    kbVLabels(kbVOrdered).length === 0 &&
+    kbVOrdered.queries[0].notes.some(n => n.level === 'info' && n.id === 'EMPTY_GROUPS_FIRST') &&
     /ORDER BY filtre_avg_event_duration DESC NULLS FIRST, service_name ASC/.test(kbVSql(kbVOrdered)),
-  'visualisation : tri sur une mesure filtrée → sur la colonne de la mesure, sans remarque'
+  'visualisation : tri sur une mesure filtrée → sur la colonne de la mesure, et la remarque sur les groupes sans valeur'
 );
 const kbVOrderedCount = kbVOne(
   kbVis('Tri sur un comptage filtré', 'table', [

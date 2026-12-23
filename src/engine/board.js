@@ -852,12 +852,13 @@ h1{font-size:25px;line-height:1.2;margin:0 0 6px}h2{font-size:18px;margin:22px 0
 `;
 export const BOARD_CSS = `:root{${vars(0)}}@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){${vars(1)}}}:root[data-theme="dark"]{${vars(1)}}
 .bd-grid48{display:grid;grid-template-columns:repeat(48,minmax(0,1fr));grid-auto-rows:15px}.bd-grid48.bd-flow{display:flex;flex-direction:column}
-.bd-card{position:relative;display:flex;flex-direction:column;min-width:0;margin:4px;padding:9px 13px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);overflow:hidden}
+.bd-card{container-type:inline-size;position:relative;display:flex;flex-direction:column;min-width:0;margin:4px;padding:9px 13px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);overflow:hidden}
 .bd-flow .bd-card{margin:0 0 10px}
 .bd-card>header{display:flex;align-items:center;gap:8px;min-height:24px;margin-bottom:5px;padding:0;max-width:none}
 .bd-title{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;padding:0;font:600 13.5px/1.4 inherit;font-family:inherit;color:var(--ink);text-align:left}
 button.bd-title{cursor:pointer}button.bd-title:hover{text-decoration:underline;text-underline-offset:3px}
 .bd-act{flex:none;display:grid;place-items:center;width:26px;height:24px;margin-left:auto;padding:0;border:0;border-radius:6px;background:none;color:var(--ink-2);cursor:pointer}.bd-act svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.bd-act:hover,.bd-act:focus-visible,.bd-act[aria-pressed="true"]{background:var(--line-2);color:var(--ink)}@media (hover:hover){.bd-act[aria-pressed="false"]{opacity:.45}.bd-card:hover .bd-act,.bd-act:focus-visible{opacity:1}}
+@container (max-width:200px){.bd-title{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.25}.bd-act{position:absolute;top:5px;right:5px;background:var(--panel)}.bd-act[aria-pressed="false"]{opacity:0}.bd-card:hover .bd-act,.bd-act:focus-visible,.bd-act[aria-pressed="true"]{opacity:1}}
 .bd-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:hidden}.bd-part{min-height:0;display:flex;flex-direction:column}
 .bd-sides{display:flex;gap:16px;min-height:0}.bd-side{flex:1 1 0;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column}
 .bd-card .bd-h{margin:0 0 3px;font-size:12px;font-weight:600;color:var(--ink-2)}.bd-card h4{margin:0 0 4px;font-size:15px}

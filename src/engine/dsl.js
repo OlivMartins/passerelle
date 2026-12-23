@@ -2162,7 +2162,10 @@ function metricDef(ctx, name, type, body, parent) {
   const colType =
     typeof body.field === 'string' && !body.script && body.missing === undefined ? fieldType(ctx, body.field) : null;
   // Valeur de tri d’un groupe sans valeur : voir pathOrder. sum et les comptages valent 0 et ne sont jamais NULL
-  const emptySort = (fn, x) => (EMPTY_SORT[fn] ? { empty: EMPTY_SORT[fn], nullable: mayBeNull(ctx, x) } : {});
+  const emptySort = (fn, x) =>
+    EMPTY_SORT[fn]
+      ? { empty: EMPTY_SORT[fn], nan: fn === 'avg' || fn === 'quantile', nullable: mayBeNull(ctx, x) }
+      : {};
   // Sur un champ multivalué, avg, sum, min et max portent sur toutes les valeurs : combinateur -Array
   const simple = (fn, x) => [
     {
@@ -2463,7 +2466,8 @@ function pathTarget(ctx, L, path) {
   const fromColumn = (m, element = '') => ({
     sql: `${m.alias}${element}`,
     inline: `${m.render(null)}${element}`,
-    empty: m.nullable ? m.empty : undefined
+    empty: m.nullable ? m.empty : undefined,
+    nan: m.nan
   });
   if (count) {
     const c = column('doc_count');
@@ -2531,7 +2535,7 @@ function metricTarget(ctx, L, path, name, type, body, key, cond) {
     : metrics.find(x => key !== null && x.alias === aliasOf(`${name}_${pathKeySuffix(key)}`));
   if (!m) throw esRefusal(`chemin « ${path} » : la mesure ${type} se lit par l’une de ses valeurs (nom.clé)`);
   const sql = `${m.render(cond, true)}${type === 'percentiles' ? '[1]' : ''}`;
-  return { sql, inline: sql, computed: true, empty: cond || m.nullable ? m.empty : undefined };
+  return { sql, inline: sql, computed: true, empty: cond || m.nullable ? m.empty : undefined, nan: m.nan };
 }
 function resolveBucketsPath(ctx, L, path) {
   const p = String(path);
@@ -2548,6 +2552,23 @@ function resolveBucketsPath(ctx, L, path) {
 function pathOrder(target, dir, sql) {
   const first = (target.empty === 'high' && dir === 'desc') || (target.empty === 'low' && dir === 'asc');
   return `${sql} ${dir.toUpperCase()}${first ? ' NULLS FIRST' : ''}`;
+}
+/*
+ * Un groupe sans valeur (NaN) passe en tête d’un tri décroissant : c’est ce que fait Elasticsearch 8 et 9 quand il réunit
+ * les groupes, même au-delà de shard_size (vérifié au banc, sur un shard). Elasticsearch 7.17 les met en dernier.
+ */
+function noteEmptyGroups(ctx, L) {
+  if (!L.limitable || L.size === null) return;
+  const o = L.order.find(x => {
+    const t = x.dir === 'desc' && !x.raw && !x.by.startsWith('_') ? pathTarget(ctx, L, x.by) : null;
+    return t && t.nan && t.empty === 'high';
+  });
+  if (!o) return;
+  ctx.notes.add(
+    'info',
+    `Groupes sans valeur en tête du tri (${L.name})`,
+    `Un groupe sans aucune valeur pour ${o.by} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Pour l’écarter, filtrez les documents qui ont le champ.`
+  );
 }
 // Accepte les trois écritures d’Elasticsearch : "champ", { champ: "desc" } et { champ: { order: "desc" } }
 function parseOrder(order, def) {
@@ -3575,6 +3596,7 @@ function aggQuery(ctx, env, path) {
   const twoSteps = stage && (L.limitable || L.composite) && L.size !== null;
   if (stage && !twoSteps) having.push(...stage.where);
   order.push(...(stage && !twoSteps ? stage.order : levelOrder(ctx, L)));
+  noteEmptyGroups(ctx, L);
   const orderBy = order.filter(Boolean);
   if (fills) {
     // WITH FILL porte sur la dernière colonne de tri. Les colonnes qui la précèdent (regroupements parents)
