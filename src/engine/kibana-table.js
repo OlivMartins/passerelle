@@ -75,16 +75,17 @@ function mathValue(n, row) {
 }
 /*
  * rows : lignes { regroupement: clé, …, read(path) } dans l’ordre de Kibana. Rend les mêmes, plus une valeur par colonne.
- *   env = { from, to, step } en millisecondes ; step : largeur d’une tranche à partir de sa clé
+ *   env = { from, to, step, steps } : bornes en millisecondes, largeur d’une tranche à partir de sa clé, et nombre de tranches
+ *   de l’histogramme sous les groupes donnés
  */
 export function tableRows(rows, table, env) {
   let list = rows.map(r => Object.assign({}, r));
   const keyOf = r => JSON.stringify(table.by.map(d => r[d] ?? null));
   if (table.partial && table.date) {
-    const size = new Map();
-    for (const r of list) size.set(keyOf(r), (size.get(keyOf(r)) || 0) + 1);
+    // Un histogramme d’une seule tranche la garde, même entamée
+    const outer = table.path.slice(0, table.path.indexOf(table.date));
     list = list.filter(
-      r => size.get(keyOf(r)) <= 1 || (r[table.date] >= env.from && r[table.date] + env.step(r[table.date]) <= env.to)
+      r => env.steps(outer.map(d => r[d] ?? null)) <= 1 || (r[table.date] >= env.from && r[table.date] + env.step(r[table.date]) <= env.to)
     );
   }
   for (const c of table.cols) {

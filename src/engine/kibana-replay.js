@@ -155,10 +155,18 @@ export async function kibanaReplay(q, bound, search, opts) {
   const t = view.table;
   const date = t.date ? defs[names.indexOf(t.date)] : null;
   const step = date ? stepOf(date.date_histogram) : () => opts.to - opts.from;
+  // Nombre de tranches de l’histogramme sous chaque groupe qui le contient, vides comprises
+  const sizes = new Map();
+  if (date)
+    (function walk(aggs, i, keys) {
+      const list = Object.entries((aggs && aggs[names[i]] && aggs[names[i]].buckets) || {});
+      if (names[i] === t.date) sizes.set(JSON.stringify(keys), list.length);
+      else for (const [k, b] of list) walk(b, i + 1, [...keys, joint.includes(names[i]) ? [].concat(b.key).join('\u0001') : (b.key ?? k)]);
+    })(body.aggregations, 0, []);
   const out = tableRows(
     rows.map(r => Object.assign({}, r, { read: path => boardColumn(r, path) })),
     t,
-    { from: opts.from, to: opts.to, now: opts.now || Date.now(), step }
+    { from: opts.from, to: opts.to, now: opts.now || Date.now(), step, steps: keys => sizes.get(JSON.stringify(keys)) ?? 2 }
   );
   return {
     rows: out.map(r => {

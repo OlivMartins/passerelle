@@ -19,6 +19,9 @@ jobs:
           node-version: 22
       - name: Elasticsearch
         run: ES_VERSION=9.5.4 sh tests/differential/es.sh up
+      - name: Sonde
+        if: matrix.part == 1
+        run: bash tests/elastic/sonde.sh
       - name: ClickHouse
         run: |
           sh tests/differential/clickhouse.sh 26.9 ./clickhouse

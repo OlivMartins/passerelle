@@ -78,6 +78,9 @@ class Layer {
   }
 }
 
+const PEER = 'passerelle_rang';
+const PEER_ROWS = 200000;
+
 /* ---------- La requête ---------- */
 class Query {
   constructor(ctx, ast, opts) {
@@ -566,7 +569,8 @@ class Query {
   /* -- Les commandes -- */
   run(commands) {
     let l = null;
-    for (const c of commands) {
+    for (const [i, c] of commands.entries()) {
+      this.rest = commands.slice(i + 1);
       l = this.step(l, c);
       this.ctx.stats.ok++;
     }
@@ -852,13 +856,18 @@ class Query {
     const metrics = new Set();
     const cited = n => {
       if (!isObj(n)) return;
-      if (n.t === 'field' && !l.cols.has(n.v) && n.v !== (this.opts.timeField || '@timestamp')) {
-        const v = this.field(l, n.v);
-        if (['int', 'float', 'any', 'hist'].includes(v.t) && !v.arr && !dims.includes(v.sql)) metrics.add(v.t === 'hist' ? `notEmpty(tupleElement(${v.sql}, 1))` : `isNotNull(${v.sql})`);
+      // Une mesure compte quand la fonction d’agrégation la lit telle quelle : dans un CASE, elle est calculée avant
+      const direct = n.t === 'call' ? n.args[0] : null;
+      if (direct && direct.t === 'field' && !l.cols.has(direct.v) && direct.v !== (this.opts.timeField || '@timestamp')) {
+        const v = this.field(l, direct.v);
+        if (['int', 'float', 'any', 'hist'].includes(v.t) && !v.arr && !dims.includes(v.sql))
+          metrics.add(v.t === 'hist' ? `notEmpty(tupleElement(${v.sql}, 1))` : `isNotNull(${v.sql})`);
       }
+      if (n.t === 'call' && !AGG[n.name] && !n.fn && !hasAgg(n)) return;
       for (const x of [n.a, n.b, ...(n.args || []), ...(n.list || []), ...(n.items || [])]) cited(x);
     };
-    for (const it of c.items) cited(it.e), cited(it.where);
+    // Une mesure que la suite n’emploie pas n’est pas calculée, et ne retient donc aucun document
+    for (const it of c.items) if (usedLater(it.as || it.text, this.rest)) cited(it.e);
     if (metrics.size) {
       const all = [...metrics].filter(m => !l.where.includes(m));
       if (all.length === metrics.size) l.where.push(all.length > 1 ? `(${all.join(' OR ')})` : all[0]);
@@ -1265,6 +1274,8 @@ class Query {
     if (last) {
       if (l.ts && !l.order.length && !l.group) l.order = [this.sortKey(l, { e: { t: 'field', v: this.opts.timeField || '@timestamp' }, dir: 'desc' })];
       if (l.limit === null) l.limit = 1000;
+      this.kept = l.limit;
+      if (this.opts.peers) l.limit = PEER_ROWS;
     }
     // Un nom affiché que ce SELECT lit déjà pour autre chose : une étape de plus pose les noms
     const want = new Map([...l.cols].filter(([, c]) => !c.star).map(([n, c]) => [label(n), bareName(c.ref) === n ? label(n) : c.ref]));
@@ -1302,6 +1313,8 @@ class Query {
     }
     this.columns = [...l.cols].map(([n, c]) => ({ name: n, type: c.t, array: !!c.arr }));
     this.last = l;
+    // Rang de chaque ligne dans l’ordre demandé, sans la coupe : de quoi reconnaître les ex æquo
+    if (last && this.opts.peers) select.push(`${l.order.length ? `dense_rank() OVER (ORDER BY ${l.order.map(o => o.ref + o.way).join(', ')})` : '1'} AS ${PEER}`);
     return this.render(l, select.length ? select : ['1'], this.hidden(l, shown, select));
   }
   known(name) {
@@ -1346,6 +1359,26 @@ function rateSQL(kind, a, start, end) {
 }
 
 /* ---------- Mesures ---------- */
+// Étapes qui rendent chaque ligne telle qu’elle arrive
+const ROWWISE = new Set(['keep', 'drop', 'rename', 'eval', 'limit']);
+const sortedBefore = (commands, i) => {
+  for (let k = i - 1; k >= 0; k--) {
+    if (commands[k].cmd === 'sort') return true;
+    if (!ROWWISE.has(commands[k].cmd) && commands[k].cmd !== 'where') return false;
+  }
+  return false;
+};
+/** Une colonne sert-elle encore ? Un STATS ou un KEEP qui ne la nomme pas l’abandonne. */
+function usedLater(name, rest) {
+  for (const c of rest || []) {
+    const text = JSON.stringify(c);
+    if (text.includes(JSON.stringify(name)) || (/^(keep|drop)$/.test(c.cmd) && text.includes('*')) || c.cmd === 'fork') return true;
+    if (c.cmd === 'stats' || c.cmd === 'keep') return false;
+  }
+  return true;
+}
+// Un entier qui rejoint un nombre d’un autre type dans la même colonne ; un littéral, lui, se convertit seul
+const numeric = (x, to) => (x.t === 'int' && !/^-?\d+$/.test(x.sql) ? `${to}(${x.sql})` : x.sql);
 const hasAgg = n =>
   isObj(n) && ((n.t === 'call' && (!!AGG[n.name] || !!n.fn)) || ['a', 'b'].some(k => hasAgg(n[k])) || (n.args || []).some(hasAgg) || (n.list || []).some(hasAgg));
 /*
@@ -1382,7 +1415,7 @@ function histAgg(q, fn, v, agg) {
   if (/^quantileTDigest/.test(fn)) {
     const p = /\(.*\)$/.exec(fn)[0];
     const some = agg.cond ? 'If' : '';
-    const sql = `quantileTDigestWeightedArray${some}${p}(${x}, ${c}${agg.cond ? `, ${agg.cond.sql}` : ''})`;
+    const sql = `quantileExactWeightedInterpolatedArray${some}${p}(${x}, ${c}${agg.cond ? `, ${agg.cond.sql}` : ''})`;
     return V(`nanToNull(${sql})`.replace(/^nanToNull\((.*)\)$/s, 'if(isNaN($1), NULL, $1)'), 'float', { nul: true });
   }
   if (fn === 'avg') {
@@ -1473,6 +1506,11 @@ function byTime(fn, q, a, l, agg) {
   const v = arg(q, a[0], l);
   const t = a[1] ? arg(q, a[1], l) : q.source(q.opts.timeField || '@timestamp');
   if (v.t === 'null') return NULL();
+  // LAST et FIRST lisent un document, null compris ; argMax sauterait les NULL, sauf rangés dans un tuple
+  if (v.nul && !v.arr) {
+    const o = aggSQL(q, fn, [`tuple(${v.sql})`, t.sql], V('', v.t), agg, { zero: true });
+    return V(`${o.sql}.1`, v.t, { nul: true, win: o.win });
+  }
   const x = v.arr ? V(v.sql, v.t, { arr: false }) : v;
   return aggSQL(q, fn, [x.sql, t.sql], V('', v.t, { nul: v.nul || t.nul }), agg, { arr: v.arr });
 }
@@ -1534,7 +1572,9 @@ const FN = {
       vals.push(other);
       const t = merge(vals);
       const arr = vals.some(x => x.arr);
-      const put = x => (arr ? q.array(x).sql : x.sql);
+      // Un nombre signé et un compte n’ont pas de type commun dans ClickHouse : tous passent en Int64
+      const signed = t === 'int' && !arr && vals.some(x => /(^|[\s(])-/.test(x.sql)) && vals.some(x => /[a-z]/i.test(x.sql) && x.t === 'int');
+      const put = x => (arr ? q.array(x).sql : signed ? numeric(x, 'toInt64') : t === 'float' ? numeric(x, 'toFloat64') : x.sql);
       const sql =
         pairs.length === 1
           ? `if(${pairs[0][0].sql}, ${put(vals[0])}, ${put(other)})`
@@ -1555,7 +1595,9 @@ const FN = {
       const cut = list.findIndex(x => !x.nul);
       const use = cut < 0 ? list : list.slice(0, cut + 1);
       if (use.length === 1) return use[0];
-      return V(use.length === 2 ? `ifNull(${use.map(x => x.sql).join(', ')})` : `coalesce(${use.map(x => x.sql).join(', ')})`, merge(list), { nul: cut < 0, win: use.some(x => x.win) });
+      const t = merge(list);
+      const sqls = use.map(x => (t === 'float' ? numeric(x, 'toFloat64') : x.sql)).join(', ');
+      return V(use.length === 2 ? `ifNull(${sqls})` : `coalesce(${sqls})`, t, { nul: cut < 0, win: use.some(x => x.win) });
     }
   },
   nullif: (q, a) => V(`nullIf(${a[0].sql}, ${a[1].sql})`, a[0].t, { nul: true }),
@@ -1617,7 +1659,8 @@ const FN = {
     const to = a[2].text === undefined ? a[2].sql : chStr(a[2].text.replace(/\\(?!\$)/g, '\\\\').replace(/\$(\d)/g, '\\$1'));
     return V(`replaceRegexpAll(${str(q, a[0]).sql}, ${chStr(a[1].text)}, ${to})`, 'string', nulOf(a));
   },
-  split: (q, a) => V(`splitByString(${a[1].sql}, ${a[0].nul ? `ifNull(${a[0].sql}, '')` : a[0].sql})`, 'string', { arr: true }),
+  split: (q, a) =>
+    V(a[0].nul ? `if(isNull(${a[0].sql}), [], splitByString(${a[1].sql}, ifNull(${a[0].sql}, '')))` : `splitByString(${a[1].sql}, ${a[0].sql})`, 'string', { arr: true }),
   md5: (q, a) => V(`lower(hex(MD5(${str(q, a[0]).sql})))`, 'string', nulOf(a)),
   sha1: (q, a) => V(`lower(hex(SHA1(${str(q, a[0]).sql})))`, 'string', nulOf(a)),
   sha256: (q, a) => V(`lower(hex(SHA256(${str(q, a[0]).sql})))`, 'string', nulOf(a)),
@@ -1946,7 +1989,10 @@ export function translateESQL(text, cfg, opts) {
     parameters: params.found,
     lostParams: [],
     columns: q.columns,
-    order: q.last.order.length > 0
+    order: q.last.order.length > 0,
+    limit: q.kept,
+    // Un LIMIT sans SORT avant une autre étape : les lignes gardées dépendent du moteur
+    loose: ast.commands.some((c, i) => c.cmd === 'limit' && ast.commands.slice(i + 1).some(x => !ROWWISE.has(x.cmd)) && !sortedBefore(ast.commands, i))
   };
 }
 export { andJoin as esqlAnd };

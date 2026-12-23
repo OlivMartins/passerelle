@@ -6,6 +6,7 @@ import {
   boardBlank,
   boardCompareDocs,
   boardCompareEsql,
+  boardPeers,
   boardCompareRows,
   boardEsRows,
   boardReportHTML,
@@ -40,14 +41,7 @@ const APPROX = 0.05;
  * et suivants interpolent entre (n − 1) · q et son voisin, quantilesTDigest et Elasticsearch 7 autour de n · q − ½.
  * quantilesExactInclusive suit la première règle : s’il retrouve les valeurs d’Elasticsearch, seul l’estimateur diffère.
  */
-const exactQuantiles = sql =>
-  sql
-    // Valeurs pondérées d’un histogramme : chacune répétée autant de fois que son poids
-    .replace(
-      /\bquantile(s?)TDigestWeightedArray(\([\d., ]+\))\(([^(),]+|tupleElement\([^()]+\)), ([^(),]+|tupleElement\([^()]+\))\)/g,
-      (_, s, p, v, n) => `quantile${s}ExactInclusiveArray${p}(arrayFlatten(arrayMap((x, k) -> arrayWithConstant(k, x), ${v}, ${n})))`
-    )
-    .replace(/\bquantile(s?)TDigest(?=\w*\()/g, 'quantile$1ExactInclusive');
+const exactQuantiles = sql => sql.replace(/\bquantile(s?)TDigest(?=\w*\()/g, 'quantile$1ExactInclusive');
 const estimator = () =>
   fr`centiles : même calcul, autre estimateur. Sur les tranches de peu de documents, quantilesTDigest s’écarte de plus de 5 % ; quantilesExactInclusive rend les valeurs d’Elasticsearch`;
 
@@ -122,6 +116,12 @@ async function esqlRun(q, cfg, win, io, out) {
   }
   const approx = /\buniq\w*\(/.test(sql);
   if (diffs.length && approx) diffs = boardCompareEsql(r.body.columns, out.es, out.ch, t.order, APPROX);
+  if (diffs.length && out.es.length >= Math.min(t.limit, out.ch.length)) {
+    const wide = translateESQL(q.esql, cfg, { index: q.pattern, filter, vars: q.vars, bindVars: true, time, peers: true });
+    const all = wide.statements && (await io.sql(wide.statements[0].sql));
+    if (all && all.rows && boardPeers(r.body.columns, out.es, all.rows, t.limit, t.order, approx ? APPROX : 1e-6)) diffs = [];
+  }
+  if (diffs.length && t.loose) return { state: 'inconclusive', reason: fr`LIMIT sans SORT : chaque moteur garde d’autres documents` };
   return { state: diffs.length ? 'different' : 'identical', reason: '', diffs, approx };
 }
 
@@ -213,6 +213,8 @@ export async function boardRun(board, cfg, win, io, onPanel) {
           const again = eqStateOf(await compare(s => sql(exactQuantiles(s))));
           if (again.state === 'identical') st = { state: 'inconclusive', reason: estimator() };
         }
+        // Rien de comparable pour ce panneau : les autres instructions de la traduction ne prouvent rien
+        if (got.error && st.state === 'identical') st = { state: 'error', reason: got.error };
         states.push(
           verdictOf(t) === 'todo' && st.state !== 'identical'
             ? { state: 'not_compared', reason: fr`traduction à reprendre` }

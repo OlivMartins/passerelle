@@ -445,7 +445,7 @@ function histogramDSL(field, iv, env, extra, name) {
   // Pas de moins d’une heure : Kibana l’élargit quand la période en ferait plus de mille tranches
   const small = intervalSeconds(d.fixed || d.calendar);
   if (env.added && name && !d.auto && small && small < 3600) {
-    env.added.auto[name] = { min: small };
+    env.added.auto[name] = { min: Math.max(1, small) };
     const wide = scaledStepSeconds(env.defaultRange, small);
     if (wide !== small) {
       delete d.calendar;
@@ -950,6 +950,8 @@ function shapeDim(name, def, label, role) {
     label: label || body.field || name
   };
   if (role) dim.role = role;
+  // Deux valeurs de même score sortent dans un ordre ou dans l’autre
+  if (type === 'significant_terms') dim.tied = true;
   if (type === 'multi_terms') dim.fields = (body.terms || []).map(t => t.field);
   return dim;
 }
@@ -2563,8 +2565,13 @@ function analyzeSearch(o, ctx, opts) {
     if (!sortDSL.length && env.timeField) sortDSL.push({ [env.timeField]: { order: 'desc' } });
     const size = +ta.sampleSize || 500;
     const extra = { size, sort: sortDSL };
-    if (columns.length)
-      extra._source = (env.timeField && !columns.includes(env.timeField) ? [env.timeField] : []).concat(columns);
+    const shown = columns.length ? (env.timeField && !columns.includes(env.timeField) ? [env.timeField] : []).concat(columns) : [];
+    if (shown.length) {
+      // Un champ calculé par la vue de données n’est pas dans le document : il se demande par fields
+      extra._source = shown.filter(c => !env.runtime[c]);
+      const computed = shown.filter(c => env.runtime[c]);
+      if (computed.length) extra.fields = computed;
+    }
     const body = searchBody(env, {
       queries: [queryDSL(src.query, env, e.issues)].concat(opts.queries || []),
       filters: src.filters.map(f => filterDSL(f, e.issues)).concat(opts.filters || []),
@@ -2576,7 +2583,8 @@ function analyzeSearch(o, ctx, opts) {
         title: tab.label ? fr`Onglet « ${tab.label} »` : 'Documents',
         pattern: env.pattern,
         dsl: body,
-        shape: { docs: extra._source || [] }
+        // docs : colonnes affichées ; read : les mêmes, dans l’ordre du SELECT (_source puis fields)
+        shape: { docs: shown, read: (extra._source || []).concat(extra.fields || []) }
       },
       ctx.cfg,
       null,

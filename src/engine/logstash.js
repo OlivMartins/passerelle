@@ -4013,6 +4013,8 @@ export function parseYAMLConfig(text) {
       const ind = line.match(/^ */)[0].length;
       if (ind < indentLvl) break;
       const t = line.trim();
+      // Une liste peut commencer au même retrait que sa clé : elle s’arrête à la clé suivante, et une table au premier tiret
+      if (obj && Array.isArray(obj) !== t.startsWith('- ')) break;
       if (t.startsWith('- ')) {
         if (!obj) obj = [];
         const rest = t.slice(2);
@@ -4035,10 +4037,17 @@ export function parseYAMLConfig(text) {
       if (!obj) obj = {};
       const k = scalar(m[1]);
       pos++;
-      if (m[3] !== undefined && m[3] !== '') obj[k] = scalar(m[3]);
+      const deeper = () => pos < lines.length && lines[pos].match(/^ */)[0].length > ind;
+      if (/^[|>][+-]?$/.test(m[3] || '')) {
+        // Texte sur plusieurs lignes
+        const text = [];
+        while (deeper()) text.push(lines[pos++].trim());
+        obj[k] = text.join(m[3][0] === '|' ? '\n' : ' ');
+      } else if (m[3] !== undefined && m[3] !== '') obj[k] = scalar(m[3]);
       else {
         const nextInd = pos < lines.length ? lines[pos].match(/^ */)[0].length : 0;
-        obj[k] = nextInd > ind ? block(nextInd) : '';
+        const list = nextInd === ind && pos < lines.length && lines[pos].trim().startsWith('- ');
+        obj[k] = nextInd > ind || list ? block(nextInd) : '';
       }
     }
     return obj || {};

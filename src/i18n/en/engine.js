@@ -537,8 +537,8 @@ export default catalogue({
   'La colonne n’est pas Nullable : un champ absent y prend la valeur par défaut et ne se distingue plus d’un champ renseigné, la condition est donc toujours vraie. Si la chaîne vide représente l’absence, activez clickhouse.empty_as_missing.':
     'The column is not Nullable: a missing field takes the default value there and can no longer be told from a field that is set, so the condition is always true. If the empty string stands for absence, enable clickhouse.empty_as_missing.',
   'Syntaxe regexp Lucene': 'Lucene regexp syntax',
-  'Les opérateurs Lucene @ # & ~ <n-m> n’existent pas en RE2 : vérifiez l’expression.':
-    'The Lucene operators @ # & ~ <n-m> do not exist in RE2: check the expression.',
+  'Les opérateurs Lucene & ~ <n-m> n’existent pas en RE2 : vérifiez l’expression.':
+    'The Lucene operators & ~ <n-m> do not exist in RE2: check the expression.',
   'regexp insensible à la casse': 'case-insensitive regexp',
   'ClickHouse replie la casse des lettres accentuées du motif. Elasticsearch le fait selon sa version : oui en 9.5, non en 7.17 et 8.19, où « É » ne trouve pas « é ».':
     'ClickHouse folds the case of accented letters in the pattern. Elasticsearch does so depending on its version: yes in 9.5, no in 7.17 and 8.19, where “É” does not match “é”.',

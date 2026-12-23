@@ -150,6 +150,25 @@ export function prepare(pkg, now) {
       mappings: s.mapping
     };
   }
+  // Tables de référence (LOOKUP JOIN) : un document par valeur de la clé, avec le champ que la requête y prend
+  for (const ast of [...sources.values()].flatMap(s => s.queries.map(q => q.ast)).filter(Boolean))
+    for (const [i, c] of ast.commands.entries()) {
+      if (c.cmd !== 'join' || sources.has(c.index)) continue;
+      const key = c.on[0].v;
+      const taken = new Set([...JSON.stringify(ast.commands.slice(i + 1)).matchAll(/"t":"field","v":"([^"]+)"/g)].map(m => m[1]).filter(f => f !== key && f.includes('.')));
+      const mapping = { subobjects: false, properties: Object.fromEntries([key, ...taken].map(f => [f, { type: 'keyword' }])) };
+      const values = /_key$/.test(key) ? [...'abcdef'].flatMap(a => [...'abcde'].map(b => `id-${a}::id-${b}`)) : [...'abcdef'].map(a => `id-${a}`);
+      const name = `${pkg.replace(/\W/g, '_')}_${n++}`;
+      sources.set(c.index, {
+        pattern: c.index,
+        index: c.index,
+        table: `${DB}.${name}`,
+        queries: [],
+        mapping,
+        docs: values.map((v, k) => Object.assign({ [key]: v }, Object.fromEntries([...taken].map(f => [f, `${f.split('.').pop()}-ref-${k % 7}`])))),
+        body: { settings: { 'index.mode': 'lookup' }, mappings: mapping }
+      });
+    }
   // La table et son profil sont tirés du mapping par Passerelle, comme le ferait un utilisateur
   const conf = { index_mapping: {}, tables: {} };
   for (const s of sources.values()) {
@@ -256,6 +275,11 @@ function documents(s, win, seed) {
   });
   return out;
 }
+// Histogramme exponentiel → une valeur par tranche, celle qui minimise l’erreur relative, et son poids
+function weights({ scale, positive }) {
+  const base = 2 ** (2 ** -scale);
+  return { values: positive.indices.map(i => (base ** i * 2 * base) / (1 + base)), counts: positive.counts };
+}
 // Document d’Elasticsearch → ligne de la table
 function rowOf(doc, s) {
   const p = s.profile;
@@ -265,7 +289,7 @@ function rowOf(doc, s) {
     const col = (p.field_mapping || {})[f] || f;
     const t = p.columns[col];
     if (t === undefined) continue;
-    out[col] = /^Array\(/.test(t) ? [].concat(v) : t === 'Point' ? [v.lon, v.lat] : v;
+    out[col] = /^Array\(/.test(t) ? [].concat(v) : t === 'Point' ? [v.lon, v.lat] : v && v.scale !== undefined ? weights(v) : v;
   }
   return JSON.stringify(out);
 }
@@ -352,10 +376,16 @@ async function runPackage(pkg, now, kept) {
           const body = Object.assign({ track_total_hits: true }, E.eqPinNow(dsl, now).dsl);
           return ask(id([s.index, body]), () => es('POST', `/${[s.index, ...(s.others || [])].join(',')}/_search?allow_partial_search_results=false`, body));
         },
-    esql: body => {
+    esql: async body => {
       const query = body.query.replace(HEAD, (_, a, b) => `${a}${b.split(',').map(x => (at.get(x.trim().replace(/"/g, '')) || at.get(b.replace(/["\s]/g, '')) || { index: x }).index).join(',')}`).replace(/\bNOW\(\)/gi, `TO_DATETIME("${iso}")`);
-      const full = Object.assign({}, body, { query });
-      return ask(id(['esql', full]), () => es('POST', '/_query?allow_partial_results=false', full));
+      const run = async q => {
+        const full = Object.assign({}, body, { query: q });
+        return ask(id(['esql', full]), () => es('POST', '/_query?allow_partial_results=false', full));
+      };
+      const r = await run(query);
+      // Elasticsearch 9.5.4 échoue (500, class_cast_exception) sur LAST(x, CASE(x IS NOT NULL, date, NULL)) : même mesure, écrite avec WHERE
+      if (r.status !== 500 || !/class_cast/.test(JSON.stringify(r.body))) return r;
+      return run(query.replace(/LAST\((\w+), CASE\(\1 IS NOT NULL, (`@timestamp`|@timestamp), NULL\)\)/g, 'LAST($1, $2) WHERE $1 IS NOT NULL'));
     }
   };
   const lines = [];

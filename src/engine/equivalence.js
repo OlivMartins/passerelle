@@ -21,9 +21,13 @@ const THROWN = /Passerelle ?: .* (?:à traduire|to translate)/;
 const eqIsDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(v);
 export const eqNormKey = v => (v === undefined ? null : eqIsDate(v) ? Date.parse(v) : v);
 export function eqSame(a, b, tol) {
+  // Un champ à une seule valeur : ClickHouse le garde en tableau, Elasticsearch le rend nu ; un booléen, en texte
+  if (Array.isArray(b) && b.length === 1 && !Array.isArray(a)) b = b[0];
+  if (typeof b === 'boolean' && typeof a === 'string') b = String(b);
   if (a === undefined) a = null;
   if (b === undefined) b = null;
   if (eqIsDate(b)) b = Date.parse(b);
+  if (eqIsDate(a)) a = Date.parse(a);
   if (a === null || b === null) return a === b;
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => eqSame(x, b[i], tol));
   if (typeof a === 'number' && typeof b === 'number')
@@ -43,6 +47,8 @@ const EQ_BUCKET_FIELDS = new Set([
   'meta'
 ]);
 
+// Une réponse top_hits, et non une agrégation que le tableau de bord nomme « hits »
+const isHits = h => isObj(h) && Array.isArray(h.hits);
 // Colonnes attendues côté ClickHouse pour une mesure Elasticsearch (null : ce n’est pas une mesure)
 export function eqMetricColumns(name, a, type) {
   if (a === null || typeof a !== 'object') return {};
@@ -82,7 +88,7 @@ export function eqMetricColumns(name, a, type) {
     // Aucun document ne porte la mesure : une liste vide
     return { [name]: vals.length === 1 ? vals[0] : vals.length ? vals : null };
   }
-  if ('hits' in a || 'doc_count' in a) return null;
+  if (isHits(a.hits) || 'doc_count' in a) return null;
   return {};
 }
 export function eqLeafMetrics(bucket, defs) {
@@ -99,7 +105,7 @@ export function eqLeafMetrics(bucket, defs) {
       continue;
     }
     // Sous-filtre sans regroupement : la traduction le fusionne en colonnes <nom>_doc_count, <nom>_<mesure>
-    if (a && typeof a === 'object' && !('buckets' in a) && !('hits' in a) && 'doc_count' in a) {
+    if (a && typeof a === 'object' && !('buckets' in a) && !isHits(a.hits) && 'doc_count' in a) {
       m[`${name}_doc_count`] = a.doc_count;
       for (const [sub, v] of Object.entries(a)) {
         if (EQ_BUCKET_FIELDS.has(sub)) continue;

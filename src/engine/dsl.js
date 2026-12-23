@@ -738,6 +738,48 @@ function regexFoldCase(re) {
   }
   return out;
 }
+/*
+ * Expression rationnelle de Lucene → RE2. Lucene ne connaît ni ancres ni groupes (?…) : ^, $ et un « ? » sans rien devant
+ * sont des caractères ordinaires. Il a ses propres opérateurs : @ (n’importe quelle chaîne), # (aucune), "texte" (tel
+ * quel). Rend { re, left } ; left : opérateurs sans équivalent (~, &, <n-m>), laissés tels quels.
+ */
+function luceneRegex(v, flags) {
+  const on = f => /(^|\|)ALL($|\|)/.test(flags) || flags.split('|').includes(f);
+  let out = '';
+  let left = false;
+  // Rien à répéter : au début, après ( ou |
+  let bare = true;
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i];
+    if (c === '\\' && i + 1 < v.length) {
+      const e = v[++i];
+      out += /[dDsSwW]/.test(e) || !/[A-Za-z0-9]/.test(e) ? `\\${e}` : e;
+    } else if (c === '[') {
+      let j = i + 1;
+      if (v[j] === '^') j++;
+      for (let first = true; j < v.length && (first || v[j] !== ']'); first = false) j += v[j] === '\\' ? 2 : 1;
+      out += `[${v.slice(i + 1, j).replace(/\\.|\[/g, m => (m === '[' ? '\\[' : m))}${v[j] ?? ''}`;
+      i = j;
+    } else if (c === '(' || c === '|') {
+      out += c;
+      bare = true;
+      continue;
+    } else if (/[?*+{]/.test(c)) out += bare ? `\\${c}` : c;
+    else if (c === '^' || c === '$') out += `\\${c}`;
+    else if (c === '@' && on('ANYSTRING')) out += '(?:.*)';
+    else if (c === '#' && on('EMPTY')) out += '[^\\x00-\\x{10FFFF}]';
+    else if (c === '"' && v.indexOf('"', i + 1) > 0) {
+      const end = v.indexOf('"', i + 1);
+      out += `(?:${escRe(v.slice(i + 1, end))})`;
+      i = end;
+    } else {
+      left = left || (c === '~' && on('COMPLEMENT')) || (c === '&' && on('INTERSECTION')) || (on('INTERVAL') && /^<\d+-\d+>/.test(v.slice(i)));
+      out += c;
+    }
+    bare = false;
+  }
+  return { re: out, left };
+}
 export function globToRe(g) {
   return '^' + String(g).split('*').map(escRe).join('.*') + '$';
 }
@@ -1795,12 +1837,13 @@ function clauseSQL(ctx, q) {
       const v = String(isObj(raw) ? raw.value : raw);
       const ci = isObj(raw) && raw.case_insensitive;
       const f = mapField(ctx, field);
-      if (/[@#&~<>]/.test(v)) {
+      const { re: plain, left } = luceneRegex(v, String((isObj(raw) && raw.flags) || 'ALL').toUpperCase());
+      if (left) {
         ctx.stats.approx++;
         ctx.notes.add(
           'warn',
           fr`Syntaxe regexp Lucene`,
-          fr`Les opérateurs Lucene @ # & ~ <n-m> n’existent pas en RE2 : vérifiez l’expression.`
+          fr`Les opérateurs Lucene & ~ <n-m> n’existent pas en RE2 : vérifiez l’expression.`
         );
       } else if (ci && /[^\x00-\x7f]/.test(v)) {
         ctx.stats.approx++;
@@ -1811,7 +1854,7 @@ function clauseSQL(ctx, q) {
         );
       } else ctx.stats.ok++;
       H(ctx, 'filters', fr`${field} correspond à /${v}/`);
-      const re = chStr('^(?:' + (ci ? regexFoldCase(v) : v) + ')$');
+      const re = chStr('^(?:' + (ci ? regexFoldCase(plain) : plain) + ')$');
       // Champ texte : l’expression porte sur chacun des mots, comme pour fuzzy
       if (isTextField(ctx, field)) return `arrayExists(t -> match(t, ${re}), tokens(lowerUTF8(${f})))`;
       return onValues(ctx, field, x => `match(${x}, ${re})`);
@@ -2324,8 +2367,9 @@ function histogramMetric(alias, type, x) {
     sum: c => aggCall('sum', total, c),
     value_count: c => aggCall('sum', count, c),
     avg: c => `${aggCall('sum', total, c)} / nullIf(${aggCall('sum', count, c)}, 0)`,
-    min: c => aggCall('min', `arrayMin(${x}.values)`, c && `${c} AND notEmpty(${x}.values)`),
-    max: c => aggCall('max', `arrayMax(${x}.values)`, c && `${c} AND notEmpty(${x}.values)`)
+    // Un histogramme peut être vide : sans aucune valeur, Elasticsearch rend null
+    min: c => aggCall('min', `arrayMin(${x}.values)`, andJoin([c, `notEmpty(${x}.values)`].filter(Boolean)), true),
+    max: c => aggCall('max', `arrayMax(${x}.values)`, andJoin([c, `notEmpty(${x}.values)`].filter(Boolean)), true)
   }[type];
   return [{ alias, render }];
 }
@@ -2337,7 +2381,7 @@ function metricDef(ctx, name, type, body, parent) {
   // Valeur de tri d’un groupe sans valeur : voir pathOrder. sum et les comptages valent 0 et ne sont jamais NULL
   const emptySort = (fn, x) =>
     EMPTY_SORT[fn]
-      ? { empty: EMPTY_SORT[fn], nan: fn === 'avg' || fn === 'quantile', nullable: mayBeNull(ctx, x) }
+      ? { empty: EMPTY_SORT[fn], nan: fn !== 'min' && fn !== 'max', nullable: mayBeNull(ctx, x) }
       : {};
   // Sur un champ multivalué, avg, sum, min et max portent sur toutes les valeurs : combinateur -Array
   const simple = (fn, x) => [
@@ -2437,7 +2481,7 @@ function metricDef(ctx, name, type, body, parent) {
         'percentiles → quantilesTDigest()',
         fr`Même algorithme (t-digest) qu’Elasticsearch : résultats comparables. Le résultat est un tableau dans l’ordre des percentiles demandés.`
       );
-      const fnq = pre ? 'quantilesTDigestWeightedArray' : colType && colType.array ? 'quantilesTDigestArray' : 'quantilesTDigest';
+      const fnq = pre ? 'quantilesExactWeightedInterpolatedArray' : colType && colType.array ? 'quantilesTDigestArray' : 'quantilesTDigest';
       // Groupe qui peut être vide (mesure globale ou filtrée) : quantilesTDigest rend nan là où Elasticsearch rend null
       return [
         {
@@ -2505,14 +2549,26 @@ function metricDef(ctx, name, type, body, parent) {
         return `arrayMap(t -> t.2, arraySlice(${dir === 'desc' ? 'arrayReverseSort' : 'arraySort'}(t -> t.1, groupArray${c ? 'If' : ''}(${tuple}${c ? `, ${c}` : ''})), 1, ${n}))`;
       };
       return ms.map(m => {
-        const f = mapField(ctx, m.field);
+        const mt = fieldType(ctx, m.field);
+        // Champ multivalué : Elasticsearch n’en rend que la première valeur, dans l’ordre
+        const f = mt && mt.array && n === 1 ? `arrayMin(${mapField(ctx, m.field)})` : mapField(ctx, m.field);
+        /*
+         * Elasticsearch retient un document, puis y lit le champ : null s’il ne le porte pas. argMax, lui, saute les NULL et
+         * rendrait la valeur d’un document plus ancien : rangée dans un tuple, elle n’est plus sautée.
+         */
+        const one = c => {
+          const kept = mt && mt.nullable && !mt.array && ![c || '', ...(ctx.baseWhere || []), ...((parent && parent.where) || [])].some(w => w.includes(`isNotNull(${f})`));
+          const call = `${fn}${c ? 'If' : ''}(${kept ? `tuple(${f})` : f}, ${s}${c ? `, ${c}` : ''})`;
+          return kept ? `${call}.1` : call;
+        };
         return {
           alias: aliasOf(ms.length > 1 ? `${name}_${m.field}` : name),
           // Dans un tri, Elasticsearch veut le nom de la mesure lue : nom[champ]. Un groupe sans valeur y vaut NaN
           named: m.field,
           empty: 'high',
+          nan: true,
           nullable: true,
-          render: c => (n > 1 ? topN(f, c) : c ? `${fn}If(${f}, ${s}, ${c})` : `${fn}(${f}, ${s})`)
+          render: c => (n > 1 ? topN(f, c) : one(c))
         };
       });
     }
@@ -2740,21 +2796,29 @@ function pathOrder(target, dir, sql) {
   const first = (target.empty === 'high' && dir === 'desc') || (target.empty === 'low' && dir === 'asc');
   return `${sql} ${dir.toUpperCase()}${first ? ' NULLS FIRST' : ''}`;
 }
+// Nombre de groupes que chaque shard propose : shard_size, ou une fois et demie la taille demandée, plus dix
+const shardSize = (size, body) =>
+  body.shard_size === undefined ? Math.floor(size * 1.5) + 10 : Math.max(size, chInt(body.shard_size, 'shard_size'));
 /*
- * Un groupe sans valeur (NaN) passe en tête d’un tri décroissant : c’est ce que fait Elasticsearch 8 et 9 quand il réunit
- * les groupes, même au-delà de shard_size (vérifié au banc, sur un shard). Elasticsearch 7.17 les met en dernier.
+ * Tri décroissant sur une mesure qui peut manquer (NaN) : Elasticsearch choisit en deux temps. Chaque shard garde ses
+ * shard_size meilleurs groupes, ceux sans valeur en dernier ; la réunion les remet en tête. Au-delà de shard_size groupes,
+ * le top N est donc fait de groupes qui ont une valeur. Rend le tri concerné, ou null.
  */
-function noteEmptyGroups(ctx, L) {
-  if (!L.limitable || L.size === null) return;
-  const o = L.order.find(x => {
+function emptyGroups(ctx, L) {
+  if (!L.limitable || L.size === null || !L.shard) return null;
+  return L.order.find(x => {
     const t = x.dir === 'desc' && !x.raw && !x.by.startsWith('_') ? pathTarget(ctx, L, x.by) : null;
     return t && t.nan && t.empty === 'high';
   });
+}
+const nullsLast = list => list.map(x => x.replace(/ NULLS FIRST$/, ''));
+function noteEmptyGroups(ctx, L) {
+  const o = emptyGroups(ctx, L);
   if (!o) return;
   ctx.notes.add(
     'info',
     fr`Groupes sans valeur en tête du tri (${L.name})`,
-    fr`Un groupe sans aucune valeur pour ${o.by} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Pour l’écarter, filtrez les documents qui ont le champ.`
+    fr`Un groupe sans aucune valeur pour ${o.by} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Au-delà de ${L.shard} groupes (shard_size), ceux qui ont une valeur passent d’abord. Pour écarter les autres, filtrez les documents qui ont le champ.`
   );
 }
 // Accepte les trois écritures d’Elasticsearch : "champ", { champ: "desc" } et { champ: { order: "desc" } }
@@ -2833,7 +2897,9 @@ function buildLevel(ctx, name, def) {
     !isArrayField(ctx, body.field)
       ? mapField(ctx, body.field)
       : null;
-  const other = (ctx.view && ctx.view.other && ctx.view.other[name]) || null;
+  // Un booléen n’a que deux valeurs : sans coupe possible, le groupe « Autre » n’existe jamais
+  const twoValues = typeof body.field === 'string' && !body.script && (body.size ?? 10) >= (body.missing === undefined ? 2 : 3) && (fieldType(ctx, body.field) || {}).kind === 'bool';
+  const other = (!twoValues && ctx.view && ctx.view.other && ctx.view.other[name]) || null;
   // La clé d’un groupe « Autre » n’est plus la colonne : elle ne peut pas en garder le nom
   const A =
     ownColumn !== null && ownColumn === chIdent(rawAlias(name))
@@ -2850,7 +2916,7 @@ function buildLevel(ctx, name, def) {
     else if (isObj(inc) && inc.num_partitions)
       c = `cityHash64(${k}) % ${chInt(inc.num_partitions, 'num_partitions')} = ${chInt(inc.partition || 0, 'partition')}`;
     // Les documents sans le champ sont déjà écartés du regroupement : la négation simple suffit
-    if (c) L.where.push(neg ? negateWith(c, false) : c);
+    if (c) L.picked = (L.picked || []).concat(neg ? negateWith(c, false) : c);
   };
   switch (type) {
     case 'terms':
@@ -2893,6 +2959,7 @@ function buildLevel(ctx, name, def) {
       }
       incl(k, body.include, false);
       incl(k, body.exclude, true);
+      L.where.push(...(L.picked || []));
       if (type === 'rare_terms') {
         L.having.push(`doc_count <= ${chInt(body.max_doc_count || 1, 'max_doc_count')}`);
         L.order = [
@@ -2903,6 +2970,9 @@ function buildLevel(ctx, name, def) {
         H(ctx, 'groups', fr`valeurs rares de ${body.field}`);
       } else {
         L.size = body.size !== undefined ? chInt(body.size, 'terms.size') : 10;
+        L.shard = shardSize(L.size, body);
+        // Tous les groupes d’un booléen tiennent dans la taille demandée : rien à couper
+        if (twoValues && ctx.view) L.size = null;
         L.limitable = true;
         L.order = withKeyTiebreak(parseOrder(body.order, L.order));
         if ((body.min_doc_count || 1) > 1) L.having.push(`doc_count >= ${chInt(body.min_doc_count, 'min_doc_count')}`);
@@ -2912,7 +2982,15 @@ function buildLevel(ctx, name, def) {
             'min_doc_count: 0',
             fr`Les valeurs sans document ne peuvent pas apparaître via GROUP BY : il faudrait une jointure avec la liste des valeurs attendues.`
           );
-        if (type !== 'terms') {
+        const score = type === 'significant_terms' ? significance(ctx, name, k, A, body) : null;
+        if (score) {
+          L.order = [
+            { by: score, dir: 'desc', raw: true, score: true },
+            { by: A, dir: 'asc', raw: true }
+          ];
+          L.having = [`count() >= ${chInt(body.min_doc_count ?? 3, 'min_doc_count')}`, `${score} > 0`];
+          ctx.stats.ok++;
+        } else if (type !== 'terms') {
           ctx.stats.approx++;
           ctx.notes.add(
             'warn',
@@ -2926,8 +3004,9 @@ function buildLevel(ctx, name, def) {
     }
     case 'multi_terms': {
       (body.terms || []).forEach(t => {
-        const k = mapField(ctx, t.field);
         const ct = fieldType(ctx, t.field);
+        // Champ multivalué : un groupe par combinaison de valeurs, comme dans terms
+        const k = ct && ct.array ? `arrayJoin(${mapField(ctx, t.field)})` : mapField(ctx, t.field);
         groupColumn(ctx, t.field);
         L.keys.push({ sql: k, alias: aliasOf(`${name}_${t.field}`), text: !!ct && ct.kind === 'string' });
         // Comme terms : un document sans l’un des champs ne forme pas de groupe
@@ -2937,6 +3016,7 @@ function buildLevel(ctx, name, def) {
         else if (emptyIsMissing(ctx, ct)) L.where.push(`${k} != ''`);
       });
       L.size = body.size !== undefined ? chInt(body.size, 'multi_terms.size') : 10;
+      L.shard = shardSize(L.size, body);
       L.limitable = true;
       L.order = withKeyTiebreak(parseOrder(body.order, L.order));
       ctx.stats.ok++;
@@ -3552,7 +3632,7 @@ const restricts = L =>
     L.having.length > 0 ||
     L.pipes.some(p => STAGE_PIPES.has(p.type)));
 // Ordre dit par la clé, ou par la déclaration des plages et des filtres : il se lit dans chaque ligne
-const ordersByKey = L => !L.pipes.some(p => p.type === 'bucket_sort') && L.order.every(o => o.raw || o.by === '_key');
+const ordersByKey = L => !L.pipes.some(p => p.type === 'bucket_sort') && L.order.every(o => (o.raw && !o.score) || o.by === '_key');
 // Un parent rangé par nombre de documents ou par mesure : la requête de l’enfant n’a pas toutes ses lignes (champ absent,
 // filtre, champ multivalué, niveau limité), elle ne peut pas recalculer cet ordre. Il se lit dans la liste de ses groupes
 const ranked = (path, i) => i < path.length - 1 && path[i].keys.length > 0 && !ordersByKey(path[i]);
@@ -3620,6 +3700,36 @@ function numberStep(ctx, name, f, auto) {
   return n;
 }
 /*
+ * significant_terms : les valeurs nettement plus fréquentes dans les documents retenus que dans toute la table. Le score
+ * est celui d’Elasticsearch (JLH) : (part ici - part partout) × (part ici ÷ part partout). null pour une autre formule.
+ */
+function significance(ctx, name, key, alias, body) {
+  if (body.background_filter) return null;
+  if (['mutual_information', 'chi_square', 'gnd', 'percentage', 'script_heuristic'].some(h => body[h])) return null;
+  const n = rawAlias(name);
+  const pad = '        ';
+  const scalar = q => `(\n${sqlSelect(q, pad)}\n    )`;
+  // Une table des effectifs par valeur, lue ensuite comme valeurs['x']
+  const counts = (value, where) =>
+    scalar({
+      select: ["CAST((groupArray(valeur), groupArray(nombre)), 'Map(String, UInt64)')"],
+      from: `(\n${sqlSelect({ select: [`toString(${value}) AS valeur`, 'count() AS nombre'], from: ctx.table, where, groupBy: ['valeur'], having: ['isNotNull(valeur)'] }, `${pad}    `)}\n${pad})`
+    });
+  // Dans un regroupement, la part se compte dans chaque groupe parent
+  const above = (ctx.levelAncestors || []).flatMap(l => l.keys);
+  const within = (ctx.baseWhere || []).concat((ctx.levelAncestors || []).flatMap(l => l.where));
+  const tuple = list => (list.length > 1 ? `(${list.join(', ')})` : list[0]);
+  ctx.constants.set(
+    `total_${n}`,
+    above.length ? counts(tuple(above.map(k => k.sql)), within) : scalar({ select: ['count()'], from: ctx.table, where: within })
+  );
+  ctx.constants.set(`total_${n}_partout`, scalar({ select: ['count()'], from: ctx.table }));
+  ctx.constants.set(`partout_${n}`, counts(key, []));
+  const here = `count() / total_${n}${above.length ? `[toString(${tuple(above.map(k => k.alias))})]` : ''}`;
+  const everywhere = `partout_${n}[toString(${alias})] / total_${n}_partout`;
+  return `(${here} - ${everywhere}) * (${here}) / (${everywhere})`;
+}
+/*
  * Groupe « Autre » : Kibana le demande par une seconde requête, sur les documents hors du top. Ici, la clé de ces documents
  * devient « Autre » avant le regroupement, si bien que les niveaux suivants s’y calculent comme dans un groupe ordinaire.
  */
@@ -3643,10 +3753,24 @@ function withOther(ctx, env, path, scope) {
         ]
       : L.keys.map((k, n) => ({ alias: k.alias, sql: `if(${known(text)}, ${text[n]}, ${n ? "''" : label})` }));
     const at = `indexOf(${rank}, ${groupKey([...parents, ...keys.map(k => k.alias)])})`;
+    let where = L.where;
+    /*
+     * « Autre » réunit tout ce qui n’est pas dans le top, y compris les valeurs que include ou exclude écartent. Kibana ne
+     * le demande que s’il reste au moins une valeur retenue hors du top.
+     */
+    if (L.picked && !L.list) {
+      const more = chIdent(`reste_${rawAlias(L.name)}`);
+      const q = sqlSelect(
+        { select: ['count() > 0'], from: scope.from, where: [...pathWhere(env, path, i, scope), `NOT ${known(text)}`] },
+        '        '
+      );
+      scope.ctes.push(`(\n${q}\n    ) AS ${more}`);
+      where = where.filter(w => !L.picked.includes(w)).concat(`(${L.picked.join(' AND ')} OR ${more})`);
+    }
     out[i] = Object.assign({}, L, {
       other: null,
       keys,
-      where: L.list ? L.where.filter(w => !/^isNotNull\(arrayJoin/.test(w)).concat(`notEmpty(${L.list})`) : L.where,
+      where: L.list ? where.filter(w => !/^isNotNull\(arrayJoin/.test(w)).concat(`notEmpty(${L.list})`) : where,
       size: null,
       limitable: false,
       order: [{ raw: true, by: `${at} = 0` }, { raw: true, by: at }].concat(keys.map(k => ({ raw: true, by: k.alias })))
@@ -3672,18 +3796,30 @@ function groupsCte(ctx, env, path, j, scope) {
     n === null ? {} : by.length ? { limitBy: { n, offset, by } } : { limit: n, offset: offset || undefined };
   const stage = bucketStage(ctx, L, true);
   const pad = '        ';
+  const byValue = !stage && emptyGroups(ctx, L);
+  const ranking = orderInSub(ctx, L);
+  const deep = stage || byValue ? `${pad}    ` : pad;
+  // La mesure du tri, nommée pour être relue par le second temps
+  const measured = byValue ? L.order.indexOf(byValue) : -1;
+  const rank = aliasOf(`tri_${L.name}`);
+  const value = byValue ? ranking[measured].replace(/ DESC( NULLS FIRST)?$/, '') : null;
+  if (byValue) ranking[measured] = `${rank} DESC NULLS FIRST`;
   let sub = sqlSelect(
     {
-      select: keys.map(selectAs).concat(stage ? ['count() AS doc_count', ...stage.columns] : []),
+      select: keys
+        .map(selectAs)
+        .concat(stage ? ['count() AS doc_count', ...stage.columns] : byValue ? [`${value} AS ${rank}`] : []),
       from: scope.from,
       where,
       groupBy: names,
       having: L.having.map(h => h.replace(/\bdoc_count\b/g, 'count()')),
-      orderBy: orderInSub(ctx, L),
-      ...cut(L.size)
+      orderBy: byValue ? nullsLast(ranking) : ranking,
+      ...cut(byValue ? L.shard : L.size)
     },
-    stage ? `${pad}    ` : pad
+    deep
   );
+  if (byValue)
+    sub = sqlSelect({ select: names, from: `(\n${sub}\n${pad})`, orderBy: ranking, ...cut(L.size) }, pad);
   if (stage)
     sub = sqlSelect(
       {
@@ -3899,8 +4035,6 @@ function tableQuery(ctx, table, { ctes, core, path, order }) {
     env,
     table.show.map(x => x.id)
   );
-  let source = 'lignes';
-  const parts = ctes.concat(`lignes AS (\n${indent(core, '        ')}\n    )`);
   /*
    * Kibana écarte la première et la dernière tranche quand la période ne les couvre pas en entier, sauf si le graphique
    * n’en a qu’une.
@@ -3912,7 +4046,13 @@ function tableQuery(ctx, table, { ctes, core, path, order }) {
       : 'tranches = 1';
   const where = table.partial && date ? [`((${env.date} >= ${from} AND ${env.date} + ${env.step} <= ${to}) OR ${only})`] : [];
   if (where.length && only === 'tranches = 1')
-    core = core.replace(/^SELECT\n/m, `SELECT\n    count() OVER (${env.by.length ? `PARTITION BY ${env.by.join(', ')}` : ''}) AS tranches,\n`);
+{
+    const outer = levels.slice(0, levels.indexOf(date)).flatMap(l => l.keys.map(k => k.alias));
+    const many = levels[levels.length - 1] === date ? 'count()' : `uniqExact(${env.date})`;
+    core = core.replace(/^SELECT\n/m, `SELECT\n    ${many} OVER (${outer.length ? `PARTITION BY ${outer.join(', ')}` : ''}) AS tranches,\n`);
+  }
+  let source = 'lignes';
+  const parts = ctes.concat(`lignes AS (\n${indent(core, '        ')}\n    )`);
   layers.forEach((cols, i) => {
     const n = `calculs_${i + 1}`;
     parts.push(`${n} AS (\n${sqlSelect({ select: ['*', ...cols], from: source, where: i ? [] : where }, '        ')}\n    )`);
@@ -4076,12 +4216,18 @@ function aggQuery(ctx, env, path) {
         ? { limitBy: { n, offset, by: partKeys } }
         : { limit: n, offset };
   const table = tableFor(ctx, path);
+  // Premier temps d’un top N sur une mesure qui peut manquer : les shard_size meilleurs groupes, puis le tri d’Elasticsearch
+  const best = (!stage && emptyGroups(ctx, L)) || null;
+  const pick = q => {
+    if (!best) return sqlSelect(Object.assign({ from: scope.from }, q));
+    const first = sqlSelect({ ...q, from: scope.from, with: undefined, orderBy: nullsLast(orderBy), ...cut(L.shard, 0) }, '    ');
+    return sqlSelect({ with: q.with, select: ['*'], from: `(\n${first}\n)`, orderBy, ...cut(L.size, 0) });
+  };
   if (table && !twoSteps) {
     const limits = stage ? cut(stage.n, stage.offset) : L.limitable || L.composite ? cut(L.size, 0) : {};
     const sorted = fills || Object.keys(limits).length;
-    const core = sqlSelect({
+    const core = pick({
       select,
-      from: scope.from,
       where,
       groupBy: keys.map(x => x.alias),
       having,
@@ -4091,10 +4237,9 @@ function aggQuery(ctx, env, path) {
     return tableQuery(ctx, table, { ctes: scope.ctes, core, path, order: order.filter(Boolean) });
   }
   if (!twoSteps)
-    return sqlSelect({
+    return pick({
       with: scope.ctes,
       select,
-      from: scope.from,
       where,
       groupBy: keys.map(x => x.alias),
       having,

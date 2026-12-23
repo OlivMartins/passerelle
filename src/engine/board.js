@@ -91,7 +91,7 @@ export function boardEsRows(q, body) {
   if (sh.docs) {
     const get = (o, f) => (f in o ? o[f] : f.split('.').reduce((x, k) => (isObj(x) ? x[k] : undefined), o));
     return ((body.hits && body.hits.hits) || []).map(h =>
-      Object.fromEntries(sh.docs.map(f => [f, get(h._source || {}, f) ?? null]))
+      Object.fromEntries(sh.docs.map(f => [f, (h.fields && h.fields[f]) ?? get(h._source || {}, f) ?? null]))
     );
   }
   const defs = q.dsl.aggs || {};
@@ -103,6 +103,13 @@ export function boardEsRows(q, body) {
     defs,
     sh.dims.map(d => d.name)
   ).map(r => Object.assign({}, r.keys, { doc_count: r.doc_count }, r.m));
+}
+// Ligne d’un SELECT de documents → valeurs sous les noms de champs : la table peut nommer ses colonnes autrement
+export function docRow(sh, row) {
+  const read = sh.read || sh.docs;
+  if (read.every(f => f in row)) return row;
+  const values = Object.values(row);
+  return Object.fromEntries(read.map((f, i) => [f, values[i]]));
 }
 /*
  * Documents comparés par les colonnes affichées (la table n’a pas l’identifiant d’Elasticsearch), sans tenir compte de
@@ -116,11 +123,11 @@ export function boardCompareDocs(q, es, ch) {
   const norm = v => {
     const x = Array.isArray(v) && v.length === 1 ? v[0] : v;
     if (typeof x === 'string' && /^\d{4}-\d\d-\d\d[T ]/.test(x)) return timeOf(x);
-    return x === undefined || x === '' || (Array.isArray(x) && !x.length) ? null : x;
+    return x === undefined || x === '' || (isObj(x) && !Object.keys(x).length) || (Array.isArray(x) && !x.length) ? null : x;
   };
-  const line = row => JSON.stringify(Object.values(row).map(norm));
+  const line = row => JSON.stringify(q.shape.docs.map(c => norm(row[c])));
   const seen = new Map();
-  for (const r of ch) seen.set(line(r), (seen.get(line(r)) || 0) + 1);
+  for (const r of ch.map(r => docRow(q.shape, r))) seen.set(line(r), (seen.get(line(r)) || 0) + 1);
   const missing = es.map(line).filter(k => !seen.get(k) || !seen.set(k, seen.get(k) - 1));
   if (missing.length)
     out.push({
@@ -136,27 +143,24 @@ export function boardCompareDocs(q, es, ch) {
  */
 // Aucun document : ClickHouse comble quand même les tranches de la période, sans nom de groupe et sans valeur
 export const boardBlank = (q, rows) =>
-  rows.every(
-    r =>
-      (q.shape.dims || []).every(d => d.kind === 'time' || [null, undefined, '', 0].includes(cell(r, d.name))) &&
-      !Number(cell(r, 'doc_count') || 0) &&
-      (q.shape.values || []).every(v => !Number(valueOf(r, v)))
-  );
+  rows.every(r => (q.shape.dims || []).every(d => d.kind === 'time' || [null, undefined, '', 0].includes(cell(r, d.name))) && boardBlankRow(q, r));
+const boardBlankRow = (q, r) =>
+  !Number(cell(r, 'doc_count') || 0) && (q.shape.values || []).every(v => [].concat(valueOf(r, v)).every(x => !Number(x)));
 export function boardCompareRows(q, es, ch, tol) {
   const sh = q.shape || {};
   const out = [];
   const add = (text, safe) => out.push({ text, safe: safe || text });
-  if (es.length !== ch.length) add(fr`ES ${es.length} lignes / CH ${ch.length}`);
+  const count = { text: fr`ES ${es.length} lignes / CH ${ch.length}`, safe: fr`ES ${es.length} lignes / CH ${ch.length}` };
   const values = sh.values || [];
   const key = r => JSON.stringify((sh.dims || []).map(d => keyOf(r, d)));
   const at = new Map();
   ch.forEach(r => at.set(key(r), (at.get(key(r)) || []).concat(r)));
-  const missing = [];
+  let missing = [];
   let wrong = 0;
   for (const r of es) {
     const c = (at.get(key(r)) || []).shift();
     if (!c) {
-      missing.push(key(r));
+      missing.push(r);
       continue;
     }
     for (const v of values) {
@@ -166,11 +170,20 @@ export function boardCompareRows(q, es, ch, tol) {
     }
   }
   if (wrong > 3) add(fr`${wrong} valeurs différentes`);
+  // Un groupe sans aucun document daté : Elasticsearch lui donne des tranches vides, le GROUP BY n’en fait pas de ligne
+  const group = r => JSON.stringify((sh.dims || []).filter(d => d.kind !== 'time').map(d => keyOf(r, d)));
+  // et ne compte pas dans l’ordre des groupes
+  const blank = new Set(es.map(group));
+  for (const r of es) if (!boardBlankRow(q, r)) blank.delete(group(r));
+  for (const r of ch) blank.delete(group(r));
+  missing = missing.filter(r => !blank.has(group(r))).map(key);
+  const listed = es.filter(r => !blank.has(group(r)));
+  if (listed.length !== ch.length) out.unshift(count);
   if (missing.length) add(fr`${missing.length} absentes côté CH, ex. ${missing.slice(0, 3).join(' ')}`, fr`${missing.length} absentes côté CH`);
-  if (!out.length && !sh.loose && es.map(key).join() !== ch.map(key).join()) {
-    const i = es.findIndex((r, n) => key(r) !== key(ch[n]));
+  if (!out.length && !(sh.dims || []).some(d => d.tied) && listed.map(key).join() !== ch.map(key).join()) {
+    const i = listed.findIndex((r, n) => key(r) !== key(ch[n]));
     // Deux groupes que rien ne départage peuvent sortir dans un ordre ou dans l’autre
-    if (!values.some(v => v.approx)) add(fr`ordre différent à partir de la ligne ${i + 1} : ES ${key(es[i])} / CH ${key(ch[i])}`);
+    if (!values.some(v => v.approx)) add(fr`ordre différent à partir de la ligne ${i + 1} : ES ${key(listed[i])} / CH ${key(ch[i])}`);
   }
   return out;
 }
@@ -199,7 +212,8 @@ export const esqlRows = body =>
 export function boardCompareEsql(columns, es, ch, ordered, tol) {
   const out = [];
   const add = (text, safe) => out.push({ text, safe: safe || text });
-  const names = columns.map(c => c.name);
+  // Le sous-champ .keyword d’un texte n’est pas une colonne de plus : c’est la même valeur
+  const names = columns.map(c => c.name).filter((n, _, all) => !(n.endsWith('.keyword') && all.includes(n.slice(0, -8)) && ch.length && !(n in ch[0])));
   const absent = ch.length ? names.filter(n => !(n in ch[0])) : [];
   if (absent.length) add(fr`colonnes absentes côté CH : ${absent.join(', ')}`);
   if (es.length !== ch.length) add(fr`ES ${es.length} lignes / CH ${ch.length}`);
@@ -246,6 +260,29 @@ export function boardCompareEsql(columns, es, ch, ordered, tol) {
   return out;
 }
 
+/*
+ * La coupe d’un LIMIT tombe au milieu de lignes à égalité : chaque moteur en garde d’autres. peers : toutes les lignes de
+ * ClickHouse sans la coupe, avec leur rang. Le résultat d’Elasticsearch est juste si chacune de ses lignes existe, au rang
+ * que sa place demande.
+ */
+export function boardPeers(columns, es, peers, limit, ordered, tol) {
+  if (es.length !== Math.min(limit, peers.length)) return false;
+  const rank = peers.map(r => Number(r.passerelle_rang));
+  const byRank = new Map();
+  peers.forEach((r, i) => byRank.set(rank[i], (byRank.get(rank[i]) || []).concat(r)));
+  const want = new Map();
+  es.forEach((r, i) => want.set(ordered ? rank[i] : 1, (want.get(ordered ? rank[i] : 1) || []).concat(r)));
+  for (const [k, rows] of want) {
+    const pool = [...(byRank.get(k) || [])];
+    for (const r of rows) {
+      const j = pool.findIndex(p => !boardCompareEsql(columns, [r], [p], false, tol).length);
+      if (j < 0) return false;
+      pool.splice(j, 1);
+    }
+  }
+  return true;
+}
+
 /* ---------- Des valeurs au graphique ---------- */
 const MAX_SERIES = 8;
 const visible = dims => (dims || []).filter(d => !d.hidden);
@@ -260,7 +297,7 @@ function pictureOf(panel, q, rows) {
   const sh = q.shape || {};
   if (sh.docs) {
     const head = sh.docs.length ? sh.docs : Object.keys(rows[0] || {}).slice(0, 6);
-    return { type: 'table', head, num: [], rows: rows.map(r => Object.values(r).slice(0, head.length)) };
+    return { type: 'table', head, num: [], rows: rows.map(r => (sh.docs.length ? docRow(sh, r) : r)).map(r => head.map(h => r[h])) };
   }
   if (sh.esql && sh.all) {
     const head = Object.keys(rows[0] || {}).filter(k => !sh.only || !sh.only.length || sh.only.includes(k));

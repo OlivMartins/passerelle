@@ -3,6 +3,7 @@
  * au sort (graine fixe) qui passent les filtres de chaque panneau. Les mêmes documents vont dans Elasticsearch et dans
  * ClickHouse.
  */
+import { isIP } from 'node:net';
 import * as E from '../../src/engine/index.js';
 
 const isObj = x => x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -28,6 +29,7 @@ export class Usage {
     this.dims = new Set();
     this.counters = new Set();
     this.gauges = new Set();
+    this.hists = new Set(); // histogrammes exponentiels d’OpenTelemetry
     this.runtime = new Set(); // champs calculés par la requête : ils n’ont pas à être dans l’index
   }
   want(f, kind) {
@@ -108,7 +110,7 @@ export function useDSL(u, dsl) {
   aggs(dsl.aggs || dsl.aggregations);
   Object.keys(dsl.runtime_mappings || {}).forEach(f => u.runtime.add(f));
   for (const r of Object.values(dsl.runtime_mappings || {}))
-    for (const m of String((r.script && r.script.source) || '').matchAll(/doc\[['"]([^'"]+)['"]\]/g)) u.want(m[1]);
+    for (const m of String((r.script && r.script.source) || '').matchAll(/doc\[['"]([^'"]+)['"]\]/g)) u.want(m[1], /long|double/.test(r.type) && !/\.(length|contains|equals)\(|== *['"]/.test(r.script.source) ? 'num' : null);
   [].concat(dsl._source || []).forEach(f => typeof f === 'string' && u.want(f));
   [].concat(dsl.sort || []).forEach(s => isObj(s) && Object.keys(s).forEach(f => u.want(f)));
 }
@@ -199,6 +201,7 @@ export function useESQL(u, ast, vars) {
       case 'neg':
         return expr(e.a, 'num', scope);
       case 'cast':
+        if (/histogram|tdigest/.test(e.type) && e.a.t === 'field') u.hists.add(bare(e.a.v));
         return expr(e.a, null, scope);
       case 'list':
         return e.items.forEach(x => expr(x, want, scope));
@@ -324,7 +327,7 @@ export function mappingOf(u, known, ecs, hints, series) {
     const hint = hints.get(f);
     if (!type || type === 'object' || type === 'nested' || type === 'alias') {
       // Une dimension comparée à du texte en est un, même si un calcul la cite ailleurs
-      const w = u.dims.has(f) && wants.has('str') ? 'str' : best.find(k => k !== 'most');
+      const w = u.dims.has(f) && (wants.has('str') || (series && /[._](state|status|type|name|mode|reason|kind)$/.test(f))) ? 'str' : best.find(k => k !== 'most');
       type =
         w === 'num'
           ? 'double'
@@ -351,6 +354,7 @@ export function mappingOf(u, known, ecs, hints, series) {
                               : 'keyword';
       if (u.counters.has(f)) type = 'long';
     }
+    if (u.hists.has(f)) type = 'exponential_histogram';
     // Une requête calcule sur ce champ : une déclaration de texte viendrait d’un autre flux
     if (/keyword|text/.test(type) && u.counters.has(f)) type = 'long';
     if (type === 'constant_keyword') type = 'keyword';
@@ -359,7 +363,8 @@ export function mappingOf(u, known, ecs, hints, series) {
     if (type === 'scaled_float') p.scaling_factor = (d && d.scale) || 1000;
     if (type === 'object') continue;
     if (series) {
-      if (ES_NUM.test(type) && u.counters.has(f)) p.time_series_metric = 'counter';
+      if (type === 'exponential_histogram') p.time_series_metric = 'histogram';
+      else if (ES_NUM.test(type) && u.counters.has(f)) p.time_series_metric = 'counter';
       else if (ES_NUM.test(type) && !u.dims.has(f)) p.time_series_metric = 'gauge';
       else if (type === 'keyword' || type === 'wildcard' || type === 'ip' || type === 'boolean' || /^(long|integer|short|byte)$/.test(type)) {
         if (type === 'wildcard') p.type = 'keyword';
@@ -464,6 +469,12 @@ export class Maker {
         return { cle: this.pick(['a', 'b', 'c']) };
       case 'histogram':
         return { values: [0.5, 1.5, 3], counts: [this.int(1, 9), this.int(1, 9), this.int(1, 9)] };
+      case 'exponential_histogram': {
+        // Échelle 5 : des tranches de 2 % de large ; quelques-unes, contiguës
+        const from = this.int(20, 200);
+        const indices = Array.from({ length: this.int(4, 12) }, (_, i) => from + i * 3);
+        return { scale: 5, positive: { indices, counts: indices.map(() => this.int(1, 9)) } };
+      }
       case 'nested':
       case 'ip_range':
         return undefined;
@@ -495,9 +506,14 @@ export class Maker {
       x = Number(v);
       if (!Number.isFinite(x)) return;
       if (/long|integer|short|byte/.test(p.type)) x = Math.round(x);
+      const max = { byte: 127, short: 32767, integer: 2147483647 }[p.type];
+      if (max && Math.abs(x) > max) return;
     } else if (p.type === 'boolean') x = v === true || v === 'true' || v === 1;
     else if (/^date/.test(p.type)) return;
-    else if (p.type === 'ip') x = /\//.test(String(v)) ? this.cidr(String(v)) : String(v);
+    else if (p.type === 'ip') {
+      x = /\//.test(String(v)) ? this.cidr(String(v)) : String(v);
+      if (!isIP(x)) return;
+    }
     else x = String(v);
     doc[n] = this.multi.has(n) && /keyword|ip/.test(p.type) ? [x] : x;
   }
