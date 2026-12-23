@@ -1,5 +1,6 @@
 /* Passerelle — moteur : panneaux Kibana hors Visualize et Lens (cartes, Vega, contenu libre, liens, apprentissage) */
 import { isObj } from './base.js';
+import { GEO_NAME } from './dsl.js';
 import { esqlSource } from './esql.js';
 import { parseHJSON } from './hjson.js';
 import { fr } from '../i18n/index.js';
@@ -197,23 +198,18 @@ export function analyzeMap(o, ctx, opts, kit) {
     } else if (s.type === 'ES_SEARCH') {
       const fields = [...new Set([s.geoField, ...(s.tooltipProperties || []), ...Object.values(props).map(p => p && p.type === 'DYNAMIC' && p.options && p.options.field && p.options.field.origin === 'source' && p.options.field.name)])].filter(Boolean);
       const latest = s.scalingType === 'TOP_HITS' && s.topHitsSplitField;
-      if (latest && +s.topHitsSize > 1)
-        e.issues.push({
-          kind: 'review',
-          label: fr`couche « ${title} »`,
-          detail: fr`Kibana garde les ${s.topHitsSize} derniers documents de chaque ${s.topHitsSplitField} ; la requête traduite, le dernier.`
-        });
       const sort = s.sortField ? [{ [s.sortField]: { order: s.sortOrder || 'desc' } }] : null;
-      ask(
-        s,
-        latest ? [s.geoField, s.topHitsSplitField] : [s.geoField],
-        Object.assign(
-          { size: 10000, _source: fields },
-          latest && { collapse: { field: s.topHitsSplitField } },
-          sort && { sort }
-        ),
-        { shape: { docs: fields, geo: [s.geoField], map: Object.assign({ kind: 'docs', at: s.geoField }, look) } }
-      );
+      const shown = { docs: fields, geo: [s.geoField], map: Object.assign({ kind: 'docs', at: s.geoField }, look) };
+      if (latest) {
+        // Les derniers documents de chaque entité
+        const hits = Object.assign({ size: +s.topHitsSize || 1, _source: fields }, sort && { sort });
+        ask(
+          s,
+          [s.geoField],
+          { size: 0, aggs: { entitySplit: { terms: { field: s.topHitsSplitField, size: 10000 }, aggs: { entityHits: { top_hits: hits } } } } },
+          { shape: Object.assign(shown, { top: ['entitySplit', 'entityHits'] }) }
+        );
+      } else ask(s, [s.geoField], Object.assign({ size: 10000, _source: fields }, sort && { sort }), { shape: shown });
     } else if (s.type === 'ESQL') {
       const env = kit.envFor(base, null);
       const body = kit.searchBody(Object.assign({}, env, { timeField: s.narrowByGlobalTime === false ? null : s.dateField || '@timestamp' }), {
@@ -332,7 +328,8 @@ export function shapeOfDSL(dsl) {
   const aggs = dsl.aggs || dsl.aggregations;
   if (!isObj(aggs)) {
     const list = [].concat(dsl.fields || (Array.isArray(dsl._source) ? dsl._source : []) || []).map(f => (isObj(f) ? f.field : f));
-    return { docs: list.filter(f => typeof f === 'string' && !/\*/.test(f)) };
+    const docs = list.filter(f => typeof f === 'string' && !/\*/.test(f));
+    return { docs, geo: docs.filter(f => GEO_NAME.test(f)) };
   }
   const BUCKET = /^(terms|date_histogram|histogram|auto_date_histogram|range|date_range|filters|composite|multi_terms|geo\w+_grid|significant_terms|rare_terms|ip_prefix|nested|reverse_nested|filter|adjacency_matrix)$/;
   const kindOf = d => Object.keys(d).find(k => k !== 'aggs' && k !== 'aggregations' && k !== 'meta');

@@ -2133,7 +2133,7 @@ function luceneSQL(ctx, n, defFields, leaf) {
  * Champ geo_point : une colonne Point, rangée (longitude, latitude). Sans schéma, le nom fait foi, comme dans ECS
  * (source.geo.location, client.geo.location…), ou l’agrégation géographique de la même requête qui le lit.
  */
-const GEO_NAME = /(^|[._])(geo[._]?(location|point)|location[._]geo|geoip[._]location|coordinates)$/i;
+export const GEO_NAME = /(^|[._])(geo[._]?(location|point)|location[._]geo|geoip[._]location|coordinates)$/i;
 export function isPoint(ctx, field) {
   const t = fieldType(ctx, field);
   if (t) return !!t.point;
@@ -2631,13 +2631,14 @@ function metricDef(ctx, name, type, body, parent) {
       return ms.map(m => {
         const mt = fieldType(ctx, m.field);
         // Champ multivalué : Elasticsearch n’en rend que la première valeur, dans l’ordre
-        const f = mt && mt.array && n === 1 ? `arrayMin(${mapField(ctx, m.field)})` : mapField(ctx, m.field);
+        const list = mt && mt.array && n === 1 ? mapField(ctx, m.field) : null;
+        const f = list ? `if(empty(${list}), NULL, arrayMin(${list}))` : mapField(ctx, m.field);
         /*
          * Elasticsearch retient un document, puis y lit le champ : null s’il ne le porte pas. argMax, lui, saute les NULL et
          * rendrait la valeur d’un document plus ancien : rangée dans un tuple, elle n’est plus sautée.
          */
         const one = c => {
-          const kept = mt && mt.nullable && !mt.array && ![c || '', ...(ctx.baseWhere || []), ...((parent && parent.where) || [])].some(w => w.includes(`isNotNull(${f})`));
+          const kept = mt && (list || (mt.nullable && !mt.array)) && ![c || '', ...(ctx.baseWhere || []), ...((parent && parent.where) || [])].some(w => w.includes(list ? `notEmpty(${list})` : `isNotNull(${f})`));
           const call = `${fn}${c ? 'If' : ''}(${kept ? `tuple(${f})` : f}, ${s}${c ? `, ${c}` : ''})`;
           return kept ? `${call}.1` : call;
         };
@@ -4712,7 +4713,7 @@ function selectList(ctx, dsl) {
   return cols;
 }
 function sortList(ctx, sort) {
-  if (!sort) return [];
+  if (!sort) return Object.assign([], { keys: [] });
   const arr = Array.isArray(sort) ? sort : [sort];
   const out = [];
   out.keys = [];

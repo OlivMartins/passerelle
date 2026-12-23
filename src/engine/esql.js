@@ -1318,15 +1318,17 @@ class Query {
       for (const n of moved) select.push(`${chIdent(this.known(n))} AS ${label(n)}`);
     }
     const shown = new Set();
+    // Une comparaison vaut 1 ou 0 dans ClickHouse : au résultat, un booléen s’affiche true ou false, comme dans ES|QL
+    const said = (sql, c) => (last && c.t === 'bool' && !c.arr && !c.col && !/^to_?bool\(/i.test(sql) ? `toBool(${sql})` : sql);
     for (const [n, c] of l.cols) {
       const w = label(n);
       if (c.star) select.push(c.ref);
       else if (bareName(c.ref) === n) {
         shown.add(c.ref);
         // Déjà dans « * »
-        if (l.defs.has(c.ref)) select.push(`${l.defs.get(c.ref)} AS ${w}`);
-        else if (!l.open) select.push(c.ref);
-      } else select.push(`${c.ref} AS ${w}`);
+        if (l.defs.has(c.ref)) select.push(`${said(l.defs.get(c.ref), c)} AS ${w}`);
+        else if (!l.open) select.push(said(c.ref, c) === c.ref ? c.ref : `${said(c.ref, c)} AS ${w}`);
+      } else select.push(`${said(c.ref, c)} AS ${w}`);
     }
     this.columns = [...l.cols].map(([n, c]) => ({ name: n, type: c.t, array: !!c.arr }));
     this.last = l;

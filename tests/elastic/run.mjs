@@ -66,7 +66,7 @@ async function es(method, path, body, type) {
       });
       return { status: r.status, body: await r.json() };
     } catch (e) {
-      if (essai >= 2) return { status: 0, body: { error: { type: 'connexion', reason: String(e.message) } } };
+      if (essai >= 2) return { status: 0, body: { error: { type: 'connexion', reason: `${e.message}${e.cause ? ` (${e.cause.code || e.cause.message})` : ''}, ${method} ${path.slice(0, 200)}, ${String(body && JSON.stringify(body)).length} octets` } } };
     }
 }
 
@@ -384,10 +384,11 @@ async function runPackage(pkg, now, kept) {
   }
   const at = new Map([...p.sources.map(s => [s.pattern, s]), ...p.inside]);
   const ask = async (key, call) => {
-    if (tape[key]) return tape[key];
+    // Une copie : le rejeu complète la réponse sur place (groupe « Autre »)
+    if (tape[key]) return structuredClone(tape[key]);
     if (!ES) return { status: 0, body: { error: { type: 'rejeu', reason: 'requête absente de l’enregistrement' } } };
     const r = await call();
-    if (GARDE) tape[key] = { status: r.status, body: slim(r.body) };
+    if (GARDE) tape[key] = structuredClone({ status: r.status, body: slim(r.body) });
     return r;
   };
   const io = {
@@ -412,7 +413,7 @@ async function runPackage(pkg, now, kept) {
       const r = await run(query);
       // Elasticsearch 9.5.4 échoue (500, class_cast_exception) sur LAST(x, CASE(x IS NOT NULL, date, NULL)) : même mesure, écrite avec WHERE
       if (r.status !== 500 || !/class_cast/.test(JSON.stringify(r.body))) return r;
-      return run(query.replace(/LAST\((\w+), CASE\(\1 IS NOT NULL, (`@timestamp`|@timestamp), NULL\)\)/g, 'LAST($1, $2) WHERE $1 IS NOT NULL'));
+      return run(query.replace(/LAST\(([\w.`]+), CASE\(\1 IS NOT NULL, ([\w.`@]+), NULL\)\)/g, 'LAST($1, $2) WHERE $1 IS NOT NULL'));
     }
   };
   const lines = [];

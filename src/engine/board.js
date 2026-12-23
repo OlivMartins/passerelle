@@ -85,6 +85,7 @@ export function boardStatement(q) {
   const sh = q.shape || {};
   const by = t => st.find(s => s.title === t);
   if (sh.esql) return st[0] || null;
+  if (sh.top) return by(fr`Top hits ${sh.top[0]} › ${sh.top[1]}`) || null;
   if (sh.docs) return by('Documents') || null;
   const path = sh.path || (sh.dims || []).map(d => d.name);
   if (path.length) return by(fr`Agrégation ${path.join(' › ')}`) || null;
@@ -95,7 +96,10 @@ export function boardEsRows(q, body) {
   const sh = q.shape || {};
   if (sh.docs) {
     const get = (o, f) => (f in o ? o[f] : f.split('.').reduce((x, k) => (isObj(x) ? x[k] : undefined), o));
-    return ((body.hits && body.hits.hits) || []).map(h =>
+    const hits = sh.top
+      ? ((body.aggregations && body.aggregations[sh.top[0]].buckets) || []).flatMap(b => b[sh.top[1]].hits.hits)
+      : (body.hits && body.hits.hits) || [];
+    return hits.map(h =>
       Object.fromEntries(sh.docs.map(f => [f, (h.fields && h.fields[f]) ?? get(h._source || {}, f) ?? null]))
     );
   }

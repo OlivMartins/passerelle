@@ -30,6 +30,7 @@ export class Usage {
     this.counters = new Set();
     this.gauges = new Set();
     this.hists = new Set(); // histogrammes exponentiels d’OpenTelemetry
+    this.longs = new Set();
     this.flat = new Map(); // champs flattened, et les clés que lisent les requêtes
     this.runtime = new Set(); // champs calculés par la requête : ils n’ont pas à être dans l’index
   }
@@ -107,7 +108,7 @@ export function useDSL(u, dsl) {
           [].concat(b.metrics || []).forEach(m => u.want(m.field));
           u.want(Object.keys([].concat(b.sort || {})[0] || {})[0], 'date');
         } else if (k === 'top_hits') {
-          [].concat((b._source && b._source.includes) || b._source || []).forEach(f => typeof f === 'string' && u.want(f));
+          [].concat(Array.isArray(b._source) ? b._source : (b._source && b._source.includes) || b._source || []).forEach(f => typeof f === 'string' && u.want(f));
           (b.docvalue_fields || b.fields || []).forEach(f => u.want(typeof f === 'string' ? f : f.field));
           [].concat(b.sort || []).forEach(s => isObj(s) && u.want(Object.keys(s)[0]));
         } else if (isObj(b) && b.field)
@@ -118,6 +119,9 @@ export function useDSL(u, dsl) {
   query(dsl.query);
   aggs(dsl.aggs || dsl.aggregations);
   Object.keys(dsl.runtime_mappings || {}).forEach(f => u.runtime.add(f));
+  // emit(doc['x'].value) dans un champ de type long : x est un entier
+  for (const r of Object.values(dsl.runtime_mappings || {}))
+    if (r.type === 'long') for (const m of String((r.script && r.script.source) || '').matchAll(/emit\(doc\[['"]([^'"]+)['"]\]\.value\)/g)) u.longs.add(bare(m[1]));
   for (const r of Object.values(dsl.runtime_mappings || {}))
     for (const m of String((r.script && r.script.source) || '').matchAll(/doc\[['"]([^'"]+)['"]\]/g)) u.want(m[1], /long|double/.test(r.type) && !/\.(length|contains|equals)\(|== *['"]/.test(r.script.source) ? 'num' : null);
   [].concat(dsl._source || []).forEach(f => typeof f === 'string' && u.want(f));
@@ -295,7 +299,11 @@ export function useESQL(u, ast, vars) {
           c.items.forEach(i => expr(i.e, null, s));
           break;
         case 'keep':
-          c.fields.forEach(f => !f.glob && expr(f, null, s));
+          c.fields.forEach(f => {
+            if (!f.glob) expr(f, null, s);
+            // « body.* » : un champ au moins doit y répondre, sinon Elasticsearch refuse la requête
+            else if (/^[\w.]+\.\*$/.test(String(f.v || f.glob))) u.want(String(f.v || f.glob).replace(/\*$/, 'text'), 'str');
+          });
           break;
         case 'rename':
           for (const r of c.items) {
@@ -386,7 +394,7 @@ export function mappingOf(u, known, ecs, hints, series) {
                             : best.includes('most') && w !== 'str'
                               ? 'double'
                               : 'keyword';
-      if (u.counters.has(f)) type = 'long';
+      if (u.counters.has(f) || u.longs.has(f)) type = 'long';
     }
     if (u.hists.has(f)) type = 'exponential_histogram';
     if (u.flat.has(f)) type = 'flattened';

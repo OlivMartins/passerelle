@@ -106,7 +106,9 @@ async function esqlRun(q, cfg, win, io, out) {
   if (why) return { state: 'not_compared', reason: fr`traduction à reprendre` };
   if (got.error) return { state: 'error', reason: got.error };
   if (!out.es.length && !out.ch.length) return { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` };
-  let diffs = boardCompareEsql(r.body.columns, out.es, out.ch, t.order, 1e-6);
+  // Une coordonnée d’Elasticsearch est rangée sur 32 bits
+  const fine = /\bST_[XY]\b/i.test(q.esql) ? 1e-5 : 1e-6;
+  let diffs = boardCompareEsql(r.body.columns, out.es, out.ch, t.order, fine);
   const sql = t.statements[0].sql;
   const exact = exactQuantiles(sql);
   if (diffs.length && exact !== sql) {
@@ -196,7 +198,9 @@ export async function boardRun(board, cfg, win, io, onPanel) {
               ? { state: 'error', reason: out.es_error || got.error }
               : !out.es.length && !out.ch.length
                 ? { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` }
-                : { state: diffs.length ? 'different' : 'identical', reason: '', diffs }
+                : diffs.length && q.shape.top && !/"sort"/.test(JSON.stringify(dsl.aggs))
+                  ? { state: 'inconclusive', reason: fr`un document par entité, sans ordre : chaque moteur garde le sien` }
+                  : { state: diffs.length ? 'different' : 'identical', reason: '', diffs }
           );
           continue;
         }
