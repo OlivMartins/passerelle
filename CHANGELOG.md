@@ -37,6 +37,8 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ## [1.12.2] - 2026-12-23
 
+Version non publiée séparément : ses changements sont livrés avec la 1.13.0.
+
 **La page sur téléphone, et des raisons qui disent quoi faire.**
 
 ### Page, sur téléphone
@@ -914,8 +916,8 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
-[1.13.0]: https://github.com/OlivMartins/passerelle/compare/v1.12.2...v1.13.0
-[1.12.2]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...v1.12.2
+[1.13.0]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...v1.13.0
+[1.12.2]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...23db44e37128c63a10050aab813f50f53ba85bfb
 [1.12.1]: https://github.com/OlivMartins/passerelle/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/OlivMartins/passerelle/compare/v1.11.2...v1.12.0
 [1.11.2]: https://github.com/OlivMartins/passerelle/compare/v1.11.1...v1.11.2

@@ -28,6 +28,10 @@ The notable changes of Passerelle. The format follows [Keep a Changelog](https:/
 
 - **CI example of AI help** (`deploy/ci/ai-help.yml`): the folder added to the `PATH` was not the one of the binary, and the `passerelle` command could not be found.
 
+### Also in this version
+
+- Version 1.12.2 was not published on its own; its changes come with this one: the page on a phone (readable settings, Copy and Download always visible), and each reason of the verdict explained in one sentence.
+
 ### Benches
 
 - `npm run test:langues`: each text of the code has its English, and some 770 inputs give the same verdict, the same codes, the same SQL and the same VRL in both languages.
@@ -35,4 +39,4 @@ The notable changes of Passerelle. The format follows [Keep a Changelog](https:/
 - One more development dependency, for these checks: `acorn`. The delivered program still has no dependency.
 - The page weighs 1.8 MB instead of 1.6 (504 KB compressed instead of 420).
 
-[1.13.0]: https://github.com/OlivMartins/passerelle/compare/v1.12.2...v1.13.0
+[1.13.0]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...v1.13.0
