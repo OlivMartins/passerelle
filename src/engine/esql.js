@@ -132,7 +132,7 @@ class Query {
   field(layer, name) {
     if (layer.cols.has(name)) {
       const c = layer.cols.get(name);
-      return V(c.ref, c.t, { nul: c.nul, arr: c.arr, win: c.win, col: true, spec: c.spec, name });
+      return V(c.ref, c.t, { nul: c.nul, arr: c.arr, win: c.win, col: true, made: true, spec: c.spec, name });
     }
     if (!layer.open || layer.dropped.has(name)) {
       if (this.nullify) return NULL();
@@ -441,6 +441,8 @@ class Query {
     const tz = this.zone ? `, ${chStr(this.zone)}` : '';
     if (unit === 'auto') {
       const z = tz || ", 'UTC'";
+      // Une tranche déjà arrondie est un DateTime, que toStartOfInterval refuse d’arrondir à la milliseconde
+      if (!v.col || v.made) v = Object.assign({}, v, { sql: `toDateTime64(${v.sql}, 3${z})` });
       return `multiIf(${n} <= 86400000, toStartOfInterval(${v.sql}, toIntervalMillisecond(least(${n}, 86400000))${z}), ${n} = 604800000, toDateTime64(toMonday(${v.sql}${z}), 3${z}), ${n} = 2592000000, toDateTime64(toStartOfMonth(${v.sql}${z}), 3${z}), toDateTime64(toStartOfYear(${v.sql}${z}), 3${z}))`;
     }
     const one = { s: 'toStartOfSecond', m: 'toStartOfMinute', h: 'toStartOfHour', d: 'toStartOfDay', w: 'toMonday', M: 'toStartOfMonth', q: 'toStartOfQuarter', y: 'toStartOfYear' }[unit];

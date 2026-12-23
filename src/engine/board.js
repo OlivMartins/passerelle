@@ -181,6 +181,63 @@ function sameValue(a, b, v, tol) {
   return x === y || Math.abs(x - y) <= tol * Math.max(Math.abs(x), Math.abs(y)) || Math.abs(x - y) < 1e-12;
 }
 
+// Réponse de POST /_query → lignes nommées
+export const esqlRows = body =>
+  (body.values || []).map(v => Object.fromEntries((body.columns || []).map((c, i) => [c.name, v[i]])));
+/*
+ * Résultats d’une requête ES|QL, toutes colonnes comprises. L’ordre ne compte que si la requête se termine triée ; deux
+ * lignes à égalité peuvent alors s’échanger.
+ */
+export function boardCompareEsql(columns, es, ch, ordered, tol) {
+  const out = [];
+  const add = (text, safe) => out.push({ text, safe: safe || text });
+  const names = columns.map(c => c.name);
+  const absent = ch.length ? names.filter(n => !(n in ch[0])) : [];
+  if (absent.length) add(fr`colonnes absentes côté CH : ${absent.join(', ')}`);
+  if (es.length !== ch.length) add(fr`ES ${es.length} lignes / CH ${ch.length}`);
+  if (out.length) return out;
+  const plain = v => {
+    const x = Array.isArray(v) && v.length === 1 ? v[0] : v;
+    if (x === undefined || x === null || (Array.isArray(x) && !x.length)) return null;
+    if (typeof x === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:/.test(x)) return timeOf(x);
+    if (Array.isArray(x)) return x.map(plain).map(String).sort();
+    return typeof x === 'string' && x !== '' && !Number.isNaN(Number(x)) ? Number(x) : typeof x === 'boolean' ? String(x) : x;
+  };
+  const key = r => JSON.stringify(names.map(n => plain(r[n])).map(x => (typeof x === 'number' ? +x.toPrecision(6) : x)));
+  const near = (a, b) => names.every(n => sameValue(plain(a[n]), plain(b[n]), {}, tol));
+  const show = r => JSON.stringify(names.map(n => r[n] ?? null)).slice(0, 200);
+  // D’abord les lignes identiques à l’arrondi près, puis les restantes, comparées une à une avec la tolérance
+  const at = new Map();
+  ch.forEach((r, i) => at.set(key(r), (at.get(key(r)) || []).concat(i)));
+  const used = new Set();
+  const place = [];
+  const rest = [];
+  es.forEach((r, i) => {
+    const j = (at.get(key(r)) || []).shift();
+    if (j === undefined) rest.push(i);
+    else {
+      used.add(j);
+      place[i] = j;
+    }
+  });
+  const free = ch.map((_, i) => i).filter(i => !used.has(i));
+  const wrong = [];
+  for (const i of rest) {
+    const j = free.findIndex(k => near(es[i], ch[k]));
+    if (j < 0) wrong.push(i);
+    else place[i] = free.splice(j, 1)[0];
+  }
+  if (wrong.length) {
+    add(fr`${wrong.length} lignes différentes, ex. ES ${show(es[wrong[0]])} / CH ${show(ch[free[0]])}`, fr`${wrong.length} lignes différentes`);
+    return out;
+  }
+  if (ordered) {
+    const moved = place.findIndex((j, i) => j !== i);
+    if (moved >= 0) out.moved = moved;
+  }
+  return out;
+}
+
 /* ---------- Des valeurs au graphique ---------- */
 const MAX_SERIES = 8;
 const visible = dims => (dims || []).filter(d => !d.hidden);

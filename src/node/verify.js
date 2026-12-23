@@ -55,6 +55,7 @@ import { fr } from '../i18n/index.js';
 const ES_ALLOWED = [
   ['GET', /^\/$/],
   ['POST', /^\/[^/?]+\/_search$/],
+  ['POST', /^\/_query$/],
   ['POST', /^\/_watcher\/_query\/watches$/]
 ];
 
@@ -77,7 +78,7 @@ export function esClient(cfg, override) {
     const route = path.split('?')[0];
     if (!ES_ALLOWED.some(([m, re]) => m === method && re.test(route)))
       throw new Error(
-        `${fr`appel Elasticsearch refusé : ${method} ${route} (lecture seule : GET /, POST /`}<index>${fr`/_search et POST /_watcher/_query/watches)`}`
+        `${fr`appel Elasticsearch refusé : ${method} ${route} (lecture seule : GET /, POST /`}<index>${fr`/_search, POST /_query et POST /_watcher/_query/watches)`}`
       );
     try {
       const r = await fetch(endpoint + path, {
@@ -123,6 +124,8 @@ export function esClient(cfg, override) {
         body
       );
     },
+    // ES|QL ne sait que lire ; une réponse partielle est refusée, comme pour une recherche
+    esql: body => call('POST', '/_query', Object.assign({ allow_partial_results: false }, body)),
     // Une page des watches du cluster ({ from, size }) : { count, watches: [{ _id, watch, status }] }
     queryWatches: body => call('POST', '/_watcher/_query/watches', body)
   };

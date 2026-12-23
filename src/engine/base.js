@@ -178,7 +178,8 @@ export const PROFILE_KEYS = [
   'empty_as_missing',
   'attributes',
   'attribute_types',
-  'analyzers'
+  'analyzers',
+  'dimensions'
 ];
 // Domaines de noms que la convention sémantique d’OpenTelemetry range dans les attributs de ressource
 export const OTEL_RESOURCE = [
@@ -382,7 +383,15 @@ export function parseColumnType(raw) {
   else if (t === 'Bool') kind = 'bool';
   // Un tableau n’est jamais NULL lui-même : seul le caractère Nullable d’une colonne simple compte ici
   const ip = /^IPv([46])$/.exec(t);
-  return { array, nullable: !array && nullable, kind, ...(ip && { ip: Number(ip[1]) }) };
+  return {
+    array,
+    nullable: !array && nullable,
+    kind,
+    ...(ip && { ip: Number(ip[1]) }),
+    ...(/^Decimal/.test(t) && { decimal: true }),
+    // Champ histogram d’Elasticsearch (voir schema.js) : des valeurs et leur poids
+    ...(/^Tuple\(values Array\(Float64\), counts Array\(UInt64\)\)$/.test(t) && { histogram: true })
+  };
 }
 export function columnType(cfg, table, column) {
   const columns = cfg.clickhouse.columns;
@@ -1532,7 +1541,12 @@ function pmcall(ctx, n, env, o) {
     if (c === 'Boolean' && name === 'parseBoolean') return pBool(`lower(${a[0].sql}) = 'true'`);
     if (['String', 'Integer', 'Long', 'Double'].includes(c) && ['valueOf', 'toString'].includes(name))
       return pStr(asStrSQL(a[0]));
-    if (c === 'String' && name === 'join') return pStr(`arrayStringConcat(${a[1].sql}, ${a[0].sql})`);
+    if (c === 'String' && name === 'join') {
+      // Champ rangé en colonne simple : une seule valeur, rien à joindre
+      const list = pconv(ctx, n.args[1], env, o);
+      if (list.kind === 'field' && !isArrayField(ctx, list.field)) return pStr(asStrSQL(a[1]));
+      return pStr(`arrayStringConcat(${a[1].sql}, ${a[0].sql})`);
+    }
     if (c === 'ZoneId' && name === 'of') return { kind: 'zone', v: lit(0) };
     if (c === 'DateTimeFormatter' && name === 'ofPattern') return { kind: 'fmt', v: lit(0) };
     if (c === 'Instant' && name === 'ofEpochMilli')

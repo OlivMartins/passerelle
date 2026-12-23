@@ -2,6 +2,7 @@
 import { chComment, clone, coverage, csvCell, isObj, tableConfig, VERDICT_RANK, verdictOf, VERDICTS } from './base.js';
 import {
   autoStepSeconds,
+  scaledStepSeconds,
   fieldType,
   indent,
   makeDslCtx,
@@ -441,6 +442,16 @@ const intervalSeconds = v => {
 function histogramDSL(field, iv, env, extra, name) {
   const d = dateInterval(iv, env.defaultRange);
   const out = { field };
+  // Pas de moins d’une heure : Kibana l’élargit quand la période en ferait plus de mille tranches
+  const small = intervalSeconds(d.fixed || d.calendar);
+  if (env.added && name && !d.auto && small && small < 3600) {
+    env.added.auto[name] = { min: small };
+    const wide = scaledStepSeconds(env.defaultRange, small);
+    if (wide !== small) {
+      delete d.calendar;
+      d.fixed = `${wide}s`;
+    }
+  }
   if (d.error) {
     env.issues.push({
       kind: 'todo',
@@ -459,7 +470,7 @@ function histogramDSL(field, iv, env, extra, name) {
       detail: fr`Kibana découpe les jours dans le fuseau de son paramètre dateFormat:tz, celui du navigateur par défaut ; la traduction les découpe en UTC. Indiquez le fuseau (option --timezone, ou le paramètre exporté avec les objets) pour des tranches identiques.`
     });
   // Dans un panneau, le pas se calcule dans la requête, sur la période affichée
-  if (d.auto && name && env.view) env.view.auto[name] = true;
+  if (d.auto && name && env.added) env.added.auto[name] = true;
   else if (d.auto)
     env.issues.push({
       kind: 'review',
@@ -692,12 +703,7 @@ function visBucket(a, env, used, metricsById) {
           }
         }
         if (p.missingBucket) body.missing = p.missingBucketLabel || '__missing__';
-        if (p.otherBucket)
-          env.issues.push({
-            kind: 'review',
-            label: fr`groupe « Autres »`,
-            detail: fr`Kibana ajoute le groupe des valeurs hors du top par une seconde requête (filters) ; la traduction renvoie le top seul.`
-          });
+        if (p.otherBucket) env.added.other[name] = { label: p.otherBucketLabel || fr`Autre` };
       }
       if (p.include)
         body.include = typeof p.include === 'object' && p.include.pattern !== undefined ? p.include.pattern : p.include;
@@ -717,12 +723,9 @@ function visBucket(a, env, used, metricsById) {
     }
     case 'histogram': {
       const body = { field, interval: p.interval === 'auto' || p.interval === undefined ? 1 : Number(p.interval) };
-      if (p.interval === 'auto' || p.interval === undefined || p.maxBars)
-        env.issues.push({
-          kind: 'review',
-          label: fr`histogramme à pas automatique`,
-          detail: fr`Kibana règle le pas selon les valeurs ; la traduction retient un pas fixe, à ajuster.`
-        });
+      // Pas automatique : Kibana lit d’abord le minimum et le maximum, puis vise au plus maxBars tranches
+      if (p.interval === 'auto' || p.interval === undefined)
+        env.added.steps[name] = { field, maxBars: Math.min(1000, Number(p.maxBars) || 1000) };
       body.min_doc_count = p.min_doc_count ? 0 : 1;
       if (isObj(p.extended_bounds) && p.has_extended_bounds) body.extended_bounds = p.extended_bounds;
       return { name, def: { histogram: body } };
@@ -1466,7 +1469,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     for (const id of Object.keys(cols)) if (!order.includes(id)) order.push(id);
     const used = new Set();
     const metrics = {};
-    env.view = { other: {}, auto: {}, steps: {} };
+    env.added = { other: {}, auto: {}, steps: {} };
     const bucketIds = order.filter(id => cols[id].isBucketed);
     const look = looks(layerId, cols, bucketIds);
     const shape = { dims: [], values: [], mark: look.mark, stacked: look.stacked };
@@ -1667,7 +1670,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
                       : {}
                   )
                 };
-          if (p.otherBucket) env.view.other[name] = { label: fr`Autre` };
+          if (p.otherBucket) env.added.other[name] = { label: fr`Autre` };
         }
       } else if (c.operationType === 'date_histogram') {
         def = {
@@ -1700,7 +1703,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         else {
           // Le pas suit l’étendue des valeurs, lue d’abord ; 1 n’est qu’une valeur de départ
           def = { histogram: { field: c.sourceField, interval: 1, min_doc_count: p.includeEmptyRows ? 0 : 1 } };
-          env.view.steps[name] = { field: c.sourceField, maxBars: Number(p.maxBars) || 49.5 };
+          env.added.steps[name] = { field: c.sourceField, maxBars: Number(p.maxBars) || 49.5 };
         }
       } else if (c.operationType === 'filters') {
         const filters = {};
@@ -1724,7 +1727,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       path.unshift(name);
       aggs = { [name]: def };
     }
-    if (table) env.view.table = { path, date: dateDim, by: path.filter(n => n !== dateDim), partial, cols: steps, show };
+    if (table) env.added.table = { path, date: dateDim, by: path.filter(n => n !== dateDim), partial, cols: steps, show };
     const body = searchBody(env, {
       queries: [queryDSL(st.query, env, env.issues)].concat(extra.queries || []),
       filters: (st.filters || []).map(f => filterDSL(f, env.issues)).concat(extra.filters || []),
@@ -1735,7 +1738,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       pattern: env.pattern,
       dsl: body,
       shape,
-      view: env.view
+      view: env.added
     });
   }
   return out;
@@ -2319,7 +2322,7 @@ export function addQuery(entry, src, cfg, decorate, board) {
     if (d) q.sql = fr`-- ${chComment(r.statements[0].title)}, avec la décision de la règle\n${d};`;
   }
   // Ce que Kibana ajoute à la réponse d’Elasticsearch, quand le panneau en dépend
-  if (src.view && ['other', 'auto', 'steps'].some(k => Object.keys(src.view[k] || {}).length || src.view.table)) q.view = src.view;
+  if (src.view && (src.view.table || ['other', 'auto', 'steps'].some(k => Object.keys(src.view[k] || {}).length))) q.view = src.view;
   if (board) Object.assign(q, { shape: src.shape || null, statements: r.statements || [] });
   dslFields(src.dsl, entry.fields);
   if (q.table && !entry.tables.includes(q.table)) entry.tables.push(q.table);
@@ -2671,6 +2674,7 @@ function analyzeVisualization(o, ctx, opts) {
     }
   }
   const env = envFor(base, src.view);
+  env.added = { other: {}, auto: {}, steps: {} };
   const qs = queries.map(q => queryDSL(q, env, e.issues)).concat([queryDSL(src.query, env, e.issues)], extra.queries);
   const fs = filters
     .concat(src.filters)
@@ -2689,7 +2693,8 @@ function analyzeVisualization(o, ctx, opts) {
       title: fr`Requête`,
       pattern: env.pattern,
       dsl: searchBody(env, { queries: qs, filters: fs, extra: Object.assign({ size: 0 }, aggs ? { aggs } : {}) }),
-      shape: env.shape
+      shape: env.shape,
+      view: env.added
     },
     ctx.cfg,
     null,

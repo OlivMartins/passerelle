@@ -317,6 +317,9 @@ export function makeDslCtx(cfg) {
  *   presence  le document a le champ (mapContains, chemin non NULL, liste des clés) ; null si on ne peut le savoir
  */
 export const ATTR_REF = /^([A-Za-z_][A-Za-z0-9_]*)\[\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\]$/;
+// labels.* rangé dans « labels », a.labels.* dans « a_labels » (voir mappingColumns) : la colonne tient l’objet entier
+const ownKeys = (column, p) =>
+  p.endsWith('.*') && (p.slice(0, -2) === column || p.slice(0, -2).replace(/\W/g, '_') === column);
 function fieldTarget(ctx, field) {
   const name = String(field).replace(/\.keyword$/, '');
   if (!ctx.targets) ctx.targets = new Map();
@@ -338,7 +341,7 @@ function fieldTarget(ctx, field) {
         const weight = p.replace(/\*/g, '').length;
         // labels: [labels.*] : la colonne porte le nom de l’objet, ses clés sont relatives (labels.env → labels['env'])
         if (!best || weight > best.weight)
-          best = { column, weight, key: p === `${column}.*` ? name.slice(column.length + 1) : name };
+          best = { column, weight, key: ownKeys(column, p) ? name.slice(p.length - 1) : name };
       }
     }
     target = best ? attrTarget(ctx, best.column, best.key, name) : { kind: 'column', column: name };
@@ -468,13 +471,17 @@ function fieldAs(ctx, field, want) {
 // Expression sans ses littéraux de chaîne, telle que mayBeNull la compare
 const bareSQL = s => String(s).replace(/'(?:[^'\\]|\\.)*'/g, "''");
 // Valeur littérale comparée à un attribut chaîne : Elasticsearch compare le texte de la valeur (500 et « 500 »)
+// Colonne déclarée String : Elasticsearch y compare le texte de la valeur, ClickHouse refuse un nombre
+const isTextColumn = (ctx, field) => {
+  const t = fieldType(ctx, field);
+  return !!t && t.kind === 'string' && !t.ip;
+};
 function valueFor(ctx, field, v) {
   const t = fieldTarget(ctx, field);
   if (
-    t.kind === 'attr' &&
-    t.type.kind === 'string' &&
+    (typeof v === 'number' || typeof v === 'boolean') &&
     !ctx.runtime[String(field).replace(/\.keyword$/, '')] &&
-    (typeof v === 'number' || typeof v === 'boolean')
+    (t.kind === 'attr' ? t.type.kind === 'string' : isTextColumn(ctx, field))
   )
     return chStr(String(v));
   return chVal(v);
@@ -733,9 +740,32 @@ function regexFoldCase(re) {
 export function globToRe(g) {
   return '^' + String(g).split('*').map(escRe).join('.*') + '$';
 }
-function textFieldsOr(ctx, fields) {
+/*
+ * Champs d’une recherche qui n’en nomme pas (index.query.default_field: *). Avec un schéma : toutes ses colonnes de texte,
+ * et ses nombres quand la valeur en est un. Sans schéma, ou s’il a trop de colonnes : les champs texte déclarés.
+ */
+const SEARCHED_MAX = 60;
+function textFieldsOr(ctx, pattern, value) {
   const tf = ctx.cfg.clickhouse.text_fields || [];
-  return fields && fields.length ? fields : tf.length ? tf : ['message'];
+  if (!ctx.schema) return tf.length ? tf : ['message'];
+  const prefix = `${ctx.table}.`;
+  const like = pattern && pattern !== '*' ? new RegExp(globToRe(pattern)) : null;
+  const number = value !== undefined && /^-?\d+(\.\d+)?$/.test(String(value));
+  const names = Object.keys(ctx.cfg.clickhouse.columns)
+    .map(c => (c.startsWith(prefix) ? c.slice(prefix.length) : c))
+    .filter(c => {
+      const t = columnType(ctx.cfg, ctx.table, c);
+      return t && (!like || like.test(c)) && (t.kind === 'string' || (number && (t.kind === 'int' || t.kind === 'float')));
+    });
+  if (names.length <= SEARCHED_MAX) return names.length ? names : ['message'];
+  const known = tf.filter(f => names.includes(f) && (!like || like.test(f)));
+  ctx.stats.approx++;
+  ctx.notes.add(
+    'warn',
+    fr`Recherche sur tous les champs`,
+    fr`La recherche ne nomme pas de champ. Elasticsearch regarde les ${names.length} colonnes de texte de la table ; le SQL se limite aux champs texte déclarés (${known.join(', ') || 'message'}). Nommez le champ dans la requête pour un résultat exact.`
+  );
+  return known.length ? known : ['message'];
 }
 
 /* ---------- Clauses de requête ---------- */
@@ -1304,7 +1334,7 @@ function rangeClause(ctx, field, spec0) {
     } else if (typeof v === 'string' && /^now|\|\|/.test(v.trim())) {
       // Elasticsearch refuse aussi une expression de date qu’il ne sait pas lire
       throw new Error(fr`expression de date non reconnue pour ${field} : ${v}`);
-    } else sql = ip ? ip.literal(v) : chVal(v);
+    } else sql = ip ? ip.literal(v) : ctx.runtime[String(field)] || colType?.presence ? chVal(v) : valueFor(ctx, field, v);
     if (date) isDate = true;
     const lhs = multi ? 'x' : f;
     parts.push(`${ip ? ip.read(lhs) : lhs} ${s} ${sql}`);
@@ -1325,7 +1355,7 @@ function rangeClause(ctx, field, spec0) {
   ctx.stats.ok++;
   if (multi) return `arrayExists(x -> ${parts.join(' AND ')}, ${f})`;
   if (parts.length === 2 && spec.gte !== undefined && spec.lte !== undefined && !isDate && !ip)
-    return `${f} BETWEEN ${chVal(spec.gte)} AND ${chVal(spec.lte)}`;
+    return `${f} BETWEEN ${parts[0].slice(f.length + 4)} AND ${parts[1].slice(f.length + 4)}`;
   return andJoin(parts);
 }
 // Motif de date personnalisé (dd/MM/yyyy), par opposition aux formats nommés d’Elasticsearch
@@ -1430,11 +1460,12 @@ function matchClause(ctx, field, o, type) {
     ctx.stats.ok++;
     if (/prefix/.test(type)) {
       H(ctx, 'filters', fr`${field} commence par « ${q} »`);
-      return `startsWith(${f}, ${chStr(q)})`;
+      return onValues(ctx, field, x => `startsWith(${x}, ${chStr(q)})`);
     }
     H(ctx, 'filters', `${field} = ${q}`);
     const net = cidrOf(ctx, field, q);
     if (net) return cidrClause(ctx, field, net);
+    if (isArrayField(ctx, field)) return `has(${f}, ${valueFor(ctx, field, q)})`;
     return `${f} = ${valueFor(ctx, field, q)}`;
   }
   textIndexNote(ctx, f);
@@ -1791,13 +1822,13 @@ function clauseSQL(ctx, q) {
     case 'multi_match':
     case 'combined_fields': {
       let fields = (body.fields || ['*']).map(f => String(f).replace(/\^[\d.]+$/, ''));
-      if (fields.some(f => f.includes('*') && f !== '*'))
+      if (!ctx.schema && fields.some(f => f.includes('*') && f !== '*'))
         ctx.notes.add(
           'warn',
           fr`Champs à motif`,
           fr`Les noms de champs avec * sont remplacés par les champs texte de la configuration.`
         );
-      fields = [...new Set(fields.flatMap(f => (f.includes('*') ? textFieldsOr(ctx) : [f])))];
+      fields = [...new Set(fields.flatMap(f => (f.includes('*') ? textFieldsOr(ctx, f, body.query) : [f])))];
       const mtype = body.type || 'best_fields';
       const op = String(body.operator || 'or').toLowerCase();
       if (/phrase/.test(mtype))
@@ -2338,14 +2369,17 @@ function metricDef(ctx, name, type, body, parent) {
     }
     case 'percentiles': {
       ctx.stats.ok++;
-      const x = valueExpr(ctx, body, 'num');
+      const value = valueExpr(ctx, body, 'num');
+      // Champ histogram : des valeurs et leur poids. Une colonne Decimal se lit en Float64
+      const pre = !!(colType && colType.histogram);
+      const x = pre ? `${value}.values, ${value}.counts` : colType && colType.decimal && !colType.array ? `toFloat64(${value})` : value;
       const ps = (body.percents || [1, 5, 25, 50, 75, 95, 99]).map(percentFraction);
       ctx.notes.add(
         'info',
         'percentiles → quantilesTDigest()',
         fr`Même algorithme (t-digest) qu’Elasticsearch : résultats comparables. Le résultat est un tableau dans l’ordre des percentiles demandés.`
       );
-      const fnq = colType && colType.array ? 'quantilesTDigestArray' : 'quantilesTDigest';
+      const fnq = pre ? 'quantilesTDigestWeightedArray' : colType && colType.array ? 'quantilesTDigestArray' : 'quantilesTDigest';
       // Groupe qui peut être vide (mesure globale ou filtrée) : quantilesTDigest rend nan là où Elasticsearch rend null
       return [
         {
@@ -2884,13 +2918,14 @@ function buildLevel(ctx, name, def) {
         L.rateInfo = { kind: 'dashboard' };
       } else if (autoStep) {
         const zone = zoneOf(ctx.cfg, tz);
-        ctx.constants.set('pas', autoStepSQL(ctx, tz));
+        const pas = autoStep.min ? `pas_${autoStep.min}` : 'pas';
+        ctx.constants.set(pas, autoStepSQL(ctx, tz, autoStep.min));
         // Heures et jours repartent de minuit dans le fuseau affiché
         bucket = x =>
           !zone || zone === 'UTC'
-            ? `toStartOfInterval(${x}, toIntervalSecond(pas)${tzA})`
-            : `multiIf(pas < 3600, toStartOfInterval(${x}, toIntervalSecond(pas)${tzA}), pas = 86400, toStartOfDay(${x}${tzA}), toStartOfInterval(${x}, toIntervalHour(greatest(1, intDiv(pas, 3600)))${tzA}))`;
-        step = 'toIntervalSecond(pas)';
+            ? `toStartOfInterval(${x}, toIntervalSecond(${pas})${tzA})`
+            : `multiIf(${pas} < 3600, toStartOfInterval(${x}, toIntervalSecond(${pas})${tzA}), ${pas} = 86400, toStartOfDay(${x}${tzA}), toStartOfInterval(${x}, toIntervalHour(greatest(1, intDiv(${pas}, 3600)))${tzA}))`;
+        step = `toIntervalSecond(${pas})`;
         hum = fr`par tranche dont la durée suit la période`;
         L.rateInfo = { kind: 'auto' };
       } else if (ci && CAL[ci]) {
@@ -3461,9 +3496,22 @@ export const autoStepSeconds = seconds => {
   const hit = AUTO_BOUNDS.find(([bound]) => seconds / 50 < bound);
   return hit ? hit[1] : 86400;
 };
-function autoStepSQL(ctx, tz) {
+/*
+ * Pas choisi dans le panneau : Kibana l’élargit quand la période en ferait plus de mille tranches (histogram:maxBars),
+ * à la plus longue durée ronde qui tient (calcAutoIntervalLessThan).
+ */
+const wider = min =>
+  AUTO_BOUNDS.map(([, step]) => step)
+    .concat(86400)
+    .filter(step => step > min)
+    .reverse();
+export const scaledStepSeconds = (seconds, min) => wider(min).find(step => step * 1000 <= seconds) || min;
+function autoStepSQL(ctx, tz, min) {
   const [a, b] = [ctx.period.from, ctx.period.to].map(x => dateBoundSQL(ctx, x, tz));
-  const d = `dateDiff('millisecond', ${a}, ${b})`;
+  // Durée de la période, en millisecondes
+  ctx.constants.set('duree', `dateDiff('millisecond', ${a}, ${b})`);
+  const d = 'duree';
+  if (min) return `multiIf(${wider(min).map(step => `${d} >= ${step * 1000000}, ${step}`).join(', ')}, ${min})`;
   return `multiIf(${AUTO_BOUNDS.map(([bound, step]) => `${d} < ${bound * 50000}, ${step}`).join(', ')}, 86400)`;
 }
 /*
@@ -3476,10 +3524,14 @@ function numberStep(ctx, name, f, auto) {
   const t = fieldType(ctx, auto.field);
   ctx.constants.set(
     spread,
-    `(\n${sqlSelect({ select: [`assumeNotNull(toFloat64(max(${f}) - min(${f})))`], from: ctx.table, where: ctx.baseWhere || [] }, '        ')}\n    )`
+    // Le résultat d’une sous-requête est Nullable ; un pas de WITH FILL ne peut pas l’être
+    `assumeNotNull((\n${sqlSelect({ select: [`toFloat64(max(${f}) - min(${f}))`], from: ctx.table, where: ctx.baseWhere || [] }, '        ')}\n    ))`
   );
   const low = `exp10(floor(log10(${spread} / ${auto.maxBars})))`;
-  const small = t && t.kind === 'int' ? `${spread} < ${auto.maxBars}, 1, ` : '';
+  const integer = !!t && t.kind === 'int';
+  // Pour rejouer le même calcul à côté d’Elasticsearch (kibana-replay.js)
+  ctx.integers.set(auto.field, integer);
+  const small = integer ? `${spread} < ${auto.maxBars}, 1, ` : '';
   ctx.constants.set(
     n,
     `multiIf(${spread} = 0, 1, ${small}${spread} / ${low} <= ${auto.maxBars}, ${low}, ${spread} / ${low} / 2 <= ${auto.maxBars}, ${low} * 2, ${spread} / ${low} / 5 <= ${auto.maxBars}, ${low} * 5, ${low} * 10)`
@@ -3698,6 +3750,29 @@ function tableFor(ctx, path) {
   return t && path.length === t.path.length && path.every((l, i) => l.name === t.path[i]) ? t : null;
 }
 /*
+ * Ce qu’un calcul doit savoir d’une valeur : peut-elle manquer (un comptage ou une somme, jamais), et est-ce une date (max
+ * d’une date, dernière valeur d’une date) ? Kibana la compte alors en millisecondes.
+ */
+function valueTraits(ctx, L, path) {
+  const { steps, count } = parseAggPath(path);
+  let aggs = L.subAggs || {};
+  let type = null;
+  let def = null;
+  for (const n of steps) {
+    def = aggs[n];
+    type = def && aggType(def);
+    if (!type) return { nul: true };
+    aggs = aggChildren(def) || {};
+  }
+  if (count || ['sum', 'value_count', 'cardinality'].includes(type)) return { nul: false };
+  const b = def[type];
+  const date =
+    type === 'max' || type === 'min'
+      ? typeof b.field === 'string' && isDateField(ctx, b.field)
+      : type === 'top_metrics' && [].concat(b.metrics || []).some(m => m && isDateField(ctx, m.field));
+  return { nul: true, ...(date && { date }) };
+}
+/*
  * Colonnes calculées par Kibana, posées sur la requête du regroupement : « lignes » est ce qu’Elasticsearch rend, les
  * SELECT suivants sont ce que Kibana en fait. from, core : CTE et requête du regroupement ; order : ordre des lignes.
  */
@@ -3719,7 +3794,7 @@ function tableQuery(ctx, table, { ctes, core, path, order }) {
     read: p => {
       if (p === '_count') return { sql: 'doc_count', nul: false };
       const t = pathTarget(ctx, last || ctx.rootLevel, p);
-      return { sql: t.sql, nul: t.empty !== undefined || t.nan || t.nullable !== false };
+      return Object.assign({ sql: t.sql }, valueTraits(ctx, last || ctx.rootLevel, p));
     }
   };
   const { layers, shown } = tableSQL(
@@ -4447,10 +4522,24 @@ function hitsQuery(ctx, env, dsl, where) {
 /* ---------- Entrée principale ---------- */
 export function resolveTable(ctx, index) {
   const ch = ctx.cfg.clickhouse;
-  const idx = String(index || '')
-    .split(',')[0]
-    .trim();
+  const parts = String(index || '')
+    .split(',')
+    .map(x => x.trim())
+    .filter(Boolean);
+  const map = Object.entries(ch.index_mapping || {});
+  // Le motif entier, tel qu’il est écrit dans la configuration, l’emporte sur un motif plus large
+  const whole = parts.join(',');
+  const exact = map.find(([pat]) => pat.replace(/\s/g, '') === whole);
+  if (exact) return { table: exact[1], index: whole, matched: exact[0] };
+  const idx = parts[0] || '';
   if (idx) {
+    const tables = new Set(parts.map(x => (map.find(([pat]) => pat === x || new RegExp(globToRe(pat)).test(x)) || [])[1]));
+    if (tables.size > 1)
+      ctx.notes.add(
+        'warn',
+        fr`Plusieurs index, plusieurs tables`,
+        fr`« ${whole} » réunit des index rangés dans des tables différentes ; le SQL ne lit que la première. Donnez au motif entier sa propre entrée dans clickhouse.index_mapping (une vue qui réunit les tables, ou une table de moteur Merge).`
+      );
     for (const [pat, table] of Object.entries(ch.index_mapping || {})) {
       if (pat === idx || new RegExp(globToRe(pat)).test(idx)) return { table, index: idx, matched: pat };
     }
@@ -4555,6 +4644,7 @@ function translateRequest(input, cfg, opts, columns) {
   // Ce que Kibana ajoute à la requête (kibana-table.js) : groupe « Autre », pas automatique, colonnes calculées
   ctx.view = opts.view || null;
   ctx.constants = new Map();
+  ctx.integers = new Map();
   let text = String(input || '').trim();
   let index = opts.index || '';
   let endpoint = '_search';
@@ -4934,6 +5024,7 @@ function translateRequest(input, cfg, opts, columns) {
     human,
     sentence: sentence(human),
     parameters: params.found,
-    lostParams: params.lost.filter(p => !p.consumed)
+    lostParams: params.lost.filter(p => !p.consumed),
+    integers: ctx.integers
   };
 }

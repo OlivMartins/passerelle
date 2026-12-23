@@ -160,9 +160,14 @@ export function tableRows(rows, table, env) {
 const P = { cmp: 4, add: 5, mul: 6, atom: 9 };
 const E = (sql, p, nul, win) => ({ sql, p: p || P.atom, nul: !!nul, win: !!win });
 const wrap = (e, p) => (e.p < p ? `(${e.sql})` : e.sql);
+const ms = x => `toUnixTimestamp64Milli(toDateTime64(${x}, 3))`;
+// Une date entre dans un calcul en millisecondes, comme dans la réponse d’Elasticsearch
+const number = e => (e.date ? E(ms(e.sql), P.atom, e.nul, e.win) : e);
+// Fonctions qui citent deux fois leurs arguments : NULL se teste à part
+const TWICE = new Set(['sqrt', 'log', 'log10', 'max', 'min', 'pick_max', 'pick_min', 'ifelse', 'defaults']);
 function mathSQL(n, cols) {
   if (typeof n === 'number') return E(String(n), n < 0 ? P.add : P.atom);
-  if (n.ref !== undefined) return cols.get(n.ref);
+  if (n.ref !== undefined) return number(cols.get(n.ref));
   const a = n.args.map(x => mathSQL(x, cols));
   const nul = a.some(x => x.nul);
   const win = a.some(x => x.win);
@@ -260,6 +265,7 @@ export function tableSQL(table, env, wanted) {
   const cols = new Map();
   const layers = [];
   let current = [];
+  const put = (id, e) => cols.set(id, Object.assign(e, { made: true }));
   const over = (c, rows) => {
     const free = (c.op === 'overall' || c.op === 'cumulative_sum') && !table.date;
     const by = free ? [] : env.by;
@@ -274,19 +280,41 @@ export function tableSQL(table, env, wanted) {
       if (/^\w+$/.test(e.sql) || !e.made) continue;
       const n = env.name(id);
       layers[layers.length - 1].push(`${e.sql} AS ${n}`);
-      cols.set(id, E(n, P.atom, e.nul));
+      cols.set(id, Object.assign(E(n, P.atom, e.nul), e.date && { date: true }));
     }
   };
-  const ms = x => `toUnixTimestamp64Milli(toDateTime64(${x}, 3))`;
-  const put = (id, e) => cols.set(id, Object.assign(e, { made: true }));
+  // Un calcul long que le suivant cite plusieurs fois reçoit un nom dans la couche d’avant
+  const long = e => e && e.made && e.sql.length > 60;
+  let extra = 0;
+  const hoist = n => {
+    if (typeof n === 'number' || n.ref !== undefined) return n;
+    const args = n.args.map(hoist);
+    if (!TWICE.has(n.fn)) return Object.assign({}, n, { args });
+    let deep = false;
+    const named = args.map(a => {
+      if (typeof a === 'number') return a;
+      if (a.ref !== undefined) {
+        deep = deep || (long(cols.get(a.ref)) && cols.get(a.ref).nul);
+        return a;
+      }
+      const e = mathSQL(a, cols);
+      if (!e.nul || e.sql.length <= 60) return a;
+      const id = `x${++extra}`;
+      put(id, e);
+      deep = true;
+      return { ref: id };
+    });
+    if (deep) deeper();
+    return Object.assign({}, n, { args: named });
+  };
   for (const c of table.cols) {
-    if (c.of !== undefined && cols.get(c.of).win && c.op !== 'scale') deeper();
-    const x = c.of === undefined ? null : cols.get(c.of);
+    if (c.of !== undefined && c.op !== 'scale' && (cols.get(c.of).win || long(cols.get(c.of)))) deeper();
+    const x = c.of === undefined ? null : number(cols.get(c.of));
     const w = rows => over(c, rows);
     switch (c.op) {
       case 'path': {
         const v = env.read(c.path);
-        put(c.id, c.empty ? E(`nullIf(${v.sql}, 0)`, P.atom, true) : E(v.sql, P.atom, v.nul));
+        put(c.id, c.empty ? E(`nullIf(${v.sql}, 0)`, P.atom, true) : Object.assign(E(v.sql, P.atom, v.nul), v.date && { date: true }));
         break;
       }
       case 'const':
@@ -302,7 +330,7 @@ export function tableSQL(table, env, wanted) {
         put(c.id, E(`(${ms(`${env.date} + ${env.step}`)} - ${ms(env.date)})`));
         break;
       case 'math':
-        put(c.id, mathSQL(c.ast, cols));
+        put(c.id, mathSQL(hoist(c.ast), cols));
         break;
       case 'differences': {
         const prev = `lagInFrame(toNullable(${x.sql})) ${w('ROWS BETWEEN 1 PRECEDING AND CURRENT ROW')}`;
@@ -310,13 +338,19 @@ export function tableSQL(table, env, wanted) {
         break;
       }
       case 'counter_rate': {
-        const prev = `lagInFrame(toNullable(${x.sql})) ${w('ROWS BETWEEN 1 PRECEDING AND CURRENT ROW')}`;
+        // Un compteur qui baisse est reparti de zéro. La valeur précédente reçoit un nom : elle est citée trois fois
+        if (!/^\w+$/.test(x.sql)) deeper();
+        const v = number(cols.get(c.of));
+        const before = `${c.id}_avant`;
+        put(before, E(`lagInFrame(toNullable(${v.sql})) ${w('ROWS BETWEEN 1 PRECEDING AND CURRENT ROW')}`, P.atom, true, true));
+        deeper();
+        const prev = cols.get(before).sql;
+        const now = number(cols.get(c.of));
         put(
           c.id,
           E(
-            `multiIf(${x.nul ? `isNull(${x.sql}) OR ` : ''}isNull(${prev}), NULL, ${wrap(x, P.add)} >= ${prev}, ${wrap(x, P.add)} - ${prev}, ${x.sql})`,
+            `multiIf(${now.nul ? `isNull(${now.sql}) OR ` : ''}isNull(${prev}), NULL, ${wrap(now, P.add)} >= ${prev}, ${wrap(now, P.add)} - ${prev}, ${now.sql})`,
             P.atom,
-            true,
             true
           )
         );

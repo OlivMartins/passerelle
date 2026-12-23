@@ -573,7 +573,7 @@ export function eqBindTime(dsl, from, to) {
   const at = { '{{time_from}}': new Date(from).toISOString(), '{{time_to}}': new Date(to - 1).toISOString() };
   const walk = v =>
     typeof v === 'string'
-      ? at[v] || v
+      ? at[v] || v.replace(/^\{\{time_(?:from|to)\}\}(?=\|\|)/, m => at[m])
       : Array.isArray(v)
         ? v.map(walk)
         : isObj(v)

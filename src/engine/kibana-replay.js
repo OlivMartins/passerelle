@@ -147,7 +147,7 @@ export async function kibanaReplay(q, bound, search, opts) {
   const out = tableRows(
     rows.map(r => Object.assign({}, r, { read: path => boardColumn(r, path) })),
     t,
-    { from: opts.from, to: opts.to, now: Date.now(), step }
+    { from: opts.from, to: opts.to, now: opts.now || Date.now(), step }
   );
   return {
     rows: out.map(r => {

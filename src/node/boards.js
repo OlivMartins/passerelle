@@ -4,6 +4,8 @@ import path from 'node:path';
 import {
   BOARD_STATES,
   boardCompareDocs,
+  boardCompareEsql,
+  boardCompareRows,
   boardEsRows,
   boardReportHTML,
   boardStatement,
@@ -12,9 +14,12 @@ import {
   eqRunCase,
   eqStateOf,
   eqWindow,
+  esqlRows,
   kibanaBoard,
   kibanaInventory,
+  kibanaReplay,
   translateDSL,
+  translateESQL,
   verdictOf
 } from '../engine/index.js';
 import { collect, expand, fail, outDir, VERSION } from './common.js';
@@ -38,8 +43,82 @@ const exactQuantiles = sql => sql.replace(/\bquantilesTDigest/g, 'quantilesExact
 const estimator = () =>
   fr`centiles : même calcul, autre estimateur. Sur les tranches de peu de documents, quantilesTDigest s’écarte de plus de 5 % ; quantilesExactInclusive rend les valeurs d’Elasticsearch`;
 
+const isoWindow = win => ({ from: new Date(win.from).toISOString(), to: new Date(win.to - 1).toISOString() });
+// Une requête à laquelle Kibana ajoute du sien : pas automatique, groupe « Autre », colonnes calculées
+async function viewRun(q, cfg, win, io, out) {
+  const time = isoWindow(win);
+  const dsl = eqBindTime(q.dsl, win.from, win.to);
+  const t = translateDSL(JSON.stringify(dsl), cfg, { index: q.pattern, view: Object.assign({}, q.view, { time }) });
+  if (t.error) {
+    out.ch_error = t.error;
+    return { state: 'error', reason: fr`traduction : ${t.error}` };
+  }
+  const main = boardStatement({ shape: q.shape, statements: t.statements });
+  const got = main ? await io.sql(main.sql) : { error: fr`à reprendre : la traduction n’a pas de SQL pour ce panneau` };
+  if (got.error) out.ch_error = got.error;
+  else out.ch = got.rows;
+  if (!io.search) return got.error ? { state: 'error', reason: got.error } : { state: 'not_compared', reason: '' };
+  const es = await kibanaReplay(q, dsl, d => io.search(q.pattern, d), {
+    from: Date.parse(time.from),
+    to: Date.parse(time.to),
+    now: win.now,
+    integer: f => !!t.integers.get(f)
+  });
+  if (es.error) {
+    out.es_error = es.error;
+    // Refusée par Elasticsearch : Kibana affiche la même erreur
+    return { state: 'error', reason: es.error };
+  }
+  out.es = es.rows;
+  if (got.error) return { state: 'error', reason: got.error };
+  if (!es.rows.length && !got.rows.length) return { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` };
+  const approx = q.shape.values.some(v => v.approx);
+  const diffs = boardCompareRows(q, es.rows, got.rows, 1e-9);
+  if (diffs.length && exactQuantiles(main.sql) !== main.sql) {
+    const again = await io.sql(exactQuantiles(main.sql));
+    if (again.rows && !boardCompareRows(q, es.rows, again.rows, 1e-6).length)
+      return { state: 'inconclusive', reason: estimator() };
+  }
+  return { state: diffs.length ? 'different' : 'identical', reason: '', diffs, approx };
+}
+// Une requête ES|QL, avec ce que Kibana y joint : période, filtres du tableau de bord et valeurs de ses contrôles
+async function esqlRun(q, cfg, win, io, out) {
+  const time = isoWindow(win);
+  const filter = q.filter ? eqBindTime(q.filter, win.from, win.to) : null;
+  const t = translateESQL(q.esql, cfg, { index: q.pattern, filter, vars: q.vars, bindVars: true, time });
+  const why = t.error || t.unsupported;
+  const got = why ? { error: why } : await io.sql(t.statements[0].sql);
+  if (got.error) out.ch_error = got.error;
+  else out.ch = got.rows;
+  if (!io.search) return got.error ? { state: 'error', reason: got.error } : { state: 'not_compared', reason: '' };
+  const params = [];
+  const values = Object.assign({ _tstart: time.from, _tend: time.to }, q.vars);
+  for (const [k, v] of Object.entries(values))
+    if (new RegExp(`\\?${k}\\b`).test(q.esql)) params.push({ [k]: v });
+  const r = await io.esql({ query: q.esql, ...(filter && { filter }), ...(params.length && { params }) });
+  if (r.status !== 200) {
+    out.es_error = eqEsError(r);
+    return { state: 'error', reason: out.es_error };
+  }
+  out.es = esqlRows(r.body);
+  if (why) return { state: 'not_compared', reason: fr`traduction à reprendre` };
+  if (got.error) return { state: 'error', reason: got.error };
+  if (!out.es.length && !out.ch.length) return { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` };
+  let diffs = boardCompareEsql(r.body.columns, out.es, out.ch, t.order, 1e-6);
+  const sql = t.statements[0].sql;
+  const exact = sql.replace(/\bquantilesTDigest/g, 'quantilesExactInclusive').replace(/\bquantileTDigest(?=\w*\()/g, 'quantileExactInclusive');
+  if (diffs.length && exact !== sql) {
+    const again = await io.sql(exact);
+    if (again.rows && !boardCompareEsql(r.body.columns, out.es, again.rows, t.order, 1e-6).length)
+      return { state: 'inconclusive', reason: estimator() };
+  }
+  const approx = /\buniq\w*\(/.test(sql);
+  if (diffs.length && approx) diffs = boardCompareEsql(r.body.columns, out.es, out.ch, t.order, APPROX);
+  return { state: diffs.length ? 'different' : 'identical', reason: '', diffs, approx };
+}
+
 /*
- * Rejoue un tableau de bord. io : { search(index, dsl) ou null, sql(sql) } ; win : { from, to } en millisecondes.
+ * Rejoue un tableau de bord. io : { search(index, dsl) ou null, esql(corps), sql(sql) } ; win : { from, to } en millisecondes.
  * Rend { clé du panneau: { state, reason, diffs, queries: [{ es, ch, es_error, ch_error }] } }.
  */
 export async function boardRun(board, cfg, win, io, onPanel) {
@@ -53,6 +132,14 @@ export async function boardRun(board, cfg, win, io, onPanel) {
         res.queries.push(out);
         if (!q.shape) {
           states.push({ state: 'not_compared', reason: fr`requête sans rendu` });
+          continue;
+        }
+        if (q.esql !== undefined) {
+          states.push(await esqlRun(q, cfg, win, io, out));
+          continue;
+        }
+        if (q.view && !q.shape.docs) {
+          states.push(await viewRun(q, cfg, win, io, out));
           continue;
         }
         const dsl = eqBindTime(q.dsl, win.from, win.to);
@@ -203,7 +290,7 @@ export async function verifyDashboards(o, { esClient, clickhouseReader }) {
   const ver = await chr.query('SELECT version() AS v');
   if (ver.error) fail(ver.error);
   engines.ClickHouse = `${ver.rows[0] ? ver.rows[0].v : '?'}, base ${expand(cfg.clickhouse.database) || 'default'}`;
-  const io = { search: es ? (index, dsl) => es.search(o.index || index, dsl) : null, sql: s => chr.query(s) };
+  const io = { search: es ? (index, dsl) => es.search(o.index || index, dsl) : null, esql: es && es.esql, sql: s => chr.query(s) };
   const boards = [];
   for (const d of dashes) {
     process.stderr.write(`${d.title}\n`);
