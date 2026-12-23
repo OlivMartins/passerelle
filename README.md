@@ -39,8 +39,8 @@ La même page se [télécharge](https://github.com/OlivMartins/passerelle/releas
 **Sur un serveur Linux x86_64**, pour l’API, la ligne de commande et l’interface partagée :
 
 ```bash
-curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.12.2/passerelle-1.12.2-linux-x86_64.tar.gz
-tar xzf passerelle-1.12.2-linux-x86_64.tar.gz && cd passerelle-1.12.2-linux-x86_64
+curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.13.0/passerelle-1.13.0-linux-x86_64.tar.gz
+tar xzf passerelle-1.13.0-linux-x86_64.tar.gz && cd passerelle-1.13.0-linux-x86_64
 sudo ./install.sh
 ```
 
@@ -115,6 +115,7 @@ Et autour de la traduction :
 - **La preuve sur vos données** : `passerelle verify` rejoue vos requêtes, tableaux de bord et pipelines des deux côtés, en lecture seule, et montre les écarts.
 - **AI help**, en option : un modèle de langage propose ce que le moteur ne sait pas traduire. Passerelle contrôle la proposition, vous l’acceptez ou non. [Guide](docs/AI-HELP.md)
 - **Une API REST et un serveur MCP**, avec jetons à portée, journal d’audit, métriques Prometheus et traces OpenTelemetry.
+- **En français ou en anglais, partout** : la page, les remarques, les commentaires du SQL, les rapports, la ligne de commande, l’API et les guides. La page a un bouton, la ligne de commande `--lang en`. La traduction est la même ([détails](docs/GUIDE.md#choisir-la-langue)).
 
 ## Lire le verdict
 

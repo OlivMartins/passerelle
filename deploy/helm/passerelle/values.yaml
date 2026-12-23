@@ -1,38 +1,46 @@
-# Passerelle sous Kubernetes. Construisez l'image (docker build -t passerelle:1.12.2 ., ou --target ai-help pour la
+# Passerelle sous Kubernetes. Construisez l'image (docker build -t passerelle:1.13.0 ., ou --target ai-help pour la
 # variante AI help) et poussez-la dans votre registre : le dépôt ne publie pas d'image.
+# Passerelle on Kubernetes. Build the image (command above) and push it to your registry: the repository publishes none.
 image:
   repository: passerelle
-  tag: ""               # vide : appVersion du chart
+  tag: ""               # vide : appVersion du chart / empty: appVersion of the chart
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
 replicaCount: 1
 
+# Langue par défaut du service / default language of the service: fr | en
+lang: fr
+
 # Jeton de l'API (obligatoire : le conteneur écoute sur 0.0.0.0) : un Secret existant, clé PASSERELLE_TOKEN par défaut
+# API token (required: the container listens on 0.0.0.0): an existing Secret, key PASSERELLE_TOKEN by default
 apiToken:
   existingSecret: ""
   key: PASSERELLE_TOKEN
 
 # passerelle.yaml, sans secret ni section ai_help (celle-ci se règle plus bas, sous aiHelp)
+# passerelle.yaml, without secrets or an ai_help section (set below, under aiHelp)
 config: |
   clickhouse:
     database: logs
     default_table: events
 
 # AI help : un modèle distant, joint en https avec un jeton monté en fichier (jamais en variable d'environnement)
+# AI help: a remote model, reached over https with a token mounted as a file (never as an environment variable)
 aiHelp:
   enabled: false
-  imageTagSuffix: "-ai-help"   # la variante avec clickhouse local et Vector (docker build --target ai-help)
+  imageTagSuffix: "-ai-help"   # image avec clickhouse local et Vector / with clickhouse local and Vector (docker build --target ai-help)
   endpoint: ""                 # https://llm.interne.example
   api: openai                  # openai | ollama
   model: ""                    # qwen3-coder-30b
   tokenSecret:
-    name: ""                   # Secret qui porte le jeton du modèle
+    name: ""                   # Secret qui porte le jeton du modèle / that holds the token of the model
     key: model_token
   caSecret:
-    name: ""                   # facultatif : autorité de certification privée du service de modèle
+    name: ""                   # facultatif : autorité privée du service de modèle / optional: private authority of the model service
     key: ca.crt
   # facultatif : un ConfigMap des acceptations (fichiers YAML du dossier ai-help/), rejouées sans modèle
+  # optional: a ConfigMap of the acceptances (YAML files of the ai-help/ folder), replayed without a model
   acceptedConfigMap: ""
   tokensPerDay: 0
   concurrency: 2
@@ -42,6 +50,7 @@ service:
   port: 8080
 
 # Sortie limitée : DNS, et seulement les destinations listées (service du modèle, Elasticsearch, ClickHouse)
+# Limited egress: DNS, and only the destinations listed (model service, Elasticsearch, ClickHouse)
 networkPolicy:
   enabled: false
   egress:

@@ -40,6 +40,8 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.apiToken.existingSecret }}
                   key: {{ .Values.apiToken.key }}
+            - name: PASSERELLE_LANG
+              value: {{ .Values.lang | quote }}
           ports:
             - name: http
               containerPort: 8080

@@ -1,6 +1,39 @@
 # Journal des modifications
 
+[English version](CHANGELOG.en.md)
+
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
+
+## [1.13.0] - 2026-12-23
+
+**Passerelle en français ou en anglais, partout.** La page, les remarques, les verdicts, les commentaires du SQL et du VRL, les rapports, la ligne de commande, l’API, l’installeur et les guides.
+
+### Choisir la langue
+
+- **Page** : un bouton `EN` / `FR`, en bas de la colonne de gauche. La page suit d’abord la langue du navigateur, puis garde votre choix ; `?lang=en` dans l’adresse la fixe. Changer de langue garde les fichiers ouverts, les réglages et la section.
+- **Ligne de commande** : `--lang fr|en` sur toute commande, ou `PASSERELLE_LANG`. Sinon la langue du système, et le français par défaut.
+- **API** : `?lang=en` ou `Accept-Language`, sinon la langue du service. La réponse porte `Content-Language`.
+- **Installation** : `./install.sh --lang en` pose des fichiers d’exemple anglais et règle le service. Helm : `lang: en`.
+- **Guides** : chacun existe dans les deux langues, avec un lien de l’un à l’autre.
+- **Exemples de la page** : traduits aussi, titres et noms de champs compris.
+
+### À savoir avant de mettre à jour
+
+- **La traduction ne change pas** : mêmes verdicts, même SQL et même VRL dans les deux langues. Seuls les commentaires et les messages diffèrent.
+- **Sur une machine réglée en anglais** (`LANG=en_…`), la ligne de commande et le service répondent maintenant en anglais. `PASSERELLE_LANG=fr` garde le français.
+- **Un script lit les codes, pas les textes** : le code des remarques, les champs JSON, le nom des fichiers, les colonnes d’une watch (`declenchee`) et les états d’AI help (`gardée`) sont les mêmes dans les deux langues.
+- `consent: "lines"` et `--consent lines` sont acceptés comme `"lignes"` pour Log vers Vector.
+
+### Corrigé
+
+- **Exemple de CI d’AI help** (`deploy/ci/ai-help.yml`) : le dossier ajouté au `PATH` n’était pas celui du binaire, et la commande `passerelle` restait introuvable.
+
+### Bancs
+
+- `npm run test:langues` : chaque texte du code a son anglais, et quelque 770 entrées donnent le même verdict, les mêmes codes, le même SQL et le même VRL dans les deux langues.
+- `npm run test:ui` : aucun texte français dans la page anglaise, sur quelque 150 écrans ; accessibilité dans les deux langues ; rien ne déborde sur téléphone.
+- Dépendance de développement en plus, pour ces contrôles : `acorn`. Le programme livré n’a toujours aucune dépendance.
+- La page pèse 1,8 Mo au lieu de 1,6 (504 Ko compressés au lieu de 420).
 
 ## [1.12.2] - 2026-12-23
 
@@ -881,6 +914,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.13.0]: https://github.com/OlivMartins/passerelle/compare/v1.12.2...v1.13.0
 [1.12.2]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...v1.12.2
 [1.12.1]: https://github.com/OlivMartins/passerelle/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/OlivMartins/passerelle/compare/v1.11.2...v1.12.0

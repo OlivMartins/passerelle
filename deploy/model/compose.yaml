@@ -4,6 +4,8 @@
 #   docker compose exec ollama ollama pull qwen3-coder:30b
 #   docker compose exec ollama ollama create passerelle-qwen3-coder -f /modelfile/Modelfile
 # Côté Passerelle : endpoint https://MODEL_HOST, api: ollama, model: passerelle-qwen3-coder, et le jeton en fichier.
+# English: optional reference, a model service for AI help on another machine than Passerelle (one with a GPU). Same
+# commands; in Passerelle, use the endpoint, api and model above, and the token as a file.
 name: passerelle-modele
 services:
   ollama:

@@ -1,5 +1,6 @@
 # Configuration de deploy/docker/compose.yaml. L'adresse et le nom du modèle viennent de PASSERELLE_MODEL_ENDPOINT et
 # PASSERELLE_MODEL ; le jeton, du secret /run/secrets/model_token.
+# English: configuration of deploy/docker/compose.yaml. The address, the name and the token of the model come from there.
 clickhouse:
   database: logs
   default_table: events

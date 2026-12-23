@@ -18,42 +18,40 @@
 </p>
 
 <p align="center">
-  <a href="https://olivmartins.github.io/passerelle/"><b>Try it online</b></a>
+  <a href="https://olivmartins.github.io/passerelle/?lang=en"><b>Try it online</b></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="#getting-started"><b>Install</b></a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="README.md"><b>Français</b></a>
 </p>
 
-> **Language.** The interface, the notes attached to each translation and the detailed guides are in French for now. The generated SQL and configurations are not affected, and every note carries a stable English code (`SCHEMA_MISSING`, `IP_ASSUMED`…).
-
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.gif">
-  <img src="docs/assets/demo-light.gif" width="100%" alt="Demo: the files of a migration, dropped together, each get a verdict; a query becomes ClickHouse SQL, a Java log a VRL pipeline, a Logstash pipeline a Vector topology, and a Kibana export shows the SQL behind each panel">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-en-dark.gif">
+  <img src="docs/assets/demo-en-light.gif" width="100%" alt="Demo: the files of a migration, dropped together, each get a verdict; a query becomes ClickHouse SQL, a Java log a VRL pipeline, a Logstash pipeline a Vector topology, and a Kibana export shows the SQL behind each panel">
 </picture>
 
 ## Getting started
 
-**Nothing to install.** Open [olivmartins.github.io/passerelle](https://olivmartins.github.io/passerelle/) and drop in your files, or a whole folder. No file at hand? Click “Voir un exemple” (see an example). Everything is translated in your browser: your files are not sent anywhere.
+**Nothing to install.** Open [olivmartins.github.io/passerelle](https://olivmartins.github.io/passerelle/?lang=en) and drop in your files, or a whole folder. No file at hand? Click “See an example”. Everything is translated in your browser: your files are not sent anywhere.
 
 The same page can be [downloaded](https://github.com/OlivMartins/passerelle/releases/latest/download/passerelle.html) and opened offline.
 
 **On a Linux x86_64 server**, for the API, the command line and a shared interface:
 
 ```bash
-curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.12.2/passerelle-1.12.2-linux-x86_64.tar.gz
-tar xzf passerelle-1.12.2-linux-x86_64.tar.gz && cd passerelle-1.12.2-linux-x86_64
-sudo ./install.sh
+curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.13.0/passerelle-1.13.0-linux-x86_64.tar.gz
+tar xzf passerelle-1.13.0-linux-x86_64.tar.gz && cd passerelle-1.13.0-linux-x86_64
+sudo ./install.sh --lang en
 ```
 
-The service listens on `127.0.0.1:8080`. Its API token is in `/etc/passerelle/passerelle.env`. The [installation guide](docs/INSTALL.md) (in French) covers the rest.
+The service listens on `127.0.0.1:8080`. Its API token is in `/etc/passerelle/passerelle.env`. The [installation guide](docs/INSTALL.en.md) covers the rest.
 
 **In a container**:
 
 ```bash
 export PASSERELLE_TOKEN="$(openssl rand -hex 32)"
 docker build -t passerelle .
-docker run --rm -p 127.0.0.1:8080:8080 -e PASSERELLE_TOKEN passerelle
+docker run --rm -p 127.0.0.1:8080:8080 -e PASSERELLE_TOKEN -e PASSERELLE_LANG=en passerelle
 ```
 
 **In your CI**, with exit code 2 when a file needs rework:
@@ -109,29 +107,28 @@ LIMIT 5;
 | A few log lines | A VRL pipeline with OpenTelemetry or ECS fields, and tests made from your lines | `log2vector` |
 | An Elasticsearch mapping | The ClickHouse `CREATE TABLE`, analyzers included | `schema` |
 
-In total: 28 query types, 52 aggregations, 25 Logstash filters and 35 ingest processors. The [coverage page](docs/COUVERTURE.md) (in French) lists them with their limits, and says which ones are compared with the original engine.
+In total: 28 query types, 52 aggregations, 25 Logstash filters and 35 ingest processors. The [coverage page](docs/COUVERTURE.en.md) lists them with their limits, and says which ones are compared with the original engine.
 
 Around the translation:
 
 - **A whole folder at once**: one verdict per file, what to fix first, and an archive with every result.
 - **Proof on your data**: `passerelle verify` replays your queries, dashboards and pipelines on both sides, read-only, and shows the differences.
-- **AI help**, optional: a language model suggests what the engine cannot translate. Passerelle checks the suggestion, and you accept it or not.
+- **AI help**, optional: a language model suggests what the engine cannot translate. Passerelle checks the suggestion, and you accept it or not. [Guide](docs/AI-HELP.en.md)
 - **A REST API and an MCP server**, with scoped tokens, an audit log, Prometheus metrics and OpenTelemetry traces.
+- **English and French everywhere**: the page, the notes, the comments in the SQL, the reports, the command line, the API and the guides. The page has a button; the command line takes `--lang en`. The translation is the same in both ([details](docs/GUIDE.en.md#choosing-the-language)).
 
 ## Reading the verdict
 
-The interface, the command line and the API give each file one of four verdicts:
-
-| Interface | API | What it means |
-|---|---|---|
-| **Prête** | `ready` | Direct translation. Review it like any code. |
-| **À vérifier** | `review` | An approximation or a known difference: the note says which one. |
-| **À reprendre** | `todo` | Something has no equivalent. The SQL stops with a message instead of giving a wrong answer. |
-| **Non reconnue** | `unrecognized` | Elasticsearch would refuse this input too. |
+| Verdict | What it means |
+|---|---|
+| **Ready** | Direct translation. Review it like any code. |
+| **To review** | An approximation or a known difference: the note says which one. |
+| **To rework** | Something has no equivalent. The SQL stops with a message instead of giving a wrong answer. |
+| **Unrecognized** | Elasticsearch would refuse this input too. |
 
 ## Matching your tables
 
-Give it the mapping of your index (“Ajouter le mapping” in the page): the SQL gets shorter, and fewer queries stay in `review`. For the command line and the service, a single file, `passerelle.yaml`:
+Give it the mapping of your index (“Add the mapping” in the page): the SQL gets shorter, and fewer queries stay “to review”. For the command line and the service, a single file, `passerelle.yaml`:
 
 ```yaml
 clickhouse:
@@ -146,15 +143,13 @@ clickhouse:
 
 ## Going further
 
-The guides are in French; code, commands and configuration read the same in any language.
-
 | Guide | Content |
 |---|---|
-| [Translation guide](docs/GUIDE.md) | Each feature in detail, schema, full-text search, long lists, `verify` |
-| [Installation and operations](docs/INSTALL.md) | Configuration, API, tokens, security, metrics, troubleshooting |
-| [Logs to Vector](docs/LOG-VERS-VECTOR.md) · [Analyzers](docs/ANALYSEURS.md) · [AI help](docs/AI-HELP.md) | One guide per topic |
-| [Contributing](CONTRIBUTING.md) · [Test benches](tests/README.md) | Building from source, comparing with Elasticsearch and Logstash |
-| [Changelog](CHANGELOG.md) · [Reporting a vulnerability](SECURITY.md) | What changes in each version, and private reporting |
+| [Translation guide](docs/GUIDE.en.md) | Each feature in detail, schema, full-text search, long lists, `verify` |
+| [Installation and operations](docs/INSTALL.en.md) | Configuration, API, tokens, security, metrics, troubleshooting |
+| [Log to Vector](docs/LOG-VERS-VECTOR.en.md) · [Analyzers](docs/ANALYSEURS.en.md) · [AI help](docs/AI-HELP.en.md) | One guide per topic |
+| [Contributing](CONTRIBUTING.en.md) · [Test benches](tests/README.en.md) | Building from source, comparing with Elasticsearch and Logstash |
+| [Changelog](CHANGELOG.en.md) · [Reporting a vulnerability](SECURITY.en.md) | What changes in each version, and private reporting |
 
 ## License
 

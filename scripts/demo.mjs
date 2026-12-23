@@ -13,7 +13,9 @@
  * porte les fichiers déposés. Chaque étape donne une image et sa durée ; ffmpeg assemble les images (palette commune
  * par thème) en un GIF de 1280 × 800 qui boucle.
  *
- *   npm run build:ui && node scripts/demo.mjs [--theme light|dark] [--only gif|stills] [--out docs/assets]
+ *   npm run build:ui && node scripts/demo.mjs [--lang fr|en] [--theme light|dark] [--only gif|stills] [--out docs/assets]
+ *
+ * --lang en : la page et les exemples en anglais, pour README.en.md et docs/GUIDE.en.md (demo-en-*.gif, accueil-en-*.png…).
  *
  * Il faut ffmpeg, et Playwright (pas une dépendance du projet : PLAYWRIGHT_FROM, comme tests/ui/run.mjs).
  * CHROME_BIN désigne un Chromium ou un Chrome déjà installé, à la place de celui de Playwright.
@@ -22,8 +24,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { exampleTranslator } from '../src/ui/mots.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -34,6 +37,9 @@ const opt = (name, d) => {
 const OUT = resolve(ROOT, opt('out', 'docs/assets'));
 const THEMES = opt('theme') ? [opt('theme')] : ['light', 'dark'];
 const ONLY = opt('only', '');
+const EN = opt('lang', 'fr') === 'en';
+const LOCALE = EN ? 'en-US' : 'fr-FR';
+const SUFFIX = EN ? '-en' : '';
 const PAGE = join(ROOT, 'dist', 'passerelle.html');
 if (!existsSync(PAGE)) {
   console.error('dist/passerelle.html absent : lancez npm run build:ui');
@@ -47,6 +53,13 @@ try {
   process.exit(2);
 }
 const rd = p => readFileSync(join(ROOT, p), 'utf8');
+// Un exemple dans la langue des images : [nom, texte]
+const WORDS = JSON.parse(rd('examples/en.json'));
+const example = (kind, file) => {
+  const put = EN ? exampleTranslator(WORDS[kind]) : t => t;
+  return [put(basename(file)), put(rd(`examples/${file}`))];
+};
+const say = (french, english) => (EN ? english : french);
 
 // Requête déposée dans la première scène : latence par heure et par service
 const LATENCE = JSON.stringify(
@@ -59,12 +72,12 @@ const LATENCE = JSON.stringify(
       }
     },
     aggs: {
-      par_heure: {
+      [say('par_heure', 'by_hour')]: {
         date_histogram: { field: '@timestamp', fixed_interval: '1h' },
         aggs: {
           services: {
             terms: { field: 'service.name', size: 5 },
-            aggs: { latence: { percentiles: { field: 'latency_ms', percents: [50, 95, 99] } } }
+            aggs: { [say('latence', 'latency')]: { percentiles: { field: 'latency_ms', percents: [50, 95, 99] } } }
           }
         }
       }
@@ -89,7 +102,7 @@ async function record(theme) {
   const browser = await chromium.launch(
     process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN, args: ['--no-sandbox'] } : {}
   );
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ locale: LOCALE, viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
   await page.addInitScript(t => {
     localStorage.clear();
     localStorage.setItem('passerelle:theme', JSON.stringify(t));
@@ -163,17 +176,20 @@ async function record(theme) {
   // 0. Accueil : les fichiers d’une migration déposés d’un coup, un lot, un verdict par fichier ; « Ouvrir » mène à l’un
   await pointer(at.x, at.y);
   await shot(1600);
-  await drop('#home-drop', 'migration · 6 fichiers', LOT_FILES, 600);
+  await drop('#home-drop', say('migration · 6 fichiers', 'migration · 6 files'), LOT_FILES, 600);
   await page.waitForTimeout(400);
   await shot(2600);
-  await click('#view-lot tr:has-text("requetes/erreurs_5xx.json") [data-lot-open]', 1400);
+  await click(
+    `#view-lot tr:has-text("${say('requetes/erreurs_5xx.json', 'queries/errors_5xx.json')}") [data-lot-open]`,
+    1400
+  );
 
   // 1. Requêtes : une requête déposée, traduite, ses remarques et sa lecture
   await page.click('[data-view="dsl"]');
   await clear('dsl');
   await pointer(at.x, at.y);
   await shot(1000);
-  await drop('#view-dsl .pane-in', 'latence_par_heure.json', LATENCE, 1800);
+  await drop('#view-dsl .pane-in', say('latence_par_heure.json', 'latency_by_hour.json'), LATENCE, 1800);
   await click('#view-dsl [data-tab="notes"]', 1600);
   await click('#view-dsl [data-tab="anatomy"]', 1800);
 
@@ -181,7 +197,7 @@ async function record(theme) {
   await click('[data-view="logs"]', 700);
   await clear('logs');
   await shot(600);
-  await drop('#view-logs .pane-in', 'boutique.log', rd('examples/logs/java_logback.log'), 1600);
+  await drop('#view-logs .pane-in', say('boutique.log', 'shop.log'), example('logs', 'logs/java_logback.log')[1], 1600);
   {
     const c = await center('#view-logs [data-role="tz"]');
     await move(c.x, c.y);
@@ -211,7 +227,7 @@ async function record(theme) {
   await page.locator('#bench-ls [data-act="clear"]').click();
   await page.waitForTimeout(150);
   await shot(500);
-  await drop('#bench-ls .pane-in', 'routage.conf', rd('examples/logstash/routage.conf'), 1400);
+  await drop('#bench-ls .pane-in', ...example('ls', 'logstash/routage.conf'), 1400);
   await click('#bench-ls [data-tab="flow"]', 2200);
 
   // 4. Autres sources : un export Kibana, un tableau de bord et les requêtes SQL d’un panneau
@@ -219,7 +235,7 @@ async function record(theme) {
   await page.locator('#kb [data-act="clear"]').click();
   await page.waitForTimeout(150);
   await shot(500);
-  await drop('#kb .pane-in', 'supervision_web.ndjson', rd('examples/kibana/supervision_web.ndjson'), 1400);
+  await drop('#kb .pane-in', ...example('kibana', 'kibana/supervision_web.ndjson'), 1400);
   // « Effacer » a ouvert le texte de l’export : retour à l’arbre des objets
   await click('#kb [data-mode="tree"]', 1400);
   await click('#kb .kb-row.child >> nth=1', 2000);
@@ -269,18 +285,19 @@ function gif(frames, file) {
 
 // Une migration en miniature, pour le lot : les exemples de l’interface, rangés comme dans un dépôt
 const LOT_FILES = [
-  ['migration/requetes/erreurs_5xx.json', rd('examples/dsl/erreurs_5xx.json')],
-  ['migration/requetes/recherche_texte.json', rd('examples/dsl/recherche_texte.json')],
-  ['migration/kibana/supervision_web.ndjson', rd('examples/kibana/supervision_web.ndjson')],
-  ['migration/logstash/routage.conf', rd('examples/logstash/routage.conf')],
-  ['migration/journaux/nginx_acces.log', rd('examples/logs/nginx_acces.log')],
-  ['migration/mappings.txt', rd('examples/schema/logs_app.txt')]
-];
+  [say('requetes', 'queries'), example('dsl', 'dsl/erreurs_5xx.json')],
+  [say('requetes', 'queries'), example('dsl', 'dsl/recherche_texte.json')],
+  ['kibana', example('kibana', 'kibana/supervision_web.ndjson')],
+  ['logstash', example('ls', 'logstash/routage.conf')],
+  [say('journaux', 'logs'), example('logs', 'logs/nginx_acces.log')],
+  ['', ['mappings.txt', rd('examples/schema/logs_app.txt')]]
+].map(([dir, [name, text]]) => [['migration', dir, name].filter(Boolean).join('/'), text]);
 
 // La requête d’« Avant, après » du guide : celle des images Lecture et Remarques
 const BEFORE = (() => {
-  const m = /\*\*Ce que vous déposez :\*\*\s*```json\n([\s\S]*?)```/.exec(rd('docs/GUIDE.md'));
-  if (!m) throw new Error('docs/GUIDE.md : bloc « Ce que vous déposez » introuvable');
+  const guide = say('docs/GUIDE.md', 'docs/GUIDE.en.md');
+  const m = /```json\n([\s\S]*?)```/.exec(rd(guide));
+  if (!m) throw new Error(`${guide} : la requête d’« Avant, après » est introuvable`);
   return m[1];
 })();
 
@@ -289,7 +306,7 @@ async function stills(theme) {
   const browser = await chromium.launch(
     process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN, args: ['--no-sandbox'] } : {}
   );
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ locale: LOCALE, viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
   await page.addInitScript(t => {
     localStorage.clear();
     localStorage.setItem('passerelle:theme', JSON.stringify(t));
@@ -305,7 +322,7 @@ async function stills(theme) {
   const save = async (name, opts) => {
     await quiet();
     await page.waitForTimeout(120);
-    const file = join(OUT, `${name}-${theme}.png`);
+    const file = join(OUT, `${name}${SUFFIX}-${theme}.png`);
     await page.screenshot(Object.assign({ path: file, type: 'png' }, opts || {}));
     out.push(file);
   };
@@ -344,11 +361,14 @@ async function stills(theme) {
   // Ingestion › Logstash : un pipeline de routage déposé, et sa topologie jusqu’aux destinations Kafka
   await page.click('[data-view="ingest"]');
   await page.click('#view-ingest [data-ingest="ls"]');
-  await page.evaluate(text => {
-    const dt = new DataTransfer();
-    dt.items.add(new File([text], 'routage.conf', { type: 'text/plain' }));
-    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
-  }, rd('examples/logstash/routage.conf'));
+  await page.evaluate(
+    ([name, text]) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([text], name, { type: 'text/plain' }));
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    },
+    example('ls', 'logstash/routage.conf')
+  );
   await page.waitForTimeout(500);
   await page.click('#bench-ls [data-tab="flow"]');
   await page.waitForTimeout(300);
@@ -365,7 +385,7 @@ mkdirSync(OUT, { recursive: true });
 for (const theme of THEMES) {
   if (ONLY !== 'stills') {
     const frames = await record(theme);
-    const file = join(OUT, `demo-${theme}.gif`);
+    const file = join(OUT, `demo${SUFFIX}-${theme}.gif`);
     gif(frames, file);
     const total = frames.reduce((n, f) => n + f.ms, 0);
     console.log(`${file} : ${frames.length} images, ${(total / 1000).toFixed(1)} s`);

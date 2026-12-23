@@ -6,7 +6,7 @@
  * locale), pour que la démonstration soit reproductible et ne dépende d’aucun service tiers. Une requête avec
  * more_like_this bloque ; AI help montre ce qui part, propose, Passerelle juge, on accepte : « à vérifier ».
  *
- *   npm run build:ui && node scripts/demo-ai-help.mjs [--theme light|dark] [--out docs/assets]
+ *   npm run build:ui && node scripts/demo-ai-help.mjs [--lang fr|en] [--theme light|dark] [--out docs/assets]
  *
  * Il faut ffmpeg, et Playwright (PLAYWRIGHT_FROM, comme tests/ui/run.mjs) ; CHROME_BIN ou PLAYWRIGHT_CHANNEL=chrome
  * désignent un navigateur déjà installé.
@@ -29,6 +29,8 @@ const opt = (name, d) => {
 };
 const OUT = resolve(ROOT, opt('out', 'docs/assets'));
 const THEMES = opt('theme') ? [opt('theme')] : ['light', 'dark'];
+const EN = opt('lang', 'fr') === 'en';
+const say = (french, english) => (EN ? english : french);
 const PAGE = join(ROOT, 'dist', 'passerelle.html');
 if (!existsSync(PAGE)) {
   console.error('dist/passerelle.html absent : lancez npm run build:ui');
@@ -47,8 +49,19 @@ const QUERY = JSON.stringify(
     size: 50,
     query: {
       bool: {
-        filter: [{ term: { 'service.name': 'paiement' } }, { range: { '@timestamp': { gte: 'now-1h' } } }],
-        must: [{ more_like_this: { fields: ['message'], like: 'délai dépassé vers la banque', min_term_freq: 1 } }]
+        filter: [
+          { term: { 'service.name': say('paiement', 'payment') } },
+          { range: { '@timestamp': { gte: 'now-1h' } } }
+        ],
+        must: [
+          {
+            more_like_this: {
+              fields: ['message'],
+              like: say('délai dépassé vers la banque', 'timed out calling the bank'),
+              min_term_freq: 1
+            }
+          }
+        ]
       }
     }
   },
@@ -72,7 +85,12 @@ async function serve() {
       content: JSON.stringify({
         status: 'ok',
         code: 'positionCaseInsensitive(message, {p1:String}) > 0',
-        assumptions: ['more_like_this est approché par la recherche de la phrase, sans score de similarité']
+        assumptions: [
+          say(
+            'more_like_this est approché par la recherche de la phrase, sans score de similarité',
+            'more_like_this is approximated by a search for the phrase, without a similarity score'
+          )
+        ]
       }),
       delay: 600
     })
@@ -122,7 +140,11 @@ async function record(theme, url) {
       ? { channel: process.env.PLAYWRIGHT_CHANNEL }
       : {};
   const browser = await chromium.launch(launch);
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({
+    locale: say('fr-FR', 'en-US'),
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: 1
+  });
   await page.addInitScript(t => {
     localStorage.clear();
     localStorage.setItem('passerelle:theme', JSON.stringify(t));
@@ -170,7 +192,9 @@ async function record(theme, url) {
   await shot(2600);
   await click('.aih-drawer [data-a="send"]');
   await page.waitForFunction(() =>
-    /gardée|compilée|exécutée/.test(document.querySelector('.aih-drawer [data-role="state"]')?.textContent || '')
+    /gardée|compilée|exécutée|guarded|compiled|executed/.test(
+      document.querySelector('.aih-drawer [data-role="state"]')?.textContent || ''
+    )
   );
   await page.waitForTimeout(300);
   await shot(3200);
@@ -226,7 +250,7 @@ const svc = await serve();
 try {
   for (const theme of THEMES) {
     const frames = await record(theme, svc.url);
-    const file = join(OUT, `ai-help-${theme}.gif`);
+    const file = join(OUT, `ai-help${EN ? '-en' : ''}-${theme}.gif`);
     gif(frames, file);
     console.log(`${file} : ${frames.length} images, ${(frames.reduce((n, f) => n + f.ms, 0) / 1000).toFixed(1)} s`);
   }

@@ -1,5 +1,7 @@
 # AI help
 
+[English version](AI-HELP.en.md)
+
 > Le modèle propose, Passerelle juge, l’humain accepte, Git retient.
 
 Quand une traduction bloque, AI help demande à un modèle de langage ce que le moteur n’a pas su produire. Passerelle juge ensuite la proposition, avant que vous ne l’acceptiez. Une proposition n’est jamais une traduction : au mieux, elle est « à vérifier », jamais « prête ».
@@ -125,6 +127,8 @@ Le masquage suit ces règles :
 - **Valeurs sensibles** (IPv4, IPv6, courriels, identifiants d’URL, JWT, clés d’API, longs secrets) : `redact` les remplace par des valeurs factices de même forme (`192.0.2.1`, `utilisateur1@exemple.invalid`), rétablies après la garde.
 
 La demande est plafonnée (`data.max_request_bytes`). Jamais de données d’un index, de configuration ni de secret.
+
+Les consignes données au modèle sont en français quelle que soit votre langue, pour que changer de langue ne change pas ce qu’il propose. Ses hypothèses et ses explications reviennent dans votre langue.
 
 `POST /v1/ai-help/preview` et `passerelle ai-help propose … --dry-run` montrent la demande masquée, sans rien envoyer.
 
@@ -262,6 +266,8 @@ review:
   note: ""
 ```
 
+Les valeurs de `evidence` sont les mêmes dans les deux langues : une acceptation écrite en français se rejoue dans une traduction anglaise, et l’inverse.
+
 - **Application par empreinte** : l’acceptation remplit le trou dont l’empreinte est la sienne. L’empreinte porte sur la forme canonique du fragment, l’emplacement, la table, ses colonnes et la version du contrat : une source ou un schéma modifiés la changent.
 - **Périmée** : sa source est traduite, mais ne porte plus ce trou tel quel. Le trou redevient « à reprendre ». **Orpheline** : sa source n’existe plus.
 - **La garde est rejouée** à chaque application. Un fichier modifié à la main, ou glissé dans une contribution, ne contourne rien : il est refusé, et rien n’est appliqué.
@@ -395,7 +401,7 @@ Un **trou** est un élément qu’un traducteur n’a pas su produire, là où i
 | `source` | Le fragment d’origine : la clause, l’agrégation, le code du script. |
 | `context` | Ce dont l’emplacement a besoin, et rien de plus : la table, ses seules colonnes, la CTE `base` pour une requête entière. |
 | `marker` | Le texte exact laissé dans la sortie, avec son ancre `✦ AI help hN`. Une proposition remplace ce texte, jamais un texte retrouvé par expression régulière. |
-| `fingerprint` | L’empreinte SHA-256 de la forme canonique de la source, de l’emplacement, de la table, de ses colonnes et de la version du contrat. Une indentation ou l’ordre des clés ne la changent pas ; un changement de schéma, si. |
+| `fingerprint` | L’empreinte SHA-256 de la forme canonique de la source, de l’emplacement, de la table, de ses colonnes et de la version du contrat. Une indentation, l’ordre des clés ou la langue ne la changent pas ; un changement de schéma, si. |
 
 ### Emplacements
 

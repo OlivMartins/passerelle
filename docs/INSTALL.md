@@ -1,4 +1,6 @@
-# Passerelle 1.12.2 — Linux x86_64
+# Passerelle 1.13.0 — Linux x86_64
+
+[English version](INSTALL.en.md)
 
 Passerelle traduit les requêtes DSL Elasticsearch en SQL ClickHouse et les pipelines Logstash (Kafka vers Kafka) en configurations Vector. Un seul binaire fournit l’interface web, l’API REST et la ligne de commande. Le moteur Node.js 24 LTS est embarqué : rien d’autre à installer.
 
@@ -24,9 +26,12 @@ Facultatif, selon les fonctions utilisées :
 bin/passerelle                 binaire autonome (Node.js 24 LTS embarqué)
 systemd/passerelle.service     unité systemd durcie
 systemd/ai-help.conf           surcharge pour AI help (jeton par LoadCredential, cache), à installer une fois le modèle prêt
-etc/passerelle.yaml            configuration d’exemple
-etc/passerelle.env.example     variables d’environnement (secrets)
+etc/passerelle.yaml            configuration d’exemple, en français
+etc/passerelle.en.yaml         la même, en anglais
+etc/passerelle.env.example     variables d’environnement (secrets), en français
+etc/passerelle.env.en.example  les mêmes, en anglais
 install.sh                     installation, mise à jour, désinstallation
+README.md, README.en.md        ce guide, en français et en anglais
 LICENSE, NOTICE                licence Apache 2.0 de Passerelle
 THIRD_PARTY_LICENSES/          licence de Node.js, embarqué dans le binaire
 SHA256SUMS                     sommes de contrôle
@@ -35,17 +40,23 @@ SHA256SUMS                     sommes de contrôle
 ## Installation
 
 ```bash
-sha256sum -c passerelle-1.12.2-linux-x86_64.tar.gz.sha256
-tar xzf passerelle-1.12.2-linux-x86_64.tar.gz
-cd passerelle-1.12.2-linux-x86_64
+sha256sum -c passerelle-1.13.0-linux-x86_64.tar.gz.sha256
+tar xzf passerelle-1.13.0-linux-x86_64.tar.gz
+cd passerelle-1.13.0-linux-x86_64
 sudo ./install.sh
 ```
 
-La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.12.2-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
+La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.13.0-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
 
 Le script vérifie l’architecture, la glibc et l’intégrité des fichiers. Il crée ensuite l’utilisateur système `passerelle` et installe `/usr/local/bin/passerelle`, `/etc/passerelle/` et l’unité systemd. Un jeton d’API aléatoire est écrit dans `/etc/passerelle/passerelle.env`, puis le service est démarré.
 
 Relancer `install.sh` depuis une archive plus récente met à jour le binaire et l’unité, conserve la configuration et redémarre le service.
+
+### Langue
+
+`--lang fr` (ou `--lang en`) fixe la langue de l’installeur, des fichiers d’exemple qu’il pose et du service : il écrit `PASSERELLE_LANG=fr` dans `/etc/passerelle/passerelle.env`. Sans cette option, il suit la langue du système, et le français par défaut. Une mise à jour garde la langue déjà réglée.
+
+Pour changer la langue du service ensuite, modifiez `PASSERELLE_LANG` dans ce fichier, puis `sudo systemctl restart passerelle`. Ce n’est qu’un défaut : chacun choisit la langue de la page, et chaque appel à l’API peut demander la sienne (`Accept-Language`, ou `?lang=fr`). Voir [Choisir la langue](GUIDE.md#choisir-la-langue).
 
 ### En conteneur
 
@@ -257,7 +268,7 @@ Les requêtes attendent `{scheduled_time:String}`, l’heure prévue de l’exé
 
 ## API
 
-Toutes les routes `/v1/*` exigent l’en-tête `Authorization: Bearer <PASSERELLE_TOKEN>`, ou celui d’un [jeton à portée](#jetons-à-portée-identité-et-audit) qui ouvre la route demandée. Chaque réponse porte un `X-Request-Id`, qu’on retrouve dans le journal et l’audit.
+Toutes les routes `/v1/*` exigent l’en-tête `Authorization: Bearer <PASSERELLE_TOKEN>`, ou celui d’un [jeton à portée](#jetons-à-portée-identité-et-audit) qui ouvre la route demandée. Chaque réponse porte un `X-Request-Id`, qu’on retrouve dans le journal et l’audit. Les messages suivent `Accept-Language` ou `?lang=fr` ; la réponse dit sa langue dans `Content-Language`.
 
 | Méthode | Route | Rôle |
 |---|---|---|
@@ -323,7 +334,7 @@ passerelle verify queries requetes/ --index 'logs-*' --out rapport/
 passerelle assist ruby pipelines/ --sample echantillon.ndjson --logstash-bin /usr/share/logstash/bin/logstash --out aide/
 ```
 
-Chaque fichier reçoit un verdict : prête, à vérifier, à reprendre ou non reconnue. Codes de sortie : `0` succès, `1` erreur ou fichier non reconnu, `2` fichier à reprendre (`--fail-on todo`), ou à vérifier ou à reprendre (`--fail-on review`). `--verbose` affiche les remarques de chaque fichier.
+Chaque fichier reçoit un verdict : prête, à vérifier, à reprendre ou non reconnue. Codes de sortie : `0` succès, `1` erreur ou fichier non reconnu, `2` fichier à reprendre (`--fail-on todo`), ou à vérifier ou à reprendre (`--fail-on review`). `--verbose` affiche les remarques de chaque fichier. `--lang en` donne les messages en anglais sur toute commande, `PASSERELLE_LANG=en` pour toutes.
 
 ## Jetons à portée, identité et audit
 

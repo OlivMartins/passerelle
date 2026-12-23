@@ -17,7 +17,7 @@ jobs:
   traduire:
     runs-on: ubuntu-latest
     env:
-      PASSERELLE_VERSION: 1.12.2
+      PASSERELLE_VERSION: 1.13.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +29,7 @@ jobs:
           curl -fsSLO "${base}/${archive}" -O "${base}/${archive}.sha256"
           sha256sum -c "${archive}.sha256"
           tar xzf "${archive}"
-          echo "$PWD/passerelle-${PASSERELLE_VERSION}-linux-x86_64" >> "$GITHUB_PATH"
+          echo "$PWD/passerelle-${PASSERELLE_VERSION}-linux-x86_64/bin" >> "$GITHUB_PATH"
       # Une acceptation dont la source a changé est « périmée » : la PR doit la refaire (propose, puis accept)
       - name: Vérifier les acceptations
         run: passerelle ai-help check ai-help/ --config passerelle.yaml --fail-on stale,orphan
