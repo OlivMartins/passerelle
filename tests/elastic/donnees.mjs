@@ -30,6 +30,7 @@ export class Usage {
     this.counters = new Set();
     this.gauges = new Set();
     this.hists = new Set(); // histogrammes exponentiels d’OpenTelemetry
+    this.flat = new Map(); // champs flattened, et les clés que lisent les requêtes
     this.runtime = new Set(); // champs calculés par la requête : ils n’ont pas à être dans l’index
   }
   want(f, kind) {
@@ -236,6 +237,11 @@ export function useESQL(u, ast, vars) {
       case 'call': {
         const a = e.args;
         const n = e.name;
+        if (n === 'field_extract' && a[0].t === 'field') {
+          expr(a[0], null, scope);
+          u.flat.set(bare(a[0].v), (u.flat.get(bare(a[0].v)) || new Set()).add(a[1].v));
+          return undefined;
+        }
         if (RATE.test(n)) return expr(a[0], 'counter', scope);
         if (OVER.test(n)) return expr(a[0], /^(count|count_distinct|present|absent)_over/.test(n) ? null : 'gauge', scope);
         if (NUM_FN.test(n)) return a.forEach(x => expr(x, ts && x.t === 'field' && /^(avg|sum)$/.test(n) ? 'gauge' : 'num', scope));
@@ -383,6 +389,9 @@ export function mappingOf(u, known, ecs, hints, series) {
       if (u.counters.has(f)) type = 'long';
     }
     if (u.hists.has(f)) type = 'exponential_histogram';
+    if (u.flat.has(f)) type = 'flattened';
+    // Zeek écrit ces deux drapeaux en booléens
+    if (/\.local_(orig|resp)$/.test(f)) type = 'boolean';
     // Une requête calcule sur ce champ : une déclaration de texte viendrait d’un autre flux
     if (/keyword|text/.test(type) && u.counters.has(f)) type = 'long';
     if (type === 'constant_keyword') type = 'keyword';
@@ -499,7 +508,7 @@ export class Maker {
         if (known.length && this.r() < 0.4) return String(this.pick(known));
         return `${this.pick(['erreur', 'requête', 'session', 'failed', 'login', 'user'])} ${this.pick(['open', 'closed', 'timeout', 'refused'])} ${this.int(1, 9)}`;
       case 'flattened':
-        return { cle: this.pick(['a', 'b', 'c']) };
+        return Object.fromEntries([...(this.u.flat.get(f) || ['cle'])].map(k => [k, this.pick(['a', 'b', 'c'])]));
       case 'histogram':
         return { values: [0.5, 1.5, 3], counts: [this.int(1, 9), this.int(1, 9), this.int(1, 9)] };
       case 'exponential_histogram': {

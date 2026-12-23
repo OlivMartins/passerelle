@@ -22,6 +22,11 @@ const ring = list => {
   const pts = [];
   for (const i of list) pts.push(...(i < 0 ? [...arcs[~i]].reverse() : arcs[i]));
   const out = [];
+  // Un contour qui passe l’antiméridien (Russie, Fidji) continue au-delà de 180°, sans revenir de l’autre côté
+  for (let i = 1; i < pts.length; i++) {
+    const turn = Math.round((pts[i][0] - pts[i - 1][0]) / 360) * 360;
+    if (turn) pts[i] = [pts[i][0] - turn, pts[i][1]];
+  }
   for (const [x, y] of pts) {
     const p = [Math.round(x * 2), Math.round(y * 2)];
     const last = out[out.length - 1];
@@ -35,6 +40,8 @@ const code = pts =>
     .map(([x, y], i) => (i ? [x - pts[i - 1][0], y - pts[i - 1][1]] : [x, y]).map(n => n.toString(36)).join(','))
     .join(' ');
 const lines = atlas.objects.countries.geometries
+  // L’Antarctique n’a pas de contour fermé dans cette projection, et rien ne s’y connecte
+  .filter(g => g.id !== '010')
   .map(g => {
     const [a2, a3] = codes.get(g.id) || ['', ''];
     const polygons = g.type === 'Polygon' ? [g.arcs] : g.arcs;

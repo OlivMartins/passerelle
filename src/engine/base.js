@@ -1783,6 +1783,11 @@ function pexec(ctx, stmts, env, o) {
     if (s.k === 'expr') {
       const e = s.e;
       if (e.k === 'call' && e.name === 'emit') {
+        // geo_point : emit(latitude, longitude) → la paire (longitude, latitude) d’une colonne Point
+        if (o.rtType === 'geo_point' && e.args.length === 2) {
+          const [lat, lon] = e.args.map(x => `ifNull(toFloat64(${pval(ctx, pconv(ctx, x, env, o)).sql}), 0)`);
+          return { k: 'val', v: { sql: `(${lon}, ${lat})`, ty: 'point' } };
+        }
         if (e.args.length !== 1) throw new Error(fr`emit() à plusieurs arguments (champ composite) non pris en charge`);
         if (hasEmit(rest))
           ctx.notes.add(
@@ -1797,16 +1802,16 @@ function pexec(ctx, stmts, env, o) {
   }
   return P_NONE;
 }
-function prender(r) {
-  if (r.k === 'none') return 'NULL';
+function prender(r, none = 'NULL') {
+  if (r.k === 'none') return none;
   if (r.k === 'val') return r.v.sql;
   const parts = [];
   let cur = r;
   while (cur.k === 'if') {
-    parts.push(cur.c, prender(cur.t));
+    parts.push(cur.c, prender(cur.t, none));
     cur = cur.e;
   }
-  const els = prender(cur);
+  const els = prender(cur, none);
   return parts.length === 2 ? `if(${parts[0]}, ${parts[1]}, ${els})` : `multiIf(${parts.join(', ')}, ${els})`;
 }
 function prType(r) {
@@ -1822,7 +1827,7 @@ export function painlessToSQL(ctx, src, o) {
   const prog = pparse(String(src));
   const r = pexec(ctx, prog, {}, o);
   // tree : l’arbre de décision du script (conditions et valeurs émises), dont un filtre peut remonter les branches
-  return { sql: prender(r), ty: prType(r), tree: r };
+  return { sql: prender(r, o.rtType === 'geo_point' ? '(0., 0.)' : 'NULL'), ty: prType(r), tree: r };
 }
 
 /* ---------- Lucene (query_string) ---------- */

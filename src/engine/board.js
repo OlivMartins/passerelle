@@ -695,8 +695,9 @@ function drawHeat(pic, o) {
   return svg(w, h, out, fr`carte de chaleur, ${pic.y.length} lignes, maximum ${boardNumber(max, pic.format)}`);
 }
 // Contours des pays, lus une fois : [{ iso2, iso3, name, rings: [[lon, lat]…] }]
-const COUNTRIES = lazy(() =>
-  WORLD.trim()
+let countries = null;
+const COUNTRIES = () => {
+  countries ||= WORLD.trim()
     .split('\n')
     .map(line => {
       const [iso2, iso3, name, rings] = line.split('|');
@@ -713,8 +714,9 @@ const COUNTRIES = lazy(() =>
           });
         })
       };
-    })
-);
+    });
+  return countries;
+};
 const mercator = lat => {
   const a = (Math.max(-84, Math.min(84, lat)) * Math.PI) / 180;
   return (Math.log(Math.tan(Math.PI / 4 + a / 2)) * 180) / Math.PI;
@@ -747,8 +749,9 @@ function drawMap(layers, o) {
   const land = COUNTRIES()
     .map(c => {
       const m = byZone.get(c.iso2.toLowerCase()) || byZone.get(c.iso3.toLowerCase()) || byZone.get(c.name.toLowerCase());
-      const d = c.rings
-        .map(r => r.map(([x, y]) => [X(x), Y(y)]))
+      // Un panneau large montre le monde plus d’une fois, comme dans Kibana
+      const d = [-360, 0, 360]
+        .flatMap(by => c.rings.map(r => r.map(([x, y]) => [X(x + by), Y(y)])))
         .filter(r => r.some(inView))
         .map(r => `M${r.map(p => p.join(' ')).join('L')}z`)
         .join('');

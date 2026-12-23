@@ -424,6 +424,7 @@ async function runPackage(pkg, now, kept) {
   await pool(p.boards, ES ? 6 : 4, async b => {
     const res = await boardRun(b, p.cfg, p.win, io);
     b.results = res;
+    if (opt('rapport')) report(pkg, b, p);
     for (const x of b.groups.flatMap(g => g.panels)) {
       const r = res[x.key];
       if (one) show(x, r, p);
@@ -441,6 +442,24 @@ async function runPackage(pkg, now, kept) {
   return { p, lines };
 }
 
+// Rapport avant / après d’un tableau, le même que celui de « passerelle verify dashboards »
+function report(pkg, b, p) {
+  const byState = {};
+  for (const r of Object.values(b.results)) if (r.state) byState[r.state] = (byState[r.state] || 0) + 1;
+  mkdirSync(opt('rapport'), { recursive: true });
+  writeFileSync(
+    join(opt('rapport'), `${pkg}--${b.key.replace(/^dashboard:/, '')}.html`),
+    E.boardReportHTML({
+      generated_at: new Date(p.win.now).toISOString(),
+      passerelle: process.env.npm_package_version || 'dev',
+      engines: { Elasticsearch: process.env.ES_VERSION || '9.5.4', ClickHouse: process.env.CH_VERSION || '26.9' },
+      window: { from: new Date(p.win.from).toISOString(), to: new Date(p.win.to).toISOString() },
+      summary: { byState },
+      notes: [],
+      boards: [b]
+    })
+  );
+}
 async function main() {
   await fetch(`${CH}/`, { method: 'POST', body: `CREATE DATABASE IF NOT EXISTS ${DB}` });
   const names = process.argv.slice(2).filter(a => !a.startsWith('--'));
