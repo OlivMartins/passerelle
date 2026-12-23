@@ -14,6 +14,7 @@
  */
 import { AIH_ANCHOR, AIH_DOMAINS, AIH_SLOTS } from './holes.js';
 import { AIH_PROMPT_VERSION, aihApply, aihBind, aihGuard, aihMask, aihUnboundParams } from './request.js';
+import { fr, french } from '../../i18n/index.js';
 
 export const AIH_ACCEPT_VERSION = 'passerelle.ai-help/v1';
 // États d’une proposition jugée, du plus faible au plus fort
@@ -114,7 +115,7 @@ function emit(v, ind) {
   return lines.join('\n');
 }
 export function aihAcceptanceYAML(a) {
-  return `# AI help : proposition acceptée. Passerelle la rejoue sans modèle, garde comprise (docs/AI-HELP.md).\n${emit(a, 0)}\n`;
+  return fr`# AI help : proposition acceptée. Passerelle la rejoue sans modèle, garde comprise (docs/AI-HELP.md).\n${emit(a, 0)}\n`;
 }
 
 /*
@@ -123,15 +124,15 @@ export function aihAcceptanceYAML(a) {
  */
 export function aihReadAcceptance(obj) {
   const bad = error => ({ ok: false, acceptance: null, error });
-  if (!isObj(obj)) return bad('un objet YAML attendu');
-  if (obj.version !== AIH_ACCEPT_VERSION) return bad(`version attendue : ${AIH_ACCEPT_VERSION}`);
+  if (!isObj(obj)) return bad(fr`un objet YAML attendu`);
+  if (obj.version !== AIH_ACCEPT_VERSION) return bad(fr`version attendue : ${AIH_ACCEPT_VERSION}`);
   const h = obj.hole;
   const p = obj.proposal;
-  if (!isObj(h) || !isObj(p)) return bad('sections hole et proposal attendues');
-  if (!AIH_DOMAINS.includes(h.domain)) return bad(`domaine inconnu : ${h.domain}`);
-  if (!AIH_SLOTS[h.slot]) return bad(`emplacement inconnu : ${h.slot}`);
-  if (!FP.test(String(h.fingerprint || ''))) return bad('empreinte attendue : sha256:<64 caractères hexadécimaux>');
-  if (typeof p.code !== 'string' || !p.code.trim()) return bad('proposal.code attendu');
+  if (!isObj(h) || !isObj(p)) return bad(fr`sections hole et proposal attendues`);
+  if (!AIH_DOMAINS.includes(h.domain)) return bad(fr`domaine inconnu : ${h.domain}`);
+  if (!AIH_SLOTS[h.slot]) return bad(fr`emplacement inconnu : ${h.slot}`);
+  if (!FP.test(String(h.fingerprint || ''))) return bad(fr`empreinte attendue : sha256:<64 caractères hexadécimaux>`);
+  if (typeof p.code !== 'string' || !p.code.trim()) return bad(fr`proposal.code attendu`);
   const masking = isObj(p.masking) ? p.masking : {};
   const ev = isObj(obj.evidence) ? obj.evidence : {};
   const state = AIH_GOOD_STATES.includes(ev.state) ? ev.state : 'gardée';
@@ -203,7 +204,7 @@ export function aihFill(r, acceptances) {
     if (!a || h.slot === 'input.fix') continue;
     const refuse = why => out.refused.push({ id: h.id, fingerprint: h.fingerprint, why, file: a.file || '' });
     if (a.hole.slot !== h.slot) {
-      refuse(`emplacement ${a.hole.slot} ≠ ${h.slot}`);
+      refuse(fr`emplacement ${a.hole.slot} ≠ ${h.slot}`);
       continue;
     }
     const lang = (AIH_SLOTS[h.slot] || {}).lang || 'sql';
@@ -211,14 +212,14 @@ export function aihFill(r, acceptances) {
     const code = a.proposal.code;
     const guard = aihGuard(h.slot, code, { columns: ctx.columns, cte: ctx.cte });
     if (!guard.ok) {
-      refuse(`garde : ${guard.errors.join(' ; ')}`);
+      refuse(fr`garde : ${guard.errors.join(fr` ; `)}`);
       continue;
     }
     // Les valeurs viennent de la source, masquée comme à l’envoi : mêmes paramètres, mêmes valeurs factices
     const req = aihMask(h.source, a.proposal.masking);
     const unknown = aihUnboundParams(code).filter(k => !(k in req.params));
     if (unknown.length) {
-      refuse(`paramètre inconnu de la source : ${unknown.join(', ')}`);
+      refuse(fr`paramètre inconnu de la source : ${unknown.join(', ')}`);
       continue;
     }
     const bound = aihBind(code, req, lang);
@@ -235,9 +236,9 @@ export function aihFill(r, acceptances) {
         e.queries = e.queries || [];
         const ctx2 = h.context || {};
         e.queries.push({
-          title: `${h.kind} : proposition AI help (${h.id})`,
+          title: fr`${h.kind} : proposition AI help (${h.id})`,
           verdict: 'review',
-          notes: [{ level: 'warn', title: 'Proposition AI help acceptée, à vérifier', detail: h.reason }],
+          notes: [{ level: 'warn', title: fr`Proposition AI help acceptée, à vérifier`, detail: h.reason }],
           // La CTE base que le contrat ch.statement promet : la table des index de l’objet
           sql: `${ctx2.table ? `WITH base AS (\n    SELECT *\n    FROM ${ctx2.table}\n)\n` : ''}${bound.trim()} /* ✦ ${label} */`,
           holes: []
@@ -245,7 +246,7 @@ export function aihFill(r, acceptances) {
         seen.n++;
       }
     if (!seen.n) {
-      refuse('le marqueur du trou est absent du texte traduit');
+      refuse(fr`le marqueur du trou est absent du texte traduit`);
       continue;
     }
     h.accepted = state;
@@ -264,7 +265,7 @@ const worse = (a, b) =>
     : b;
 // Inventaire (Kibana, Watcher) : la requête, le blocage et l’objet d’un trou rempli passent « à vérifier »
 function settleInventory(r) {
-  const of = (note, h) => note.detail === h.reason || note.title === `${h.title} non traduit`;
+  const of = (note, h) => note.detail === h.reason || french(note.title) === `${french(h.title)} non traduit`;
   for (const h of r.holes.filter(x => x.accepted)) {
     for (const o of h.occurrences || []) {
       const e = r.entries.find(x => x.key === o.object);
@@ -274,7 +275,7 @@ function settleInventory(r) {
         for (const qh of q.holes || []) if (qh.fingerprint === h.fingerprint) qh.accepted = h.accepted;
         q.notes = (q.notes || []).map(n =>
           n.level === 'err' && of(n, h)
-            ? Object.assign({}, n, { level: 'warn', title: `${n.title} : proposition AI help acceptée, à vérifier` })
+            ? Object.assign({}, n, { level: 'warn', title: fr`${n.title} : proposition AI help acceptée, à vérifier` })
             : n
         );
         if (q.verdict === 'todo' && !(q.holes || []).some(x => !x.accepted) && !q.notes.some(n => n.level === 'err'))
@@ -283,7 +284,7 @@ function settleInventory(r) {
       for (const i of e.issues || [])
         if (i.kind === 'todo' && (i.label === o.issue || i.detail === h.reason)) {
           i.kind = 'review';
-          i.label = `${i.label} : proposition AI help acceptée, à vérifier`;
+          i.label = fr`${i.label} : proposition AI help acceptée, à vérifier`;
         }
       if (
         e.verdict === 'todo' &&
@@ -314,14 +315,14 @@ export function aihSettle(r, n) {
     const k = Math.min(n, r.stats.ko);
     r.stats = Object.assign({}, r.stats, { ko: r.stats.ko - k, approx: (r.stats.approx || 0) + k });
   }
-  const of = (note, h) => note.detail === h.reason || note.title === `${h.title} non traduit`;
+  const of = (note, h) => note.detail === h.reason || french(note.title) === `${french(h.title)} non traduit`;
   r.notes = (r.notes || []).map(note => {
     if (note.level !== 'err') return note;
     const mine = r.holes.filter(h => h.accepted && of(note, h));
     if (!mine.length || r.holes.some(h => !h.accepted && of(note, h))) return note;
     return Object.assign({}, note, {
       level: 'warn',
-      title: `${note.title} : proposition AI help acceptée (${mine.map(h => h.id).join(', ')}), à vérifier`
+      title: fr`${note.title} : proposition AI help acceptée (${mine.map(h => h.id).join(', ')}), à vérifier`
     });
   });
   return r;

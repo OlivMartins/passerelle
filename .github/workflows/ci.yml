@@ -225,6 +225,9 @@ jobs:
             echo "::error::le chart se rend sans jeton d'API"; exit 1
           fi
           helm template essai deploy/helm/passerelle --set apiToken.existingSecret=passerelle-api > defaut.yaml
+          helm template essai deploy/helm/passerelle --set apiToken.existingSecret=passerelle-api --set lang=en > en.yaml
+          grep -A1 'name: PASSERELLE_LANG' defaut.yaml | grep -q 'value: "fr"'
+          grep -A1 'name: PASSERELLE_LANG' en.yaml | grep -q 'value: "en"'
           if grep -q 'ai_help\|kind: NetworkPolicy' defaut.yaml; then echo "::error::AI help activé par défaut"; exit 1; fi
           helm template essai deploy/helm/passerelle -f deploy/helm/ci-values.yaml > ai.yaml
           grep -q 'model_token_file: /run/secrets/passerelle-model/model_token' ai.yaml

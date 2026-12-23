@@ -9,6 +9,7 @@
  * Un même trou partagé par plusieurs objets ne se traite qu’une fois : les occurrences sont réunies par empreinte,
  * et la liste est triée par nombre d’objets débloqués.
  */
+import { french } from '../../i18n/index.js';
 import { aihFingerprint, aihTableColumns } from './holes.js';
 
 // Libellé d’une issue → sorte, emplacement et tri. Le premier motif qui convient l’emporte.
@@ -27,7 +28,7 @@ const AIH_ISSUE_TRIAGE = [
   [/requête (kql|dsl|de la règle)|requête refusée|illisible/i, 'entrée illisible', 'input.fix', 'model']
 ];
 export function aihIssueTriage(label) {
-  const l = String(label || '');
+  const l = french(String(label || ''));
   for (const [re, kind, slot, assist] of AIH_ISSUE_TRIAGE) if (re.test(l)) return { kind, slot, assist };
   return { kind: l.replace(/«[^»]*»/g, '«…»').trim() || 'inconnu', slot: 'ch.statement', assist: 'explain' };
 }
@@ -83,7 +84,8 @@ export function aihEntryHoles(domain, entries, cfg) {
     }
   }
   const list = [...groups.values()].sort(
-    (a, b) => b.objects.length - a.objects.length || String(a.title).localeCompare(String(b.title), 'fr')
+    (a, b) =>
+      b.objects.length - a.objects.length || french(String(a.title)).localeCompare(french(String(b.title)), 'fr')
   );
   list.forEach((h, i) => {
     h.id = `h${i + 1}`;

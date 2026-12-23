@@ -9,6 +9,9 @@
 import { aihAcceptance, aihAcceptancePath, aihAcceptanceYAML, aihFill } from '../../engine/aihelp/accept.js';
 import { aihSlotLabel } from '../../engine/aihelp/holes.js';
 import CSS from './styles.css';
+import { fr, lang, lazy, setLang, tr } from '../../i18n/index.js';
+import '../../i18n/en/engine-aihelp.js';
+import '../../i18n/en/aihelp.js';
 
 let A = null; // la page (APP de app.js)
 const ui = {
@@ -45,7 +48,12 @@ const ENGINE_KEYS = {
   vector: ['format', 'log_namespace', 'logstash_compat', 'ecs_compatibility']
 };
 const STAGES = ['guard', 'compile', 'execute', 'replay'];
-const STAGE_LABEL = { guard: 'Garde', compile: 'Compilation', execute: 'Exécution', replay: 'Banc' };
+const STAGE_LABEL = lazy(() => ({
+  guard: fr`Garde`,
+  compile: fr`Compilation`,
+  execute: fr`Exécution`,
+  replay: fr`Banc`
+}));
 const GOOD = ['gardée', 'compilée', 'exécutée', 'confirmée'];
 const esc = s => A.esc(String(s === undefined || s === null ? '' : s));
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -64,11 +72,12 @@ async function api(path, init) {
     (init || {}).headers,
     A.AIH.token ? { authorization: `Bearer ${A.AIH.token}` } : {}
   );
+  headers['accept-language'] = lang();
   if (init && init.body) headers['content-type'] = 'application/json';
   const r = await fetch(path, Object.assign({}, init, { headers }));
   if (r.status === 401) {
     askToken();
-    throw Object.assign(new Error('le service demande un jeton de l’API (portée ai_help)'), { status: 401 });
+    throw Object.assign(new Error(fr`le service demande un jeton de l’API (portée ai_help)`), { status: 401 });
   }
   return r;
 }
@@ -205,7 +214,7 @@ function askToken() {
   ui.pending = ui.panel ? ui.pending || (() => ui.btn && open(ui.btn)) : testConnection;
   host.insertAdjacentHTML(
     'beforeend',
-    '<form class="aih-token"><input type="password" autocomplete="off" placeholder="Jeton de l’API Passerelle (portée ai_help)" aria-label="Jeton de l’API"><button class="btn" type="submit">Valider</button></form>'
+    `<form class="aih-token"><input type="password" autocomplete="off" placeholder="${fr`Jeton de l’API Passerelle (portée ai_help)`}" aria-label="${fr`Jeton de l’API`}"><button class="btn" type="submit">${fr`Valider`}</button></form>`
   );
   const form = $('.aih-token', host);
   $('input', form).focus();
@@ -229,8 +238,8 @@ function header() {
   sub.innerHTML = s.error
     ? `<span class="dot" style="background:var(--err)"></span>${esc(s.error)}`
     : !s.enabled
-      ? '<span class="dot" style="background:var(--ink-3)"></span>AI help est désactivé dans la configuration du service'
-      : `<code>${esc(p.model)}</code> · ${esc(p.host)}${p.local ? ' · modèle local (tests)' : ''} <span class="dot" style="background:var(${s.health === 'red' ? '--err' : s.health === 'amber' ? '--warn' : s.health === 'grey' ? '--ink-3' : '--ok'})"></span>`;
+      ? `<span class="dot" style="background:var(--ink-3)"></span>${fr`AI help est désactivé dans la configuration du service`}`
+      : `<code>${esc(p.model)}</code> · ${esc(p.host)}${p.local ? fr` · modèle local (tests)` : ''} <span class="dot" style="background:var(${s.health === 'red' ? '--err' : s.health === 'amber' ? '--warn' : s.health === 'grey' ? '--ink-3' : '--ok'})"></span>`;
 }
 function shell(ctx) {
   close();
@@ -240,7 +249,7 @@ function shell(ctx) {
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-label', 'AI help');
   el.tabIndex = -1;
-  el.innerHTML = `<div class="aih-head"><div class="aih-title"><b>✦</b> AI help</div><div class="aih-sub"></div><button class="aih-close" type="button" aria-label="Fermer AI help">×</button></div><div class="aih-body"></div><div class="aih-foot"><span>Envoyé : le fragment masqué et les colonnes de la table. Jamais vos données ni votre configuration.</span><button class="btn" type="button" data-a="export" ${accepted.size ? '' : 'hidden'}>Exporter ai-help/</button><label><input type="checkbox" data-role="keys" ${shortcuts() ? 'checked' : ''}> raccourcis</label></div><div class="aih-live" aria-live="polite"></div>`;
+  el.innerHTML = `<div class="aih-head"><div class="aih-title"><b>✦</b> AI help</div><div class="aih-sub"></div><button class="aih-close" type="button" aria-label="${fr`Fermer AI help`}">×</button></div><div class="aih-body"></div><div class="aih-foot"><span>${fr`Envoyé : le fragment masqué et les colonnes de la table. Jamais vos données ni votre configuration.`}</span><button class="btn" type="button" data-a="export" ${accepted.size ? '' : 'hidden'}>${fr`Exporter ai-help/`}</button><label><input type="checkbox" data-role="keys" ${shortcuts() ? 'checked' : ''}> ${fr`raccourcis`}</label></div><div class="aih-live" aria-live="polite"></div>`;
   if (mobile) {
     ui.scrim = document.createElement('div');
     ui.scrim.className = 'aih-scrim';
@@ -266,34 +275,35 @@ function shell(ctx) {
 const code = v => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 function card(h) {
   const proposable = h.assist === 'model' || h.assist === 'rules';
-  const label = h.slot === 'input.fix' ? 'Entrée corrigée' : aihSlotLabel(h);
+  const label = h.slot === 'input.fix' ? fr`Entrée corrigée` : aihSlotLabel(h);
   return `<article class="aih-card" data-h="${esc(h.id)}" tabindex="0">
-  <div class="aih-card-head"><span class="aih-kind">${esc(h.kind)}</span><span>${esc(label)}</span><span class="aih-hid">${esc(h.id)}</span></div>
+  <div class="aih-card-head"><span class="aih-kind">${esc(tr(h.kind))}</span><span>${esc(label)}</span><span class="aih-hid">${esc(h.id)}</span></div>
   <div class="aih-label">Source</div><pre class="aih-code">${esc(code(h.source)).slice(0, 4000)}</pre>
   <div data-role="tries"></div>
   ${
     proposable
-      ? `<div class="aih-label">Proposition <span class="st na" data-role="state">à proposer</span></div><pre class="aih-code ghost" data-role="prop">${esc(h.assist === 'rules' ? 'Les règles de Passerelle savent lire ce filtre : aucune demande au modèle.' : 'Aucune proposition pour l’instant.')}</pre>
+      ? `<div class="aih-label">${fr`Proposition`} <span class="st na" data-role="state">${fr`à proposer`}</span></div><pre class="aih-code ghost" data-role="prop">${esc(h.assist === 'rules' ? fr`Les règles de Passerelle savent lire ce filtre : aucune demande au modèle.` : fr`Aucune proposition pour l’instant.`)}</pre>
   <div class="aih-param" data-role="params" hidden></div>
   <ol class="ladder" data-role="ladder">${STAGES.map((s, i) => `<li class="na" data-step="${s}"><i>${i + 1}</i>${STAGE_LABEL[s]}<small></small></li>`).join('')}</ol>
   <p class="aih-why" data-role="why" hidden></p>
-  <div class="aih-hyp" data-role="hyp" hidden><b>Hypothèses du modèle</b><ul></ul></div>`
-      : `<p class="aih-note">${h.assist === 'none' ? 'Rien à proposer : c’est l’entrée qui est à corriger.' : 'Explication seulement : la traduction demande une décision humaine.'} ${esc(h.reason)}</p>`
+  <div class="aih-hyp" data-role="hyp" hidden>${fr`<b>Hypothèses du modèle</b>`}<ul></ul></div>`
+      : `<p class="aih-note">${h.assist === 'none' ? fr`Rien à proposer : c’est l’entrée qui est à corriger.` : fr`Explication seulement : la traduction demande une décision humaine.`} ${esc(h.reason)}</p>`
   }
   <div class="aih-explain" data-role="explain" hidden></div>
   <div class="aih-actions">${
     proposable
-      ? `<button class="btn primary" type="button" data-a="propose">Proposer</button><button class="btn primary" type="button" data-a="accept" disabled hidden>Accepter <kbd>⏎</kbd></button><button class="btn" type="button" data-a="again" hidden>Autre proposition <kbd>R</kbd></button><button class="btn" type="button" data-a="edit" hidden>Modifier <kbd>E</kbd></button><button class="btn" type="button" data-a="drop">Écarter</button>`
+      ? `<button class="btn primary" type="button" data-a="propose">${fr`Proposer`}</button><button class="btn primary" type="button" data-a="accept" disabled hidden>${fr`Accepter`} <kbd>⏎</kbd></button><button class="btn" type="button" data-a="again" hidden>${fr`Autre proposition`} <kbd>R</kbd></button><button class="btn" type="button" data-a="edit" hidden>${fr`Modifier <kbd>E</kbd>`}</button><button class="btn" type="button" data-a="drop">${fr`Écarter`}</button>`
       : ''
-  }<button class="btn" type="button" data-a="explain">Expliquer</button></div>
-  <div class="aih-meta"><span data-role="meta"></span><a data-a="preview">Voir ce qui part</a></div>
+  }<button class="btn" type="button" data-a="explain">${fr`Expliquer`}</button></div>
+  <div class="aih-meta"><span data-role="meta"></span><a data-a="preview">${fr`Voir ce qui part`}</a></div>
   <pre class="aih-code" data-role="preview" hidden></pre>
 </article>`;
 }
+// txt : un état du service (gardée, refusée…), une valeur, traduit ici
 function setState(c, txt, cls) {
   const el = $('[data-role="state"]', c);
   if (el) {
-    el.textContent = txt;
+    el.textContent = tr(txt);
     el.className = `st ${cls}`;
   }
 }
@@ -301,7 +311,7 @@ function ladder(c, step, status, detail) {
   const li = $(`[data-step="${step}"]`, c);
   if (!li) return;
   li.className = status === 'ok' ? 'ok' : status === 'err' ? 'err' : status === 'run' ? 'run' : 'na';
-  $('small', li).textContent = status === 'skip' ? 'non jouée' : status === 'err' ? 'refusée' : '';
+  $('small', li).textContent = status === 'skip' ? fr`non jouée` : status === 'err' ? fr`refusée` : '';
   li.title = detail || '';
 }
 function resetCard(c) {
@@ -320,7 +330,7 @@ function resetCard(c) {
 /* ---------- Vues du panneau ---------- */
 function renderCards(holes) {
   const body = $('.aih-body', ui.panel);
-  body.innerHTML = holes.map(card).join('') || '<p class="aih-note">Aucun blocage dans cette traduction.</p>';
+  body.innerHTML = holes.map(card).join('') || `<p class="aih-note">${fr`Aucun blocage dans cette traduction.`}</p>`;
   ui.cards.clear();
   for (const h of holes)
     ui.cards.set(h.id, { hole: h, el: $(`[data-h="${CSS_ESC(h.id)}"]`, body), proposal: null, tries: 0 });
@@ -335,20 +345,20 @@ function renderList() {
   const st = h =>
     accepted.has(h.fingerprint)
       ? 'acceptée'
-      : (ui.cards.get(h.id) || {}).state || (h.assist === 'model' ? 'à proposer' : 'explication seulement');
+      : (ui.cards.get(h.id) || {}).state || (h.assist === 'model' ? fr`à proposer` : fr`explication seulement`);
   const keep = h =>
     ui.filter === 'all' ||
     (ui.filter === 'todo' && h.assist === 'model' && !accepted.has(h.fingerprint)) ||
     (ui.filter === 'review' && GOOD.includes(st(h)) && !accepted.has(h.fingerprint)) ||
     (ui.filter === 'done' && accepted.has(h.fingerprint));
   const body = $('.aih-body', ui.panel);
-  body.innerHTML = `<div class="aih-sum"><span><b>${holes.length}</b>blocage${holes.length > 1 ? 's' : ''}</span><span><b>${objects.size}</b>objet${objects.size > 1 ? 's' : ''} bloqué${objects.size > 1 ? 's' : ''}</span></div>
-  <div class="aih-bigbtn"><button class="btn primary" type="button" data-a="all" ${sendable.length ? '' : 'disabled'}><b>✦</b> Tout proposer</button><small>${sendable.length} envoyable${sendable.length > 1 ? 's' : ''} · ≈ ${sendable.length * 700} jetons</small></div>
-  <div class="aih-seg" role="group" aria-label="Filtrer les blocages">${[
-    ['all', 'Tous'],
-    ['todo', 'À proposer'],
-    ['review', 'À relire'],
-    ['done', 'Acceptés']
+  body.innerHTML = `<div class="aih-sum"><span>${fr`<b>${holes.length}</b>blocage${holes.length > 1 ? 's' : ''}`}</span><span>${fr`<b>${objects.size}</b>objet${objects.size > 1 ? 's' : ''} bloqué${objects.size > 1 ? 's' : ''}`}</span></div>
+  <div class="aih-bigbtn"><button class="btn primary" type="button" data-a="all" ${sendable.length ? '' : 'disabled'}>${fr`<b>✦</b> Tout proposer`}</button><small>${fr`${sendable.length} envoyable${sendable.length > 1 ? 's' : ''} · ≈ ${sendable.length * 700} jetons`}</small></div>
+  <div class="aih-seg" role="group" aria-label="${fr`Filtrer les blocages`}">${[
+    ['all', fr`Tous`],
+    ['todo', fr`À proposer`],
+    ['review', fr`À relire`],
+    ['done', fr`Acceptés`]
   ]
     .map(
       ([k, l]) =>
@@ -361,7 +371,7 @@ function renderList() {
       const s = st(h);
       const cls =
         s === 'acceptée' || GOOD.includes(s) ? 'ok' : /cours|proposée/.test(s) ? 'run' : s === 'refusée' ? 'err' : 'na';
-      return `<button type="button" class="aih-row${h.assist === 'model' || h.assist === 'rules' ? '' : ' muted'}" data-open="${esc(h.id)}"><span class="t">${esc(h.title || h.kind)}</span><span class="d">${esc(aihSlotLabel(h))} · ${(h.objects || []).length} objet${(h.objects || []).length > 1 ? 's' : ''}</span><span class="r"><span class="st ${cls}">${esc(s)}</span></span></button>`;
+      return `<button type="button" class="aih-row${h.assist === 'model' || h.assist === 'rules' ? '' : ' muted'}" data-open="${esc(h.id)}"><span class="t">${esc(h.title || h.kind)}</span><span class="d">${fr`${esc(aihSlotLabel(h))} · ${(h.objects || []).length} objet${(h.objects || []).length > 1 ? 's' : ''}`}</span><span class="r"><span class="st ${cls}">${esc(tr(s))}</span></span></button>`;
     })
     .join('')}`;
 }
@@ -371,7 +381,7 @@ function openDetail(id) {
   renderCards([h]);
   $('.aih-body', ui.panel).insertAdjacentHTML(
     'afterbegin',
-    '<button class="aih-back" type="button" data-a="back">← Tous les blocages</button>'
+    `<button class="aih-back" type="button" data-a="back">${fr`← Tous les blocages`}</button>`
   );
 }
 
@@ -392,7 +402,7 @@ async function open(b) {
         slot: 'input.fix',
         assist: 'model',
         source: ctx.input.slice(0, 4000),
-        reason: 'verdict « non reconnue »',
+        reason: fr`verdict « non reconnue »`,
         fingerprint: `input:${ctx.input.length}`,
         context: {}
       }
@@ -404,7 +414,7 @@ async function open(b) {
   if (!s.enabled || !s.configured) {
     $('.aih-body', ui.panel).insertAdjacentHTML(
       'afterbegin',
-      `<p class="aih-note err">${s.error ? esc(s.error) : !s.enabled ? 'AI help est désactivé dans la configuration du service (ai_help.enabled).' : `Configuration du service refusée : ${esc((s.errors || [])[0])}`} La section « AI help » des Réglages exporte la configuration à donner au service.</p>`
+      `<p class="aih-note err">${fr`${s.error ? esc(s.error) : !s.enabled ? fr`AI help est désactivé dans la configuration du service (ai_help.enabled).` : fr`Configuration du service refusée : ${esc((s.errors || [])[0])}`} La section « AI help » des Réglages exporte la configuration à donner au service.`}</p>`
     );
     return;
   }
@@ -449,7 +459,7 @@ async function run(cards, vary) {
   if (ctx.domain === 'logs' && ui.consent) body.consent = 'lignes';
   try {
     const j = await apiJSON('/v1/ai-help/jobs', { method: 'POST', body: JSON.stringify(body) });
-    say('Demande envoyée au modèle');
+    say(fr`Demande envoyée au modèle`);
     await sse(`/v1/ai-help/jobs/${j.job.id}/events`, {}, (type, d) => onEvent(type, d));
   } catch (e) {
     if (e.status === 401) ui.pending = () => run(cards, vary);
@@ -479,7 +489,7 @@ function onEvent(type, d) {
       c.tries++;
       $('[data-role="tries"]', c.el).insertAdjacentHTML(
         'beforeend',
-        `<div class="aih-try"><b>Essai ${d.attempt || c.tries} refusé</b><span>${esc(STAGE_LABEL[d.step] || d.step)} : <code>${esc(d.detail)}</code>${d.attempt ? ' — rendu au modèle' : ''}</span></div>`
+        `<div class="aih-try">${fr`<b>Essai ${d.attempt || c.tries} refusé</b>`}<span>${fr`${esc(STAGE_LABEL[d.step] || d.step)} : <code>${esc(d.detail)}</code>${d.attempt ? fr` — rendu au modèle` : ''}`}</span></div>`
       );
     }
   } else if (type === 'result') {
@@ -500,7 +510,7 @@ function showResult(c, status, prop, why) {
     pe.hidden = !vals.length;
     pe.innerHTML =
       vals.map(([k, v]) => `<code>${esc(k)}</code> = <code>${esc(JSON.stringify(v))}</code>`).join(', ') +
-      (vals.length ? ' : masqué à l’envoi, remis après contrôle' : '');
+      (vals.length ? fr` : masqué à l’envoi, remis après contrôle` : '');
     const hy = $('[data-role="hyp"]', c.el);
     hy.hidden = !(prop.assumptions || []).length;
     $('ul', hy).innerHTML = (prop.assumptions || []).map(a => `<li>${esc(a)}</li>`).join('');
@@ -516,10 +526,10 @@ function showResult(c, status, prop, why) {
     ];
     const we = $('[data-role="why"]', c.el);
     we.hidden = !why.length;
-    we.textContent = why.length ? `Non jouée : ${why.join(' ; ')}` : '';
+    we.textContent = why.length ? fr`Non jouée : ${why.join(fr` ; `)}` : '';
     const o = prop.origin || {};
     $('[data-role="meta"]', c.el).textContent =
-      `${c.tries + 1} essai${c.tries ? 's' : ''} · ${o.source === 'règles' ? 'règles de Passerelle' : o.source === 'utilisateur' ? 'modifiée à la main' : `${o.model || ''}`} ·`;
+      fr`${c.tries + 1} essai${c.tries ? 's' : ''} · ${o.source === 'règles' ? fr`règles de Passerelle` : o.source === 'utilisateur' ? fr`modifiée à la main` : `${o.model || ''}`} ·`;
   }
   const acc = $('[data-a="accept"]', c.el);
   acc.hidden = false;
@@ -528,14 +538,14 @@ function showResult(c, status, prop, why) {
     c.hole.assist === 'rules' && !!prop && prop.origin && prop.origin.source === 'règles';
   $('[data-a="edit"]', c.el).hidden = !prop;
   $('[data-a="propose"]', c.el).hidden = true;
-  say(`${c.hole.id} : ${status}`);
+  say(fr`${c.hole.id} : ${status}`);
 }
 
 /* ---------- Actions ---------- */
 async function preview(c, gate) {
   const pre = $('[data-role="preview"]', c.el);
   pre.hidden = false;
-  pre.textContent = 'Préparation de la demande masquée…';
+  pre.textContent = fr`Préparation de la demande masquée…`;
   try {
     const ctx = ui.ctx;
     const j = await apiJSON('/v1/ai-help/preview', {
@@ -550,13 +560,13 @@ async function preview(c, gate) {
     });
     const r = j.requests[0];
     pre.textContent = r
-      ? `${r.bytes} octets, valeurs ${j.literals === 'mask' ? 'masquées' : 'telles quelles'} (${r.parameters.join(', ') || 'aucune'})\n\n${r.messages.map(m => `[${m.role}]\n${m.content}`).join('\n\n')}`
-      : 'Rien ne part pour ce trou.';
+      ? fr`${r.bytes} octets, valeurs ${j.literals === 'mask' ? fr`masquées` : fr`telles quelles`} (${r.parameters.join(', ') || fr`aucune`})\n\n${r.messages.map(m => `[${m.role}]\n${m.content}`).join('\n\n')}`
+      : fr`Rien ne part pour ce trou.`;
     if (gate) {
       const logs = ui.ctx.domain === 'logs';
       $('.aih-body', ui.panel).insertAdjacentHTML(
         'afterbegin',
-        `<div class="aih-note" data-role="gate">${logs ? 'Log vers Vector : les lignes non reconnues partiraient vers le modèle, masquées (adresses, courriels, secrets remplacés). <label><input type="checkbox" data-role="consent"> J’accepte de les envoyer</label> ' : 'Premier envoi de la session : voici ce qui partirait vers le modèle (« Voir ce qui part »). '}<button class="btn primary" type="button" data-a="send"${logs ? ' disabled' : ''}>Envoyer au modèle</button></div>`
+        `<div class="aih-note" data-role="gate">${logs ? `${fr`Log vers Vector : les lignes non reconnues partiraient vers le modèle, masquées (adresses, courriels, secrets remplacés).`} <label><input type="checkbox" data-role="consent"> ${fr`J’accepte de les envoyer`}</label> ` : fr`Premier envoi de la session : voici ce qui partirait vers le modèle (« Voir ce qui part »). `}<button class="btn primary" type="button" data-a="send"${logs ? ' disabled' : ''}>${fr`Envoyer au modèle`}</button></div>`
       );
       const box = $('[data-role="consent"]', ui.panel);
       if (box)
@@ -566,19 +576,19 @@ async function preview(c, gate) {
     }
   } catch (e) {
     if (e.status === 401) ui.pending = () => preview(c, gate);
-    pre.textContent = `Aperçu indisponible : ${e.message}`;
+    pre.textContent = fr`Aperçu indisponible : ${e.message}`;
   }
 }
 function markAccepted(c, a) {
   c.accepted = true;
   const ex = ui.panel && $('[data-a="export"]', ui.panel);
   if (ex) ex.hidden = false;
-  setState(c.el, `acceptée · ${a.status}`, 'ok');
+  setState(c.el, fr`acceptée · ${tr(a.status)}`, 'ok');
   const acc = $('[data-a="accept"]', c.el);
   if (acc) {
     acc.hidden = false;
     acc.disabled = true;
-    acc.textContent = 'Acceptée';
+    acc.textContent = fr`Acceptée`;
   }
 }
 function accept(c) {
@@ -617,7 +627,7 @@ function accept(c) {
     if (ctx.where.startsWith('tool:')) A.renderTools();
     else A.renderKbOut($('#kb'));
   }
-  say(`${h.id} accepté`);
+  say(fr`${h.id} accepté`);
   if (ctx.list && ui.detail) {
     ui.detail = null;
     renderList();
@@ -638,15 +648,15 @@ async function edit(c) {
   ta.className = 'aih-code';
   ta.dataset.role = 'prop';
   ta.value = c.proposal ? c.proposal.code : '';
-  ta.setAttribute('aria-label', 'Modifier la proposition');
+  ta.setAttribute('aria-label', fr`Modifier la proposition`);
   p.replaceWith(ta);
   ta.focus();
   const btn = $('[data-a="edit"]', c.el);
-  btn.innerHTML = 'Relancer les épreuves <kbd>E</kbd>';
+  btn.innerHTML = `${fr`Relancer les épreuves <kbd>E</kbd>`}`;
 }
 // Modifier : garde et compilation relancées sur le code de l’utilisateur, sans appeler le modèle
 async function check(c, codeText) {
-  setState(c.el, 'en cours · épreuves', 'run');
+  setState(c.el, fr`en cours · épreuves`, 'run');
   try {
     const ctx = ui.ctx;
     const r = await apiJSON('/v1/ai-help/check', {
@@ -665,7 +675,7 @@ async function check(c, codeText) {
     const pre = document.createElement('pre');
     pre.dataset.role = 'prop';
     ta.replaceWith(pre);
-    $('[data-a="edit"]', c.el).innerHTML = 'Modifier <kbd>E</kbd>';
+    $('[data-a="edit"]', c.el).innerHTML = `${fr`Modifier <kbd>E</kbd>`}`;
     showResult(
       c,
       r.status,
@@ -675,7 +685,7 @@ async function check(c, codeText) {
     if (!GOOD.includes(r.status))
       $('[data-role="tries"]', c.el).insertAdjacentHTML(
         'beforeend',
-        `<div class="aih-try"><b>Modification refusée</b><span><code>${esc(r.why)}</code></span></div>`
+        `<div class="aih-try">${fr`<b>Modification refusée</b>`}<span><code>${esc(r.why)}</code></span></div>`
       );
   } catch (e) {
     if (e.status === 401) ui.pending = () => check(c, codeText);
@@ -703,12 +713,12 @@ async function explain(c) {
       },
       (type, d) => {
         if (type === 'token') box.textContent += d.text;
-        if (type === 'error') box.textContent = `Explication indisponible : ${d.error}`;
+        if (type === 'error') box.textContent = fr`Explication indisponible : ${d.error}`;
       }
     );
   } catch (e) {
     if (e.status === 401) ui.pending = () => explain(c);
-    box.textContent = `Explication indisponible : ${e.message}`;
+    box.textContent = fr`Explication indisponible : ${e.message}`;
   }
 }
 function onClick(e) {
@@ -753,7 +763,7 @@ function onClick(e) {
   else if (a === 'drop') {
     c.dropped = true;
     el.classList.add('dropped');
-    say(`${c.hole.id} écarté`);
+    say(fr`${c.hole.id} écarté`);
   } else if (a === 'explain') explain(c);
   else if (a === 'preview') {
     e.preventDefault();
@@ -790,14 +800,14 @@ function patch(kind, r) {
 // Export : le dossier ai-help/ d’un dépôt, que la CLI et la CI rejouent sans modèle (passerelle … --ai-help ai-help/)
 function exportAccepted() {
   const list = [...accepted.values()].map(a => a.acceptance).filter(Boolean);
-  if (!list.length) return say('aucune proposition acceptée à exporter');
+  if (!list.length) return say(fr`aucune proposition acceptée à exporter`);
   const files = list.map(x => ({ name: `ai-help/${aihAcceptancePath(x)}`, content: aihAcceptanceYAML(x) }));
   files.push({
     name: 'ai-help/LISEZMOI.md',
-    content: `# Propositions AI help acceptées\n\nPasserelle les rejoue sans modèle, garde comprise :\n\n    passerelle dsl2sql requetes/ --ai-help ai-help/ --fail-on stale\n    passerelle ai-help check ai-help/ --fail-on stale\n\nChaque fichier désigne sa source (hole.source) : ${list.some(x => !x.hole.source) ? 'renseignez-la quand elle est vide (le chemin de l’entrée dans le dépôt), pour que check signale une source modifiée. ' : ''}Une source modifiée rend la proposition périmée.\n`
+    content: fr`# Propositions AI help acceptées\n\nPasserelle les rejoue sans modèle, garde comprise :\n\n    passerelle dsl2sql requetes/ --ai-help ai-help/ --fail-on stale\n    passerelle ai-help check ai-help/ --fail-on stale\n\nChaque fichier désigne sa source (hole.source) : ${list.some(x => !x.hole.source) ? fr`renseignez-la quand elle est vide (le chemin de l’entrée dans le dépôt), pour que check signale une source modifiée. ` : ''}Une source modifiée rend la proposition périmée.\n`
   });
   A.save('ai-help.zip', A.zip(files));
-  say(`${list.length} acceptation${list.length > 1 ? 's' : ''} exportée${list.length > 1 ? 's' : ''}`);
+  say(fr`${list.length} acceptation${list.length > 1 ? 's' : ''} exportée${list.length > 1 ? 's' : ''}`);
 }
 
 /* ---------- Page Configuration : « Tester la connexion » ---------- */
@@ -805,7 +815,7 @@ async function testConnection() {
   const box = $('[data-role="aih-diag"]');
   if (!box) return;
   box.hidden = false;
-  box.textContent = 'Diagnostic en cours…';
+  box.textContent = fr`Diagnostic en cours…`;
   const h2 = $('#cfg-aih h2');
   try {
     const s = await apiJSON('/v1/ai-help/status?refresh=1');
@@ -814,12 +824,12 @@ async function testConnection() {
     const mark = { ok: '✓', warn: '!', err: '✗', skip: '·' };
     const d = s.doctor;
     box.textContent = !s.enabled
-      ? 'AI help est désactivé dans la configuration du service.'
+      ? fr`AI help est désactivé dans la configuration du service.`
       : !s.configured
-        ? `Configuration du service refusée :\n${s.errors.join('\n')}`
+        ? fr`Configuration du service refusée :\n${s.errors.join('\n')}`
         : d
           ? d.steps.map(x => `${mark[x.status]} ${x.label.padEnd(13)} ${x.detail}`).join('\n')
-          : 'Diagnostic indisponible.';
+          : fr`Diagnostic indisponible.`;
     const host = v => {
       try {
         return new URL(v).host;
@@ -831,30 +841,31 @@ async function testConnection() {
     const theirs = `${s.profile ? s.profile.host : '—'}, ${s.profile ? s.profile.model : '—'}`;
     $('[data-role="aih-said"]').textContent =
       theirs === mine
-        ? `Le service utilise : ${theirs}.`
-        : `Le service utilise : ${theirs}. Cette page exporte : ${mine}.`;
+        ? fr`Le service utilise : ${theirs}.`
+        : fr`Le service utilise : ${theirs}. Cette page exporte : ${mine}.`;
     if (h2) {
       const ok = s.enabled && s.configured && d && d.worst !== 'err';
       h2.querySelector('.aih-badge')?.remove();
       h2.insertAdjacentHTML(
         'beforeend',
-        `<span class="aih-badge${ok ? '' : ' err'}">● ${ok ? 'service joignable' : 'service injoignable'}</span>`
+        `<span class="aih-badge${ok ? '' : ' err'}">● ${ok ? fr`service joignable` : fr`service injoignable`}</span>`
       );
     }
   } catch (e) {
     box.textContent =
       e.status === 401
-        ? 'Le service demande un jeton de l’API (portée ai_help) : saisissez-le ci-dessus.'
-        : `✗ Service injoignable : ${e.message}`;
+        ? fr`Le service demande un jeton de l’API (portée ai_help) : saisissez-le ci-dessus.`
+        : fr`✗ Service injoignable : ${e.message}`;
   }
 }
 
 function init(app) {
   A = app;
+  setLang(A.lang);
   const st = document.createElement('style');
   st.textContent = CSS;
   document.head.append(st);
   refreshStatus();
 }
 
-window.PasserelleAIH = { init, open, patch, close };
+window.PasserelleAIH = { init, open, patch, close, setLang };

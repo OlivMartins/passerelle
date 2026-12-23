@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { AIH_DOMAINS, clone, DEFAULT_CONFIG, isObj, mergeConfig } from '../../engine/index.js';
 import { ENV_REF, expand } from '../common.js';
+import { fr } from '../../i18n/index.js';
 
 const DEF = DEFAULT_CONFIG.ai_help;
 // Clés d’un profil : toutes celles de ai_help, sauf les profils et les routes eux-mêmes
@@ -45,32 +46,32 @@ export function aihLocalHost(host) {
  * hosts, et toutes ses adresses doivent être locales. Sert à passerelle assist --local-model (modèle de ce poste).
  * Rend { addr, port, base, host }.
  */
-const LOCAL_REFUSED =
-  'le modèle local doit être sur la boucle locale de ce poste : utilisez http://127.0.0.1:PORT, http://[::1]:PORT ou http://localhost:PORT';
+const localRefused = () =>
+  fr`le modèle local doit être sur la boucle locale de ce poste : utilisez http://127.0.0.1:PORT, http://[::1]:PORT ou http://localhost:PORT`;
 export async function aihLoopbackTarget(endpoint) {
   const raw = expand(endpoint).trim();
   if (!raw)
     throw new Error(
-      'le modèle n’a pas d’adresse : ai_help.endpoint (ou assist.model.endpoint), ou --model-endpoint (par exemple http://127.0.0.1:11434)'
+      fr`le modèle n’a pas d’adresse : ai_help.endpoint (ou assist.model.endpoint), ou --model-endpoint (par exemple http://127.0.0.1:11434)`
     );
   let u;
   try {
     u = new URL(raw);
   } catch {
-    throw new Error(`adresse du modèle illisible : ${raw}`);
+    throw new Error(fr`adresse du modèle illisible : ${raw}`);
   }
-  if (u.protocol !== 'http:') throw new Error(`${LOCAL_REFUSED} (pas ${u.protocol}//)`);
-  if (u.username || u.password) throw new Error('l’adresse du modèle ne porte ni identifiant ni mot de passe');
+  if (u.protocol !== 'http:') throw new Error(fr`${localRefused()} (pas ${u.protocol}//)`);
+  if (u.username || u.password) throw new Error(fr`l’adresse du modèle ne porte ni identifiant ni mot de passe`);
   const host = bareHost(u);
   let addr = host;
   if (!net.isIP(host)) {
-    if (host !== 'localhost') throw new Error(`${LOCAL_REFUSED} (« ${host} » n’est pas une adresse de bouclage)`);
+    if (host !== 'localhost') throw new Error(fr`${localRefused()} (« ${host} » n’est pas une adresse de bouclage)`);
     const all = await dns.promises.lookup('localhost', { all: true });
     if (!all.length || !all.every(a => aihLoopbackIp(a.address)))
-      throw new Error(`${LOCAL_REFUSED} (localhost ne désigne pas la boucle locale sur ce poste)`);
+      throw new Error(fr`${localRefused()} (localhost ne désigne pas la boucle locale sur ce poste)`);
     addr = (all.find(a => a.family === 4) || all[0]).address;
   }
-  if (!aihLoopbackIp(addr)) throw new Error(`${LOCAL_REFUSED} (« ${host} » n’est pas une adresse de bouclage)`);
+  if (!aihLoopbackIp(addr)) throw new Error(fr`${localRefused()} (« ${host} » n’est pas une adresse de bouclage)`);
   return { addr, port: Number(u.port) || 80, base: u.pathname.replace(/\/+$/, ''), host: u.host };
 }
 
@@ -155,20 +156,20 @@ export function aihCheck(cfg, opts) {
   const raw = r.raw;
   if (r.legacy)
     warnings.push(
-      'assist.model est lu comme ai_help (endpoint, api, model) : déplacez ces clés dans la section ai_help, assist.model ne sera plus lu en 2.0.'
+      fr`assist.model est lu comme ai_help (endpoint, api, model) : déplacez ces clés dans la section ai_help, assist.model ne sera plus lu en 2.0.`
     );
   for (const [name, p] of Object.entries(raw.profiles || {})) {
     if (!isObj(p)) {
-      errors.push(`ai_help.profiles.${name} attend une table de réglages (endpoint, model, model_token…)`);
+      errors.push(fr`ai_help.profiles.${name} attend une table de réglages (endpoint, model, model_token…)`);
       continue;
     }
     const unknown = Object.keys(p).filter(k => !AIH_PROFILE_KEYS.includes(k));
-    if (unknown.length) errors.push(`ai_help.profiles.${name} : clé inconnue ${unknown.join(', ')}`);
+    if (unknown.length) errors.push(fr`ai_help.profiles.${name} : clé inconnue ${unknown.join(', ')}`);
   }
   for (const [slot, name] of Object.entries(raw.routes || {}))
     if (!r.profiles.has(String(name)))
       errors.push(
-        `ai_help.routes.${slot} désigne le profil « ${name} », absent de ai_help.profiles (profils : ${[...r.profiles.keys()].join(', ')})`
+        fr`ai_help.routes.${slot} désigne le profil « ${name} », absent de ai_help.profiles (profils : ${[...r.profiles.keys()].join(', ')})`
       );
   for (const p of r.profiles.values()) {
     const at = p.name === 'default' ? 'ai_help' : `ai_help.profiles.${p.name}`;
@@ -179,34 +180,35 @@ export function aihCheck(cfg, opts) {
 function checkProfile(p, at, errors, warnings, o) {
   const err = m => errors.push(`${at}.${m}`);
   for (const [k, list] of Object.entries(ENUMS))
-    if (!list.includes(p[k])) err(`${k} attend ${list.join(', ')}, pas « ${p[k]} »`);
+    if (!list.includes(p[k])) err(fr`${k} attend ${list.join(', ')}, pas « ${p[k]} »`);
   for (const k of POSITIVE)
-    if (!(Number.isInteger(p[k]) && p[k] > 0)) err(`${k} attend un entier strictement positif, pas « ${p[k]} »`);
-  for (const k of NON_NEGATIVE) if (!(Number.isInteger(p[k]) && p[k] >= 0)) err(`${k} attend un entier positif ou nul`);
+    if (!(Number.isInteger(p[k]) && p[k] > 0)) err(fr`${k} attend un entier strictement positif, pas « ${p[k]} »`);
+  for (const k of NON_NEGATIVE)
+    if (!(Number.isInteger(p[k]) && p[k] >= 0)) err(fr`${k} attend un entier positif ou nul`);
   if (!(typeof p.temperature === 'number' && p.temperature >= 0 && p.temperature <= 2))
-    err('temperature attend un nombre de 0 à 2');
-  if (typeof p.reasoning !== 'boolean') err('reasoning attend true ou false');
+    err(fr`temperature attend un nombre de 0 à 2`);
+  if (typeof p.reasoning !== 'boolean') err(fr`reasoning attend true ou false`);
   if (Number.isInteger(p.max_output_tokens) && Number.isInteger(p.context) && p.max_output_tokens >= p.context)
     err(
-      `max_output_tokens (${p.max_output_tokens}) doit rester sous context (${p.context}) : la demande n’aurait plus de place`
+      fr`max_output_tokens (${p.max_output_tokens}) doit rester sous context (${p.context}) : la demande n’aurait plus de place`
     );
   const d = p.data || {};
   if (!Array.isArray(d.domains) || d.domains.some(x => !AIH_DOMAINS.includes(x)))
-    err(`data.domains attend une liste parmi ${AIH_DOMAINS.join(', ')}`);
-  if (!['mask', 'keep'].includes(d.literals)) err('data.literals attend mask ou keep');
-  if (!['table', 'none'].includes(d.schema)) err('data.schema attend table ou none');
-  if (!Array.isArray(d.redact)) err('data.redact attend une liste de filtres');
+    err(fr`data.domains attend une liste parmi ${AIH_DOMAINS.join(', ')}`);
+  if (!['mask', 'keep'].includes(d.literals)) err(fr`data.literals attend mask ou keep`);
+  if (!['table', 'none'].includes(d.schema)) err(fr`data.schema attend table ou none`);
+  if (!Array.isArray(d.redact)) err(fr`data.redact attend une liste de filtres`);
   if (!(Number.isInteger(d.max_request_bytes) && d.max_request_bytes >= 1024))
-    err('data.max_request_bytes attend un entier d’au moins 1024');
+    err(fr`data.max_request_bytes attend un entier d’au moins 1024`);
   const audit = (p.audit && p.audit.requests) || '';
-  if (!['none', 'digest', 'full'].includes(audit)) err('audit.requests attend none, digest ou full');
+  if (!['none', 'digest', 'full'].includes(audit)) err(fr`audit.requests attend none, digest ou full`);
   if (d.literals === 'keep')
     warnings.push(
-      `${at}.data.literals: keep : les valeurs des requêtes (termes cherchés, adresses…) partent telles quelles vers le modèle.`
+      fr`${at}.data.literals: keep : les valeurs des requêtes (termes cherchés, adresses…) partent telles quelles vers le modèle.`
     );
   if (audit === 'full')
     warnings.push(
-      `${at}.audit.requests: full : le contenu de chaque demande au modèle est écrit dans le journal d’audit.`
+      fr`${at}.audit.requests: full : le contenu de chaque demande au modèle est écrit dans le journal d’audit.`
     );
   // Proxy : vide (direct), « env » (HTTPS_PROXY, NO_PROXY), ou une adresse http(s):// sans identifiant en clair
   if (p.proxy && p.proxy !== 'env') {
@@ -217,55 +219,57 @@ function checkProfile(p, at, errors, warnings, o) {
       u = null;
     }
     if (!u || !/^https?:$/.test(u.protocol))
-      err(`proxy attend vide, env, ou une adresse http(s)://, pas « ${p.proxy} »`);
+      err(fr`proxy attend vide, env, ou une adresse http(s)://, pas « ${p.proxy} »`);
   }
   for (const [k, v] of Object.entries(p.headers || {})) {
-    if (typeof v !== 'string') err(`headers.${k} attend une chaîne`);
+    if (typeof v !== 'string') err(fr`headers.${k} attend une chaîne`);
     else if (/auth|key|token|secret|cookie/i.test(k) && !/\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(v))
-      warnings.push(`${at}.headers.${k} est écrit en clair : remplacez-le par une référence \${VARIABLE}.`);
+      warnings.push(fr`${at}.headers.${k} est écrit en clair : remplacez-le par une référence \${VARIABLE}.`);
   }
   // TLS : certificat client et clé vont ensemble ; chaque fichier doit se lire
   const t = p.tls || {};
   if (!!t.crt_file !== !!t.key_file)
     err(
-      `tls : ${t.crt_file ? 'crt_file sans key_file' : 'key_file sans crt_file'} ; le certificat client et sa clé vont ensemble`
+      fr`tls : ${t.crt_file ? fr`crt_file sans key_file` : fr`key_file sans crt_file`} ; le certificat client et sa clé vont ensemble`
     );
   for (const k of ['ca_file', 'crt_file', 'key_file']) {
     if (!t[k]) continue;
     try {
       fs.accessSync(expand(t[k]), fs.constants.R_OK);
     } catch (e) {
-      err(`tls.${k} : ${expand(t[k])} est illisible (${e.code || e.message})`);
+      err(fr`tls.${k} : ${expand(t[k])} est illisible (${e.code || e.message})`);
     }
   }
   // Adresse : https:// par défaut ; http:// seulement sur la boucle locale
   const ep = expand(p.endpoint).trim();
   if (!ep) {
-    err('endpoint est vide : renseignez l’adresse du service de modèle (https://…), ou PASSERELLE_MODEL_ENDPOINT');
+    err(fr`endpoint est vide : renseignez l’adresse du service de modèle (https://…), ou PASSERELLE_MODEL_ENDPOINT`);
     return;
   }
   let u;
   try {
     u = new URL(ep);
   } catch {
-    err(`endpoint : adresse illisible (${ep})`);
+    err(fr`endpoint : adresse illisible (${ep})`);
     return;
   }
   if (!/^https?:$/.test(u.protocol)) {
-    err(`endpoint : ${u.protocol}// n’est pas admis ; https:// pour un service distant, http:// sur la boucle locale`);
+    err(
+      fr`endpoint : ${u.protocol}// n’est pas admis ; https:// pour un service distant, http:// sur la boucle locale`
+    );
     return;
   }
   if (u.username || u.password)
     err(
-      'endpoint porte un identifiant : retirez-le de l’adresse et passez le jeton par model_token ou model_token_file'
+      fr`endpoint porte un identifiant : retirez-le de l’adresse et passez le jeton par model_token ou model_token_file`
     );
-  if (u.search) err('endpoint porte une chaîne de requête : retirez-la ; un jeton ne passe jamais par l’adresse');
+  if (u.search) err(fr`endpoint porte une chaîne de requête : retirez-la ; un jeton ne passe jamais par l’adresse`);
   const local = aihLocalHost(bareHost(u));
   if (u.protocol === 'http:' && !local)
     err(
-      `endpoint : http:// vers ${u.host} enverrait le jeton et les demandes en clair sur le réseau. Utilisez https:// (un proxy TLS devant le modèle) ; http:// n’est admis que sur la boucle locale (127.0.0.1, ::1, localhost), pour un modèle local`
+      fr`endpoint : http:// vers ${u.host} enverrait le jeton et les demandes en clair sur le réseau. Utilisez https:// (un proxy TLS devant le modèle) ; http:// n’est admis que sur la boucle locale (127.0.0.1, ::1, localhost), pour un modèle local`
     );
-  if (!p.model) err('model est vide : le nom exact du modèle attendu par le service (ou PASSERELLE_MODEL)');
+  if (!p.model) err(fr`model est vide : le nom exact du modèle attendu par le service (ou PASSERELLE_MODEL)`);
   // Jeton : un fichier (l’emporte), ou une référence ${VARIABLE} ; facultatif seulement sur la boucle locale
   let hasToken = false;
   if (p.model_token_file) {
@@ -278,27 +282,27 @@ function checkProfile(p, at, errors, warnings, o) {
       const groups = process.platform === 'win32' ? [] : [process.getgid(), ...process.getgroups()];
       if (process.platform !== 'win32' && (st.mode & 0o007 || (st.mode & 0o070 && !groups.includes(st.gid))))
         err(
-          `model_token_file : ${f} est lisible par d’autres que le compte du service (droits ${(st.mode & 0o777).toString(8)}) : chmod 600 ${f}`
+          fr`model_token_file : ${f} est lisible par d’autres que le compte du service (droits ${(st.mode & 0o777).toString(8)}) : chmod 600 ${f}`
         );
       hasToken = fs.readFileSync(f, 'utf8').trim().length > 0;
-      if (!hasToken) err(`model_token_file : ${f} est vide`);
+      if (!hasToken) err(fr`model_token_file : ${f} est vide`);
     } catch (e) {
-      if (e.code) err(`model_token_file : ${f} est illisible (${e.code})`);
+      if (e.code) err(fr`model_token_file : ${f} est illisible (${e.code})`);
     }
   } else if (p.model_token) {
     if (!ENV_REF.test(p.model_token)) {
-      const m = `${at}.model_token est écrit en clair : remplacez-le par une référence \${PASSERELLE_MODEL_TOKEN} (fichier d’environnement), ou par model_token_file.`;
+      const m = fr`${at}.model_token est écrit en clair : remplacez-le par une référence \${PASSERELLE_MODEL_TOKEN} (fichier d’environnement), ou par model_token_file.`;
       if (o.strict) errors.push(m);
       else warnings.push(m);
       hasToken = true;
     } else {
       hasToken = !!expand(p.model_token);
       if (!hasToken && !local)
-        err(`model_token : la variable ${p.model_token} est absente ou vide, le jeton n’aurait aucune valeur`);
+        err(fr`model_token : la variable ${p.model_token} est absente ou vide, le jeton n’aurait aucune valeur`);
     }
   }
   if (!hasToken && !local && !p.model_token)
     err(
-      'aucun jeton : un service de modèle distant demande model_token (${PASSERELLE_MODEL_TOKEN}) ou model_token_file ; le jeton n’est facultatif que sur la boucle locale'
+      fr`aucun jeton : un service de modèle distant demande model_token (\${PASSERELLE_MODEL_TOKEN}) ou model_token_file ; le jeton n’est facultatif que sur la boucle locale`
     );
 }

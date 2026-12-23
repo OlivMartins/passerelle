@@ -1,11 +1,13 @@
 # Politique de sécurité
 
+[English version](SECURITY.en.md)
+
 ## Versions maintenues
 
 | Version | Correctifs de sécurité |
 |---|---|
-| 1.12.x | Oui |
-| < 1.12 | Non : mettez à jour vers 1.12 |
+| 1.13.x | Oui |
+| < 1.13 | Non : mettez à jour vers 1.13 |
 
 ## Signaler une vulnérabilité
 

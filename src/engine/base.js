@@ -1,6 +1,7 @@
 /* Passerelle — moteur de traduction (partie 1 : socle, Painless, Lucene, grok) */
 import { remark } from './remarques.js';
 import { absentSQL, isArrayField, presentSQL } from './dsl.js';
+import { fr, lazy } from '../i18n/index.js';
 
 export const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 export const clone = v => JSON.parse(JSON.stringify(v));
@@ -264,7 +265,7 @@ export function tableConfig(cfg, table) {
   if (!profile) return cfg;
   const preset = profile.preset ? PRESETS[profile.preset] : null;
   if (profile.preset && !preset)
-    throw new Error(`préréglage inconnu pour ${table} : ${profile.preset} (${Object.keys(PRESETS).join(' ou ')})`);
+    throw new Error(fr`préréglage inconnu pour ${table} : ${profile.preset} (${Object.keys(PRESETS).join(fr` ou `)})`);
   const ch = Object.assign({}, cfg.clickhouse);
   for (const [k, v] of Object.entries(preset || {})) ch[k] = clone(v);
   for (const [k, v] of Object.entries(profile)) {
@@ -289,7 +290,7 @@ export function zoneOf(cfg, tz) {
     const m = /^([+-])(\d{1,2}):?(\d{2})$/.exec(String(tz).trim());
     if (!m) return String(tz);
     if (m[3] !== '00')
-      throw new Error(`fuseau ${tz} : ClickHouse ne connaît que les décalages en heures entières (Etc/GMT±H)`);
+      throw new Error(fr`fuseau ${tz} : ClickHouse ne connaît que les décalages en heures entières (Etc/GMT±H)`);
     const h = parseInt(m[2], 10);
     return h === 0 ? 'UTC' : `Etc/GMT${m[1] === '+' ? '-' : '+'}${h}`;
   }
@@ -444,7 +445,12 @@ export function makeNotes() {
  *   ready         traduction directe
  * Le pourcentage ne vient qu’en second : il compte des clauses, pas des requêtes prêtes.
  */
-export const VERDICTS = { ready: 'prête', review: 'à vérifier', todo: 'à reprendre', unrecognized: 'non reconnue' };
+export const VERDICTS = lazy(() => ({
+  ready: fr`prête`,
+  review: fr`à vérifier`,
+  todo: fr`à reprendre`,
+  unrecognized: fr`non reconnue`
+}));
 export const VERDICT_RANK = { ready: 0, review: 1, todo: 2, unrecognized: 3 };
 export function verdictOf(r) {
   if (!r || r.empty || r.error) return 'unrecognized';
@@ -486,12 +492,12 @@ export function chVal(v) {
 export function chNum(v, what) {
   const n = typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : v;
   if (typeof n !== 'number' || !Number.isFinite(n))
-    throw new Error(`${what} : nombre attendu, reçu ${JSON.stringify(v)}`);
+    throw new Error(fr`${what} : nombre attendu, reçu ${JSON.stringify(v)}`);
   return n;
 }
 export function chInt(v, what) {
   const n = chNum(v, what);
-  if (!Number.isInteger(n) || n < 0) throw new Error(`${what} : entier positif attendu, reçu ${JSON.stringify(v)}`);
+  if (!Number.isInteger(n) || n < 0) throw new Error(fr`${what} : entier positif attendu, reçu ${JSON.stringify(v)}`);
   return n;
 }
 /* Texte libre placé dans un commentaire SQL : il ne doit pas pouvoir le refermer */
@@ -667,13 +673,13 @@ function reSafeName(n) {
 function grokRegex(pattern, target, custom, depth) {
   custom = custom || {};
   depth = depth || 0;
-  if (depth > 15) throw new Error('motif grok trop imbriqué');
+  if (depth > 15) throw new Error(fr`motif grok trop imbriqué`);
   let p = String(pattern).replace(/\(\?<(\w+)>/g, (m, n) =>
     target === null ? `(?P<${reSafeName(n)}>` : n === target ? '(' : '(?:'
   );
   return p.replace(/%\{(\w+)(?::([^:}]+))?(?::(\w+))?\}/g, (m, name, field) => {
     const def = custom[name] !== undefined ? custom[name] : GROK[name];
-    if (def === undefined) throw new Error(`motif grok inconnu : ${name}`);
+    if (def === undefined) throw new Error(fr`motif grok inconnu : ${name}`);
     const inner = grokRegex(def, target, custom, depth + 1);
     if (field) {
       if (target === null) return `(?P<${reSafeName(field)}>${inner})`;
@@ -728,7 +734,7 @@ export function dissectRegex(pattern, target, named) {
     const isLast = i === keyIdx[keyIdx.length - 1] && !(ps[i + 1] && ps[i + 1].lit);
     const g = isLast ? '.*' : '.*?';
     if (/^[+&*]/.test(k)) {
-      warnings.push(`modificateur « ${k[0]} » de dissect ignoré (${k})`);
+      warnings.push(fr`modificateur « ${k[0]} » de dissect ignoré (${k})`);
       k = '';
     }
     const skip = k === '' || k.startsWith('?');
@@ -918,7 +924,7 @@ function pparse(src) {
   };
   const next = () => toks[p++];
   const expect = v => {
-    if (!is(v)) throw new Error(`« ${v} » attendu dans le script`);
+    if (!is(v)) throw new Error(fr`« ${v} » attendu dans le script`);
     p++;
   };
   function block() {
@@ -965,7 +971,7 @@ function pparse(src) {
       return { k: 'ret', v };
     }
     if (t.t === 'id' && ['for', 'while', 'do', 'try', 'throw', 'switch'].includes(t.v))
-      throw new Error(`instruction « ${t.v} » non prise en charge`);
+      throw new Error(fr`instruction « ${t.v} » non prise en charge`);
     if (t.t === 'id' && P_TYPES.has(t.v)) {
       let k = 1;
       if (is('<', 1)) {
@@ -1060,7 +1066,7 @@ function pparse(src) {
   }
   function primary() {
     const t = next();
-    if (!t) throw new Error('expression incomplète');
+    if (!t) throw new Error(fr`expression incomplète`);
     if (t.t === 'num') return { k: 'num', v: t.v, int: t.int };
     if (t.t === 'str') return { k: 'str', v: t.v };
     if (t.t === 're') return { k: 're', v: t.v };
@@ -1072,7 +1078,7 @@ function pparse(src) {
     if (t.t === 'op' && t.v === '[') {
       const items = [];
       while (!is(']')) {
-        if (is(':')) throw new Error('littéral Map non pris en charge');
+        if (is(':')) throw new Error(fr`littéral Map non pris en charge`);
         items.push(expr(0));
         if (is(',')) next();
         else break;
@@ -1081,21 +1087,21 @@ function pparse(src) {
       return { k: 'list', items };
     }
     if (t.t === 'id') {
-      if (t.v === 'new') throw new Error('« new » non pris en charge');
+      if (t.v === 'new') throw new Error(fr`« new » non pris en charge`);
       if (is('(')) {
         next();
         return { k: 'call', name: t.v, args: args() };
       }
       return { k: 'id', v: t.v };
     }
-    throw new Error(`symbole inattendu « ${t.v} »`);
+    throw new Error(fr`symbole inattendu « ${t.v} »`);
   }
   function postfix(e) {
     for (;;) {
       if (is('.') || is('?.')) {
         const safe = next().v === '?.';
         const nm = next();
-        if (!nm || nm.t !== 'id') throw new Error('nom de membre attendu');
+        if (!nm || nm.t !== 'id') throw new Error(fr`nom de membre attendu`);
         if (is('(')) {
           next();
           e = { k: 'mcall', obj: e, name: nm.v, args: args(), safe };
@@ -1118,7 +1124,7 @@ function pparse(src) {
     return e;
   }
   const prog = block();
-  if (p < toks.length) throw new Error(`fin de script inattendue près de « ${toks[p].v} »`);
+  if (p < toks.length) throw new Error(fr`fin de script inattendue près de « ${toks[p].v} »`);
   return prog;
 }
 
@@ -1170,7 +1176,7 @@ export function guessType(ctx, field) {
   return 'any';
 }
 function pval(ctx, x) {
-  if (!x) throw new Error('valeur vide');
+  if (!x) throw new Error(fr`valeur vide`);
   if (x.kind === 'field') {
     const name = x.field.replace(/\.keyword$/, '');
     const rt = ctx.runtime && ctx.runtime[name];
@@ -1192,7 +1198,7 @@ function pval(ctx, x) {
     return isArrayField(ctx, x.field)
       ? pInt(`length(${ctx.mapField(x.field)})`)
       : pInt(`toUInt8(${presentSQL(ctx, x.field)})`);
-  if (x.kind) throw new Error(`expression « ${x.kind} » inutilisable comme valeur`);
+  if (x.kind) throw new Error(fr`expression « ${x.kind} » inutilisable comme valeur`);
   return x;
 }
 export function pArg(s) {
@@ -1220,7 +1226,7 @@ function paramVal(ctx, name, o) {
     if (Array.isArray(v)) return { sql: `[${v.map(chVal).join(', ')}]`, ty: 'arr' };
     return { sql: chVal(JSON.stringify(v)), ty: 'str' };
   }
-  throw new Error(`paramètre params.${name} introuvable`);
+  throw new Error(fr`paramètre params.${name} introuvable`);
 }
 const JAVA_UNIT = {
   NANOS: 'nanosecond',
@@ -1253,17 +1259,17 @@ function pconv(ctx, n, env, o) {
       if (n.v === 'true' || n.v === 'false') return pBool(n.v);
       if (n.v === '_value' && o.valueSQL) return pNum(o.valueSQL);
       if (P_CLASSES.has(n.v)) return { kind: 'class', name: n.v };
-      throw new Error(`variable inconnue « ${n.v} »`);
+      throw new Error(fr`variable inconnue « ${n.v} »`);
     }
     case 'index': {
       const obj = pconv(ctx, n.obj, env, o);
       const idx = pconv(ctx, n.idx, env, o);
       if (obj.kind === 'doc' || obj.kind === 'source') {
-        if (idx.lit === undefined) throw new Error('nom de champ dynamique non pris en charge');
+        if (idx.lit === undefined) throw new Error(fr`nom de champ dynamique non pris en charge`);
         return { kind: 'field', field: idx.lit };
       }
       if (obj.kind === 'params') {
-        if (idx.lit === undefined) throw new Error('paramètre dynamique');
+        if (idx.lit === undefined) throw new Error(fr`paramètre dynamique`);
         if (idx.lit === '_source') return { kind: 'source' };
         return paramVal(ctx, idx.lit, o);
       }
@@ -1293,7 +1299,7 @@ function pconv(ctx, n, env, o) {
         ctx.notes.add(
           'info',
           'grok/dissect → extract()',
-          'Le motif est converti en expression régulière RE2 et évalué par extract(). Pour un volume élevé, matérialisez la colonne à l’ingestion.'
+          fr`Le motif est converti en expression régulière RE2 et évalué par extract(). Pour un volume élevé, matérialisez la colonne à l’ingestion.`
         );
         return pStr(`extract(${obj.src}, ${chStr(rx)})`);
       }
@@ -1310,16 +1316,16 @@ function pconv(ctx, n, env, o) {
       const v = pval(ctx, obj);
       if (n.name === 'millis') return pInt(`toUnixTimestamp64Milli(toDateTime64(${v.sql}, 3))`);
       if (n.name === 'length') return pInt(`length(${v.sql})`);
-      throw new Error(`accès « .${n.name} » non pris en charge`);
+      throw new Error(fr`accès « .${n.name} » non pris en charge`);
     }
     case 'call': {
       if (n.name === 'grok' || n.name === 'dissect') {
         const pat = pconv(ctx, n.args[0], env, o);
-        if (pat.lit === undefined) throw new Error(`${n.name}() attend un motif littéral`);
+        if (pat.lit === undefined) throw new Error(fr`${n.name}() attend un motif littéral`);
         return { kind: 'pat', type: n.name, pattern: pat.lit };
       }
-      if (n.name === 'emit') throw new Error('emit() imbriqué dans une expression');
-      throw new Error(`fonction « ${n.name}() » non prise en charge`);
+      if (n.name === 'emit') throw new Error(fr`emit() imbriqué dans une expression`);
+      throw new Error(fr`fonction « ${n.name}() » non prise en charge`);
     }
     case 'mcall':
       return pmcall(ctx, n, env, o);
@@ -1365,7 +1371,7 @@ function pconv(ctx, n, env, o) {
     case 'bin':
       return pbin(ctx, n, env, o);
   }
-  throw new Error('construction de script non prise en charge');
+  throw new Error(fr`construction de script non prise en charge`);
 }
 function pbin(ctx, n, env, o) {
   const L = pconv(ctx, n.l, env, o),
@@ -1435,8 +1441,8 @@ function pbin(ctx, n, env, o) {
       if (int === undefined)
         ctx.notes.add(
           'warn',
-          'Division dans un script',
-          'Le type des opérandes n’est pas connu. Entre deux entiers, Painless fait une division entière (7 / 2 = 3) alors que ClickHouse renvoie 3.5 : il faudrait intDiv(). Renseignez clickhouse.columns pour que le bon opérateur soit choisi.'
+          fr`Division dans un script`,
+          fr`Le type des opérandes n’est pas connu. Entre deux entiers, Painless fait une division entière (7 / 2 = 3) alors que ClickHouse renvoie 3.5 : il faudrait intDiv(). Renseignez clickhouse.columns pour que le bon opérateur soit choisi.`
         );
       return pFloat(`${pArg(l.sql)} / ${pArg(r.sql)}`);
     }
@@ -1447,7 +1453,7 @@ function pbin(ctx, n, env, o) {
     case '^':
       return pInt(`bitXor(${l.sql}, ${r.sql})`);
   }
-  throw new Error(`opérateur « ${op} » non pris en charge`);
+  throw new Error(fr`opérateur « ${op} » non pris en charge`);
 }
 function pmcall(ctx, n, env, o) {
   const obj = pconv(ctx, n.obj, env, o);
@@ -1455,7 +1461,7 @@ function pmcall(ctx, n, env, o) {
   const name = n.name;
   const lit = i => {
     const x = pconv(ctx, n.args[i], env, o);
-    if (x.lit === undefined) throw new Error(`argument littéral attendu pour ${name}()`);
+    if (x.lit === undefined) throw new Error(fr`argument littéral attendu pour ${name}()`);
     return x.lit;
   };
   if (obj.kind === 'pat' && name === 'extract') {
@@ -1466,8 +1472,8 @@ function pmcall(ctx, n, env, o) {
     if (name === 'containsKey') {
       ctx.notes.add(
         'info',
-        'doc.containsKey() toujours vrai',
-        'En SQL la présence d’une colonne est garantie par le schéma ; les valeurs absentes se testent avec isNull().'
+        fr`doc.containsKey() toujours vrai`,
+        fr`En SQL la présence d’une colonne est garantie par le schéma ; les valeurs absentes se testent avec isNull().`
       );
       return pBool('1');
     }
@@ -1486,7 +1492,7 @@ function pmcall(ctx, n, env, o) {
   if (obj.kind === 'unit' && name === 'between') {
     const [a, b] = A();
     const u = JAVA_UNIT[obj.v];
-    if (!u) throw new Error(`unité ChronoUnit.${obj.v} non prise en charge`);
+    if (!u) throw new Error(fr`unité ChronoUnit.${obj.v} non prise en charge`);
     // ChronoUnit.between compte les unités entières écoulées, comme age() ; dateDiff() compte les changements de jour, de mois…
     return pInt(`age('${u}', ${a.sql}, ${b.sql}${a.zoned || b.zoned ? '' : tzArg(ctx.cfg)})`);
   }
@@ -1532,7 +1538,7 @@ function pmcall(ctx, n, env, o) {
     if (c === 'Objects' && name === 'equals') return pBool(`${pArg(a[0].sql)} = ${pArg(a[1].sql)}`);
     if (c === 'Objects' && name === 'isNull') return pBool(`isNull(${a[0].sql})`);
     if (c === 'Objects' && name === 'nonNull') return pBool(`isNotNull(${a[0].sql})`);
-    throw new Error(`${c}.${name}() non pris en charge`);
+    throw new Error(fr`${c}.${name}() non pris en charge`);
   }
   if (obj.kind === 'dow' || obj.kind === 'mon') {
     const unit = obj.kind === 'dow' ? 'weekday' : 'month';
@@ -1596,12 +1602,12 @@ function pmcall(ctx, n, env, o) {
     case 'withZoneSameInstant':
     case 'atZone': {
       const z = pconv(ctx, n.args[0], env, o);
-      if (z.kind !== 'zone') throw new Error('fuseau attendu (ZoneId.of)');
+      if (z.kind !== 'zone') throw new Error(fr`fuseau attendu (ZoneId.of)`);
       return { sql: `toTimeZone(${s}, ${chStr(z.v)})`, ty: 'date', zoned: true };
     }
     case 'format': {
       const f = pconv(ctx, n.args[0], env, o);
-      if (f.kind !== 'fmt') throw new Error('format attendu (DateTimeFormatter.ofPattern)');
+      if (f.kind !== 'fmt') throw new Error(fr`format attendu (DateTimeFormatter.ofPattern)`);
       return pStr(`formatDateTimeInJodaSyntax(${s}, ${chStr(f.v)}${zone})`);
     }
     case 'plusSeconds':
@@ -1646,7 +1652,7 @@ function pmcall(ctx, n, env, o) {
         HOURS: 'toStartOfHour',
         DAYS: 'toStartOfDay'
       }[u.v];
-      if (!f) throw new Error('unité de troncature non prise en charge');
+      if (!f) throw new Error(fr`unité de troncature non prise en charge`);
       return { sql: `${f}(${s}${f === 'toStartOfSecond' ? '' : zone})`, ty: 'date', zoned: v.zoned };
     }
     // Java replie la casse de toutes les lettres : lowerUTF8() et upperUTF8(), là où lower() et upper() ne connaissent que l’ASCII
@@ -1719,7 +1725,7 @@ function pmcall(ctx, n, env, o) {
     case 'hashCode':
       return pInt(`cityHash64(${s})`);
   }
-  throw new Error(`méthode « .${name}() » non prise en charge`);
+  throw new Error(fr`méthode « .${name}() » non prise en charge`);
 }
 const P_NONE = { k: 'none' };
 /*
@@ -1734,7 +1740,7 @@ function hasEmit(stmts) {
 function pexec(ctx, stmts, env, o) {
   o.steps = (o.steps || 0) + 1;
   if (o.steps > PAINLESS_MAX_STEPS)
-    throw new Error('script trop ramifié (conditions successives) pour une expression SQL lisible');
+    throw new Error(fr`script trop ramifié (conditions successives) pour une expression SQL lisible`);
   for (let i = 0; i < stmts.length; i++) {
     const s = stmts[i];
     const rest = stmts.slice(i + 1);
@@ -1755,12 +1761,12 @@ function pexec(ctx, stmts, env, o) {
     if (s.k === 'expr') {
       const e = s.e;
       if (e.k === 'call' && e.name === 'emit') {
-        if (e.args.length !== 1) throw new Error('emit() à plusieurs arguments (champ composite) non pris en charge');
+        if (e.args.length !== 1) throw new Error(fr`emit() à plusieurs arguments (champ composite) non pris en charge`);
         if (hasEmit(rest))
           ctx.notes.add(
             'warn',
-            'Plusieurs emit()',
-            'Un champ runtime qui émet plusieurs valeurs devient un tableau dans Elasticsearch ; seule la première est gardée ici.'
+            fr`Plusieurs emit()`,
+            fr`Un champ runtime qui émet plusieurs valeurs devient un tableau dans Elasticsearch ; seule la première est gardée ici.`
           );
         return { k: 'val', v: pval(ctx, pconv(ctx, e.args[0], env, o)) };
       }
@@ -1836,7 +1842,7 @@ function luceneTokens(qs) {
           j += 2;
         } else v += qs[j++];
       }
-      if (j >= qs.length) throw new Error('guillemet non fermé');
+      if (j >= qs.length) throw new Error(fr`guillemet non fermé`);
       // "a b"~N : proximité (slop)
       i = j + 1;
       let slop = '';
@@ -1850,7 +1856,7 @@ function luceneTokens(qs) {
     if (c === '[' || c === '{') {
       let j = i + 1;
       while (j < qs.length && qs[j] !== ']' && qs[j] !== '}') j++;
-      if (j >= qs.length) throw new Error('intervalle non fermé');
+      if (j >= qs.length) throw new Error(fr`intervalle non fermé`);
       toks.push({ t: 'range', v: qs.slice(i + 1, j), lo: c === '[', hi: qs[j] === ']' });
       i = j + 1;
       continue;
@@ -1864,7 +1870,7 @@ function luceneTokens(qs) {
           j += 2;
         } else v += qs[j++];
       }
-      if (j >= qs.length) throw new Error('expression régulière non fermée');
+      if (j >= qs.length) throw new Error(fr`expression régulière non fermée`);
       toks.push({ t: 'regex', v });
       i = j + 1;
       continue;
@@ -1906,7 +1912,7 @@ export function luceneParse(qs, defaultOp) {
   // une liste de milliers de « OR » ne doit pas épuiser la pile. Seules les parenthèses et les NOT imbriquent.
   let depth = 0;
   function nested(fn) {
-    if (++depth > LUCENE_MAX_DEPTH) throw new Error(`requête imbriquée sur plus de ${LUCENE_MAX_DEPTH} niveaux`);
+    if (++depth > LUCENE_MAX_DEPTH) throw new Error(fr`requête imbriquée sur plus de ${LUCENE_MAX_DEPTH} niveaux`);
     try {
       return fn();
     } finally {
@@ -1941,7 +1947,7 @@ export function luceneParse(qs, defaultOp) {
   }
   function unary() {
     const t = peek();
-    if (!t) throw new Error('requête query_string incomplète');
+    if (!t) throw new Error(fr`requête query_string incomplète`);
     if (t.t === 'NOT') {
       next();
       return { op: 'not', a: [nested(unary)] };
@@ -1954,12 +1960,12 @@ export function luceneParse(qs, defaultOp) {
   }
   // Elasticsearch refuse une requête mal formée (HTTP 400) : l’analyse doit échouer de la même façon
   function close() {
-    if (!peek() || peek().t !== ')') throw new Error('parenthèse non fermée');
+    if (!peek() || peek().t !== ')') throw new Error(fr`parenthèse non fermée`);
     next();
   }
   function primary() {
     const t = next();
-    if (!t) throw new Error('requête query_string incomplète');
+    if (!t) throw new Error(fr`requête query_string incomplète`);
     if (t.t === '(') {
       const e = nested(orE);
       close();
@@ -1978,12 +1984,14 @@ export function luceneParse(qs, defaultOp) {
       assign(leaf, t.v);
       return leaf;
     }
-    if (t.t === ')') throw new Error('parenthèse fermante inattendue');
-    if (t.t === 'AND' || t.t === 'OR' || t.t === 'NOT' || t.t === 'PLUS') throw new Error(`opérateur ${t.t} inattendu`);
+    if (t.t === ')') throw new Error(fr`parenthèse fermante inattendue`);
+    if (t.t === 'AND' || t.t === 'OR' || t.t === 'NOT' || t.t === 'PLUS')
+      throw new Error(fr`opérateur ${t.t} inattendu`);
     return { op: 'leaf', field: null, tok: t };
   }
   const e = orE();
-  if (p < toks.length) throw new Error(toks[p].t === ')' ? 'parenthèse fermante en trop' : 'fin de requête inattendue');
+  if (p < toks.length)
+    throw new Error(toks[p].t === ')' ? fr`parenthèse fermante en trop` : fr`fin de requête inattendue`);
   return e;
 }
 

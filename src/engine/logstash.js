@@ -14,6 +14,7 @@ import {
 } from './base.js';
 import { clickhouseOutput } from './sink.js';
 import { aihHoles, AIH_ANCHOR } from './aihelp/holes.js';
+import { fr, lazy } from '../i18n/index.js';
 
 const LS_MAX_DEPTH = 64;
 export function parseLogstash(src) {
@@ -22,12 +23,12 @@ export function parseLogstash(src) {
   const n = s.length;
   const lineAt = pos => s.slice(0, pos).split('\n').length;
   const fail = msg => {
-    throw new Error(`Ligne ${lineAt(i)} : ${msg}`);
+    throw new Error(fr`Ligne ${lineAt(i)} : ${msg}`);
   };
   // Blocs, parenthèses, négations et valeurs s’imbriquent par récursion : une borne évite d’épuiser la pile
   let depth = 0;
   const nested = fn => {
-    if (++depth > LS_MAX_DEPTH) fail(`imbrication sur plus de ${LS_MAX_DEPTH} niveaux`);
+    if (++depth > LS_MAX_DEPTH) fail(fr`imbrication sur plus de ${LS_MAX_DEPTH} niveaux`);
     try {
       return fn();
     } finally {
@@ -55,7 +56,7 @@ export function parseLogstash(src) {
     return false;
   }
   function expect(t) {
-    if (!eat(t)) fail(`« ${t} » attendu${i < n ? ` (trouvé « ${s.slice(i, i + 12).split('\n')[0]} »)` : ''}`);
+    if (!eat(t)) fail(fr`« ${t} » attendu${i < n ? fr` (trouvé « ${s.slice(i, i + 12).split('\n')[0]} »)` : ''}`);
   }
   function word(w) {
     ws();
@@ -64,7 +65,7 @@ export function parseLogstash(src) {
   function bare() {
     ws();
     const m = /^[^\s"'=,{}\[\]()#]+/.exec(s.slice(i));
-    if (!m) fail('identifiant attendu');
+    if (!m) fail(fr`identifiant attendu`);
     i += m[0].length;
     return m[0];
   }
@@ -79,7 +80,7 @@ export function parseLogstash(src) {
         i += 2;
       } else out += s[i++];
     }
-    if (i >= n) fail('chaîne non terminée');
+    if (i >= n) fail(fr`chaîne non terminée`);
     i++;
     return out;
   }
@@ -95,7 +96,7 @@ export function parseLogstash(src) {
       i++;
       const items = [];
       while (!at(']')) {
-        if (i >= n) fail('« ] » attendu');
+        if (i >= n) fail(fr`« ] » attendu`);
         items.push(nested(value));
         eat(',');
       }
@@ -117,7 +118,7 @@ export function parseLogstash(src) {
     expect('{');
     const e = [];
     while (!at('}')) {
-      if (i >= n) fail('« } » attendu');
+      if (i >= n) fail(fr`« } » attendu`);
       const k = key();
       expect('=>');
       e.push([k, value()]);
@@ -131,7 +132,7 @@ export function parseLogstash(src) {
     expect('{');
     const settings = [];
     while (!at('}')) {
-      if (i >= n) fail(`« } » attendu pour ${name}`);
+      if (i >= n) fail(fr`« } » attendu pour ${name}`);
       const k = key();
       expect('=>');
       settings.push([k, value()]);
@@ -143,7 +144,7 @@ export function parseLogstash(src) {
     const out = [];
     for (;;) {
       ws();
-      if (i >= n) fail('« } » attendu');
+      if (i >= n) fail(fr`« } » attendu`);
       if (s[i] === '}') break;
       out.push(stmt());
     }
@@ -181,7 +182,7 @@ export function parseLogstash(src) {
     }
     const name = bare();
     ws();
-    if (s[i] !== '{') fail(`« { » attendu après « ${name} »`);
+    if (s[i] !== '{') fail(fr`« { » attendu après « ${name} »`);
     return Object.assign({ k: 'plugin' }, pluginBody(name));
   }
   function cond() {
@@ -282,7 +283,7 @@ export function parseLogstash(src) {
       const segs = [];
       while (s[i] === '[') {
         const e = s.indexOf(']', i);
-        if (e < 0) fail('« ] » attendu');
+        if (e < 0) fail(fr`« ] » attendu`);
         segs.push(s.slice(i + 1, e).trim());
         i = e + 1;
       }
@@ -300,7 +301,7 @@ export function parseLogstash(src) {
     ws();
     if (i >= n) break;
     const sec = bare();
-    if (!out[sec]) fail(`section inconnue « ${sec} » (input, filter ou output attendu)`);
+    if (!out[sec]) fail(fr`section inconnue « ${sec} » (input, filter ou output attendu)`);
     expect('{');
     out[sec].push(...body());
     expect('}');
@@ -709,8 +710,8 @@ class VrlGen {
       if (/%\{/.test(k)) {
         this.v.note(
           'warn',
-          'Nom de champ dynamique',
-          `add_field « ${k} » : un nom calculé n’est pas pris en charge, champ ignoré.`
+          fr`Nom de champ dynamique`,
+          fr`add_field « ${k} » : un nom calculé n’est pas pris en charge, champ ignoré.`
         );
         continue;
       }
@@ -750,11 +751,11 @@ class VrlGen {
           this.v.note(
             'warn',
             `grok ${name} en mode ECS`,
-            `Logstash capture ses champs sous des noms ECS ; la traduction garde les noms historiques de parse_grok. Vérifiez les noms attendus en aval, ou passez le filtre en ecs_compatibility => disabled.`
+            fr`Logstash capture ses champs sous des noms ECS ; la traduction garde les noms historiques de parse_grok. Vérifiez les noms attendus en aval, ou passez le filtre en ecs_compatibility => disabled.`
           );
       }
     if (!rows.length) return;
-    this.comment('Mode ECS : captures renommées comme dans les motifs ecs-v1 de Logstash');
+    this.comment(fr`Mode ECS : captures renommées comme dans les motifs ecs-v1 de Logstash`);
     for (const [legacy, ecs, how] of rows) {
       const L = under(legacy);
       if (how === 'drop') {
@@ -788,19 +789,19 @@ class VrlGen {
   ko(p, detail, code) {
     this.v.stats.ko++;
     this.todo = true;
-    this.v.note('err', `Filtre ${p.name} non traduit (ligne ${p.line})`, detail, code);
+    this.v.note('err', fr`Filtre ${p.name} non traduit (ligne ${p.line})`, detail, code);
     // Tri : le modèle peut proposer un bloc VRL. Un filtre ruby que les règles de passerelle assist savent lire passe
     // en « rules » par assistTriage (assist.js), appelé par le service et la ligne de commande : l’interface n’embarque
     // pas ces règles, la page reste légère.
     const assist = 'model';
-    const head = `À TRADUIRE : filtre ${p.name}, ligne ${p.line} du pipeline Logstash`;
+    const head = fr`À TRADUIRE : filtre ${p.name}, ligne ${p.line} du pipeline Logstash`;
     const h = this.v.holes.add({
       kind: p.name,
       slot: 'vrl.block',
       assist,
       source: code || p.name,
-      reason: detail || `filtre ${p.name} non traduit`,
-      title: `filtre ${p.name} (ligne ${p.line})`,
+      reason: detail || fr`filtre ${p.name} non traduit`,
+      title: fr`filtre ${p.name} (ligne ${p.line})`,
       marker: id => `# ${head} · ${AIH_ANCHOR} ${id}`
     });
     this.comment(h.marker.slice(2));
@@ -884,8 +885,8 @@ class VrlGen {
           if (!guards.length) return cmp;
           this.v.note(
             'warn',
-            'Comparaison à un nombre',
-            'Quand le champ comparé est absent ou n’est pas un nombre, Logstash jette l’événement (avec un avertissement dans son journal). La traduction le garde et tient la condition pour fausse.'
+            fr`Comparaison à un nombre`,
+            fr`Quand le champ comparé est absent ou n’est pas un nombre, Logstash jette l’événement (avec un avertissement dans son journal). La traduction le garde et tient la condition pour fausse.`
           );
           return `(${guards.join(' && ')} && ${cmp})`;
         }
@@ -897,8 +898,8 @@ class VrlGen {
         if (/\(\?<?[=!]/.test(re))
           this.v.note(
             'warn',
-            'Assertion regex',
-            `L’expression /${re}/ utilise une assertion (lookahead/lookbehind) non prise en charge par le moteur regex de Vector.`
+            fr`Assertion regex`,
+            fr`L’expression /${re}/ utilise une assertion (lookahead/lookbehind) non prise en charge par le moteur regex de Vector.`
           );
         const p = this.rv(c.l);
         const t = this.tget(p);
@@ -931,7 +932,7 @@ class VrlGen {
     if (!fn)
       return this.ko(
         p,
-        KO_HINTS[p.name] || `Le filtre « ${p.name} » n’a pas d’équivalent automatique.`,
+        KO_HINTS[p.name] || fr`Le filtre « ${p.name} » n’a pas d’équivalent automatique.`,
         p.name === 'ruby' ? String(s.code || '') : ''
       );
     fn.call(this, s, p);
@@ -943,11 +944,11 @@ class VrlGen {
       this.v.note(
         'warn',
         'patterns_dir',
-        'Les motifs grok personnalisés stockés dans des fichiers doivent être recopiés dans pattern_definitions pour être intégrés au programme VRL.'
+        fr`Les motifs grok personnalisés stockés dans des fichiers doivent être recopiés dans pattern_definitions pour être intégrés au programme VRL.`
       );
     const failTags = s.tag_on_failure !== undefined ? lsList(s.tag_on_failure) : ['_grokparsefailure'];
     let matches = isObj(s.match) ? Object.entries(s.match) : lsPairs(s.match);
-    if (!matches.length) return this.ko(p, 'grok sans option match.');
+    if (!matches.length) return this.ko(p, fr`grok sans option match.`);
     for (const [field, pats0] of matches) {
       const conv = [];
       const moves = [];
@@ -1023,14 +1024,14 @@ class VrlGen {
     if (moves_note(matches))
       this.v.note(
         'info',
-        'Captures grok imbriquées',
-        'Les noms [a][b] sont capturés sous un nom temporaire puis déplacés, car parse_grok produit des clés plates.'
+        fr`Captures grok imbriquées`,
+        fr`Les noms [a][b] sont capturés sous un nom temporaire puis déplacés, car parse_grok produit des clés plates.`
       );
     this.ok();
   }
   f_date(s, p) {
     const m = lsList(s.match);
-    if (m.length < 2) return this.ko(p, 'date sans option match complète.');
+    if (m.length < 2) return this.ko(p, fr`date sans option match complète.`);
     const src = this.path(m[0]);
     const tgt = this.path(s.target || '@timestamp');
     const tz = s.timezone ? `, timezone: ${vq(s.timezone)}` : '';
@@ -1040,15 +1041,15 @@ class VrlGen {
       else if (f === 'UNIX' || f === 'UNIX_MS') {
         lines.push({ unix: f });
       } else if (f === 'TAI64N') {
-        this.approx('Format TAI64N', 'Non pris en charge par parse_timestamp : format ignoré.');
+        this.approx(fr`Format TAI64N`, fr`Non pris en charge par parse_timestamp : format ignoré.`);
       } else {
         const sf = joda2strf(f);
         if (!/%[Yy]/.test(sf)) {
           lines.push({ yearless: sf });
           this.v.note(
             'info',
-            'Date sans année',
-            `Le format « ${f} » n’a pas d’année : comme Logstash, la traduction prend l’année en cours, celle d’avant pour un événement de décembre lu en janvier, celle d’après pour un événement de janvier lu en décembre.`
+            fr`Date sans année`,
+            fr`Le format « ${f} » n’a pas d’année : comme Logstash, la traduction prend l’année en cours, celle d’avant pour un événement de décembre lu en janvier, celle d’après pour un événement de janvier lu en décembre.`
           );
         } else lines.push(`ts = parse_timestamp(${src}, ${vq(sf)}${tz}) ?? null`);
       }
@@ -1111,8 +1112,8 @@ class VrlGen {
     if (guarded) this.close();
     if (s.locale && !/^en/i.test(String(s.locale)) && m.slice(1).some(f => /MMM|EEE/.test(f)))
       this.approx(
-        'date locale',
-        `Les noms de mois et de jours en « ${s.locale} » ne sont pas reconnus : parse_timestamp ne lit que l’anglais.`
+        fr`date locale`,
+        fr`Les noms de mois et de jours en « ${s.locale} » ne sont pas reconnus : parse_timestamp ne lit que l’anglais.`
       );
     this.ok();
   }
@@ -1139,8 +1140,8 @@ class VrlGen {
     const arrayNote = () =>
       this.v.note(
         'warn',
-        'Tableaux dans mutate',
-        'Sur un champ qui contient un tableau, Logstash applique l’opération à chaque élément ; la traduction laisse le tableau tel quel.'
+        fr`Tableaux dans mutate`,
+        fr`Sur un champ qui contient un tableau, Logstash applique l’opération à chaque élément ; la traduction laisse le tableau tel quel.`
       );
     const onString = (x, call, type) => {
       const t = this.tget(x);
@@ -1206,20 +1207,20 @@ class VrlGen {
               integer_eu: 'to_int',
               float_eu: 'to_float'
             }[ty];
-            if (!fn) return this.v.note('warn', 'convert', `Type « ${ty} » inconnu pour ${f}.`);
+            if (!fn) return this.v.note('warn', 'convert', fr`Type « ${ty} » inconnu pour ${f}.`);
             if (/_eu$/.test(ty))
               this.v.note(
                 'warn',
                 `convert ${ty}`,
-                'Le format numérique européen (virgule décimale) n’est pas géré : remplacez la virgule avant la conversion.'
+                fr`Le format numérique européen (virgule décimale) n’est pas géré : remplacez la virgule avant la conversion.`
               );
             if (fn === 'to_string' && this.tget(x) === 'str') return;
             if (!['int', 'float', 'str', 'bool'].includes(this.tget(x))) arrayNote();
             if (fn !== 'to_string')
               this.v.note(
                 'warn',
-                'Conversion impossible dans mutate',
-                'Une valeur qui ne se convertit pas reste telle quelle. Logstash pose en plus _mutate_error et n’applique pas la suite du mutate (add_field, add_tag…) ; la traduction l’applique.'
+                fr`Conversion impossible dans mutate`,
+                fr`Une valeur qui ne se convertit pas reste telle quelle. Logstash pose en plus _mutate_error et n’applique pas la suite du mutate (add_field, add_tag…) ; la traduction l’applique.`
               );
             // Nombres lus comme Logstash : espaces autour, séparateurs « , » et « _ » ignorés ; pour un entier, aussi les
             // décimales (tronquées), la notation 1e3 et l’hexadécimal 0x1A
@@ -1370,17 +1371,21 @@ class VrlGen {
     if (vd.length > 1 || (fd.length > 1 && !many))
       this.v.note(
         'warn',
-        'kv : séparateurs multiples',
-        `Logstash traite « ${vd.length > 1 ? vd : fd} » comme un ensemble de caractères ; seul le premier est utilisé par parse_key_value.`
+        fr`kv : séparateurs multiples`,
+        fr`Logstash traite « ${vd.length > 1 ? vd : fd} » comme un ensemble de caractères ; seul le premier est utilisé par parse_key_value.`
       );
     if (many)
       this.v.note(
         'info',
-        'kv : plusieurs séparateurs de champs',
-        `Chaque caractère de « ${fd} » sépare les champs, comme dans Logstash : ils sont ramenés au premier avant l’analyse. Une valeur entre guillemets qui contiendrait l’un d’eux le verrait remplacé.`
+        fr`kv : plusieurs séparateurs de champs`,
+        fr`Chaque caractère de « ${fd} » sépare les champs, comme dans Logstash : ils sont ramenés au premier avant l’analyse. Une valeur entre guillemets qui contiendrait l’un d’eux le verrait remplacé.`
       );
     if (s.field_split_pattern || s.value_split_pattern)
-      this.v.note('warn', 'kv : séparateurs regex', 'field_split_pattern / value_split_pattern ne sont pas repris.');
+      this.v.note(
+        'warn',
+        fr`kv : séparateurs regex`,
+        fr`field_split_pattern / value_split_pattern ne sont pas repris.`
+      );
     const set = vraw(
       `[${[...new Set(fd)].map(ch => (/[\][^&~-]/.test(ch) ? '\\' + ch : ch === '$' ? '\\x24' : ch)).join('')}]`,
       'r'
@@ -1405,7 +1410,7 @@ class VrlGen {
   }
   f_dissect(s, p) {
     const maps = lsPairs(s.mapping);
-    if (!maps.length) return this.ko(p, 'dissect sans mapping.');
+    if (!maps.length) return this.ko(p, fr`dissect sans mapping.`);
     for (const [field, pattern] of maps) {
       const d = dissectRegex(pattern, null, true);
       d.warnings.forEach(w => this.approx('dissect', w));
@@ -1431,15 +1436,15 @@ class VrlGen {
     this.v.note(
       'info',
       'dissect → parse_regex',
-      'Le motif dissect est converti en expression régulière ancrée avec groupes nommés.'
+      fr`Le motif dissect est converti en expression régulière ancrée avec groupes nommés.`
     );
     this.ok();
   }
   f_drop(s) {
     if (s.percentage !== undefined)
       this.approx(
-        'drop percentage',
-        'L’échantillonnage aléatoire n’est pas repris : utilisez le transform sample de Vector.'
+        fr`drop percentage`,
+        fr`L’échantillonnage aléatoire n’est pas repris : utilisez le transform sample de Vector.`
       );
     this.emit('abort');
     this.usedAbort = true;
@@ -1459,7 +1464,7 @@ class VrlGen {
     this.v.note(
       'warn',
       'useragent → parse_user_agent',
-      'La structure produite diffère (browser.family, os.family, device.category) : adaptez les consommateurs ou remappez les champs.'
+      fr`La structure produite diffère (browser.family, os.family, device.category) : adaptez les consommateurs ou remappez les champs.`
     );
     this.v.stats.approx++;
   }
@@ -1480,8 +1485,8 @@ class VrlGen {
     this.close();
     this.v.note(
       'warn',
-      'geoip : base MaxMind à fournir',
-      `La table geoip lit ${this.v.enrich.geoip.path} au démarrage : montez ce fichier dans le conteneur Vector. Sans lui, Vector refuse la configuration (error[E401] invalid enum variant, sur get_enrichment_table_record). Les noms de champs suivent le format MaxMind (city_name, country_code…).`
+      fr`geoip : base MaxMind à fournir`,
+      fr`La table geoip lit ${this.v.enrich.geoip.path} au démarrage : montez ce fichier dans le conteneur Vector. Sans lui, Vector refuse la configuration (error[E401] invalid enum variant, sur get_enrichment_table_record). Les noms de champs suivent le format MaxMind (city_name, country_code…).`
     );
     this.ok();
   }
@@ -1491,9 +1496,9 @@ class VrlGen {
       s.target || s.destination || (this.ecsOn(s) ? s.source || s.field || 'message' : 'translation')
     );
     if (s.regex)
-      this.approx('translate regex', 'Les clés regex ne sont pas reprises : correspondance exacte uniquement.');
+      this.approx(fr`translate regex`, fr`Les clés regex ne sont pas reprises : correspondance exacte uniquement.`);
     const entries = lsPairs(s.dictionary);
-    if (!s.dictionary_path && !entries.length) return this.ko(p, 'translate sans dictionnaire.');
+    if (!s.dictionary_path && !entries.length) return this.ko(p, fr`translate sans dictionnaire.`);
     // Logstash ne traduit que si le champ source est présent et si la cible n’existe pas encore, sauf avec override.
     // Sinon rien ne se passe : ni valeur de repli, ni add_field, ni add_tag.
     const when = [];
@@ -1532,8 +1537,8 @@ class VrlGen {
       this.tset(tgt, 'any');
       this.v.note(
         'warn',
-        'Dictionnaire externe',
-        `${s.dictionary_path} doit être converti en ${csvPath}, un CSV avec l’en-tête key,value, pour la table d’enrichissement « ${name} ».`
+        fr`Dictionnaire externe`,
+        fr`${s.dictionary_path} doit être converti en ${csvPath}, un CSV avec l’en-tête key,value, pour la table d’enrichissement « ${name} ».`
       );
     } else {
       if (extras) this.emit('found = true');
@@ -1564,8 +1569,8 @@ class VrlGen {
       if (entries.length > 50)
         this.v.note(
           'opt',
-          'Grand dictionnaire',
-          'Au-delà de quelques dizaines d’entrées, une table d’enrichissement CSV est plus lisible et plus rapide qu’une cascade de if.'
+          fr`Grand dictionnaire`,
+          fr`Au-delà de quelques dizaines d’entrées, une table d’enrichissement CSV est plus lisible et plus rapide qu’une cascade de if.`
         );
     }
     if (!extras) this.common(s);
@@ -1583,7 +1588,7 @@ class VrlGen {
     if (method === 'MURMUR3')
       return this.ko(
         p,
-        'MurmurHash3 n’existe pas en VRL : aucune fonction ne reproduit l’empreinte de Logstash. Choisissez une autre méthode des deux côtés, ou calculez-la en aval.'
+        fr`MurmurHash3 n’existe pas en VRL : aucune fonction ne reproduit l’empreinte de Logstash. Choisissez une autre méthode des deux côtés, ou calculez-la en aval.`
       );
     // Comme Logstash : avec concatenate_sources, les sources triées par nom forment « |a|x|b|y| » ;
     // sinon, chaque source est hachée tour à tour et la dernière l’emporte
@@ -1598,8 +1603,8 @@ class VrlGen {
       e = `encode_base16(hmac(${val}, get_env_var!("FINGERPRINT_KEY"), algorithm: ${vq(method.replace(/^SHA(\d)/, 'SHA-$1').replace('SHA-1', 'SHA1'))}))`;
       this.v.note(
         'opt',
-        'Clé HMAC hors configuration',
-        'La clé de fingerprint est lue dans la variable d’environnement FINGERPRINT_KEY plutôt que stockée en clair dans la configuration.'
+        fr`Clé HMAC hors configuration`,
+        fr`La clé de fingerprint est lue dans la variable d’environnement FINGERPRINT_KEY plutôt que stockée en clair dans la configuration.`
       );
       this.v.env.add('FINGERPRINT_KEY');
     } else
@@ -1677,10 +1682,14 @@ class VrlGen {
     if (this.depth > 0)
       this.v.note(
         'warn',
-        'split dans une condition',
-        'Après unnest, la racine de l’événement devient un tableau : placez les filtres suivants dans une étape séparée.'
+        fr`split dans une condition`,
+        fr`Après unnest, la racine de l’événement devient un tableau : placez les filtres suivants dans une étape séparée.`
       );
-    this.v.note('info', 'split → unnest', 'unnest() crée un événement par élément du tableau, comme le filtre split.');
+    this.v.note(
+      'info',
+      'split → unnest',
+      fr`unnest() crée un événement par élément du tableau, comme le filtre split.`
+    );
     this.ok();
   }
   f_truncate(s) {
@@ -1695,8 +1704,8 @@ class VrlGen {
       if (t !== 'str')
         this.v.note(
           'warn',
-          'Tableaux dans truncate',
-          'Sur un champ qui contient un tableau, Logstash tronque chaque élément ; la traduction laisse le tableau tel quel.'
+          fr`Tableaux dans truncate`,
+          fr`Sur un champ qui contient un tableau, Logstash tronque chaque élément ; la traduction laisse le tableau tel quel.`
         );
       this.open(t === 'str' ? `if length(${x}) > ${n}` : `if is_string(${x}) && length!(${x}) > ${n}`);
       this.emit(`chars = strlen!(slice!(${x}, 0, ${n}))`);
@@ -1759,7 +1768,7 @@ class VrlGen {
     if (truthy(s.interpolate) && [...wl, ...bl, ...wv.flat(), ...bv.flat()].some(x => /%\{/.test(String(x))))
       return this.ko(
         p,
-        'prune avec interpolate : les expressions régulières calculées pour chaque événement n’existent pas en VRL, qui compile ses expressions à l’avance.'
+        fr`prune avec interpolate : les expressions régulières calculées pour chaque événement n’existent pas en VRL, qui compile ses expressions à l’avance.`
       );
     const union = list => vraw(rubyRe(list.map(x => `(?:${x})`).join('|')), 'r');
     this.emit(`orig = ${this.root()}`);
@@ -1804,12 +1813,12 @@ class VrlGen {
     const nested = truthy(s.nested);
     const sep = nested ? '][' : String(s.separator === undefined ? '_' : s.separator);
     if (!nested && sep.includes('.'))
-      return this.ko(p, 'de_dot : le séparateur ne peut pas contenir de point (Logstash refuse la configuration).');
+      return this.ko(p, fr`de_dot : le séparateur ne peut pas contenir de point (Logstash refuse la configuration).`);
     const recursive = truthy(s.recursive);
     const failTag = s.tag_on_failure !== undefined ? String(s.tag_on_failure) : '_de_dot_error';
     if (s.fields !== undefined) {
       if (recursive)
-        return this.ko(p, 'de_dot avec fields et recursive : à reprendre en VRL (map_keys sur les champs voulus).');
+        return this.ko(p, fr`de_dot avec fields et recursive : à reprendre en VRL (map_keys sur les champs voulus).`);
       const plan = [];
       for (const f of lsList(s.fields)) {
         const segs = fieldSegs(f);
@@ -1817,7 +1826,7 @@ class VrlGen {
         if (segs.slice(0, -1).some(x => x.includes('.')))
           return this.ko(
             p,
-            `de_dot : le champ « ${f} » a un point dans un nom parent ; Logstash déplace alors tout le parent, à reprendre en VRL.`
+            fr`de_dot : le champ « ${f} » a un point dans un nom parent ; Logstash déplace alors tout le parent, à reprendre en VRL.`
           );
         plan.push({ segs, f });
       }
@@ -1839,8 +1848,8 @@ class VrlGen {
       if (nested)
         this.v.note(
           'warn',
-          'de_dot nested sur des champs nommés',
-          'Un parent qui n’est pas un objet fait échouer le filtre dans Logstash (_de_dot_error) ; la traduction le remplace par un objet.'
+          fr`de_dot nested sur des champs nommés`,
+          fr`Un parent qui n’est pas un objet fait échouer le filtre dans Logstash (_de_dot_error) ; la traduction le remplace par un objet.`
         );
     } else if (!recursive && !nested) {
       // Clé par clé, comme Logstash : la nouvelle clé remplace une clé existante du même nom
@@ -1872,8 +1881,8 @@ class VrlGen {
       this.close();
       this.v.note(
         'info',
-        'de_dot nested : ordre des clés',
-        'Logstash renomme les clés dans leur ordre d’arrivée et s’arrête au premier échec ; la traduction les parcourt dans l’ordre alphabétique. Le résultat ne diffère que si un renommage échoue.'
+        fr`de_dot nested : ordre des clés`,
+        fr`Logstash renomme les clés dans leur ordre d’arrivée et s’arrête au premier échec ; la traduction les parcourt dans l’ordre alphabétique. Le résultat ne diffère que si un renommage échoue.`
       );
     } else if (recursive && !nested) {
       // Renommage à chaque niveau d’objet, jusqu’à 10 niveaux ; les objets rangés dans des tableaux ne sont pas visités
@@ -1888,9 +1897,9 @@ class VrlGen {
       this.v.note(
         'info',
         'de_dot recursive',
-        'Les clés sont renommées jusqu’à 10 niveaux d’objets imbriqués ; au-delà, elles restent telles quelles. Si une clé renommée rencontre une clé du même nom (a.b et a_b), la valeur gardée peut différer de Logstash, qui suit l’ordre d’arrivée des clés.'
+        fr`Les clés sont renommées jusqu’à 10 niveaux d’objets imbriqués ; au-delà, elles restent telles quelles. Si une clé renommée rencontre une clé du même nom (a.b et a_b), la valeur gardée peut différer de Logstash, qui suit l’ordre d’arrivée des clés.`
       );
-    } else return this.ko(p, 'de_dot avec nested et recursive : à reprendre en VRL.');
+    } else return this.ko(p, fr`de_dot avec nested et recursive : à reprendre en VRL.`);
     this.treset();
     this.types.set('.', 'obj');
     this.common(s);
@@ -1990,7 +1999,7 @@ class VrlGen {
   f_clone(s, p) {
     const types = lsList(s.clones).map(String);
     if (!types.length) {
-      this.v.note('info', 'clone sans copie', 'clones est vide : Logstash ne crée aucune copie.');
+      this.v.note('info', fr`clone sans copie`, fr`clones est vide : Logstash ne crée aucune copie.`);
       this.ok();
       return;
     }
@@ -2020,13 +2029,13 @@ class VrlGen {
     if (this.depth > 0)
       this.v.note(
         'warn',
-        'clone dans une condition',
-        'Après clone, la racine de l’événement devient une liste : placez les filtres suivants de la branche dans une étape séparée.'
+        fr`clone dans une condition`,
+        fr`Après clone, la racine de l’événement devient une liste : placez les filtres suivants de la branche dans une étape séparée.`
       );
     this.v.note(
       'info',
-      'clone → plusieurs événements',
-      'Le programme rend la liste [original, copies] : Vector émet un événement par élément, qui traverse la suite du pipeline.'
+      fr`clone → plusieurs événements`,
+      fr`Le programme rend la liste [original, copies] : Vector émet un événement par élément, qui traverse la suite du pipeline.`
     );
     this.ok();
   }
@@ -2040,7 +2049,7 @@ class VrlGen {
     this.v.note(
       'info',
       'environment → get_env_var',
-      'Vector lit la variable dans son propre environnement, au moment du traitement : définissez-la dans le service Vector.'
+      fr`Vector lit la variable dans son propre environnement, au moment du traitement : définissez-la dans le service Vector.`
     );
     this.common(s);
     this.ok();
@@ -2053,13 +2062,13 @@ class VrlGen {
     if (s.target === undefined)
       return this.ko(
         p,
-        'bytes sans target : Logstash n’a pas de champ cible par défaut et ne peut pas poser la valeur.'
+        fr`bytes sans target : Logstash n’a pas de champ cible par défaut et ne peut pas poser la valeur.`
       );
     const src = this.path(s.source || 'message');
     const tgt = this.path(s.target);
     const dec = String(s.decimal_separator || '.');
     if (dec !== '.' && dec !== ',')
-      return this.ko(p, `bytes : decimal_separator « ${dec} » invalide (Logstash n’accepte que . et ,).`);
+      return this.ko(p, fr`bytes : decimal_separator « ${dec} » invalide (Logstash n’accepte que . et ,).`);
     const pow = String(s.conversion_method || 'binary') === 'metric' ? 1000 : 1024;
     const mult = ['k', 'm', 'g', 't', 'p', 'e']
       .map((x, i) => `${vq(x)}: ${(pow ** (i + 1)).toLocaleString('en', { useGrouping: false })}.0`)
@@ -2100,13 +2109,13 @@ class VrlGen {
   f_throttle(s, p) {
     this.ko(
       p,
-      'throttle sous condition : le transform throttle de Vector s’applique à tout un flux. Sortez le filtre de la condition, ou routez d’abord les événements concernés (transform route).'
+      fr`throttle sous condition : le transform throttle de Vector s’applique à tout un flux. Sortez le filtre de la condition, ou routez d’abord les événements concernés (transform route).`
     );
   }
   f_xml(s) {
     this.approx(
-      'Forme de l’objet XML',
-      'parse_xml de Vector ne rend pas l’objet comme Logstash (attributs, texte des éléments, valeurs en tableaux) : vérifiez la forme attendue par la suite du traitement.'
+      fr`Forme de l’objet XML`,
+      fr`parse_xml de Vector ne rend pas l’objet comme Logstash (attributs, texte des éléments, valeurs en tableaux) : vérifiez la forme attendue par la suite du traitement.`
     );
     const src = this.path(s.source || 'message');
     const t = this.tget(src);
@@ -2126,7 +2135,8 @@ class VrlGen {
     this.failTags(['_xmlparsefailure']);
     this.close();
     this.ok();
-    if (s.xpath) this.approx('xml xpath', 'Les expressions XPath ne sont pas reprises : naviguez dans l’objet parsé.');
+    if (s.xpath)
+      this.approx('xml xpath', fr`Les expressions XPath ne sont pas reprises : naviguez dans l’objet parsé.`);
   }
 }
 // Les filtres que la traduction connaît : un par méthode f_<nom> de VrlGen (scripts/couverture.mjs les compte)
@@ -2136,20 +2146,17 @@ export const LOGSTASH_FILTERS = Object.getOwnPropertyNames(VrlGen.prototype)
 function moves_note(matches) {
   return matches.some(([, pats]) => lsList(pats).some(x => /%\{\w+:\[/.test(String(x))));
 }
-const KO_HINTS = {
-  ruby: 'Le code Ruby doit être réécrit en VRL (fonctions intégrées, closures for_each / map_values). Le code d’origine est recopié en commentaire.',
-  aggregate:
-    'L’agrégation d’événements corrélés se fait avec le transform reduce de Vector (group_by, merge_strategies, ends_when).',
-  metrics: 'Utilisez le transform log_to_metric de Vector.',
-  elasticsearch:
-    'Les requêtes vers Elasticsearch pendant le traitement n’ont pas d’équivalent ; préférez une table d’enrichissement.',
-  jdbc_streaming:
-    'Préférez une table d’enrichissement (fichier CSV mis à jour périodiquement) aux requêtes SQL par événement.',
-  jdbc_static: 'Exportez la table de référence en CSV et déclarez-la comme table d’enrichissement.',
-  http: 'Les appels HTTP par événement n’ont pas d’équivalent dans un transform Vector.',
-  memcached: 'Pas d’équivalent : préférez une table d’enrichissement.',
-  sleep: 'Pas d’équivalent : inutile dans Vector.'
-};
+const KO_HINTS = lazy(() => ({
+  ruby: fr`Le code Ruby doit être réécrit en VRL (fonctions intégrées, closures for_each / map_values). Le code d’origine est recopié en commentaire.`,
+  aggregate: fr`L’agrégation d’événements corrélés se fait avec le transform reduce de Vector (group_by, merge_strategies, ends_when).`,
+  metrics: fr`Utilisez le transform log_to_metric de Vector.`,
+  elasticsearch: fr`Les requêtes vers Elasticsearch pendant le traitement n’ont pas d’équivalent ; préférez une table d’enrichissement.`,
+  jdbc_streaming: fr`Préférez une table d’enrichissement (fichier CSV mis à jour périodiquement) aux requêtes SQL par événement.`,
+  jdbc_static: fr`Exportez la table de référence en CSV et déclarez-la comme table d’enrichissement.`,
+  http: fr`Les appels HTTP par événement n’ont pas d’équivalent dans un transform Vector.`,
+  memcached: fr`Pas d’équivalent : préférez une table d’enrichissement.`,
+  sleep: fr`Pas d’équivalent : inutile dans Vector.`
+}));
 
 /* ---------- Sources, sinks, topologie ---------- */
 function kafkaSecurity(v, s, cfg, obj) {
@@ -2167,8 +2174,8 @@ function kafkaSecurity(v, s, cfg, obj) {
     if (s.sasl_jaas_config)
       v.note(
         'opt',
-        'Secrets Kafka hors configuration',
-        'Les identifiants présents dans sasl_jaas_config ne sont pas recopiés : ils sont lus depuis des variables d’environnement (${KAFKA_USERNAME}, ${KAFKA_PASSWORD}).'
+        fr`Secrets Kafka hors configuration`,
+        fr`Les identifiants présents dans sasl_jaas_config ne sont pas recopiés : ils sont lus depuis des variables d’environnement (\${KAFKA_USERNAME}, \${KAFKA_PASSWORD}).`
       );
   }
   if (/SSL/.test(proto)) {
@@ -2178,8 +2185,8 @@ function kafkaSecurity(v, s, cfg, obj) {
     if (s.ssl_truststore_location)
       v.note(
         'warn',
-        'Truststore Java',
-        `${s.ssl_truststore_location} (JKS) doit être converti en PEM pour Vector : keytool -exportcert -rfc.`
+        fr`Truststore Java`,
+        fr`${s.ssl_truststore_location} (JKS) doit être converti en PEM pour Vector : keytool -exportcert -rfc.`
       );
   }
 }
@@ -2283,8 +2290,8 @@ function buildSource(v, st, cfg, idx, used, opts) {
       v.stats.ko++;
       v.note(
         'err',
-        `Entrée pipeline non traduite (ligne ${st.line})`,
-        `Les événements de l’adresse « ${address} » viennent d’un autre pipeline : traduisez l’ensemble depuis pipelines.yml (passerelle ls2vector pipelines.yml), qui relie les pipelines entre eux.`
+        fr`Entrée pipeline non traduite (ligne ${st.line})`,
+        fr`Les événements de l’adresse « ${address} » viennent d’un autre pipeline : traduisez l’ensemble depuis pipelines.yml (passerelle ls2vector pipelines.yml), qui relie les pipelines entre eux.`
       );
       return null;
     }
@@ -2292,8 +2299,8 @@ function buildSource(v, st, cfg, idx, used, opts) {
       v.stats.ko++;
       v.note(
         'err',
-        `Entrée pipeline sans adresse (ligne ${st.line})`,
-        'address est obligatoire : Logstash refuse la configuration.'
+        fr`Entrée pipeline sans adresse (ligne ${st.line})`,
+        fr`address est obligatoire : Logstash refuse la configuration.`
       );
       return null;
     }
@@ -2304,7 +2311,7 @@ function buildSource(v, st, cfg, idx, used, opts) {
         type: '__pipeline',
         address,
         __label: `pipeline ${address}`,
-        __detail: 'liaison entre pipelines',
+        __detail: fr`liaison entre pipelines`,
         __pipeline: true
       },
       s
@@ -2333,7 +2340,7 @@ function buildSource(v, st, cfg, idx, used, opts) {
       v.note(
         'info',
         'max_poll_records',
-        'Pas d’équivalent direct : le débit se règle via fetch_wait_max_ms et librdkafka_options.'
+        fr`Pas d’équivalent direct : le débit se règle via fetch_wait_max_ms et librdkafka_options.`
       );
     if (Object.keys(lr).length) src.librdkafka_options = lr;
     kafkaSecurity(v, s, cfg, src);
@@ -2354,19 +2361,19 @@ function buildSource(v, st, cfg, idx, used, opts) {
       v.note(
         'info',
         'consumer_threads',
-        `Logstash lisait avec ${s.consumer_threads} threads : avec Vector, le parallélisme vient du nombre de réplicas du même groupe (au plus une par partition).`
+        fr`Logstash lisait avec ${s.consumer_threads} threads : avec Vector, le parallélisme vient du nombre de réplicas du même groupe (au plus une par partition).`
       );
     if (s.decorate_events)
       v.note(
         'info',
         'decorate_events',
         v.ns
-          ? 'Les métadonnées Kafka sont disponibles sous %kafka.topic, %kafka.partition, %kafka.offset, sans polluer l’événement.'
-          : 'Les métadonnées Kafka sont copiées dans des champs _kafka_* supprimés avant l’écriture.'
+          ? fr`Les métadonnées Kafka sont disponibles sous %kafka.topic, %kafka.partition, %kafka.offset, sans polluer l’événement.`
+          : fr`Les métadonnées Kafka sont copiées dans des champs _kafka_* supprimés avant l’écriture.`
       );
     src.__plain = !/json/.test(codec);
     src.__label = topics.join(', ');
-    src.__detail = `groupe ${group}`;
+    src.__detail = fr`groupe ${group}`;
     v.stats.ok++;
   } else {
     const map = {
@@ -2382,8 +2389,8 @@ function buildSource(v, st, cfg, idx, used, opts) {
       v.stats.ko++;
       v.note(
         'err',
-        `Entrée ${st.name} non traduite (ligne ${st.line})`,
-        'Aucune source Vector équivalente n’a été choisie automatiquement.'
+        fr`Entrée ${st.name} non traduite (ligne ${st.line})`,
+        fr`Aucune source Vector équivalente n’a été choisie automatiquement.`
       );
       return null;
     }
@@ -2401,8 +2408,8 @@ function buildSource(v, st, cfg, idx, used, opts) {
     v.stats.ok++;
     v.note(
       'info',
-      `Entrée ${st.name}`,
-      `Traduite en source ${src.type}. Le sujet de la migration étant Kafka, vérifiez les options réseau.`
+      fr`Entrée ${st.name}`,
+      fr`Traduite en source ${src.type}. Le sujet de la migration étant Kafka, vérifiez les options réseau.`
     );
   }
   return { name, src, s };
@@ -2418,8 +2425,8 @@ function listenTLS(v, s, src, name) {
     v.stats.approx++;
     v.note(
       'warn',
-      `Entrée ${name} sans TLS`,
-      `Vector écoutera sur ${addr} en clair, comme le pipeline d’origine : tout hôte qui atteint ce port peut y envoyer des événements. Activez ssl_enabled (ssl_certificate, ssl_key) côté Logstash, ou limitez l’adresse d’écoute et le pare-feu.`
+      fr`Entrée ${name} sans TLS`,
+      fr`Vector écoutera sur ${addr} en clair, comme le pipeline d’origine : tout hôte qui atteint ce port peut y envoyer des événements. Activez ssl_enabled (ssl_certificate, ssl_key) côté Logstash, ou limitez l’adresse d’écoute et le pare-feu.`
     );
     return;
   }
@@ -2436,22 +2443,22 @@ function listenTLS(v, s, src, name) {
     v.stats.approx++;
     v.note(
       'warn',
-      `TLS de l’entrée ${name} : certificat à fournir`,
+      fr`TLS de l’entrée ${name} : certificat à fournir`,
       keystore
-        ? `${keystore} (JKS ou PKCS12) se convertit en PEM pour Vector (keytool -importkeystore puis openssl pkcs12 -nodes) ; renseignez ensuite tls.crt_file et tls.key_file, posés ici sur ${tls.crt_file} et ${tls.key_file}.`
-        : `ssl_certificate et ssl_key (PEM) sont nécessaires : tls.crt_file et tls.key_file sont posés sur ${tls.crt_file} et ${tls.key_file}.`
+        ? fr`${keystore} (JKS ou PKCS12) se convertit en PEM pour Vector (keytool -importkeystore puis openssl pkcs12 -nodes) ; renseignez ensuite tls.crt_file et tls.key_file, posés ici sur ${tls.crt_file} et ${tls.key_file}.`
+        : fr`ssl_certificate et ssl_key (PEM) sont nécessaires : tls.crt_file et tls.key_file sont posés sur ${tls.crt_file} et ${tls.key_file}.`
     );
   }
   if (s.ssl_key_passphrase !== undefined)
-    tls.key_pass = secretRef(v, s.ssl_key_passphrase, 'LOGSTASH_SSL_KEY_PASS', 'Phrase secrète de la clé TLS');
+    tls.key_pass = secretRef(v, s.ssl_key_passphrase, 'LOGSTASH_SSL_KEY_PASS', fr`Phrase secrète de la clé TLS`);
   const cas = lsList(s.ssl_certificate_authorities);
   if (cas.length) tls.ca_file = String(cas[0]);
   if (cas.length > 1) {
     v.stats.approx++;
     v.note(
       'warn',
-      'Plusieurs autorités de certification',
-      `Vector lit un seul fichier : concaténez ${cas.join(', ')} en un seul PEM.`
+      fr`Plusieurs autorités de certification`,
+      fr`Vector lit un seul fichier : concaténez ${cas.join(', ')} en un seul PEM.`
     );
   }
   // Authentification des clients : ssl_client_authentication (none, optional, required) ou l’ancien ssl_verify_mode (none, peer, force_peer)
@@ -2461,23 +2468,23 @@ function listenTLS(v, s, src, name) {
     if (!tls.ca_file)
       v.note(
         'info',
-        `Certificats clients de l’entrée ${name}`,
-        'Aucune ssl_certificate_authorities : Vector vérifiera les certificats clients avec les autorités du système.'
+        fr`Certificats clients de l’entrée ${name}`,
+        fr`Aucune ssl_certificate_authorities : Vector vérifiera les certificats clients avec les autorités du système.`
       );
   } else if (mode === 'optional' || mode === 'peer') {
     tls.verify_certificate = true;
     v.stats.approx++;
     v.note(
       'warn',
-      `Certificat client de l’entrée ${name}`,
-      'Logstash acceptait aussi les clients sans certificat (optional) ; Vector n’a pas ce mode : le certificat client est exigé.'
+      fr`Certificat client de l’entrée ${name}`,
+      fr`Logstash acceptait aussi les clients sans certificat (optional) ; Vector n’a pas ce mode : le certificat client est exigé.`
     );
   }
   if (s.ssl_cipher_suites || s.ssl_supported_protocols)
     v.note(
       'info',
-      `Suites et protocoles TLS de l’entrée ${name}`,
-      'ssl_cipher_suites et ssl_supported_protocols ne sont pas repris : Vector applique ses valeurs par défaut (TLS 1.2 et suivants).'
+      fr`Suites et protocoles TLS de l’entrée ${name}`,
+      fr`ssl_cipher_suites et ssl_supported_protocols ne sont pas repris : Vector applique ses valeurs par défaut (TLS 1.2 et suivants).`
     );
   src.tls = tls;
 }
@@ -2513,8 +2520,8 @@ function buildSink(v, st, cfg, used, singleKafka, opts) {
       sink.dangerously_allow_unconfined_template_resolution = true;
       v.note(
         'warn',
-        'Topic tiré d’un champ',
-        `Le topic « ${topic} » vient entièrement de l’événement : Vector 0.57 et suivants l’exigent explicitement (dangerously_allow_unconfined_template_resolution). Un événement peut ainsi écrire dans n’importe quel topic ; ajoutez un préfixe fixe si possible.`
+        fr`Topic tiré d’un champ`,
+        fr`Le topic « ${topic} » vient entièrement de l’événement : Vector 0.57 et suivants l’exigent explicitement (dangerously_allow_unconfined_template_resolution). Un événement peut ainsi écrire dans n’importe quel topic ; ajoutez un préfixe fixe si possible.`
       );
     }
     if (s.message_key) {
@@ -2524,15 +2531,15 @@ function buildSink(v, st, cfg, used, singleKafka, opts) {
         v.note(
           'warn',
           'message_key',
-          'Une clé mixte (texte + champ) n’est pas reprise : Vector utilise un champ comme clé.'
+          fr`Une clé mixte (texte + champ) n’est pas reprise : Vector utilise un champ comme clé.`
         );
     }
     const codec = codecOf(s.codec);
     if (!codec)
       v.note(
         'warn',
-        'Codec de sortie absent',
-        'Logstash utilise le codec plain par défaut ; Vector écrit ici en JSON, format le plus courant pour Kafka → Kafka.'
+        fr`Codec de sortie absent`,
+        fr`Logstash utilise le codec plain par défaut ; Vector écrit ici en JSON, format le plus courant pour Kafka → Kafka.`
       );
     sink.encoding = { codec: codec && /plain|line/.test(codec) ? 'text' : 'json' };
     if (s.compression_type && s.compression_type !== 'none') sink.compression = s.compression_type;
@@ -2555,8 +2562,8 @@ function buildSink(v, st, cfg, used, singleKafka, opts) {
       v.stats.ko++;
       v.note(
         'err',
-        `Sortie pipeline non traduite (ligne ${st.line})`,
-        `Les événements partent vers ${to.length ? to.map(x => `« ${x} »`).join(', ') : 'un autre pipeline'} : traduisez l’ensemble depuis pipelines.yml (passerelle ls2vector pipelines.yml), qui relie les pipelines entre eux.`
+        fr`Sortie pipeline non traduite (ligne ${st.line})`,
+        fr`Les événements partent vers ${to.length ? to.map(x => fr`« ${x} »`).join(', ') : fr`un autre pipeline`} : traduisez l’ensemble depuis pipelines.yml (passerelle ls2vector pipelines.yml), qui relie les pipelines entre eux.`
       );
       return null;
     }
@@ -2564,8 +2571,8 @@ function buildSink(v, st, cfg, used, singleKafka, opts) {
       v.stats.ko++;
       v.note(
         'err',
-        `Sortie pipeline sans send_to (ligne ${st.line})`,
-        'send_to est obligatoire : Logstash refuse la configuration.'
+        fr`Sortie pipeline sans send_to (ligne ${st.line})`,
+        fr`send_to est obligatoire : Logstash refuse la configuration.`
       );
       return null;
     }
@@ -2618,12 +2625,12 @@ function buildSink(v, st, cfg, used, singleKafka, opts) {
         v.stats.approx++;
         v.note(
           'warn',
-          `Option ${o} non reprise (sortie ClickHouse)`,
-          `L’option ${o} de la sortie elasticsearch n’a pas d’équivalent dans l’écriture ClickHouse : chaque événement est ajouté à la table (INSERT), sans identifiant de document.`
+          fr`Option ${o} non reprise (sortie ClickHouse)`,
+          fr`L’option ${o} de la sortie elasticsearch n’a pas d’équivalent dans l’écriture ClickHouse : chaque événement est ajouté à la table (INSERT), sans identifiant de document.`
         );
       }
     }
-    const r = clickhouseOutput(v, cfg, index, 'Sortie elasticsearch');
+    const r = clickhouseOutput(v, cfg, index, fr`Sortie elasticsearch`);
     for (const [lv, t, d] of r.notes) v.note(lv, t, d);
     r.sink.__label = `ClickHouse ${r.tables.join(', ')}`;
     v.stats.ok++;
@@ -2644,8 +2651,8 @@ function buildSink(v, st, cfg, used, singleKafka, opts) {
     v.stats.ko++;
     v.note(
       'err',
-      `Sortie ${st.name} non traduite (ligne ${st.line})`,
-      'Aucun sink Vector équivalent n’a été choisi automatiquement.'
+      fr`Sortie ${st.name} non traduite (ligne ${st.line})`,
+      fr`Aucun sink Vector équivalent n’a été choisi automatiquement.`
     );
     return null;
   }
@@ -2770,8 +2777,8 @@ function unhandledOptions(v, st, s) {
   v.stats.approx++;
   v.note(
     'warn',
-    `Sortie ${st.name} : option${left.length > 1 ? 's' : ''} non reprise${left.length > 1 ? 's' : ''} (ligne ${st.line})`,
-    `${left.join(', ')} : sans équivalent automatique dans le sink Vector. Vérifiez que l’écriture n’en dépend pas.`
+    fr`Sortie ${st.name} : option${left.length > 1 ? 's' : ''} non reprise${left.length > 1 ? 's' : ''} (ligne ${st.line})`,
+    fr`${left.join(', ')} : sans équivalent automatique dans le sink Vector. Vérifiez que l’écriture n’en dépend pas.`
   );
 }
 const truthy = x => x === true || String(x).toLowerCase() === 'true';
@@ -2789,8 +2796,8 @@ function secretRef(v, value, variable, what) {
   if (value !== undefined && value !== '')
     v.note(
       'opt',
-      `${what} hors configuration`,
-      `La valeur écrite dans le pipeline n’est pas recopiée : elle est lue dans la variable d’environnement ${variable}.`
+      fr`${what} hors configuration`,
+      fr`La valeur écrite dans le pipeline n’est pas recopiée : elle est lue dans la variable d’environnement ${variable}.`
     );
   return '${' + variable + '}';
 }
@@ -2811,20 +2818,20 @@ function elasticsearchSink(v, s, tplOf) {
   };
   if (s.cloud_id)
     todo(
-      'cloud_id non traduit',
-      'Vector ne connaît pas l’identifiant Elastic Cloud : renseignez dans endpoints l’URL Elasticsearch du déploiement.'
+      fr`cloud_id non traduit`,
+      fr`Vector ne connaît pas l’identifiant Elastic Cloud : renseignez dans endpoints l’URL Elasticsearch du déploiement.`
     );
 
   // Authentification : clé d’API, ou utilisateur et mot de passe (cloud_auth : « utilisateur:mot de passe »)
   const request = {};
   if (s.api_key) {
     request.headers = {
-      Authorization: `ApiKey ${secretRef(v, s.api_key, 'ELASTICSEARCH_API_KEY', 'Clé d’API Elasticsearch')}`
+      Authorization: `ApiKey ${secretRef(v, s.api_key, 'ELASTICSEARCH_API_KEY', fr`Clé d’API Elasticsearch`)}`
     };
     v.note(
       'warn',
-      'Clé d’API Elasticsearch',
-      'Logstash attend « id:clé » et l’encode lui-même. La variable doit contenir la forme encodée : echo -n "id:clé" | base64.'
+      fr`Clé d’API Elasticsearch`,
+      fr`Logstash attend « id:clé » et l’encode lui-même. La variable doit contenir la forme encodée : echo -n "id:clé" | base64.`
     );
   } else if (s.user !== undefined || s.password !== undefined || s.cloud_auth !== undefined) {
     const pair =
@@ -2841,7 +2848,7 @@ function elasticsearchSink(v, s, tplOf) {
     sink.auth = {
       strategy: 'basic',
       user: String(user),
-      password: secretRef(v, password, 'ELASTICSEARCH_PASSWORD', 'Mot de passe Elasticsearch')
+      password: secretRef(v, password, 'ELASTICSEARCH_PASSWORD', fr`Mot de passe Elasticsearch`)
     };
   }
   if (isObj(s.custom_headers)) request.headers = Object.assign({}, s.custom_headers, request.headers);
@@ -2864,14 +2871,14 @@ function elasticsearchSink(v, s, tplOf) {
     if (s.index)
       v.note(
         'info',
-        'index ignoré',
-        'En mode data stream, la destination est type-dataset-namespace : index est ignoré, comme par Logstash.'
+        fr`index ignoré`,
+        fr`En mode data stream, la destination est type-dataset-namespace : index est ignoré, comme par Logstash.`
       );
   } else {
     if (ds === 'auto')
       review(
         'data_stream => auto',
-        'Logstash choisit le mode selon Elasticsearch et les autres options ; la traduction écrit dans un index. Si la destination est un data stream, passez le sink en mode: data_stream.'
+        fr`Logstash choisit le mode selon Elasticsearch et les autres options ; la traduction écrit dans un index. Si la destination est un data stream, passez le sink en mode: data_stream.`
       );
     const index = tplOf(s.index || 'logstash-%{+yyyy.MM.dd}');
     sink.bulk = { index };
@@ -2880,8 +2887,8 @@ function elasticsearchSink(v, s, tplOf) {
       sink.dangerously_allow_unconfined_template_resolution = true;
       v.note(
         'warn',
-        'Index tiré d’un champ',
-        `L’index « ${index} » vient entièrement de l’événement : Vector 0.57 et suivants l’exigent explicitement (dangerously_allow_unconfined_template_resolution). Un événement peut ainsi écrire dans n’importe quel index ; ajoutez un préfixe fixe si possible.`
+        fr`Index tiré d’un champ`,
+        fr`L’index « ${index} » vient entièrement de l’événement : Vector 0.57 et suivants l’exigent explicitement (dangerously_allow_unconfined_template_resolution). Un événement peut ainsi écrire dans n’importe quel index ; ajoutez un préfixe fixe si possible.`
       );
     }
     if (s.action !== undefined) {
@@ -2889,8 +2896,8 @@ function elasticsearchSink(v, s, tplOf) {
       if (/^(index|create)$/.test(action) || /%\{/.test(action)) sink.bulk.action = tplOf(action);
       else
         todo(
-          `action « ${action} » non traduite`,
-          'Le sink Vector écrit avec index ou create ; une mise à jour ou une suppression de documents se réécrit à la main.'
+          fr`action « ${action} » non traduite`,
+          fr`Le sink Vector écrit avec index ou create ; une mise à jour ou une suppression de documents se réécrit à la main.`
         );
     }
   }
@@ -2901,22 +2908,22 @@ function elasticsearchSink(v, s, tplOf) {
     if (path && !path.startsWith('%')) sink.id_key = path.replace(/^\./, '');
     else
       review(
-        'document_id non repris',
-        `« ${s.document_id} » ${path ? 'vient d’une métadonnée' : 'mêle texte et champs'} : calculez-le dans un champ de l’événement par une étape VRL, puis désignez ce champ par id_key.`
+        fr`document_id non repris`,
+        fr`« ${s.document_id} » ${path ? fr`vient d’une métadonnée` : fr`mêle texte et champs`} : calculez-le dans un champ de l’événement par une étape VRL, puis désignez ce champ par id_key.`
       );
   }
   if (s.pipeline !== undefined) {
     if (/%\{/.test(String(s.pipeline)))
       review(
-        'pipeline tiré d’un champ',
-        `« ${s.pipeline} » : le sink Vector prend un nom de pipeline d’ingestion fixe.`
+        fr`pipeline tiré d’un champ`,
+        fr`« ${s.pipeline} » : le sink Vector prend un nom de pipeline d’ingestion fixe.`
       );
     else sink.pipeline = String(s.pipeline);
   }
   if (s.routing !== undefined)
     review(
-      'routing non repris',
-      `« ${s.routing} » : le sink Vector ne choisit pas le shard de destination ; les requêtes qui passent routing doivent s’en passer.`
+      fr`routing non repris`,
+      fr`« ${s.routing} » : le sink Vector ne choisit pas le shard de destination ; les requêtes qui passent routing doivent s’en passer.`
     );
 
   // TLS
@@ -2925,8 +2932,8 @@ function elasticsearchSink(v, s, tplOf) {
   if (cas.length) tls.ca_file = String(cas[0]);
   if (cas.length > 1)
     review(
-      'Plusieurs autorités de certification',
-      `Vector lit un seul fichier : concaténez ${cas.join(', ')} en un seul PEM.`
+      fr`Plusieurs autorités de certification`,
+      fr`Vector lit un seul fichier : concaténez ${cas.join(', ')} en un seul PEM.`
     );
   if (s.ssl_certificate) tls.crt_file = String(s.ssl_certificate);
   if (s.ssl_key) tls.key_file = String(s.ssl_key);
@@ -2937,15 +2944,15 @@ function elasticsearchSink(v, s, tplOf) {
     tls.verify_certificate = false;
     v.note(
       'warn',
-      'Certificat Elasticsearch non vérifié',
-      'Repris du pipeline d’origine : à corriger avant la production.'
+      fr`Certificat Elasticsearch non vérifié`,
+      fr`Repris du pipeline d’origine : à corriger avant la production.`
     );
   }
   if (Object.keys(tls).length) sink.tls = tls;
   if (s.keystore || s.truststore)
     review(
-      'Magasins de certificats Java',
-      'keystore et truststore (JKS, PKCS12) se convertissent en PEM pour Vector : tls.crt_file, tls.key_file, tls.ca_file.'
+      fr`Magasins de certificats Java`,
+      fr`keystore et truststore (JKS, PKCS12) se convertissent en PEM pour Vector : tls.crt_file, tls.key_file, tls.ca_file.`
     );
 
   // Ce que Logstash fait dans Elasticsearch, en dehors de l’écriture
@@ -2963,8 +2970,8 @@ function elasticsearchSink(v, s, tplOf) {
     ].some(k => s[k] !== undefined)
   ) {
     review(
-      'Modèles d’index et ILM',
-      'Logstash installe le modèle d’index et la politique ILM au démarrage ; Vector ne le fait pas. Installez-les une fois avec l’API d’Elasticsearch.'
+      fr`Modèles d’index et ILM`,
+      fr`Logstash installe le modèle d’index et la politique ILM au démarrage ; Vector ne le fait pas. Installez-les une fois avec l’API d’Elasticsearch.`
     );
   }
   const updates = [
@@ -2979,8 +2986,8 @@ function elasticsearchSink(v, s, tplOf) {
   ].filter(k => s[k] !== undefined);
   if (updates.length)
     todo(
-      'Mise à jour de documents non traduite',
-      `${updates.join(', ')} : le sink Vector ajoute des documents, il ne les met pas à jour.`
+      fr`Mise à jour de documents non traduite`,
+      fr`${updates.join(', ')} : le sink Vector ajoute des documents, il ne les met pas à jour.`
     );
   return sink;
 }
@@ -2995,15 +3002,15 @@ function httpSink(v, s) {
   if (format === 'json' || format === 'json_batch')
     v.note(
       'warn',
-      'Sortie http : envoi par lots',
-      `Vector envoie les événements par lots, un JSON par ligne ; Logstash (${format}) ${format === 'json' ? 'envoie un événement par requête' : 'envoie un tableau JSON'}. Vérifiez que le destinataire l’accepte.`
+      fr`Sortie http : envoi par lots`,
+      fr`Vector envoie les événements par lots, un JSON par ligne ; Logstash (${format}) ${format === 'json' ? fr`envoie un événement par requête` : fr`envoie un tableau JSON`}. Vérifiez que le destinataire l’accepte.`
     );
   else {
     v.stats.ko++;
     v.note(
       'err',
-      `Sortie http : format « ${format} » non traduit`,
-      'Seuls json et json_batch ont un équivalent : le corps de la requête est à réécrire.'
+      fr`Sortie http : format « ${format} » non traduit`,
+      fr`Seuls json et json_batch ont un équivalent : le corps de la requête est à réécrire.`
     );
   }
   return sink;
@@ -3034,18 +3041,18 @@ function throttleTransform(v, st, rest) {
   const s = lsSettings(st);
   const ko = why => {
     v.stats.ko++;
-    v.note('err', `Filtre throttle non traduit (ligne ${st.line})`, why);
+    v.note('err', fr`Filtre throttle non traduit (ligne ${st.line})`, why);
     return { threshold: 1, window_secs: 1, __ko: true };
   };
   if (s.before_count !== undefined && +s.before_count !== -1)
     return ko(
-      'before_count marque les premiers événements de chaque tranche : le transform throttle de Vector ne sait que limiter ceux qui dépassent un seuil.'
+      fr`before_count marque les premiers événements de chaque tranche : le transform throttle de Vector ne sait que limiter ceux qui dépassent un seuil.`
     );
   if (s.after_count === undefined || +s.after_count === -1)
-    return ko('throttle sans after_count : rien n’est marqué, aucun équivalent à produire.');
+    return ko(fr`throttle sans after_count : rien n’est marqué, aucun équivalent à produire.`);
   const period = String(s.period === undefined ? '60' : s.period);
   if (/%\{/.test(period))
-    return ko('period calculée pour chaque événement : la fenêtre du transform throttle est fixe.');
+    return ko(fr`period calculée pour chaque événement : la fenêtre du transform throttle est fixe.`);
   const window = parseInt(period, 10) || 60;
   const tags = lsList(s.add_tag).map(String);
   // L’étiquette sert-elle à supprimer ? « if "x" in [tags] { drop {} } » dans la suite du pipeline
@@ -3073,22 +3080,22 @@ function throttleTransform(v, st, rest) {
     v.stats.ko++;
     v.note(
       'err',
-      `Filtre throttle non traduit (ligne ${st.line})`,
-      `Logstash étiquette${tags.length ? ` (${tags.join(', ')})` : ''} les événements au-delà de ${s.after_count} par ${window} s sans les supprimer, et la suite du pipeline les garde. Le transform throttle de Vector les supprimerait : il est proposé ici, à n’activer que si ces événements doivent disparaître.`
+      fr`Filtre throttle non traduit (ligne ${st.line})`,
+      fr`Logstash étiquette${tags.length ? ` (${tags.join(', ')})` : ''} les événements au-delà de ${s.after_count} par ${window} s sans les supprimer, et la suite du pipeline les garde. Le transform throttle de Vector les supprimerait : il est proposé ici, à n’activer que si ces événements doivent disparaître.`
     );
   } else {
     v.stats.approx++;
     v.note(
       'warn',
-      'throttle → transform throttle',
-      `Les événements au-delà de ${out.threshold} par ${window} s${key ? ` et par ${key}` : ''} sont supprimés par Vector, comme le faisait le drop sur l’étiquette ${tags.join(', ')}. Différence : Vector compte sur une fenêtre glissante, à l’heure de traitement, là où Logstash découpe des tranches fixes selon l’horodatage des événements.`
+      fr`throttle → transform throttle`,
+      fr`Les événements au-delà de ${out.threshold} par ${window} s${key ? fr` et par ${key}` : ''} sont supprimés par Vector, comme le faisait le drop sur l’étiquette ${tags.join(', ')}. Différence : Vector compte sur une fenêtre glissante, à l’heure de traitement, là où Logstash découpe des tranches fixes selon l’horodatage des événements.`
     );
   }
   if (s.max_counters !== undefined || s.max_age !== undefined)
     v.note(
       'info',
-      'throttle : max_age, max_counters',
-      'Vector gère seul la mémoire de ses compteurs : ces réglages n’ont pas d’équivalent.'
+      fr`throttle : max_age, max_counters`,
+      fr`Vector gère seul la mémoire de ses compteurs : ces réglages n’ont pas d’équivalent.`
     );
   return out;
 }
@@ -3097,7 +3104,7 @@ export function translateLogstash(src, cfg, opts) {
     return translatePipeline(src, cfg, opts || {});
   } catch (e) {
     // Une construction hors de portée (pile épuisée) ne doit pas devenir une erreur interne du service
-    if (e instanceof RangeError) return { error: 'Pipeline trop imbriqué pour être traduit.' };
+    if (e instanceof RangeError) return { error: fr`Pipeline trop imbriqué pour être traduit.` };
     throw e;
   }
 }
@@ -3132,7 +3139,7 @@ function translatePipeline(src, cfg, opts) {
   const srcList = [];
   ast.input.forEach((st, i) => {
     if (st.k !== 'plugin') {
-      v.note('warn', 'Condition dans input', 'Les conditions de la section input sont ignorées.');
+      v.note('warn', fr`Condition dans input`, fr`Les conditions de la section input sont ignorées.`);
       return;
     }
     const r = buildSource(v, st, cfg, i, used, opts);
@@ -3148,13 +3155,13 @@ function translatePipeline(src, cfg, opts) {
         topics: cfg.kafka.input_topics.length ? cfg.kafka.input_topics : ['logs'],
         decoding: { codec: 'json' },
         __label: 'logs',
-        __detail: 'source par défaut'
+        __detail: fr`source par défaut`
       },
       s: {}
     };
     if (v.ns) r.src.log_namespace = true;
     srcList.push(r);
-    v.note('warn', 'Aucune entrée', 'Une source Kafka par défaut a été ajoutée.');
+    v.note('warn', fr`Aucune entrée`, fr`Une source Kafka par défaut a été ajoutée.`);
   }
   let prev = [];
   for (const r of srcList) {
@@ -3168,17 +3175,17 @@ function translatePipeline(src, cfg, opts) {
     if (r.src.__pipeline) {
       // L’événement arrive déjà décodé ; la finalisation du pipeline expéditeur a écrit @timestamp en texte
       if (cfg.vector.logstash_compat) {
-        g.comment('Événement reçu d’un autre pipeline : @timestamp redevient une date, comme dans Logstash');
+        g.comment(fr`Événement reçu d’un autre pipeline : @timestamp redevient une date, comme dans Logstash`);
         g.open('if is_string(."@timestamp")');
         g.emit('."@timestamp" = parse_timestamp(string!(."@timestamp"), "%+") ?? ."@timestamp"');
         g.close();
       }
     } else if (v.ns && r.src.__plain) {
-      g.comment('Codec plain : le message brut devient le champ message, comme dans Logstash');
+      g.comment(fr`Codec plain : le message brut devient le champ message, comme dans Logstash`);
       g.emit(original ? '. = { "message": ., "event": { "original": . } }' : '. = { "message": . }');
     } else if (v.ns && r.src.__json) {
       // Comme le codec json de Logstash : une ligne invalide est gardée dans message, avec _jsonparsefailure
-      g.comment('Codec json : décodage de la ligne (invalide : gardée dans message, avec _jsonparsefailure)');
+      g.comment(fr`Codec json : décodage de la ligne (invalide : gardée dans message, avec _jsonparsefailure)`);
       g.emit('raw = string(.) ?? ""');
       g.emit('parsed, err = parse_json(raw)');
       g.open('if err == null');
@@ -3190,13 +3197,13 @@ function translatePipeline(src, cfg, opts) {
       g.emit('. = { "message": raw, "tags": ["_jsonparsefailure"] }');
       g.close();
     } else if (v.ns) {
-      g.comment('Garantit un objet à la racine (un JSON scalaire est rangé dans message)');
+      g.comment(fr`Garantit un objet à la racine (un JSON scalaire est rangé dans message)`);
       g.emit(
         original ? '. = object(.) ?? { "message": ., "event": { "original": . } }' : '. = object(.) ?? { "message": . }'
       );
     }
     if (cfg.vector.logstash_compat) {
-      g.comment('Compatibilité Logstash : @timestamp et @version présents sur chaque événement');
+      g.comment(fr`Compatibilité Logstash : @timestamp et @version présents sur chaque événement`);
       g.open('if !exists(."@timestamp")');
       g.emit('."@timestamp" = now()');
       g.close();
@@ -3213,8 +3220,8 @@ function translatePipeline(src, cfg, opts) {
         id: tn,
         kind: 'transform',
         type: 'remap',
-        label: 'Préparation',
-        detail: 'compatibilité Logstash'
+        label: fr`Préparation`,
+        detail: fr`compatibilité Logstash`
       });
       graph.edges.push([r.name, tn]);
       prev.push(tn);
@@ -3236,7 +3243,7 @@ function translatePipeline(src, cfg, opts) {
           kind: 'transform',
           type: 'throttle',
           label: 'throttle',
-          detail: `${t.threshold} par ${t.window_secs} s${t.key_field ? `, par ${t.key_field}` : ''}`
+          detail: fr`${t.threshold} par ${t.window_secs} s${t.key_field ? fr`, par ${t.key_field}` : ''}`
         });
         prev.forEach(x => graph.edges.push([x, tn]));
         prev = [tn];
@@ -3262,7 +3269,7 @@ function translatePipeline(src, cfg, opts) {
       id: tn,
       kind: 'transform',
       type: 'remap',
-      label: st.k === 'plugin' ? st.name : 'si … alors',
+      label: st.k === 'plugin' ? st.name : fr`si … alors`,
       detail: st.k === 'plugin' ? s.id || '' : plugins.join(', '),
       todo: g.todo,
       drop: g.usedAbort
@@ -3276,7 +3283,7 @@ function translatePipeline(src, cfg, opts) {
   if (cfg.vector.logstash_compat) {
     // @timestamp venu du document (codec ou filtre json) : Logstash le convertit, ou range une valeur illisible dans
     // _@timestamp avec _timestampparsefailure et garde l’horodatage d’ingestion
-    fin.comment('@timestamp venu du document : lu comme par Logstash ; illisible, rangé dans _@timestamp');
+    fin.comment(fr`@timestamp venu du document : lu comme par Logstash ; illisible, rangé dans _@timestamp`);
     fin.open('if exists(."@timestamp") && !is_timestamp(."@timestamp")');
     fin.emit('iso = replace(string(."@timestamp") ?? "", ",", ".")');
     fin.emit(`ts = ${isoParse('iso')}`);
@@ -3289,27 +3296,33 @@ function translatePipeline(src, cfg, opts) {
     fin.emit('."@timestamp" = ts');
     fin.close();
     fin.close();
-    fin.comment('Format de date identique à Logstash (millisecondes, UTC)');
+    fin.comment(fr`Format de date identique à Logstash (millisecondes, UTC)`);
     fin.open('if is_timestamp(."@timestamp")');
     fin.emit('."@timestamp" = format_timestamp!(."@timestamp", format: "%Y-%m-%dT%H:%M:%S%.3fZ")');
     fin.close();
   }
   if (!v.ns) {
-    fin.comment('Retire les champs techniques ajoutés par la source Kafka');
+    fin.comment(fr`Retire les champs techniques ajoutés par la source Kafka`);
     fin.emit('del(.source_type)');
     ['_kafka_topic', '_kafka_partition', '_kafka_offset', '_kafka_message_key', '_kafka_headers'].forEach(f =>
       fin.emit(`del(.${f})`)
     );
     v.note(
       'warn',
-      'Champ timestamp',
-      'Sans namespace de logs, Vector ajoute un champ timestamp (horodatage Kafka) qui peut écraser un champ du même nom. Activez log_namespace pour l’éviter.'
+      fr`Champ timestamp`,
+      fr`Sans namespace de logs, Vector ajoute un champ timestamp (horodatage Kafka) qui peut écraser un champ du même nom. Activez log_namespace pour l’éviter.`
     );
   }
   if (fin.hasCode()) {
     const tn = uniq(used, 'logstash_finalize');
     transforms[tn] = { type: 'remap', inputs: prev.slice(), source: fin.code() };
-    graph.nodes.push({ id: tn, kind: 'transform', type: 'remap', label: 'Finalisation', detail: 'format de sortie' });
+    graph.nodes.push({
+      id: tn,
+      kind: 'transform',
+      type: 'remap',
+      label: fr`Finalisation`,
+      detail: fr`format de sortie`
+    });
     prev.forEach(p => graph.edges.push([p, tn]));
     prev = [tn];
   }
@@ -3355,8 +3368,8 @@ function translatePipeline(src, cfg, opts) {
         id: r.pre.name,
         kind: 'transform',
         type: 'remap',
-        label: 'Mise en forme ClickHouse',
-        detail: 'colonnes de la table'
+        label: fr`Mise en forme ClickHouse`,
+        detail: fr`colonnes de la table`
       });
       input.forEach(i => graph.edges.push([i.split('.')[0], r.pre.name]));
       input = [r.pre.name];
@@ -3370,7 +3383,7 @@ function translatePipeline(src, cfg, opts) {
       kind: 'sink',
       type: r.sink.type,
       label,
-      detail: o.conds.length ? 'sous condition' : ''
+      detail: o.conds.length ? fr`sous condition` : ''
     });
     input.forEach(i => graph.edges.push([i.split('.')[0], r.name]));
   }
@@ -3380,17 +3393,17 @@ function translatePipeline(src, cfg, opts) {
       id: routeName,
       kind: 'transform',
       type: 'route',
-      label: 'Routage',
-      detail: `${Object.keys(routes).length} règle${Object.keys(routes).length > 1 ? 's' : ''}`
+      label: fr`Routage`,
+      detail: fr`${Object.keys(routes).length} règle${Object.keys(routes).length > 1 ? 's' : ''}`
     });
     prev.forEach(p => graph.edges.push([p, routeName]));
     v.note(
       'info',
-      'Conditions de sortie → route',
-      'Les if/else de la section output deviennent un transform route ; chaque branche est une condition VRL exclusive.'
+      fr`Conditions de sortie → route`,
+      fr`Les if/else de la section output deviennent un transform route ; chaque branche est une condition VRL exclusive.`
     );
   }
-  if (!Object.keys(sinks).length) v.note('err', 'Aucune sortie', 'Le pipeline n’a pas de sortie traduisible.');
+  if (!Object.keys(sinks).length) v.note('err', fr`Aucune sortie`, fr`Le pipeline n’a pas de sortie traduisible.`);
   // Pipeline d’un ensemble (pipelines.yml) : la configuration est assemblée avec les autres, puis écrite une fois
   if (opts.pipelineIO)
     return {
@@ -3407,17 +3420,17 @@ function translatePipeline(src, cfg, opts) {
     v,
     { sources, transforms, sinks, enrich: v.enrich },
     cfg,
-    'depuis un pipeline Logstash'
+    fr`depuis un pipeline Logstash`
   );
   const order = { err: 0, warn: 1, opt: 2, info: 3 };
   notes.list.sort((a, b) => order[a.level] - order[b.level]);
   const inTopics = srcList.map(r => r.src.__label).join(', ');
   const outLabels = graph.nodes.filter(nd => nd.kind === 'sink').map(nd => nd.label);
   const steps = graph.nodes.filter(
-    nd => nd.kind === 'transform' && nd.type === 'remap' && !['Préparation', 'Finalisation'].includes(nd.label)
+    nd => nd.kind === 'transform' && nd.type === 'remap' && ![fr`Préparation`, fr`Finalisation`].includes(nd.label)
   );
   const group = srcList[0] && srcList[0].src.group_id;
-  const sentenceTxt = `Lit ${inTopics}${group ? ` (groupe ${group})` : ''}, applique ${steps.length} étape${steps.length > 1 ? 's' : ''}${steps.length ? ` (${[...new Set(steps.map(x => x.label))].join(', ')})` : ''}, puis écrit ${outLabels.length > 1 ? `selon des conditions vers ${outLabels.slice(0, -1).join(', ')} ou ${outLabels[outLabels.length - 1]}` : `vers ${outLabels[0] || '—'}`}.`;
+  const sentenceTxt = fr`Lit ${inTopics}${group ? fr` (groupe ${group})` : ''}, applique ${steps.length} étape${steps.length > 1 ? 's' : ''}${steps.length ? ` (${[...new Set(steps.map(x => x.label))].join(', ')})` : ''}, puis écrit ${outLabels.length > 1 ? fr`selon des conditions vers ${outLabels.slice(0, -1).join(', ')} ou ${outLabels[outLabels.length - 1]}` : fr`vers ${outLabels[0] || '—'}`}.`;
   const first = Object.keys(transforms)[0];
   const last = prev[0];
   return {
@@ -3457,23 +3470,23 @@ export function vectorDocument(v, parts, cfg, origin) {
   if (dollar)
     v.note(
       'info',
-      'Symbole $ doublé',
-      'Vector remplace $VAR et ${VAR} par des variables d’environnement dans tout le fichier : les $ du code VRL sont écrits $$ pour rester littéraux.'
+      fr`Symbole $ doublé`,
+      fr`Vector remplace $VAR et \${VAR} par des variables d’environnement dans tout le fichier : les $ du code VRL sont écrits $$ pour rester littéraux.`
     );
   // Depuis Vector 0.57, ce remplacement n’a lieu qu’avec une option explicite : sans elle, ${VAR} reste tel quel et $$ n’est pas ramené à $
   const interpolation = dollar || v.env.size > 0;
   if (interpolation)
     v.note(
       'warn',
-      'Vector 0.57 et suivants : interpolation à activer',
-      'Ce fichier utilise des variables d’environnement ${VAR} ou des $ doublés. Lancez Vector avec --dangerously-allow-env-var-interpolation, ou VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true dans son environnement.'
+      fr`Vector 0.57 et suivants : interpolation à activer`,
+      fr`Ce fichier utilise des variables d’environnement \${VAR} ou des $ doublés. Lancez Vector avec --dangerously-allow-env-var-interpolation, ou VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true dans son environnement.`
     );
   // L’API de Vector n’a pas d’authentification : elle n’écoute que sur la boucle locale, ce qui suffit à « vector top »
   const config = { data_dir: '/var/lib/vector', api: { enabled: true, address: '127.0.0.1:8686' } };
   v.note(
     'info',
-    'API Vector sur la boucle locale',
-    'L’API de Vector (vector top, santé) écoute sur 127.0.0.1:8686 : elle n’a pas d’authentification et ne doit pas être joignable du réseau. Dans un conteneur, pour l’atteindre depuis l’hôte, remplacez l’adresse par 0.0.0.0:8686 et ne publiez le port que sur une interface de confiance.'
+    fr`API Vector sur la boucle locale`,
+    fr`L’API de Vector (vector top, santé) écoute sur 127.0.0.1:8686 : elle n’a pas d’authentification et ne doit pas être joignable du réseau. Dans un conteneur, pour l’atteindre depuis l’hôte, remplacez l’adresse par 0.0.0.0:8686 et ne publiez le port que sur une interface de confiance.`
   );
   if (Object.keys(parts.enrich || {}).length) config.enrichment_tables = parts.enrich;
   config.sources = sources;
@@ -3486,8 +3499,8 @@ export function vectorDocument(v, parts, cfg, origin) {
     const sinkTypes = Object.values(sinks).map(x => x.type);
     const where =
       sinkTypes.length && sinkTypes.every(t => t === 'kafka')
-        ? 'l’écriture dans le topic de sortie'
-        : 'l’écriture par les sorties';
+        ? fr`l’écriture dans le topic de sortie`
+        : fr`l’écriture par les sorties`;
     const ACK = [
       'kafka',
       'logstash',
@@ -3505,30 +3518,35 @@ export function vectorDocument(v, parts, cfg, origin) {
     const without = [...new Set(srcTypes.filter(t => !ACK.includes(t)))];
     const text =
       srcTypes.length && srcTypes.every(t => t === 'kafka')
-        ? `Les offsets Kafka ne sont validés qu’après ${where} : aucun message perdu en cas d’arrêt brutal.`
-        : `Les sources n’accusent réception qu’après ${where}` +
+        ? fr`Les offsets Kafka ne sont validés qu’après ${where} : aucun message perdu en cas d’arrêt brutal.`
+        : fr`Les sources n’accusent réception qu’après ${where}` +
           (without.length
-            ? ` ; ${without.join(', ')} n’ont pas d’accusé de réception et peuvent perdre des événements en cas d’arrêt brutal.`
-            : ' : aucun événement perdu en cas d’arrêt brutal.');
-    v.note('opt', 'Accusés de réception de bout en bout', text);
+            ? fr` ; ${without.join(', ')} n’ont pas d’accusé de réception et peuvent perdre des événements en cas d’arrêt brutal.`
+            : fr` : aucun événement perdu en cas d’arrêt brutal.`);
+    v.note('opt', fr`Accusés de réception de bout en bout`, text);
   }
   if (cfg.vector.shadow_mode)
     v.note(
       'info',
-      'Mode shadow',
-      'Le groupe de consommateurs et les topics de sortie sont suffixés par -shadow : Vector tourne en parallèle de Logstash sans lui prendre de partitions.'
+      fr`Mode shadow`,
+      fr`Le groupe de consommateurs et les topics de sortie sont suffixés par -shadow : Vector tourne en parallèle de Logstash sans lui prendre de partitions.`
     );
   if (v.ns)
     v.note(
       'info',
-      'Namespace de logs',
-      'log_namespace isole les métadonnées Kafka (topic, offset, clé) de la charge utile : les messages écrits restent identiques à ceux de Logstash.'
+      fr`Namespace de logs`,
+      fr`log_namespace isole les métadonnées Kafka (topic, offset, clé) de la charge utile : les messages écrits restent identiques à ceux de Logstash.`
     );
   // Les bases MaxMind lues au démarrage : sans elles, Vector refuse le VRL (error[E401])
   const mmdb = Object.values(parts.enrich || {})
     .filter(t => t && t.type === 'geoip')
     .map(t => t.path);
-  const header = `Configuration Vector générée par Passerelle ${origin}\nVérification complète (VRL compilé) : vector validate --skip-healthchecks <fichier>${interpolation ? '\nVector 0.57 et suivants : lancer avec --dangerously-allow-env-var-interpolation (variables d’environnement, symboles $ doublés)' : ''}${v.env.size ? `\nVariables d’environnement attendues : ${[...v.env].join(', ')}` : ''}${mmdb.length ? `\nBase${mmdb.length > 1 ? 's' : ''} geoip à fournir : ${mmdb.join(', ')} (sans ${mmdb.length > 1 ? 'elles' : 'elle'}, Vector refuse le VRL : error[E401])` : ''}`;
+  const header = fr`Configuration Vector générée par Passerelle ${origin}\nVérification complète (VRL compilé) : vector validate --skip-healthchecks <fichier>${
+    interpolation
+      ? fr`
+Vector 0.57 et suivants : lancer avec --dangerously-allow-env-var-interpolation (variables d’environnement, symboles $ doublés)`
+      : ''
+  }${v.env.size ? fr`\nVariables d’environnement attendues : ${[...v.env].join(', ')}` : ''}${mmdb.length ? fr`\nBase${mmdb.length > 1 ? 's' : ''} geoip à fournir : ${mmdb.join(', ')} (sans ${mmdb.length > 1 ? fr`elles` : fr`elle`}, Vector refuse le VRL : error[E401])` : ''}`;
   const yaml =
     header
       .split('\n')
@@ -3670,7 +3688,7 @@ export function parseYAMLConfig(text) {
       const out = {};
       for (const pair of splitTopArgs(s.slice(1, -1))) {
         const kv = /^('[^']*'|"[^"]*"|[^:]+):\s*(.*)$/.exec(pair.trim());
-        if (!kv) throw new Error(`table en ligne illisible : ${s}`);
+        if (!kv) throw new Error(fr`table en ligne illisible : ${s}`);
         out[scalar(kv[1])] = scalar(kv[2]);
       }
       return out;
@@ -3720,8 +3738,10 @@ export function parseYAMLConfig(text) {
   return block(0);
 }
 export function configToYAML(cfg) {
-  const head =
-    '# Configuration Passerelle — à versionner avec vos pipelines (infrastructure as code)\n# Les secrets restent des variables d’environnement ${…}, résolues au déploiement.\n\n';
+  const head = fr`# Configuration Passerelle — à versionner avec vos pipelines (infrastructure as code)
+# Les secrets restent des variables d’environnement \${…}, résolues au déploiement.
+
+`;
   const out = { version: 1, clickhouse: cfg.clickhouse, kafka: cfg.kafka, vector: cfg.vector };
   // AI help : la section n’est écrite que si elle a été réglée ; un jeton n’y figure jamais en clair
   if (cfg.ai_help && JSON.stringify(cfg.ai_help) !== JSON.stringify(DEFAULT_CONFIG.ai_help)) {

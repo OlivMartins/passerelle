@@ -6,14 +6,15 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fr } from '../i18n/index.js';
 
-export const VERSION = '1.12.2';
+export const VERSION = '1.13.0';
 export function log(level, msg, extra) {
   const line = Object.assign({ ts: new Date().toISOString(), level, msg }, extra || {});
   (level === 'error' || level === 'warn' ? process.stderr : process.stdout).write(JSON.stringify(line) + '\n');
 }
 export function fail(msg, code) {
-  process.stderr.write(`passerelle : ${msg}\n`);
+  process.stderr.write(fr`passerelle : ${msg}\n`);
   process.exit(code || 1);
 }
 export const ENV_REF = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
@@ -33,9 +34,9 @@ export function runProcess(bin, args, env, timeout) {
     execFile(bin, args, { env, timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       if (err && err.code === 'ENOENT')
         return reject(
-          new HttpError(503, `binaire introuvable : ${bin}. Installez Vector ou définissez PASSERELLE_VECTOR_BIN.`)
+          new HttpError(503, fr`binaire introuvable : ${bin}. Installez Vector ou définissez PASSERELLE_VECTOR_BIN.`)
         );
-      if (err && err.killed) return reject(new HttpError(504, 'validation interrompue : délai dépassé'));
+      if (err && err.killed) return reject(new HttpError(504, fr`validation interrompue : délai dépassé`));
       resolve({
         code: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
         stdout: String(stdout),
@@ -55,7 +56,7 @@ export function collect(inputs, exts) {
     try {
       st = fs.statSync(p);
     } catch {
-      fail(`introuvable : ${p}`);
+      fail(fr`introuvable : ${p}`);
     }
     if (st.isDirectory()) {
       if (!explicit && SKIP_DIR.test(path.basename(p))) return;
@@ -73,7 +74,7 @@ export function outDir(dir) {
     fs.mkdirSync(dir, { recursive: true });
   } catch (e) {
     fail(
-      `--out : impossible de créer le dossier ${dir} (${e.code === 'EEXIST' || e.code === 'ENOTDIR' ? 'un fichier porte ce nom' : e.code || e.message})`
+      fr`--out : impossible de créer le dossier ${dir} (${e.code === 'EEXIST' || e.code === 'ENOTDIR' ? fr`un fichier porte ce nom` : e.code || e.message})`
     );
   }
 }
@@ -84,7 +85,7 @@ export function ingestInputs(files) {
     const name = path.basename(f).replace(/\.(ya?ml|json)(\.link)?$/i, '');
     if (!/\.link$/i.test(f)) return { name, text: fs.readFileSync(f, 'utf8') };
     const target = path.resolve(path.dirname(f), fs.readFileSync(f, 'utf8').trim().split(/\s+/)[0] || '');
-    if (!fs.existsSync(target)) fail(`${f} désigne ${target}, introuvable`);
+    if (!fs.existsSync(target)) fail(fr`${f} désigne ${target}, introuvable`);
     return { name, text: fs.readFileSync(target, 'utf8') };
   });
 }

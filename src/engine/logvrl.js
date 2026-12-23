@@ -17,6 +17,7 @@
 import { isObj, makeNotes, oneLine, segName, vq, vraw } from './base.js';
 import { toTOML, toYAML } from './logstash.js';
 import { AIH_ANCHOR, aihHoles } from './aihelp/holes.js';
+import { fr, lazy } from '../i18n/index.js';
 
 /* ---------- Valeurs typées : VRL distingue entier et flottant, JavaScript non ---------- */
 export class LogFloat {
@@ -43,7 +44,7 @@ function jparse(text) {
     while (i < s.length && ' \t\n\r'.includes(s[i])) i++;
   };
   const fail = () => {
-    throw new Error(`JSON invalide (position ${i})`);
+    throw new Error(fr`JSON invalide (position ${i})`);
   };
   function str() {
     let out = '';
@@ -142,21 +143,21 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
  * Chaque forme d’horodatage : l’expression qui la reconnaît (JavaScript), le format strptime de VRL, et ce qu’il faut
  * préparer avant (virgule décimale, année absente). zoned : le texte porte son fuseau ; sinon, celui des options.
  */
-const TS_KINDS = {
+const TS_KINDS = lazy(() => ({
   iso: {
-    label: 'ISO 8601 avec fuseau',
+    label: fr`ISO 8601 avec fuseau`,
     re: /^(\d{4})-(\d{2})-(\d{2})([T ])(\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))?(Z|[+-]\d{2}(?::?\d{2})?)$/,
     fmt: m => `%Y-%m-%d${m[4]}%H:%M:%S%.f%#z`,
     zoned: true
   },
   isoSpaceZone: {
-    label: 'date, heure et décalage séparés',
+    label: fr`date, heure et décalage séparés`,
     re: /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))? ([+-]\d{4})$/,
     fmt: () => '%Y-%m-%d %H:%M:%S%.f %z',
     zoned: true
   },
   isoLocal: {
-    label: 'ISO 8601 sans fuseau',
+    label: fr`ISO 8601 sans fuseau`,
     re: /^(\d{4})-(\d{2})-(\d{2})([T ])(\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))?$/,
     fmt: m => `%Y-%m-%d${m[4]}%H:%M:%S%.f`
   },
@@ -177,25 +178,25 @@ const TS_KINDS = {
     fmt: () => '%Y.%m.%d %H:%M:%S%.f'
   },
   ctime: {
-    label: 'format ctime (Apache)',
+    label: fr`format ctime (Apache)`,
     re: /^[A-Z][a-z]{2} ([A-Z][a-z]{2}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2})(?:\.(\d+))? (\d{4})$/,
     fmt: () => '%a %b %e %H:%M:%S%.f %Y'
   },
   bsd: {
-    label: 'syslog BSD, sans année',
+    label: fr`syslog BSD, sans année`,
     re: /^([A-Z][a-z]{2}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2})$/,
     fmt: () => '%Y %b %e %H:%M:%S',
     yearless: true
   },
   klog: {
-    label: 'klog, sans année',
+    label: fr`klog, sans année`,
     re: /^(\d{2})(\d{2}) (\d{2}):(\d{2}):(\d{2})\.(\d+)$/,
     fmt: () => '%Y %m%d %H:%M:%S%.f',
     yearless: true
   },
-  epochDec: { label: 'secondes Unix (texte)', re: /^(\d{9,11})(?:\.(\d{1,9}))?$/, fmt: () => '%s%.f', zoned: true },
-  epochMicro: { label: 'microsecondes Unix (texte)', re: /^(\d{15,17})$/, zoned: true }
-};
+  epochDec: { label: fr`secondes Unix (texte)`, re: /^(\d{9,11})(?:\.(\d{1,9}))?$/, fmt: () => '%s%.f', zoned: true },
+  epochMicro: { label: fr`microsecondes Unix (texte)`, re: /^(\d{15,17})$/, zoned: true }
+}));
 // Parties d’un horodatage, dans l’ordre : année, mois, jour, heure, minute, seconde, fraction, décalage
 function tsParts(kind, s) {
   const m = TS_KINDS[kind].re.exec(s);
@@ -499,6 +500,7 @@ const deepMerge = (a, b) => {
   }
   return a;
 };
+// Des valeurs, pas des textes : la page les traduit à l’affichage
 const typeName = v =>
   v instanceof LogTime
     ? 'horodatage'
@@ -542,10 +544,10 @@ const EXC_RE = String.raw`(?m)^(?:Caused by: )?(?P<type>(?:[A-Za-z_$][\w$]*\.)*[
  *   epochDur            durée en secondes : event.duration (ECS) en nanosecondes
  * Une opération vise un rôle de PLACES, ou un emplacement propre [OpenTelemetry, ECS].
  */
-export const LOG_FORMATS = [
+export const LOG_FORMATS = lazy(() => [
   {
     id: 'auditd',
-    label: 'Linux auditd (audit.log)',
+    label: fr`Linux auditd (audit.log)`,
     family: 'linux',
     re: String.raw`^type=(?P<type>\S+) msg=audit\((?P<epoch>\d+\.\d+):(?P<serial>\d+)\): ?(?P<kv>[\s\S]*)\z`,
     ops: [
@@ -557,7 +559,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'syslog5424',
-    label: 'Syslog RFC 5424',
+    label: fr`Syslog RFC 5424`,
     family: 'linux',
     native: 'parse_syslog',
     re: String.raw`^<(?P<pri>\d{1,3})>(?P<version>\d{1,2}) (?P<time>\S+) (?P<host>\S+) (?P<app>\S+) (?P<procid>\S+) (?P<msgid>\S+) (?P<sd>-|(?:\[(?:[^\]"\\]|"(?:[^"\\]|\\.)*"|\\.)*\])+)(?: (?P<msg>[\s\S]*))?\z`,
@@ -575,7 +577,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'syslog3164',
-    label: 'Syslog BSD (/var/log/messages, syslog, auth.log, kern.log)',
+    label: fr`Syslog BSD (/var/log/messages, syslog, auth.log, kern.log)`,
     family: 'linux',
     native: 'parse_syslog',
     re: String.raw`^(?:<(?P<pri>\d{1,3})>)?(?P<time>[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}) (?P<host>\S+) (?P<app>[^\s\[:]+)(?:\[(?P<pid>\d+)\])?: +(?P<msg>[\s\S]*)\z`,
@@ -590,7 +592,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'syslogIso',
-    label: 'Syslog horodaté ISO 8601 (rsyslog, journalctl -o short-iso)',
+    label: fr`Syslog horodaté ISO 8601 (rsyslog, journalctl -o short-iso)`,
     family: 'linux',
     re: String.raw`^(?:<(?P<pri>\d{1,3})>)?(?P<time>${RX.isoZ}) (?P<host>\S+) (?P<app>[^\s\[:]+)(?:\[(?P<pid>\d+)\])?: +(?P<msg>[\s\S]*)\z`,
     ops: [
@@ -604,7 +606,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'dmesg',
-    label: 'Noyau Linux (dmesg)',
+    label: fr`Noyau Linux (dmesg)`,
     family: 'linux',
     re: String.raw`^\[ *(?P<uptime>\d+\.\d+)\] (?P<msg>[\s\S]*)\z`,
     ops: [
@@ -614,9 +616,9 @@ export const LOG_FORMATS = [
   },
   {
     id: 'combined',
-    label: 'Journal d’accès HTTP (combined ou common : nginx, Apache)',
+    label: fr`Journal d’accès HTTP (combined ou common : nginx, Apache)`,
     family: 'web',
-    native: 'parse_nginx_log ou parse_apache_log',
+    native: fr`parse_nginx_log ou parse_apache_log`,
     re: String.raw`^(?P<client>\S+) (?P<ident>\S+) (?P<user>\S+) \[(?P<time>[^\]]+)\] "(?:(?P<method>[A-Z]+) (?P<path>[^\s?"]*)(?:\?(?P<query>[^\s"]*))?(?: (?P<protocol>[A-Za-z]+)/(?P<pver>[0-9.]+))?|(?P<request>${RX.quoted}))" (?P<status>\d{3}) (?P<bytes>\d+|-)(?: "(?P<referrer>${RX.quoted})" "(?P<agent>${RX.quoted})"(?: "(?P<xff>${RX.quoted})")?)?(?: (?P<duration>\d+\.\d+))?\z`,
     ops: [
       { k: 'str', g: 'client', to: 'client_ip' },
@@ -638,7 +640,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'nginxError',
-    label: 'Journal d’erreurs nginx',
+    label: fr`Journal d’erreurs nginx`,
     family: 'web',
     re: String.raw`^(?P<time>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(?P<level>[a-z]+)\] (?P<pid>\d+)#(?P<tid>\d+): (?:\*(?P<cid>\d+) )?(?P<msg>[\s\S]*?)(?:, client: (?P<client>[^,]+))?(?:, server: (?P<server>[^,]*))?(?:, request: "(?P<method>[A-Z]+) (?P<path>[^\s?"]*)(?:\?(?P<query>[^\s"]*))? (?P<protocol>[A-Za-z]+)/(?P<pver>[0-9.]+)")?(?:, upstream: "(?P<upstream>[^"]*)")?(?:, host: "(?P<host>[^"]*)")?(?:, referrer: "(?P<referrer>[^"]*)")?\z`,
     ops: [
@@ -662,7 +664,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'apacheError',
-    label: 'Journal d’erreurs Apache httpd',
+    label: fr`Journal d’erreurs Apache httpd`,
     family: 'web',
     re: String.raw`^\[(?P<time>[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}(?:\.\d+)? \d{4})\] \[(?:(?P<module>[^:\]]+):)?(?P<level>[a-z]+\d?)\](?: \[pid (?P<pid>\d+)(?::tid (?P<tid>\d+))?\])?(?: \[client (?P<client>[^\]]+?)(?::(?P<cport>\d+))?\])? (?:(?P<code>AH\d{5}): )?(?P<msg>[\s\S]*)\z`,
     ops: [
@@ -679,7 +681,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'springBoot',
-    label: 'Java Spring Boot (format par défaut)',
+    label: fr`Java Spring Boot (format par défaut)`,
     family: 'app',
     multiline: true,
     re: String.raw`^(?P<time>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}[.,]\d+(?:Z|[+-]\d{2}:?\d{2})?) +(?P<level>TRACE|DEBUG|INFO|WARN|ERROR|FATAL) +(?P<pid>\d+) +--- +(?:\[(?P<app>[^\]]*)\] +)?\[ *(?P<thread>[^\]]*?) *\] +(?P<logger>\S+) +: (?P<msg>[\s\S]*)\z`,
@@ -695,7 +697,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'javaThreadFirst',
-    label: 'Java Logback ou Log4j 2 (date [thread] NIVEAU logger - message)',
+    label: fr`Java Logback ou Log4j 2 (date [thread] NIVEAU logger - message)`,
     family: 'app',
     multiline: true,
     re: String.raw`^(?P<time>${RX.isoAny}) +\[(?P<thread>[^\]]+)\] +(?P<level>${RX.javaLevel}) +(?P<logger>\S+) +- (?P<msg>[\s\S]*)\z`,
@@ -709,7 +711,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'javaLevelFirst',
-    label: 'Java Log4j 2 ou Logback (date NIVEAU [thread] logger - message)',
+    label: fr`Java Log4j 2 ou Logback (date NIVEAU [thread] logger - message)`,
     family: 'app',
     multiline: true,
     re: String.raw`^(?P<time>${RX.isoAny}) +(?P<level>${RX.javaLevel}) +\[(?P<thread>[^\]]+)\] +(?P<logger>\S+?)(?: +-|:) (?P<msg>[\s\S]*)\z`,
@@ -723,7 +725,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'kafka',
-    label: 'Apache Kafka (log4j : [date] NIVEAU message (classe))',
+    label: fr`Apache Kafka (log4j : [date] NIVEAU message (classe))`,
     family: 'app',
     multiline: true,
     re: String.raw`^\[(?P<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3})\] (?P<level>TRACE|DEBUG|INFO|WARN|ERROR|FATAL) (?:\[(?P<component>[^\]]+)\] )?(?P<msg>[^\n]*?)(?: \((?P<logger>[^()\s]+)\))?(?P<stack>\n[\s\S]*)?\z`,
@@ -737,7 +739,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'elasticsearchText',
-    label: 'Elasticsearch, journal texte (versions 7 et antérieures)',
+    label: fr`Elasticsearch, journal texte (versions 7 et antérieures)`,
     family: 'app',
     multiline: true,
     re: String.raw`^\[(?P<time>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2},\d{3}(?:Z|[+-]\d{2}:?\d{2})?)\]\[(?P<level>[A-Z]+) *\]\[(?P<logger>[^\]]*?) *\] (?:\[(?P<node>[^\]]+)\] )?(?P<msg>[\s\S]*)\z`,
@@ -751,7 +753,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'clickhouse',
-    label: 'ClickHouse, journal du serveur (texte)',
+    label: fr`ClickHouse, journal du serveur (texte)`,
     family: 'app',
     multiline: true,
     re: String.raw`^(?P<time>\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}:\d{2}\.\d+) \[ *(?P<tid>\d+) *\] \{(?P<qid>[^}]*)\} <(?P<level>[A-Za-z]+)> (?P<logger>[^:]*?): (?P<msg>[\s\S]*)\z`,
@@ -780,7 +782,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'otelZap',
-    label: 'Go zap, format console (collecteur OpenTelemetry…)',
+    label: fr`Go zap, format console (collecteur OpenTelemetry…)`,
     family: 'app',
     re: String.raw`^(?P<time>${RX.isoZ})\t(?P<level>[a-zA-Z]+)\t(?:(?P<caller>[^\t]+:\d+)\t)?(?P<msg>[^\t]*)(?:\t(?P<fields>\{[\s\S]*\}))?\z`,
     ops: [
@@ -793,7 +795,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'pythonDash',
-    label: 'Python logging (date - logger - NIVEAU - message)',
+    label: fr`Python logging (date - logger - NIVEAU - message)`,
     family: 'app',
     multiline: true,
     re: String.raw`^(?P<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) - (?P<logger>\S+) - (?P<level>DEBUG|INFO|WARNING|ERROR|CRITICAL|NOTSET) - (?P<msg>[\s\S]*)\z`,
@@ -806,7 +808,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'pythonBasic',
-    label: 'Python logging, basicConfig (NIVEAU:logger:message)',
+    label: fr`Python logging, basicConfig (NIVEAU:logger:message)`,
     family: 'app',
     multiline: true,
     re: String.raw`^(?P<level>DEBUG|INFO|WARNING|ERROR|CRITICAL):(?P<logger>[^:\s]+):(?P<msg>[\s\S]*)\z`,
@@ -818,7 +820,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'gunicorn',
-    label: 'Python Gunicorn',
+    label: fr`Python Gunicorn`,
     family: 'app',
     multiline: true,
     re: String.raw`^\[(?P<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d{4})\] \[(?P<pid>\d+)\] \[(?P<level>[A-Z]+)\] (?P<msg>[\s\S]*)\z`,
@@ -831,7 +833,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'klog',
-    label: 'Go klog ou glog (Kubernetes)',
+    label: fr`Go klog ou glog (Kubernetes)`,
     family: 'app',
     native: 'parse_klog',
     multiline: true,
@@ -847,7 +849,7 @@ export const LOG_FORMATS = [
   },
   {
     id: 'goStd',
-    label: 'Go, paquet log standard',
+    label: fr`Go, paquet log standard`,
     family: 'app',
     multiline: true,
     re: String.raw`^(?P<time>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?) (?:(?P<file>[^\s:]+\.go):(?P<line>\d+): )?(?P<msg>[\s\S]*)\z`,
@@ -858,22 +860,24 @@ export const LOG_FORMATS = [
       { k: 'msg', g: 'msg' }
     ]
   }
-];
+]);
 const FORMAT_IDS = ['json', 'logfmt', ...LOG_FORMATS.map(f => f.id), 'generic'];
-export const LOG_FORMAT_LABELS = Object.assign(
-  {
-    json: 'JSON (un objet par ligne)',
-    logfmt: 'logfmt (clé=valeur)',
-    generic: 'Format générique (horodatage, niveau, message)'
-  },
-  Object.fromEntries(LOG_FORMATS.map(f => [f.id, f.label]))
+export const LOG_FORMAT_LABELS = lazy(() =>
+  Object.assign(
+    {
+      json: fr`JSON (un objet par ligne)`,
+      logfmt: fr`logfmt (clé=valeur)`,
+      generic: fr`Format générique (horodatage, niveau, message)`
+    },
+    Object.fromEntries(LOG_FORMATS.map(f => [f.id, f.label]))
+  )
 );
 const jsRe = (src, flags) => new RegExp(src.replace(/\(\?P</g, '(?<').replace(/\\z/g, '$'), flags || '');
 
 /* ---------- Enrichissements du message (selon l’échantillon) ---------- */
-const ENRICH = {
+const ENRICH = lazy(() => ({
   sshd: {
-    label: 'connexions SSH (sshd)',
+    label: fr`connexions SSH (sshd)`,
     app: 'sshd',
     re: String.raw`^(?:(?P<outcome>Accepted|Failed) (?P<method>[\w-]+) for (?:invalid user )?|Invalid user )(?P<user>\S+) from (?P<ip>\S+)(?: port (?P<port>\d+))?`,
     ops: [
@@ -885,7 +889,7 @@ const ENRICH = {
     ]
   },
   sudo: {
-    label: 'commandes sudo',
+    label: fr`commandes sudo`,
     app: 'sudo',
     re: String.raw`^\s*(?P<user>\S+) : (?:[A-Z]+=[^;]* ; )*?TTY=(?P<tty>\S+) ; PWD=(?P<pwd>[^;]+?) ; USER=(?P<runas>\S+) ;(?: [A-Z]+=[^;]* ;)* COMMAND=(?P<cmd>.+)`,
     ops: [
@@ -897,7 +901,7 @@ const ENRICH = {
     ]
   },
   kernel: {
-    label: 'horloge du noyau ([secondes depuis le démarrage])',
+    label: fr`horloge du noyau ([secondes depuis le démarrage])`,
     app: 'kernel',
     re: String.raw`^\[ *(?P<uptime>\d+\.\d+)\] (?P<rest>[\s\S]*)\z`,
     ops: [
@@ -906,14 +910,14 @@ const ENRICH = {
     ]
   },
   klogStructured: {
-    label: 'klog structuré ("message" clé=valeur…)',
+    label: fr`klog structuré ("message" clé=valeur…)`,
     re: String.raw`^"(?P<m>(?:[^"\\]|\\.)*)"(?: (?P<kv>[\s\S]+))?\z`,
     ops: [
       { k: 'jsonstr', g: 'm' },
       { k: 'kv', g: 'kv', opt: true, prefix: ['', 'labels.'] }
     ]
   }
-};
+}));
 
 /* ---------- Clés reconnues dans un objet (JSON, logfmt) ---------- */
 const KEYED = [
@@ -955,19 +959,19 @@ const KEYED = [
 ];
 
 // Origine probable d’un journal JSON, d’après ses clés (aplaties) : seulement pour le nommer
-const JSON_PROFILES = [
+const JSON_PROFILES = lazy(() => [
   ['journald (journalctl -o json)', k => k.has('__REALTIME_TIMESTAMP') && k.has('MESSAGE')],
-  ['Docker (pilote json-file)', k => k.has('log') && k.has('stream') && k.has('time')],
+  [fr`Docker (pilote json-file)`, k => k.has('log') && k.has('stream') && k.has('time')],
   ['HashiCorp hclog (Nomad, Vault, Consul en -log-json)', k => k.has('@level') && k.has('@message')],
-  ['audit de Vault', k => k.has('type') && k.has('request.path') && k.has('time')],
-  ['Elasticsearch 8 et ECS', k => k.has('@timestamp') && k.has('log.level') && k.has('ecs.version')],
-  ['ClickHouse (format JSON du serveur)', k => k.has('date_time') && k.has('logger_name') && k.has('query_id')],
+  [fr`audit de Vault`, k => k.has('type') && k.has('request.path') && k.has('time')],
+  [fr`Elasticsearch 8 et ECS`, k => k.has('@timestamp') && k.has('log.level') && k.has('ecs.version')],
+  [fr`ClickHouse (format JSON du serveur)`, k => k.has('date_time') && k.has('logger_name') && k.has('query_id')],
   ['Go zap', k => k.has('ts') && k.has('msg') && k.has('level') && (k.has('caller') || k.has('logger'))],
-  ['Node.js pino ou bunyan', k => k.has('msg') && k.has('pid') && k.has('hostname') && k.has('time')],
-  ['Logback (logstash-logback-encoder)', k => k.has('@timestamp') && k.has('logger_name') && k.has('thread_name')],
-  ['Python (python-json-logger)', k => k.has('levelname') && k.has('name')],
+  [fr`Node.js pino ou bunyan`, k => k.has('msg') && k.has('pid') && k.has('hostname') && k.has('time')],
+  [fr`Logback (logstash-logback-encoder)`, k => k.has('@timestamp') && k.has('logger_name') && k.has('thread_name')],
+  [fr`Python (python-json-logger)`, k => k.has('levelname') && k.has('name')],
   ['Go slog', k => k.has('time') && k.has('level') && k.has('msg')]
-];
+]);
 function jsonLabel(objs) {
   const keys = new Set(objs.flatMap(o => Object.keys(flattenObj(o))));
   const hit = JSON_PROFILES.find(([, t]) => t(keys));
@@ -1122,14 +1126,14 @@ function resolveOps(ops, events, ctx) {
       if (kinds.length > 1 && kinds.every(Boolean))
         ctx.notes.add(
           'warn',
-          'Plusieurs formes d’horodatage',
-          `L’échantillon mêle plusieurs écritures de la date (${kinds.map(k => TS_KINDS[k].label).join(', ')}) : seule la première est lue (${TS_KINDS[o.kind].label}).`
+          fr`Plusieurs formes d’horodatage`,
+          fr`L’échantillon mêle plusieurs écritures de la date (${kinds.map(k => TS_KINDS[k].label).join(', ')}) : seule la première est lue (${TS_KINDS[o.kind].label}).`
         );
       if (!o.kind && present.length)
         ctx.notes.add(
           'err',
-          'Horodatage non reconnu',
-          `« ${present[0]} » n’est pas une forme de date que Passerelle sait lire : le champ timestamp garde l’heure d’arrivée dans Vector. Ajoutez parse_timestamp avec le bon format strptime.`
+          fr`Horodatage non reconnu`,
+          fr`« ${present[0]} » n’est pas une forme de date que Passerelle sait lire : le champ timestamp garde l’heure d’arrivée dans Vector. Ajoutez parse_timestamp avec le bon format strptime.`
         );
     }
     if (o.k === 'msg') {
@@ -1244,7 +1248,7 @@ function emitOp(G, op, src) {
       G.line(`${vrlPath(G.place('message'))} = parse_json("\\"" + ${strOf(ref)} + "\\"") ?? ${ref}`);
       return;
     default:
-      throw new Error(`opération inconnue ${op.k}`);
+      throw new Error(fr`opération inconnue ${op.k}`);
   }
 }
 // Un objet de paires rangé dans les attributs (OpenTelemetry) ou sous un préfixe (ECS, ou attributs préfixés)
@@ -1272,7 +1276,7 @@ function emitTime(G, op, ref) {
     G.line(`${h}, ${e} = parse_timestamp(annee + " " + ${val}, ${vq(k.fmt([]))}${zone})`);
     G.block(`if ${e} == null && to_unix_timestamp(${h}) > to_unix_timestamp(now()) + 86400`, () => {
       G.line(
-        '# Date à plus d’un jour dans le futur : elle est de l’année précédente (journal de décembre lu en janvier)'
+        fr`# Date à plus d’un jour dans le futur : elle est de l’année précédente (journal de décembre lu en janvier)`
       );
       G.line(
         `${h} = parse_timestamp(to_string((to_int(annee) ?? 0) - 1) + " " + ${val}, ${vq(k.fmt([]))}${zone}) ?? ${h}`
@@ -1333,7 +1337,7 @@ function emitMessage(G, op, ref, src) {
     const en = ENRICH[id];
     const cond = en.app && op.app ? `${groupRef(src, op.app)} == ${vq(en.app)}` : '';
     const [c, ce] = G.pair('detail', 'detail_erreur');
-    G.line(`# Enrichissement : ${en.label}`);
+    G.line(fr`# Enrichissement : ${en.label}`);
     const body = () => {
       G.line(`${c}, ${ce} = parse_regex(${m}, ${vraw(en.re, 'r')})`);
       G.block(`if ${ce} == null`, () => {
@@ -1534,8 +1538,8 @@ function keyedPlan(objs, family, notes) {
   if (!plan.some(p => p.role === 'time'))
     notes.add(
       'warn',
-      'Pas d’horodatage reconnu',
-      `Aucune clé de l’objet ${family === 'logfmt' ? 'logfmt' : 'JSON'} ne porte une date lisible : le champ timestamp garde l’heure d’arrivée dans Vector.`
+      fr`Pas d’horodatage reconnu`,
+      fr`Aucune clé de l’objet ${family === 'logfmt' ? 'logfmt' : 'JSON'} ne porte une date lisible : le champ timestamp garde l’heure d’arrivée dans Vector.`
     );
   return plan;
 }
@@ -1544,7 +1548,7 @@ function emitKeyed(G, plan, v) {
   for (const it of plan) {
     const ref = fieldRef(v, it.key);
     G.line(
-      `# ${it.role === 'time' ? 'Horodatage' : it.role === 'level' ? 'Niveau' : it.role === 'message' ? 'Message' : 'Rôle ' + it.role} : clé ${JSON.stringify(it.key)}`
+      fr`# ${it.role === 'time' ? fr`Horodatage` : it.role === 'level' ? fr`Niveau` : it.role === 'message' ? 'Message' : fr`Rôle ` + it.role} : clé ${JSON.stringify(it.key)}`
     );
     G.block(`if exists(${ref})`, () => {
       if (it.role === 'time') {
@@ -1642,15 +1646,15 @@ function applyKeyed(P, ev, plan, obj) {
 
 /* ---------- Programme complet ---------- */
 function header(G, fmt, stats) {
-  G.line(`# Passerelle — analyse des lignes au format « ${fmt.label} »`);
+  G.line(fr`# Passerelle — analyse des lignes au format « ${fmt.label} »`);
   G.line(
-    `# Écrit à partir d’un échantillon de ${stats.total} événement${stats.total > 1 ? 's' : ''} (${stats.ok} reconnu${stats.ok > 1 ? 's' : ''}). Convention : ${CONVENTIONS[G.conv]}.`
+    fr`# Écrit à partir d’un échantillon de ${stats.total} événement${stats.total > 1 ? 's' : ''} (${stats.ok} reconnu${stats.ok > 1 ? 's' : ''}). Convention : ${CONVENTIONS[G.conv]}.`
   );
   if (G.conv === 'otel')
     G.line(
-      '# Forme des événements de la source opentelemetry de Vector : .message (corps), .attributes, .resources, .severity_text.'
+      fr`# Forme des événements de la source opentelemetry de Vector : .message (corps), .attributes, .resources, .severity_text.`
     );
-  if (fmt.id !== 'none') G.line('ligne = string(.message) ?? ""');
+  if (fmt.id !== 'none') G.line(`ligne = string(.message) ?? ""`);
   if (G.conv === 'otel') {
     G.line('.attributes = object(.attributes) ?? {}');
     G.line('.resources = object(.resources) ?? {}');
@@ -1666,7 +1670,7 @@ function failure(G, what) {
   if (G.failAt === undefined) G.failAt = G.lines.length;
 }
 // L’ancre du trou vrl.parse : un bloc proposé la remplace ; s’il lit la ligne, il efface la marque d’échec
-const PARSE_ANCHOR = id => `# À REPRENDRE : lignes non reconnues — ${AIH_ANCHOR} ${id}`;
+const PARSE_ANCHOR = id => fr`# À REPRENDRE : lignes non reconnues — ${AIH_ANCHOR} ${id}`;
 // Le format a-t-il un message distinct de la ligne ? (les objets en ont un, un journal d’accès non)
 const hasMessage = fmt => fmt.id === 'json' || fmt.id === 'logfmt' || (fmt.ops || []).some(o => o.k === 'msg');
 function keepOriginal(G, fmt) {
@@ -1678,9 +1682,9 @@ function keepOriginal(G, fmt) {
 
 function buildRegexProgram(G, fmt, ops) {
   G.line(`champs, erreur = parse_regex(ligne, ${vraw(fmt.re, 'r')})`);
-  G.line('if erreur != null {');
+  G.line(`if erreur != null {`);
   G.ind++;
-  failure(G, `ligne non reconnue : format « ${fmt.label} » attendu`);
+  failure(G, fr`ligne non reconnue : format « ${fmt.label} » attendu`);
   G.ind--;
   G.line('} else {');
   G.ind++;
@@ -1691,27 +1695,30 @@ function buildRegexProgram(G, fmt, ops) {
 }
 function buildKeyedProgram(G, fmt, plan) {
   if (fmt.id === 'json') {
-    G.line('objet, erreur = parse_json(ligne)');
-    G.line('if erreur != null || !is_object(objet) {');
+    G.line(`objet, erreur = parse_json(ligne)`);
+    G.line(`if erreur != null || !is_object(objet) {`);
   } else {
-    G.line('objet, erreur = parse_logfmt(ligne)');
-    G.line('if erreur != null {');
+    G.line(`objet, erreur = parse_logfmt(ligne)`);
+    G.line(`if erreur != null {`);
   }
   G.ind++;
-  failure(G, `ligne non reconnue : ${fmt.id === 'json' ? 'un objet JSON' : 'des paires clé=valeur (logfmt)'} attendu`);
+  failure(
+    G,
+    fr`ligne non reconnue : ${fmt.id === 'json' ? fr`un objet JSON` : fr`des paires clé=valeur (logfmt)`} attendu`
+  );
   G.ind--;
   G.line('} else {');
   G.ind++;
   keepOriginal(G, fmt);
-  G.line(fmt.id === 'json' ? 'champs = flatten(object!(objet))' : 'champs = objet');
+  G.line(fmt.id === 'json' ? `champs = flatten(object!(objet))` : `champs = objet`);
   emitKeyed(G, plan, 'champs');
   G.line(
     G.conv === 'otel'
-      ? '# Les autres clés deviennent des attributs'
-      : '# Les autres clés sont recopiées à la racine de l’événement'
+      ? fr`# Les autres clés deviennent des attributs`
+      : fr`# Les autres clés sont recopiées à la racine de l’événement`
   );
-  if (G.conv === 'otel') G.line('.attributes = merge(.attributes, champs)');
-  else G.line('. = merge(., unflatten(champs), deep: true)');
+  if (G.conv === 'otel') G.line(`.attributes = merge(.attributes, champs)`);
+  else G.line(`. = merge(., unflatten(champs), deep: true)`);
   G.ind--;
   G.line('}');
 }
@@ -1738,7 +1745,9 @@ function predict(P, fmt, ops, plan, e) {
   if (plan) {
     const obj = e.obj;
     if (!obj) {
-      fail(`ligne non reconnue : ${fmt.id === 'json' ? 'un objet JSON' : 'des paires clé=valeur (logfmt)'} attendu`);
+      fail(
+        fr`ligne non reconnue : ${fmt.id === 'json' ? fr`un objet JSON` : fr`des paires clé=valeur (logfmt)`} attendu`
+      );
       return ev;
     }
     keep();
@@ -1749,7 +1758,7 @@ function predict(P, fmt, ops, plan, e) {
     return ev;
   }
   if (!e.caps) {
-    fail(`ligne non reconnue : format « ${fmt.label} » attendu`);
+    fail(fr`ligne non reconnue : format « ${fmt.label} » attendu`);
     return ev;
   }
   keep();
@@ -1949,16 +1958,16 @@ export function logToVRL(text, cfg, options) {
     { convention: 'otel', timezone: 'UTC', format: 'auto', keepOriginal: true },
     options || {}
   );
-  if (!CONVENTIONS[opts.convention]) return { error: `convention inconnue « ${opts.convention} » (otel ou ecs)` };
+  if (!CONVENTIONS[opts.convention]) return { error: fr`convention inconnue « ${opts.convention} » (otel ou ecs)` };
   if (opts.format !== 'auto' && !FORMAT_IDS.includes(opts.format))
-    return { error: `format inconnu « ${opts.format} » (${FORMAT_IDS.join(', ')})` };
-  if (!validZone(opts.timezone)) return { error: `fuseau inconnu « ${opts.timezone} »` };
+    return { error: fr`format inconnu « ${opts.format} » (${FORMAT_IDS.join(', ')})` };
+  if (!validZone(opts.timezone)) return { error: fr`fuseau inconnu « ${opts.timezone} »` };
   const all = splitLines(text);
   if (!all.length) return { empty: true };
   const notes = makeNotes();
   const lines = all.slice(0, MAX_LINES);
   if (all.length > MAX_LINES)
-    notes.add('info', 'Échantillon tronqué', `Seules les ${MAX_LINES} premières lignes sont analysées.`);
+    notes.add('info', fr`Échantillon tronqué`, fr`Seules les ${MAX_LINES} premières lignes sont analysées.`);
   const name =
     String(opts.name || 'journal')
       .replace(/^.*[\\/]/, '')
@@ -1979,14 +1988,14 @@ export function logToVRL(text, cfg, options) {
   let ops = [];
   if (!best) {
     // Rien de reconnu : le message reste tel quel, à reprendre
-    fmt = { id: 'none', label: 'non reconnu', family: 'none', ops: [] };
+    fmt = { id: 'none', label: fr`non reconnu`, family: 'none', ops: [] };
     events = lines.map(l => ({ text: l, caps: null }));
     notes.add(
       'err',
-      'Format non reconnu',
+      fr`Format non reconnu`,
       opts.format !== 'auto'
-        ? `Aucune ligne ne correspond au format « ${LOG_FORMAT_LABELS[opts.format]} ». Essayez la détection automatique.`
-        : 'Aucun format connu ne correspond à ces lignes : ni JSON, ni logfmt, ni un journal reconnu, ni un horodatage en tête. Le pipeline garde le message tel quel ; écrivez l’expression avec parse_regex ou parse_grok.'
+        ? fr`Aucune ligne ne correspond au format « ${LOG_FORMAT_LABELS[opts.format]} ». Essayez la détection automatique.`
+        : fr`Aucun format connu ne correspond à ces lignes : ni JSON, ni logfmt, ni un journal reconnu, ni un horodatage en tête. Le pipeline garde le message tel quel ; écrivez l’expression avec parse_regex ou parse_grok.`
     );
   } else {
     fmt = best.fmt;
@@ -2027,13 +2036,13 @@ export function logToVRL(text, cfg, options) {
     body.ind = 0;
     buildRegexProgram(body, fmt, ops);
     if (body.yearHelper) {
-      G.line('# Le journal ne donne pas l’année : celle du jour, ou la précédente pour une date dans le futur');
+      G.line(fr`# Le journal ne donne pas l’année : celle du jour, ou la précédente pour une date dans le futur`);
       G.line('annee = format_timestamp!(now(), "%Y", timezone: "UTC")');
     }
     G.lines.push(...body.lines);
   } else {
-    G.line('# Format non reconnu : la ligne reste dans .message. À compléter avec parse_regex ou parse_grok.');
-    failure(G, 'format non reconnu par Passerelle');
+    G.line(fr`# Format non reconnu : la ligne reste dans .message. À compléter avec parse_regex ou parse_grok.`);
+    failure(G, fr`format non reconnu par Passerelle`);
   }
   // Aucun format ne lit le journal (« à reprendre ») : l’ancre du trou vrl.parse suit la marque d’échec
   if (fmt.id === 'none' && G.failAt !== undefined) {
@@ -2067,7 +2076,7 @@ export function logToVRL(text, cfg, options) {
   const miss = predicted.find(p => !p.ok);
   if (miss) chosen.push(miss);
   const tests = chosen.map(p => ({
-    name: `${p.ok ? 'reconnue' : 'non reconnue'} : ${p.text.split('\n')[0].slice(0, 60)}${p.text.length > 60 ? '…' : ''}`,
+    name: fr`${p.ok ? fr`reconnue` : fr`non reconnue`} : ${p.text.split('\n')[0].slice(0, 60)}${p.text.length > 60 ? '…' : ''}`,
     text: p.text,
     asserts: assertions(p.event, conv)
   }));
@@ -2076,12 +2085,12 @@ export function logToVRL(text, cfg, options) {
 
   notesFor(notes, fmt, ops, plan, predicted, stats, opts, multiline, best, cands);
   const head = [
-    `Configuration Vector générée par Passerelle depuis un échantillon de journaux (${fmt.label})`,
-    `Tests : vector test <fichier> rejoue les ${tests.length} ligne${tests.length > 1 ? 's' : ''} de l’échantillon et vérifie chaque champ`,
+    fr`Configuration Vector générée par Passerelle depuis un échantillon de journaux (${fmt.label})`,
+    fr`Tests : vector test <fichier> rejoue les ${tests.length} ligne${tests.length > 1 ? 's' : ''} de l’échantillon et vérifie chaque champ`,
     multiline
-      ? 'Essai : placez l’échantillon dans ./echantillon.log, créez /var/lib/vector, puis vector --config <fichier>'
-      : 'Essai : vector --config <fichier> < echantillon.log',
-    'En production : remplacez la source « journaux » (file, kafka, journald, opentelemetry…) et la sortie « sortie »'
+      ? fr`Essai : placez l’échantillon dans ./echantillon.log, créez /var/lib/vector, puis vector --config <fichier>`
+      : fr`Essai : vector --config <fichier> < echantillon.log`,
+    fr`En production : remplacez la source « journaux » (file, kafka, journald, opentelemetry…) et la sortie « sortie »`
   ]
     .map(l => '# ' + oneLine(l))
     .join('\n');
@@ -2122,12 +2131,12 @@ function logHoles(stats, predicted, fmt, transform, vrl) {
   const holes = aihHoles('logs');
   const lines = predicted.filter(p => !p.ok).map(p => p.text);
   const h = holes.add({
-    kind: fmt.id === 'none' ? 'format inconnu' : `lignes hors du format ${fmt.id}`,
+    kind: fmt.id === 'none' ? fr`format inconnu` : fr`lignes hors du format ${fmt.id}`,
     slot: 'vrl.parse',
     assist: 'model',
     source: lines.slice(0, 20).join('\n'),
-    reason: `${stats.ko} ligne${stats.ko > 1 ? 's' : ''} non reconnue${stats.ko > 1 ? 's' : ''}`,
-    title: fmt.id === 'none' ? 'format non reconnu' : 'lignes non reconnues',
+    reason: fr`${stats.ko} ligne${stats.ko > 1 ? 's' : ''} non reconnue${stats.ko > 1 ? 's' : ''}`,
+    title: fmt.id === 'none' ? fr`format non reconnu` : fr`lignes non reconnues`,
     context: { table: '', columns: {}, cte: '', neighbours: transform || '' },
     marker: PARSE_ANCHOR
   });
@@ -2136,23 +2145,23 @@ function logHoles(stats, predicted, fmt, transform, vrl) {
 }
 function predictNone(conv) {
   return conv === 'otel'
-    ? { attributes: { 'log.parse.error': 'format non reconnu par Passerelle' }, resources: {} }
-    : { error: { message: 'format non reconnu par Passerelle' }, tags: ['_vrl_parse_failure'] };
+    ? { attributes: { 'log.parse.error': fr`format non reconnu par Passerelle` }, resources: {} }
+    : { error: { message: fr`format non reconnu par Passerelle` }, tags: ['_vrl_parse_failure'] };
 }
 function sentenceOf(fmt, stats, nFields, conv) {
   if (fmt.id === 'none')
-    return `Aucun format reconnu sur ${stats.total} ligne${stats.total > 1 ? 's' : ''} : le pipeline est à écrire.`;
-  const ev = `${stats.recognized} événement${stats.recognized > 1 ? 's' : ''} sur ${stats.total}`;
-  return `${fmt.label} : ${ev} découpé${stats.recognized > 1 ? 's' : ''} en ${nFields} champ${nFields > 1 ? 's' : ''}, nommés selon ${CONVENTIONS[conv]}.`;
+    return fr`Aucun format reconnu sur ${stats.total} ligne${stats.total > 1 ? 's' : ''} : le pipeline est à écrire.`;
+  const ev = fr`${stats.recognized} événement${stats.recognized > 1 ? 's' : ''} sur ${stats.total}`;
+  return fr`${fmt.label} : ${ev} découpé${stats.recognized > 1 ? 's' : ''} en ${nFields} champ${nFields > 1 ? 's' : ''}, nommés selon ${CONVENTIONS[conv]}.`;
 }
 function notesFor(notes, fmt, ops, plan, predicted, stats, opts, multiline, best, cands) {
   if (fmt.id === 'none') return;
   notes.add(
     'info',
-    'Format détecté',
-    `${fmt.label}${best && best.events.length ? ` : ${best.ok} événement${best.ok > 1 ? 's' : ''} sur ${best.events.length} correspondent` : ''}.${
+    fr`Format détecté`,
+    `${fmt.label}${best && best.events.length ? fr` : ${best.ok} événement${best.ok > 1 ? 's' : ''} sur ${best.events.length} correspondent` : ''}.${
       cands.filter(c => c.ok && c !== best).length
-        ? ` Autres formats possibles : ${cands
+        ? fr` Autres formats possibles : ${cands
             .filter(c => c.ok && c !== best)
             .slice(0, 3)
             .map(c => `${c.fmt.label} (${c.ok}/${c.events.length})`)
@@ -2164,60 +2173,60 @@ function notesFor(notes, fmt, ops, plan, predicted, stats, opts, multiline, best
     const first = predicted.find(p => !p.ok);
     notes.add(
       'warn',
-      `${stats.ko} événement${stats.ko > 1 ? 's' : ''} non reconnu${stats.ko > 1 ? 's' : ''}`,
-      `Ces lignes ne suivent pas le format retenu ; le VRL les laisse passer avec ${opts.convention === 'otel' ? 'l’attribut log.parse.error' : 'l’étiquette _vrl_parse_failure et error.message'}. Première ligne concernée : ${first.text.split('\n')[0].slice(0, 160)}`
+      fr`${stats.ko} événement${stats.ko > 1 ? 's' : ''} non reconnu${stats.ko > 1 ? 's' : ''}`,
+      fr`Ces lignes ne suivent pas le format retenu ; le VRL les laisse passer avec ${opts.convention === 'otel' ? fr`l’attribut log.parse.error` : fr`l’étiquette _vrl_parse_failure et error.message`}. Première ligne concernée : ${first.text.split('\n')[0].slice(0, 160)}`
     );
   }
   if (fmt.id === 'generic')
     notes.add(
       'warn',
-      'Format générique',
-      'Aucun format connu ne décrit ces lignes : Passerelle lit l’horodatage et le niveau en tête, le reste devient le message. Vérifiez le découpage, et complétez-le avec parse_regex si le message porte d’autres champs.'
+      fr`Format générique`,
+      fr`Aucun format connu ne décrit ces lignes : Passerelle lit l’horodatage et le niveau en tête, le reste devient le message. Vérifiez le découpage, et complétez-le avec parse_regex si le message porte d’autres champs.`
     );
   const ts = ops.find(o => o.k === 'ts' && o.kind);
   const kind = ts ? ts.kind : plan && (plan.find(p => p.role === 'time') || {}).kind;
   if (kind && TS_KINDS[kind] && TS_KINDS[kind].yearless)
     notes.add(
       'warn',
-      'Horodatage sans année',
-      'Le journal n’écrit pas l’année : le VRL prend celle du jour, ou la précédente si la date tombe à plus d’un jour dans le futur (un journal de décembre lu en janvier). Rejouer de vieux journaux leur donnerait une année fausse. Les tests vérifient le mois, le jour et l’heure.'
+      fr`Horodatage sans année`,
+      fr`Le journal n’écrit pas l’année : le VRL prend celle du jour, ou la précédente si la date tombe à plus d’un jour dans le futur (un journal de décembre lu en janvier). Rejouer de vieux journaux leur donnerait une année fausse. Les tests vérifient le mois, le jour et l’heure.`
     );
   if (kind && TS_KINDS[kind] && !TS_KINDS[kind].zoned)
     notes.add(
       opts.timezone === 'UTC' ? 'warn' : 'info',
-      'Horodatage sans fuseau',
-      `Les dates du journal n’indiquent pas de fuseau : elles sont lues dans le fuseau ${opts.timezone}${opts.timezone === 'UTC' ? ', à changer dans les options si le serveur écrit en heure locale' : ''} (paramètre timezone de parse_timestamp).`
+      fr`Horodatage sans fuseau`,
+      fr`Les dates du journal n’indiquent pas de fuseau : elles sont lues dans le fuseau ${opts.timezone}${opts.timezone === 'UTC' ? fr`, à changer dans les options si le serveur écrit en heure locale` : ''} (paramètre timezone de parse_timestamp).`
     );
   if (multiline)
     notes.add(
       'info',
-      'Événements sur plusieurs lignes',
-      'Des traces de pile suivent certains messages : la source file de la configuration les regroupe (multiline, mode halt_before) avant le VRL, qui range la première ligne dans le message et la suite dans la trace de l’exception. Avec une autre source (Kafka, OpenTelemetry), le regroupement doit être fait en amont.'
+      fr`Événements sur plusieurs lignes`,
+      fr`Des traces de pile suivent certains messages : la source file de la configuration les regroupe (multiline, mode halt_before) avant le VRL, qui range la première ligne dans le message et la suite dans la trace de l’exception. Avec une autre source (Kafka, OpenTelemetry), le regroupement doit être fait en amont.`
     );
   if (fmt.native)
     notes.add(
       'opt',
-      'Fonction native de VRL',
-      `VRL a ${fmt.native}, plus rapide qu’une expression régulière, mais aux noms de champs imposés. Passerelle écrit parse_regex pour nommer les champs selon ${CONVENTIONS[opts.convention]} et pour que les tests vérifient chaque valeur ; la fonction native reste une option une fois le pipeline validé.`
+      fr`Fonction native de VRL`,
+      fr`VRL a ${fmt.native}, plus rapide qu’une expression régulière, mais aux noms de champs imposés. Passerelle écrit parse_regex pour nommer les champs selon ${CONVENTIONS[opts.convention]} et pour que les tests vérifient chaque valeur ; la fonction native reste une option une fois le pipeline validé.`
     );
   if (fmt.id === 'json' && plan && plan.some(p => p.key === '__REALTIME_TIMESTAMP'))
     notes.add(
       'opt',
-      'Source journald',
-      'Ces lignes viennent de journalctl -o json. En production, la source journald de Vector lit le journal directement, sans cette étape ; ce VRL sert à rejouer des exports.'
+      fr`Source journald`,
+      fr`Ces lignes viennent de journalctl -o json. En production, la source journald de Vector lit le journal directement, sans cette étape ; ce VRL sert à rejouer des exports.`
     );
   for (const op of ops.filter(o => o.k === 'msg'))
     for (const id of op.enrich || [])
       notes.add(
         'info',
-        `Enrichissement : ${ENRICH[id].label}`,
-        'Les messages concernés de l’échantillon sont découpés en champs supplémentaires (utilisateur, adresse, commande…).'
+        fr`Enrichissement : ${ENRICH[id].label}`,
+        fr`Les messages concernés de l’échantillon sont découpés en champs supplémentaires (utilisateur, adresse, commande…).`
       );
   notes.add(
     'info',
-    `Convention ${CONVENTIONS[opts.convention]}`,
+    fr`Convention ${CONVENTIONS[opts.convention]}`,
     opts.convention === 'otel'
-      ? 'Les champs suivent les conventions sémantiques d’OpenTelemetry, dans la forme de la source opentelemetry de Vector : attributs et ressources sont des tables à clés pointées, qu’une sortie OTLP ou ClickHouse (LogAttributes, ResourceAttributes de ClickStack) reprend telles quelles.'
-      : 'Les champs suivent ECS, en objets imbriqués, comme les écrirait un pipeline d’ingestion Elasticsearch ou Logstash. Les sources de Vector ajoutent un champ host en texte (le nom de la machine qui lit), contraire à ECS où host est un objet : réglez log_schema.host_key sur host.name dans la configuration globale de Vector.'
+      ? fr`Les champs suivent les conventions sémantiques d’OpenTelemetry, dans la forme de la source opentelemetry de Vector : attributs et ressources sont des tables à clés pointées, qu’une sortie OTLP ou ClickHouse (LogAttributes, ResourceAttributes de ClickStack) reprend telles quelles.`
+      : fr`Les champs suivent ECS, en objets imbriqués, comme les écrirait un pipeline d’ingestion Elasticsearch ou Logstash. Les sources de Vector ajoutent un champ host en texte (le nom de la machine qui lit), contraire à ECS où host est un objet : réglez log_schema.host_key sur host.name dans la configuration globale de Vector.`
   );
 }

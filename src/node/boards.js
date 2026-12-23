@@ -19,6 +19,7 @@ import {
 } from '../engine/index.js';
 import { collect, expand, fail, outDir, VERSION } from './common.js';
 import { loadCfgOrFail } from './config.js';
+import { fr } from '../i18n/index.js';
 
 /*
  * Chaque panneau est rejoué comme Kibana l’exécute, filtres du tableau de bord compris : la requête d’origine sur
@@ -34,8 +35,8 @@ const APPROX = 0.05;
  * quantilesExactInclusive suit la première règle : s’il retrouve les valeurs d’Elasticsearch, seul l’estimateur diffère.
  */
 const exactQuantiles = sql => sql.replace(/\bquantilesTDigest/g, 'quantilesExactInclusive');
-const ESTIMATOR =
-  'centiles : même calcul, autre estimateur. Sur les tranches de peu de documents, quantilesTDigest s’écarte de plus de 5 % ; quantilesExactInclusive rend les valeurs d’Elasticsearch';
+const estimator = () =>
+  fr`centiles : même calcul, autre estimateur. Sur les tranches de peu de documents, quantilesTDigest s’écarte de plus de 5 % ; quantilesExactInclusive rend les valeurs d’Elasticsearch`;
 
 /*
  * Rejoue un tableau de bord. io : { search(index, dsl) ou null, sql(sql) } ; win : { from, to } en millisecondes.
@@ -51,7 +52,7 @@ export async function boardRun(board, cfg, win, io, onPanel) {
         const out = {};
         res.queries.push(out);
         if (!q.shape) {
-          states.push({ state: 'not_compared', reason: 'requête sans rendu' });
+          states.push({ state: 'not_compared', reason: fr`requête sans rendu` });
           continue;
         }
         const dsl = eqBindTime(q.dsl, win.from, win.to);
@@ -59,7 +60,7 @@ export async function boardRun(board, cfg, win, io, onPanel) {
         const t = translate(dsl);
         if (t.error) {
           out.ch_error = t.error;
-          states.push({ state: 'error', reason: `traduction : ${t.error}` });
+          states.push({ state: 'error', reason: fr`traduction : ${t.error}` });
           continue;
         }
         // Les réponses sont gardées au passage : elles servent à la comparaison, puis au dessin
@@ -81,7 +82,7 @@ export async function boardRun(board, cfg, win, io, onPanel) {
         const main = boardStatement({ shape: q.shape, statements: t.statements });
         const got = main
           ? await sql(main.sql)
-          : { error: 'à reprendre : la traduction n’a pas de SQL pour ce panneau' };
+          : { error: fr`à reprendre : la traduction n’a pas de SQL pour ce panneau` };
         if (got.error) out.ch_error = got.error;
         else out.ch = got.rows;
         if (!io.search) {
@@ -97,7 +98,7 @@ export async function boardRun(board, cfg, win, io, onPanel) {
             r.status !== 200 || got.error
               ? { state: 'error', reason: out.es_error || got.error }
               : !out.es.length && !out.ch.length
-                ? { state: 'inconclusive', reason: 'aucun document dans la fenêtre' }
+                ? { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` }
                 : { state: diffs.length ? 'different' : 'identical', reason: '', diffs }
           );
           continue;
@@ -113,11 +114,11 @@ export async function boardRun(board, cfg, win, io, onPanel) {
         let st = eqStateOf(c);
         if (st.state === 'different' && main && exactQuantiles(main.sql) !== main.sql) {
           const again = eqStateOf(await compare(s => sql(exactQuantiles(s))));
-          if (again.state === 'identical') st = { state: 'inconclusive', reason: ESTIMATOR };
+          if (again.state === 'identical') st = { state: 'inconclusive', reason: estimator() };
         }
         states.push(
           verdictOf(t) === 'todo' && st.state !== 'identical'
-            ? { state: 'not_compared', reason: 'traduction à reprendre' }
+            ? { state: 'not_compared', reason: fr`traduction à reprendre` }
             : { state: st.state, reason: st.reason, diffs: c.diffs, approx }
         );
       }
@@ -129,15 +130,15 @@ export async function boardRun(board, cfg, win, io, onPanel) {
         const partial = worst.state === 'identical' && todo;
         res.state = partial ? 'inconclusive' : worst.state;
         res.reason = partial
-          ? `partie traduite identique ; reste : ${todo.label}`
+          ? fr`partie traduite identique ; reste : ${todo.label}`
           : worst.reason ||
             (worst.approx && worst.state === 'identical'
-              ? `à ${APPROX * 100} % près : centiles ou valeurs distinctes estimés des deux côtés`
+              ? fr`à ${APPROX * 100} % près : centiles ou valeurs distinctes estimés des deux côtés`
               : '');
         res.diffs = states.flatMap(s => (s.diffs || []).map(d => d.text)).slice(0, 3);
       } else if (worst && worst.state === 'error') Object.assign(res, { state: 'error', reason: worst.reason });
       else if (io.search && p.chart !== 'text')
-        Object.assign(res, { state: 'not_compared', reason: todo ? todo.label : 'aucune requête' });
+        Object.assign(res, { state: 'not_compared', reason: todo ? todo.label : fr`aucune requête` });
       results[p.key] = res;
       if (onPanel) onPanel(p, res);
     }
@@ -160,10 +161,10 @@ export async function verifyDashboards(o, { esClient, clickhouseReader }) {
   const files = collect(o._, /\.ndjson$/i);
   if (!files.length)
     fail(
-      'aucun export Kibana (.ndjson). Exemple : passerelle verify dashboards export.ndjson --last 24h --out rapport/'
+      fr`aucun export Kibana (.ndjson). Exemple : passerelle verify dashboards export.ndjson --last 24h --out rapport/`
     );
   if (!o.out)
-    fail('--out DOSSIER est nécessaire : le rapport porte des données et des graphiques, il s’écrit en fichiers');
+    fail(fr`--out DOSSIER est nécessaire : le rapport porte des données et des graphiques, il s’écrit en fichiers`);
   const cfg = loadCfgOrFail(o);
   const now = Date.now();
   const win = eqWindow(
@@ -179,7 +180,9 @@ export async function verifyDashboards(o, { esClient, clickhouseReader }) {
     .filter(e => !o.title || e.title.toLowerCase().includes(String(o.title).toLowerCase()));
   if (!dashes.length)
     fail(
-      o.title ? `aucun tableau de bord dont le titre contient « ${o.title} »` : 'aucun tableau de bord dans l’export'
+      o.title
+        ? fr`aucun tableau de bord dont le titre contient « ${o.title} »`
+        : fr`aucun tableau de bord dans l’export`
     );
   let es = null;
   let chr;
@@ -188,11 +191,13 @@ export async function verifyDashboards(o, { esClient, clickhouseReader }) {
     chr = clickhouseReader(cfg);
     if (!o['no-es']) es = esClient(cfg, o.es);
   } catch (e) {
-    fail(`${e.message}${/elasticsearch/.test(e.message) ? ' ; --no-es dessine les tableaux sur ClickHouse seul' : ''}`);
+    fail(
+      `${e.message}${/elasticsearch/.test(e.message) ? fr` ; --no-es dessine les tableaux sur ClickHouse seul` : ''}`
+    );
   }
   if (es) {
     const info = await es.info();
-    if (info.status !== 200) fail(`Elasticsearch ne répond pas sur ${es.endpoint} (${eqEsError(info)})`);
+    if (info.status !== 200) fail(fr`Elasticsearch ne répond pas sur ${es.endpoint} (${eqEsError(info)})`);
     engines.Elasticsearch = info.body.version ? info.body.version.number : '?';
   }
   const ver = await chr.query('SELECT version() AS v');
@@ -211,7 +216,7 @@ export async function verifyDashboards(o, { esClient, clickhouseReader }) {
     board.results = await boardRun(board, cfg, win, io, (p, r) => {
       if (r.state)
         process.stderr.write(
-          `  ${MARK[r.state]} ${BOARD_STATES[r.state]} : ${p.title}${r.reason ? ` — ${r.reason}` : ''}\n`
+          fr`  ${MARK[r.state]} ${BOARD_STATES[r.state]} : ${p.title}${r.reason ? ` — ${r.reason}` : ''}\n`
         );
     });
     boards.push(board);
@@ -222,7 +227,7 @@ export async function verifyDashboards(o, { esClient, clickhouseReader }) {
     passerelle: VERSION,
     engines,
     window: { from: new Date(win.from).toISOString(), to: new Date(win.to).toISOString() },
-    notes: [...new Set(boards.flatMap(b => b.notes.map(n => `${n.label} : ${n.detail}`)))],
+    notes: [...new Set(boards.flatMap(b => b.notes.map(n => fr`${n.label} : ${n.detail}`)))],
     boards
   };
   rep.summary = boardSummary(boards);
@@ -237,7 +242,7 @@ export async function verifyDashboards(o, { esClient, clickhouseReader }) {
     `${JSON.stringify(Object.assign({}, rep, { notes: undefined, remarks: rep.notes }), slim)}\n`,
     { mode: 0o600 }
   );
-  process.stderr.write(`rapport → ${base}.{html,json} (des données y figurent : fichiers lisibles par vous seul)\n`);
+  process.stderr.write(fr`rapport → ${base}.{html,json} (des données y figurent : fichiers lisibles par vous seul)\n`);
   const s = rep.summary.byState;
   if (s.different) process.exit(2);
   if (s.error) process.exit(1);

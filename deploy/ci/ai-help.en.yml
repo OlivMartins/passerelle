@@ -1,0 +1,42 @@
+# CI example: replay the accepted AI help proposals, without a model or a network.
+#
+# Copy it to .github/workflows/ of the repository that holds your queries and pipelines. The ai-help/ folder is written by
+# "passerelle ai-help accept" (or "Export ai-help/" in the interface) and read in code review like the rest.
+# No secret: generating a proposal depends on the model, applying it never does.
+name: Passerelle translations
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  translate:
+    runs-on: ubuntu-latest
+    env:
+      PASSERELLE_LANG: en
+      PASSERELLE_VERSION: 1.13.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Passerelle (release archive, checksum verified)
+        run: |
+          base="https://github.com/OlivMartins/passerelle/releases/download/v${PASSERELLE_VERSION}"
+          archive="passerelle-${PASSERELLE_VERSION}-linux-x86_64.tar.gz"
+          curl -fsSLO "${base}/${archive}" -O "${base}/${archive}.sha256"
+          sha256sum -c "${archive}.sha256"
+          tar xzf "${archive}"
+          echo "$PWD/passerelle-${PASSERELLE_VERSION}-linux-x86_64/bin" >> "$GITHUB_PATH"
+      # An acceptance whose source has changed is "stale": the PR has to redo it (propose, then accept)
+      - name: Check the acceptances
+        run: passerelle ai-help check ai-help/ --config passerelle.yaml --fail-on stale,orphan
+      # Accepted gaps are filled (guard replayed, values taken from the source); nothing "to rework" must remain, and no
+      # stale acceptance
+      - name: Translate with the acceptances
+        run: |
+          passerelle dsl2sql queries/ --config passerelle.yaml --ai-help ai-help/ --out build/sql --fail-on todo
+          passerelle ls2vector pipelines/ --config passerelle.yaml --ai-help ai-help/ --out build/vector --fail-on todo

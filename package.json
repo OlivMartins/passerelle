@@ -1,6 +1,6 @@
 {
   "name": "passerelle",
-  "version": "1.12.2",
+  "version": "1.13.0",
   "type": "module",
   "private": true,
   "description": "Traduction des requêtes DSL Elasticsearch en SQL ClickHouse et des pipelines Logstash en configurations Vector",
@@ -9,7 +9,8 @@
     "build": "node scripts/build.mjs",
     "build:ui": "node scripts/build.mjs --ui-only",
     "build:server": "node scripts/build.mjs --no-binary",
-    "test": "node scripts/test.mjs && node tests/server/run.mjs && node tests/verify/run.mjs && node tests/ops/run.mjs && node tests/assist/run.mjs && node tests/aihelp/run.mjs && node tests/intent/run.mjs && node tests/lot/run.mjs && node tests/boards/run.mjs && node tests/injection/run.mjs && node tests/fuzz/run.mjs",
+    "test": "node scripts/test.mjs && node tests/server/run.mjs && node tests/verify/run.mjs && node tests/ops/run.mjs && node tests/assist/run.mjs && node tests/aihelp/run.mjs && node tests/langues/run.mjs && node tests/intent/run.mjs && node tests/lot/run.mjs && node tests/boards/run.mjs && node tests/injection/run.mjs && node tests/fuzz/run.mjs",
+    "test:langues": "node tests/langues/run.mjs",
     "test:injection": "node tests/injection/run.mjs",
     "test:fuzz": "node tests/fuzz/run.mjs",
     "test:charge": "node tests/charge/run.mjs",
@@ -40,6 +41,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
+    "acorn": "8.19.2",
     "esbuild": "0.28.2",
     "postject": "1.0.0-alpha.6"
   }

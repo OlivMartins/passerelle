@@ -14,6 +14,7 @@
  *
  * Code de sortie : 0 si chaque cas donne le résultat de la table plate (ou l’écart inventorié dans KNOWN), 1 sinon.
  */
+import '../francais.mjs';
 import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';

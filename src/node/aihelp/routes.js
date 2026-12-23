@@ -13,6 +13,7 @@ import { aihDoctor } from './doctor.js';
 import { aihRouteIntent } from './intent.js';
 import { aihCancel, aihConsent, aihCreateJob, aihJob, aihJobView, aihJudgeCode } from './jobs.js';
 import { aihPool } from './pool.js';
+import { fr } from '../../i18n/index.js';
 
 const DOCTOR_EVERY = 5 * 60 * 1000;
 // État du service : configuration en cours, dernier diagnostic, consommation du jour
@@ -62,13 +63,13 @@ export function aihRunDoctor() {
     .then(d => {
       if (aihState.cfg === cfg) aihState.doctor = d;
       if (d.worst === 'err')
-        log('warn', 'AI help : le service de modèle ne répond pas comme attendu', {
+        log('warn', fr`AI help : le service de modèle ne répond pas comme attendu`, {
           etape: (d.steps.find(s => s.status === 'err') || {}).label,
           detail: (d.steps.find(s => s.status === 'err') || {}).detail
         });
       return d;
     })
-    .catch(e => log('error', 'AI help : diagnostic interrompu', { error: e.message }))
+    .catch(e => log('error', fr`AI help : diagnostic interrompu`, { error: e.message }))
     .finally(() => {
       aihState.doctoring = null;
     });
@@ -144,17 +145,17 @@ export function aihStatus() {
 function parseBody(text) {
   try {
     const j = JSON.parse(text);
-    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('objet attendu');
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error(fr`objet attendu`);
     return j;
   } catch (e) {
-    throw new HttpError(400, `JSON invalide : ${e.message}`);
+    throw new HttpError(400, fr`JSON invalide : ${e.message}`);
   }
 }
 function ready() {
   const chk = aihState.check;
   if (!chk || !chk.enabled)
-    throw new HttpError(503, 'AI help est désactivé dans la configuration du service (ai_help.enabled)');
-  if (chk.errors.length) throw new HttpError(503, `configuration ai_help refusée : ${chk.errors[0]}`);
+    throw new HttpError(503, fr`AI help est désactivé dans la configuration du service (ai_help.enabled)`);
+  if (chk.errors.length) throw new HttpError(503, fr`configuration ai_help refusée : ${chk.errors[0]}`);
   return chk;
 }
 // SSE : les événements passés, puis ceux qui arrivent ; un commentaire toutes les 15 s garde la connexion (proxys)
@@ -196,7 +197,7 @@ export async function aihHandle(req, res, url, io) {
   const m = /^\/v1\/ai-help\/jobs\/([0-9a-f-]{36})(\/events)?$/.exec(p);
   if (p === '/v1/ai-help/status') {
     if (req.method !== 'GET') {
-      io.json(res, 405, { error: 'méthode non autorisée' });
+      io.json(res, 405, { error: fr`méthode non autorisée` });
       return true;
     }
     // ?refresh=1 : relance le diagnostic et attend son résultat (bouton « Tester la connexion »)
@@ -206,7 +207,7 @@ export async function aihHandle(req, res, url, io) {
   }
   if (p === '/v1/ai-help/check') {
     if (req.method !== 'POST') {
-      io.json(res, 405, { error: 'méthode non autorisée' });
+      io.json(res, 405, { error: fr`méthode non autorisée` });
       return true;
     }
     const chk = ready();
@@ -216,7 +217,7 @@ export async function aihHandle(req, res, url, io) {
   }
   if (p === '/v1/ai-help/jobs' || p === '/v1/ai-help/preview' || p === '/v1/ai-help/explain') {
     if (req.method !== 'POST') {
-      io.json(res, 405, { error: 'méthode non autorisée' });
+      io.json(res, 405, { error: fr`méthode non autorisée` });
       return true;
     }
     const chk = ready();
@@ -236,7 +237,10 @@ export async function aihHandle(req, res, url, io) {
     // Aperçu (ce qui part, masqué, sans envoi) et explication : la même préparation que pour un travail
     const def = chk.profiles.get('default');
     if (!def.data.domains.includes(body.domain))
-      throw new HttpError(403, `domaine « ${body.domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`);
+      throw new HttpError(
+        403,
+        fr`domaine « ${body.domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`
+      );
     // L’aperçu n’envoie rien : il montre justement ce que le consentement couvrirait ; l’explication, elle, envoie
     if (p === '/v1/ai-help/explain') aihConsent(body);
     const prep = await poolOf().run({
@@ -275,7 +279,7 @@ export async function aihHandle(req, res, url, io) {
     // Expliquer : un trou (ou le premier), en texte libre, au fil de l’eau ; jamais de code applicable
     const h = pick[0];
     const req0 = h && prep.requests[h.id] && prep.requests[h.id].explain;
-    if (!req0) throw new HttpError(404, 'aucun élément à expliquer dans cette traduction');
+    if (!req0) throw new HttpError(404, fr`aucun élément à expliquer dans cette traduction`);
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-store',
@@ -302,7 +306,7 @@ export async function aihHandle(req, res, url, io) {
   // Accueil : quelle section traite cette demande ? La phrase seule, masquée ; une destination de la liste fermée
   if (p === '/v1/ai-help/intent') {
     if (req.method !== 'POST') {
-      io.json(res, 405, { error: 'méthode non autorisée' });
+      io.json(res, 405, { error: fr`méthode non autorisée` });
       return true;
     }
     const chk = ready();
@@ -328,17 +332,17 @@ export async function aihHandle(req, res, url, io) {
   if (m) {
     const job = aihJob(m[1]);
     if (!job) {
-      io.json(res, 404, { error: 'travail inconnu (ou expiré)' });
+      io.json(res, 404, { error: fr`travail inconnu (ou expiré)` });
       return true;
     }
     if (m[2]) {
-      if (req.method !== 'GET') io.json(res, 405, { error: 'méthode non autorisée' });
+      if (req.method !== 'GET') io.json(res, 405, { error: fr`méthode non autorisée` });
       else sse(req, res, job);
       return true;
     }
     if (req.method === 'GET') io.json(res, 200, aihJobView(job));
     else if (req.method === 'DELETE') io.json(res, 200, { cancelled: aihCancel(job), job: aihJobView(job) });
-    else io.json(res, 405, { error: 'méthode non autorisée' });
+    else io.json(res, 405, { error: fr`méthode non autorisée` });
     return true;
   }
   return false;

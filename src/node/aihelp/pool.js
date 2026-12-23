@@ -13,6 +13,7 @@ import { fork, spawn } from 'node:child_process';
 import sea from 'node:sea';
 import { Worker } from 'node:worker_threads';
 import { aihRequest, aihTranslate } from '../../engine/index.js';
+import { fr, lang, setLang } from '../../i18n/index.js';
 
 const isSea = (() => {
   try {
@@ -35,7 +36,7 @@ export function aihWork(task) {
     }
     return Object.assign(t, { requests });
   }
-  throw new Error(`tâche inconnue : ${task.op}`);
+  throw new Error(fr`tâche inconnue : ${task.op}`);
 }
 // Boucle du travailleur : worker_threads (parentPort) ou processus fils (process.send)
 export function aihWorkerMain(port) {
@@ -43,6 +44,7 @@ export function aihWorkerMain(port) {
   const on = fn => (port ? port.on('message', fn) : process.on('message', fn));
   on(msg => {
     try {
+      setLang(msg.lang);
       reply({ id: msg.id, ok: true, result: aihWork(msg.task) });
     } catch (e) {
       reply({ id: msg.id, ok: false, error: e.message });
@@ -98,7 +100,7 @@ export function aihPool(opts) {
       if (i >= 0) workers.splice(i, 1);
       if (w.busy) {
         clearTimeout(w.busy.timer);
-        w.busy.reject(new Error(e && e.message ? `calcul interrompu : ${e.message}` : 'calcul interrompu'));
+        w.busy.reject(new Error(e && e.message ? fr`calcul interrompu : ${e.message}` : fr`calcul interrompu`));
         w.busy = null;
       }
       next();
@@ -117,19 +119,19 @@ export function aihPool(opts) {
       w.busy = job;
       job.timer = setTimeout(() => {
         // Délai dépassé : le travailleur est arrêté (une boucle infinie ne bloque rien d’autre), un autre le remplace
-        job.reject(new Error(`calcul trop long (plus de ${Math.round(o.timeout / 1000)} s)`));
+        job.reject(new Error(fr`calcul trop long (plus de ${Math.round(o.timeout / 1000)} s)`));
         w.busy = null;
         w.stop();
       }, o.timeout);
-      w.post({ id: job.id, task: job.task });
+      w.post({ id: job.id, lang: job.lang, task: job.task });
     }
   };
   return {
     run(task) {
       if (waiting.length >= o.queue)
-        return Promise.reject(Object.assign(new Error('file de calcul pleine'), { status: 429 }));
+        return Promise.reject(Object.assign(new Error(fr`file de calcul pleine`), { status: 429 }));
       return new Promise((resolve, reject) => {
-        waiting.push({ id: ++seq, task, resolve, reject });
+        waiting.push({ id: ++seq, lang: lang(), task, resolve, reject });
         next();
       });
     },

@@ -14,6 +14,7 @@
  * CLICKHOUSE_LOCAL (« clickhouse local ») active le troisième contrôle. La graine et l’entrée fautive sont affichées : la
  * même commande la retrouve.
  */
+import '../francais.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

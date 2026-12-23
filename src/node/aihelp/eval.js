@@ -22,6 +22,7 @@ import { aihCreateJob, aihJobView } from './jobs.js';
 import { aihCompareSql } from './oracles.js';
 import { aihWork } from './pool.js';
 import { aihUsage } from './routes.js';
+import { fr, lazy } from '../../i18n/index.js';
 
 // Le schéma de l’évaluation : les colonnes que citent ses cas
 const EVAL_COLUMNS = {
@@ -36,12 +37,14 @@ const EVAL_COLUMNS = {
   bytes: 'UInt64',
   latency_ms: 'Float64'
 };
-const REAL = [
+const REAL = lazy(() => [
   {
     id: 'dsl-more_like_this',
     domain: 'dsl',
     input: {
-      query: { bool: { must: [{ more_like_this: { fields: ['message'], like: 'connexion refusée par le serveur' } }] } }
+      query: {
+        bool: { must: [{ more_like_this: { fields: ['message'], like: fr`connexion refusée par le serveur` } }] }
+      }
     }
   },
   {
@@ -91,7 +94,7 @@ const REAL = [
     input:
       "filter { ruby { code => \"event.set('total', event.get('qty').to_i * event.get('price').to_f); event.set('tags', (event.get('tags') || []) + ['calc']) if event.get('qty').to_i > 10\" } }"
   }
-];
+]);
 // Une requête qui porte une clause de chaque sorte : chaque cas synthétique en masque une
 const SYNTH_QUERY = {
   query: {
@@ -110,7 +113,7 @@ const SYNTH_QUERY = {
   }
 };
 const SYNTH = ['term', 'range', 'match', 'prefix', 'exists', 'terms', 'wildcard', 'match_phrase'].map(t => ({
-  id: `synthétique-${t}`,
+  id: fr`synthétique-${t}`,
   domain: 'dsl',
   synthetic: true,
   input: SYNTH_QUERY,
@@ -129,18 +132,18 @@ const quantile = (xs, q) => {
 export async function aihEvalCommand(o, baseCfg) {
   const cfg = mergeConfig(baseCfg, { clickhouse: { columns: EVAL_COLUMNS, default_table: 'logs.events' } });
   const chk = aihCheck(cfg, { cli: o });
-  if (chk.errors.length) fail(`configuration ai_help refusée :\n  - ${chk.errors.join('\n  - ')}`);
+  if (chk.errors.length) fail(fr`configuration ai_help refusée :\n  - ${chk.errors.join('\n  - ')}`);
   const profiles = o.profile ? [].concat(o.profile) : ['default'];
-  for (const p of profiles) if (!chk.profiles.get(p)) fail(`profil inconnu : ${p} (ai_help.profiles)`);
+  for (const p of profiles) if (!chk.profiles.get(p)) fail(fr`profil inconnu : ${p} (ai_help.profiles)`);
   const maxTokens = o['max-tokens'] ? Number(o['max-tokens']) : 0;
-  if (o['max-tokens'] && !(maxTokens > 0)) fail('--max-tokens attend un nombre de jetons positif');
+  if (o['max-tokens'] && !(maxTokens > 0)) fail(fr`--max-tokens attend un nombre de jetons positif`);
   const minRate = o['min-rate'] !== undefined ? Number(o['min-rate']) : null;
   const minConfirmed = o['min-confirmed'] !== undefined ? Number(o['min-confirmed']) : null;
   for (const [k, v] of [
     ['--min-rate', minRate],
     ['--min-confirmed', minConfirmed]
   ])
-    if (v !== null && !(v >= 0 && v <= 1)) fail(`${k} attend un taux de 0 à 1`);
+    if (v !== null && !(v >= 0 && v <= 1)) fail(fr`${k} attend un taux de 0 à 1`);
   if (o.out) outDir(o.out);
   const def = chk.profiles.get('default');
   const ai = {
@@ -155,7 +158,7 @@ export async function aihEvalCommand(o, baseCfg) {
   for (const profile of profiles) {
     for (const c of AIH_EVAL_CASES) {
       if (maxTokens && tokens >= maxTokens) {
-        stopped = `budget de ${maxTokens} jetons atteint`;
+        stopped = fr`budget de ${maxTokens} jetons atteint`;
         break;
       }
       const input = typeof c.input === 'string' ? c.input : JSON.stringify(c.input);
@@ -212,7 +215,7 @@ export async function aihEvalCommand(o, baseCfg) {
           proposal: vh.proposal ? vh.proposal.masked : ''
         });
         process.stderr.write(
-          `${profile} ${c.id} ${vh.id} (${vh.slot}) → ${status}${bench ? ` (${bench.detail})` : ''}${vh.reasonStatus ? ` : ${vh.reasonStatus}` : ''}\n`
+          `${profile} ${c.id} ${vh.id} (${vh.slot}) → ${status}${bench ? ` (${bench.detail})` : ''}${vh.reasonStatus ? fr` : ${vh.reasonStatus}` : ''}\n`
         );
       }
     }
@@ -261,11 +264,11 @@ export async function aihEvalCommand(o, baseCfg) {
   };
   const report = { at: new Date().toISOString(), profiles, summary, rows, results };
   const md = [
-    '# Évaluation d’AI help',
+    fr`# Évaluation d’AI help`,
     '',
-    `${summary.holes} trous, ${summary.guarded ?? 0} % gardés au moins${summary.confirmed !== null ? `, ${summary.confirmed} % des trous synthétiques confirmés` : ''}, ${tokens} jetons${stopped ? ` (arrêt : ${stopped})` : ''}.`,
+    fr`${summary.holes} trous, ${summary.guarded ?? 0} % gardés au moins${summary.confirmed !== null ? fr`, ${summary.confirmed} % des trous synthétiques confirmés` : ''}, ${tokens} jetons${stopped ? fr` (arrêt : ${stopped})` : ''}.`,
     '',
-    '| Profil | Emplacement | Trous | Gardé % | Compilé % | Exécuté % | Confirmé % | Essais | p50 ms | p95 ms | Jetons |',
+    fr`| Profil | Emplacement | Trous | Gardé % | Compilé % | Exécuté % | Confirmé % | Essais | p50 ms | p95 ms | Jetons |`,
     '|---|---|---|---|---|---|---|---|---|---|---|',
     ...rows.map(
       r =>
@@ -276,15 +279,15 @@ export async function aihEvalCommand(o, baseCfg) {
   if (o.out) {
     fs.writeFileSync(path.join(o.out, 'ai-help-eval.json'), `${JSON.stringify(report, null, 2)}\n`);
     fs.writeFileSync(path.join(o.out, 'ai-help-eval.md'), md);
-    process.stderr.write(`rapport → ${path.join(o.out, 'ai-help-eval.{json,md}')}\n`);
+    process.stderr.write(fr`rapport → ${path.join(o.out, 'ai-help-eval.{json,md}')}\n`);
   } else process.stdout.write(md);
   const below = [];
   if (minRate !== null && (summary.guarded ?? 0) < minRate * 100)
-    below.push(`taux gardé ${summary.guarded ?? 0} % < ${minRate * 100} %`);
+    below.push(fr`taux gardé ${summary.guarded ?? 0} % < ${minRate * 100} %`);
   if (minConfirmed !== null && summary.confirmed !== null && summary.confirmed < minConfirmed * 100)
-    below.push(`taux confirmé ${summary.confirmed} % < ${minConfirmed * 100} %`);
+    below.push(fr`taux confirmé ${summary.confirmed} % < ${minConfirmed * 100} %`);
   if (below.length) {
-    process.stderr.write(`sous le seuil : ${below.join(' ; ')}\n`);
+    process.stderr.write(fr`sous le seuil : ${below.join(fr` ; `)}\n`);
     process.exitCode = 2;
   }
   return report;

@@ -1,6 +1,7 @@
 /* Passerelle — moteur partie 6 : écriture dans ClickHouse (sortie elasticsearch → table de index_mapping) */
 import { isObj, parseColumnType, segName, tableConfig, vq, vraw } from './base.js';
 import { ATTR_REF, globToRe } from './dsl.js';
+import { fr } from '../i18n/index.js';
 
 /*
  * Table d’un nom d’index : la correspondance la plus précise de clickhouse.index_mapping (la partie fixe la plus
@@ -172,8 +173,8 @@ export function clickhouseOutput(v, cfg, index, label) {
     if (!hit)
       notes.push([
         'warn',
-        `Index « ${index} » sans table`,
-        `Aucun motif de clickhouse.index_mapping ne correspond : la sortie écrit dans ${table}, la table par défaut.`
+        fr`Index « ${index} » sans table`,
+        fr`Aucun motif de clickhouse.index_mapping ne correspond : la sortie écrit dans ${table}, la table par défaut.`
       ]);
     tables = [table];
     lines = chShapeLines(cfg, table, 0).lines;
@@ -211,8 +212,8 @@ export function clickhouseOutput(v, cfg, index, label) {
     lines.push('%clickhouse.table = if length(parts) == 2 { parts[1] } else { parts[0] }');
     notes.push([
       'info',
-      `${label} → table selon l’index`,
-      `L’index est calculé pour chaque événement et confronté aux motifs de clickhouse.index_mapping (${tables.join(', ')}) ; sans correspondance, ${dflt}.`
+      fr`${label} → table selon l’index`,
+      fr`L’index est calculé pour chaque événement et confronté aux motifs de clickhouse.index_mapping (${tables.join(', ')}) ; sans correspondance, ${dflt}.`
     ]);
   }
   // Le puits écrit : il prend son propre compte quand il est donné, car clickhouse.user est celui de la validation (SELECT seul)
@@ -240,13 +241,13 @@ export function clickhouseOutput(v, cfg, index, label) {
   if (!dedicated && (user || password))
     notes.push([
       'warn',
-      'Compte d’écriture de la sortie ClickHouse',
-      'Le puits écrit avec clickhouse.user, qui sert aussi à la validation et n’a en principe que SELECT : donnez à Vector un compte qui a INSERT avec clickhouse.sink_user et clickhouse.sink_password.'
+      fr`Compte d’écriture de la sortie ClickHouse`,
+      fr`Le puits écrit avec clickhouse.user, qui sert aussi à la validation et n’a en principe que SELECT : donnez à Vector un compte qui a INSERT avec clickhouse.sink_user et clickhouse.sink_password.`
     ]);
   notes.push([
     'info',
-    'Sortie ClickHouse',
-    `Les événements sont écrits en JSONEachRow dans ${tables.join(', ')} : champs inconnus de la table ignorés (skip_unknown_fields), dates lues au mieux (date_time_best_effort).`
+    fr`Sortie ClickHouse`,
+    fr`Les événements sont écrits en JSONEachRow dans ${tables.join(', ')} : champs inconnus de la table ignorés (skip_unknown_fields), dates lues au mieux (date_time_best_effort).`
   ]);
   return { shape: lines.join('\n') + '\n', sink, tables, notes };
 }

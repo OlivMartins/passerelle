@@ -7,6 +7,8 @@
  *
  * L’ordre compte : le premier motif qui lit le titre donne le code. Le plus précis passe donc avant le plus large.
  */
+import { french } from '../i18n/index.js';
+
 const CODES = [
   /* Requêtes : schéma et types */
   ['SCHEMA_MISSING', /^Schéma des colonnes non fourni/],
@@ -171,7 +173,7 @@ export const REMARK_CODES = CODES.map(([code]) => code);
 
 // Un titre peut porter le pipeline concerné devant lui : « [paiements] Aucune sortie »
 export function remarkCode(title) {
-  const t = String(title || '').replace(/^\[[^\]]*\]\s*/, '');
+  const t = french(String(title || '')).replace(/^\[[^\]]*\]\s*/, '');
   const hit = CODES.find(([, re]) => re.test(t));
   return hit ? hit[0] : UNCLASSIFIED;
 }

@@ -1,5 +1,6 @@
 /* Passerelle — moteur : modèles d’une requête (Watcher, Kibana, Grafana) → paramètres ClickHouse */
 import { chComment, chIdent, isObj } from './base.js';
+import { fr } from '../i18n/index.js';
 
 /*
  * Une requête stockée dans une alerte ou un tableau de bord contient des valeurs remplies à l’exécution :
@@ -54,9 +55,8 @@ export function extractTemplates(dsl) {
         if ('#^>'.includes(section) && !issues.some(i => i.label.includes(m)))
           issues.push({
             kind: 'todo',
-            label: `modèle « ${m} »`,
-            detail:
-              'Les sections et inclusions Mustache décident de la forme de la requête : elles se traduisent à la main.'
+            label: fr`modèle « ${m} »`,
+            detail: fr`Les sections et inclusions Mustache décident de la forme de la requête : elles se traduisent à la main.`
           });
         return m;
       }

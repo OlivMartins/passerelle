@@ -1,6 +1,7 @@
 /* Passerelle — moteur partie 4 : ensembles de pipelines Logstash (pipelines.yml, pipeline { send_to }) */
 import { makeNotes, mergeConfig, verdictOf } from './base.js';
 import { compName, flatOutputs, parseLogstash, translateLogstash, uniq, vectorDocument } from './logstash.js';
+import { fr } from '../i18n/index.js';
 
 /*
  * Lecture de pipelines.yml : une liste de réglages par pipeline (pipeline.id, path.config ou config.string,
@@ -32,13 +33,13 @@ export function parsePipelinesYML(text) {
   let i = 0;
   const indentOf = l => l.length - l.replace(/^ +/, '').length;
   const fail = (n, msg) => {
-    throw new Error(`pipelines.yml, ligne ${n} : ${msg}`);
+    throw new Error(fr`pipelines.yml, ligne ${n} : ${msg}`);
   };
   function scalar(v, n) {
     v = v.trim();
     if (v === '' || v === '~' || v === 'null') return null;
     if (v[0] === '"') {
-      if (!/"$/.test(v) || v.length < 2) fail(n, 'chaîne entre guillemets non terminée');
+      if (!/"$/.test(v) || v.length < 2) fail(n, fr`chaîne entre guillemets non terminée`);
       return v
         .slice(1, -1)
         .replace(
@@ -49,11 +50,11 @@ export function parsePipelinesYML(text) {
         );
     }
     if (v[0] === "'") {
-      if (!/'$/.test(v) || v.length < 2) fail(n, 'chaîne entre apostrophes non terminée');
+      if (!/'$/.test(v) || v.length < 2) fail(n, fr`chaîne entre apostrophes non terminée`);
       return v.slice(1, -1).replace(/''/g, "'");
     }
     if (v[0] === '[') {
-      if (!/\]$/.test(v)) fail(n, 'liste [ … ] non terminée');
+      if (!/\]$/.test(v)) fail(n, fr`liste [ … ] non terminée`);
       const inner = v.slice(1, -1).trim();
       if (!inner) return [];
       const items = [];
@@ -115,7 +116,7 @@ export function parsePipelinesYML(text) {
     const out = {};
     const entry = (rest, n, keyIndent) => {
       const m = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^:#]+?)\s*:(?:\s+(.*)|$)/.exec(rest);
-      if (!m) fail(n, `« clé: valeur » attendu, trouvé « ${rest.trim()} »`);
+      if (!m) fail(n, fr`« clé: valeur » attendu, trouvé « ${rest.trim()} »`);
       const key = m[1][0] === '"' || m[1][0] === "'" ? scalar(m[1], n) : m[1].trim();
       const val = (m[2] || '').trim();
       if (/^[|>][+-]?\d*$/.test(val)) out[key] = block(val, keyIndent);
@@ -138,7 +139,7 @@ export function parsePipelinesYML(text) {
       }
       const ind = indentOf(clean);
       if (ind < indent || (ind === indent && /^\s*-(\s|$)/.test(clean))) break;
-      if (ind > indent) fail(n, 'indentation inattendue');
+      if (ind > indent) fail(n, fr`indentation inattendue`);
       i++;
       entry(clean.slice(ind), n, ind);
     }
@@ -152,7 +153,7 @@ export function parsePipelinesYML(text) {
       continue;
     }
     const m = /^(\s*)-(?:\s+(.*))?$/.exec(clean);
-    if (!m) fail(n, 'pipelines.yml est une liste : chaque pipeline commence par « - pipeline.id: … »');
+    if (!m) fail(n, fr`pipelines.yml est une liste : chaque pipeline commence par « - pipeline.id: … »`);
     const ind = m[1].length;
     const rest = m[2] || '';
     i++;
@@ -316,40 +317,40 @@ export function translatePipelines(list, cfg) {
     notes.add(
       'warn',
       'kafka.input_topics, kafka.consumer_group',
-      `${kafkaInputs} entrées Kafka dans l’ensemble : ces réglages de la configuration ne visent qu’une entrée unique, chaque entrée garde ses topics et son groupe.`
+      fr`${kafkaInputs} entrées Kafka dans l’ensemble : ces réglages de la configuration ne visent qu’une entrée unique, chaque entrée garde ses topics et son groupe.`
     );
   if (kafkaOutputs > 1 && k.output_topic)
     notes.add(
       'warn',
       'kafka.output_topic',
-      `${kafkaOutputs} sorties Kafka dans l’ensemble : ce réglage de la configuration ne vise qu’une sortie unique, chaque sortie garde son topic.`
+      fr`${kafkaOutputs} sorties Kafka dans l’ensemble : ce réglage de la configuration ne vise qu’une sortie unique, chaque sortie garde son topic.`
     );
   for (const p of list) {
     const id = String(p.id || '');
     const info = { id, origin: p.origin || '', addresses: [], sendTo: [], sources: [], sinks: [] };
     pipelines.push(info);
     if (!id) {
-      info.error = 'pipeline.id absent';
+      info.error = fr`pipeline.id absent`;
       notes.add(
         'err',
-        'Pipeline sans pipeline.id',
-        `${p.origin || 'Une entrée de pipelines.yml'} n’a pas d’identifiant : Logstash refuse de démarrer.`
+        fr`Pipeline sans pipeline.id`,
+        fr`${p.origin || fr`Une entrée de pipelines.yml`} n’a pas d’identifiant : Logstash refuse de démarrer.`
       );
       continue;
     }
     if (ids.has(id)) {
-      info.error = 'identifiant en double';
+      info.error = fr`identifiant en double`;
       notes.add(
         'err',
-        `Pipeline « ${id} » déclaré deux fois`,
-        'Logstash refuse deux pipelines du même identifiant : seul le premier est traduit.'
+        fr`Pipeline « ${id} » déclaré deux fois`,
+        fr`Logstash refuse deux pipelines du même identifiant : seul le premier est traduit.`
       );
       continue;
     }
     ids.add(id);
     if (p.error) {
       info.error = p.error;
-      notes.add('err', `[${id}] Configuration introuvable`, p.error);
+      notes.add('err', fr`[${id}] Configuration introuvable`, p.error);
       continue;
     }
     const st = p.settings || {};
@@ -362,11 +363,13 @@ export function translatePipelines(list, cfg) {
       singleKafkaInput: kafkaInputs <= 1
     });
     if (r.error || r.empty) {
-      info.error = r.error || 'configuration vide';
+      info.error = r.error || fr`configuration vide`;
       notes.add(
         'err',
-        `[${id}] Pipeline non traduit`,
-        r.error ? `Lecture impossible : ${r.error}` : 'La configuration ne contient ni entrée, ni filtre, ni sortie.'
+        fr`[${id}] Pipeline non traduit`,
+        r.error
+          ? fr`Lecture impossible : ${r.error}`
+          : fr`La configuration ne contient ni entrée, ni filtre, ni sortie.`
       );
       continue;
     }
@@ -407,8 +410,8 @@ export function translatePipelines(list, cfg) {
       if (all.enrich[n] && JSON.stringify(all.enrich[n]) !== JSON.stringify(e))
         notes.add(
           'err',
-          `[${id}] Table d’enrichissement « ${n} »`,
-          'Un autre pipeline déclare une table du même nom avec d’autres réglages : renommez l’une des deux.'
+          fr`[${id}] Table d’enrichissement « ${n} »`,
+          fr`Un autre pipeline déclare une table du même nom avec d’autres réglages : renommez l’une des deux.`
         );
       else all.enrich[n] = e;
     }
@@ -430,20 +433,20 @@ export function translatePipelines(list, cfg) {
     if (ignored.length)
       notes.add(
         'info',
-        `[${id}] Réglages d’exécution`,
-        `${ignored.join(', ')} : Vector règle seul son parallélisme et ses lots, ces réglages n’ont pas d’équivalent.`
+        fr`[${id}] Réglages d’exécution`,
+        fr`${ignored.join(', ')} : Vector règle seul son parallélisme et ses lots, ces réglages n’ont pas d’équivalent.`
       );
     if (st['queue.type'] === 'persisted')
       notes.add(
         'warn',
-        `[${id}] File persistante`,
-        'queue.type: persisted gardait les événements sur disque entre l’entrée et les filtres. Avec Vector, donnez aux sorties de ce pipeline un tampon disque (buffer: { type: disk, max_size: … }).'
+        fr`[${id}] File persistante`,
+        fr`queue.type: persisted gardait les événements sur disque entre l’entrée et les filtres. Avec Vector, donnez aux sorties de ce pipeline un tampon disque (buffer: { type: disk, max_size: … }).`
       );
     if (st['dead_letter_queue.enable'] === true || st['dead_letter_queue.enable'] === 'true')
       notes.add(
         'warn',
-        `[${id}] File des lettres mortes`,
-        'La DLQ de Logstash recevait les documents refusés par Elasticsearch : Vector n’en a pas. Les refus restent visibles dans les métriques et le journal de Vector.'
+        fr`[${id}] File des lettres mortes`,
+        fr`La DLQ de Logstash recevait les documents refusés par Elasticsearch : Vector n’en a pas. Les refus restent visibles dans les métriques et le journal de Vector.`
       );
   }
   const order = { err: 0, warn: 1, opt: 2, info: 3 };
@@ -466,16 +469,16 @@ export function translatePipelines(list, cfg) {
     if (ls.length > 1) {
       notes.add(
         'err',
-        `Adresse « ${address} » écoutée par plusieurs pipelines`,
-        `${ls.map(x => x.pipeline).join(', ')} : Logstash n’accepte qu’une entrée par adresse et refuse de démarrer le second.`
+        fr`Adresse « ${address} » écoutée par plusieurs pipelines`,
+        fr`${ls.map(x => x.pipeline).join(', ')} : Logstash n’accepte qu’une entrée par adresse et refuse de démarrer le second.`
       );
       flag(ls.map(x => x.pipeline));
     }
     if (!producers.has(address)) {
       notes.add(
         'err',
-        `Adresse « ${address} » sans expéditeur`,
-        `Aucun pipeline n’envoie vers « ${address} » (send_to) : l’entrée de ${ls.map(x => x.pipeline).join(', ')} ne reçoit rien, ses étapes sont retirées de la configuration.`
+        fr`Adresse « ${address} » sans expéditeur`,
+        fr`Aucun pipeline n’envoie vers « ${address} » (send_to) : l’entrée de ${ls.map(x => x.pipeline).join(', ')} ne reçoit rien, ses étapes sont retirées de la configuration.`
       );
       flag(ls.map(x => x.pipeline));
     }
@@ -485,8 +488,8 @@ export function translatePipelines(list, cfg) {
       const from = [...new Set(ps.map(x => x.pipeline))];
       notes.add(
         'err',
-        `send_to « ${address} » sans destinataire`,
-        `${from.join(', ')} envoie vers « ${address} », qu’aucun pipeline n’écoute : Logstash bloquerait l’envoi (ensure_delivery) ou jetterait les événements ; la traduction ne les envoie nulle part.`
+        fr`send_to « ${address} » sans destinataire`,
+        fr`${from.join(', ')} envoie vers « ${address} », qu’aucun pipeline n’écoute : Logstash bloquerait l’envoi (ensure_delivery) ou jetterait les événements ; la traduction ne les envoie nulle part.`
       );
       flag(from);
     }
@@ -557,28 +560,28 @@ export function translatePipelines(list, cfg) {
     const ps = [...new Set(cycle.map(c => (graph.nodes.find(nd => nd.id === c) || {}).pipeline).filter(Boolean))];
     notes.add(
       'err',
-      'Boucle entre pipelines',
-      `Les événements reviennent à leur point de départ (${ps.join(' → ')}) : Vector refuse une configuration cyclique. Coupez la boucle, par exemple avec une condition sur une étiquette.`
+      fr`Boucle entre pipelines`,
+      fr`Les événements reviennent à leur point de départ (${ps.join(' → ')}) : Vector refuse une configuration cyclique. Coupez la boucle, par exemple avec une condition sur une étiquette.`
     );
     flag(ps);
   }
   if (!Object.keys(all.sinks).length)
-    notes.add('err', 'Aucune sortie', 'L’ensemble des pipelines n’a pas de sortie traduisible.');
+    notes.add('err', fr`Aucune sortie`, fr`L’ensemble des pipelines n’a pas de sortie traduisible.`);
   if (pipelines.some(x => x.addresses.length || x.sendTo.length))
     notes.add(
       'info',
-      'pipeline { send_to } → liaisons directes',
-      'Les sorties pipeline relient les étapes du pipeline expéditeur à celles du destinataire, sans file intermédiaire : comme ensure_delivery, un destinataire lent ralentit l’expéditeur (contre-pression).'
+      fr`pipeline { send_to } → liaisons directes`,
+      fr`Les sorties pipeline relient les étapes du pipeline expéditeur à celles du destinataire, sans file intermédiaire : comme ensure_delivery, un destinataire lent ralentit l’expéditeur (contre-pression).`
     );
   const vAll = { ns: cfg.vector.log_namespace !== false, env, note: (l, t, d, c) => notes.add(l, t, d, c) };
   const doc = vectorDocument(
     vAll,
     all,
     cfg,
-    `depuis ${pipelines.length} pipeline${pipelines.length > 1 ? 's' : ''} Logstash (pipelines.yml)`
+    fr`depuis ${pipelines.length} pipeline${pipelines.length > 1 ? 's' : ''} Logstash (pipelines.yml)`
   );
   notes.list.sort((a, b) => order[a.level] - order[b.level]);
-  const sentence = `${translated} pipeline${translated > 1 ? 's' : ''} sur ${pipelines.length} traduit${translated > 1 ? 's' : ''}, ${Object.keys(all.sources).length} source${Object.keys(all.sources).length > 1 ? 's' : ''}, ${Object.keys(all.sinks).length} sortie${Object.keys(all.sinks).length > 1 ? 's' : ''}${listeners.size ? `, ${listeners.size} liaison${listeners.size > 1 ? 's' : ''} entre pipelines` : ''}.`;
+  const sentence = fr`${translated} pipeline${translated > 1 ? 's' : ''} sur ${pipelines.length} traduit${translated > 1 ? 's' : ''}, ${Object.keys(all.sources).length} source${Object.keys(all.sources).length > 1 ? 's' : ''}, ${Object.keys(all.sinks).length} sortie${Object.keys(all.sinks).length > 1 ? 's' : ''}${listeners.size ? fr`, ${listeners.size} liaison${listeners.size > 1 ? 's' : ''} entre pipelines` : ''}.`;
   const result = {
     config: doc.config,
     yaml: doc.yaml,
@@ -593,7 +596,7 @@ export function translatePipelines(list, cfg) {
     sentence
   };
   if (!translated)
-    result.error = pipelines.length ? 'aucun pipeline traduisible' : 'pipelines.yml ne déclare aucun pipeline';
+    result.error = pipelines.length ? fr`aucun pipeline traduisible` : fr`pipelines.yml ne déclare aucun pipeline`;
   return result;
 }
 
@@ -606,7 +609,7 @@ export function pipelinesFromYML(text, available, readFile) {
   return entries.map(e => {
     const st = e.settings;
     const id = st['pipeline.id'] === undefined || st['pipeline.id'] === null ? '' : String(st['pipeline.id']);
-    const origin = `pipelines.yml, ligne ${e.line}`;
+    const origin = fr`pipelines.yml, ligne ${e.line}`;
     if (st['config.string'] !== undefined && st['config.string'] !== null)
       return { id, config: String(st['config.string']), settings: st, origin, from: 'config.string' };
     if (st['path.config'] === undefined || st['path.config'] === null)
@@ -617,7 +620,7 @@ export function pipelinesFromYML(text, available, readFile) {
         id,
         settings: st,
         origin,
-        error: `aucun fichier ne correspond à path.config « ${st['path.config']} » ; placez les fichiers à côté de pipelines.yml (même arborescence, ou leur seul nom)`
+        error: fr`aucun fichier ne correspond à path.config « ${st['path.config']} » ; placez les fichiers à côté de pipelines.yml (même arborescence, ou leur seul nom)`
       };
     // Logstash lit les fichiers bout à bout, comme un seul fichier
     return {

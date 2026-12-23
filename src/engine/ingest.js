@@ -15,6 +15,7 @@ import {
 import { compName, isoParse, joda2strf, lsList, uniq, vectorDocument } from './logstash.js';
 import { clickhouseOutput } from './sink.js';
 import { aihHoles, AIH_ANCHOR } from './aihelp/holes.js';
+import { fr, french, lazy } from '../i18n/index.js';
 
 // VRL ne lit pas la notation 1e18 : le flottant est écrit en décimal
 // Plafond de lignes recopiées pour un groupe de fonctions récursives : au-delà, Vector consomme des gigaoctets à compiler
@@ -115,7 +116,7 @@ export function yamlLoad(text) {
   const L = src.map((t, i) => ({ n: i + 1, raw: t }));
   let i = 0;
   const fail = (n, m) => {
-    throw new Error(`YAML, ligne ${n} : ${m}`);
+    throw new Error(fr`YAML, ligne ${n} : ${m}`);
   };
   const indentOf = s => s.length - s.replace(/^ +/, '').length;
   // Fin de la partie utile : un # précédé d’un blanc, hors guillemets
@@ -158,7 +159,7 @@ export function yamlLoad(text) {
         L: '\u2028',
         P: '\u2029'
       };
-      if (map[e] === undefined) fail(n, `séquence d’échappement inconnue \\${e}`);
+      if (map[e] === undefined) fail(n, fr`séquence d’échappement inconnue \\${e}`);
       return map[e];
     });
   }
@@ -184,7 +185,7 @@ export function yamlLoad(text) {
         const out = [];
         ws();
         while (s[k] !== ']') {
-          if (k >= s.length) fail(n, '« ] » attendu');
+          if (k >= s.length) fail(n, fr`« ] » attendu`);
           out.push(item(',]'));
           ws();
           if (s[k] === ',') k++;
@@ -198,7 +199,7 @@ export function yamlLoad(text) {
         const out = {};
         ws();
         while (s[k] !== '}') {
-          if (k >= s.length) fail(n, '« } » attendu');
+          if (k >= s.length) fail(n, fr`« } » attendu`);
           const key = item(':,}');
           ws();
           let val = null;
@@ -247,7 +248,7 @@ export function yamlLoad(text) {
     };
     const v = item('');
     ws();
-    if (k < s.length) fail(n, `texte inattendu après la collection : « ${s.slice(k)} »`);
+    if (k < s.length) fail(n, fr`texte inattendu après la collection : « ${s.slice(k)} »`);
     return v;
   }
   // Valeur écrite sur la ligne d’une clé (ou d’un tiret), avec ses lignes de continuation
@@ -274,7 +275,7 @@ export function yamlLoad(text) {
         s += ' ' + code(L[i].raw).trim();
         i++;
       }
-      if (depth(s) !== 0) fail(n, `« ${close} » attendu`);
+      if (depth(s) !== 0) fail(n, fr`« ${close} » attendu`);
       return flow(s, n);
     }
     if (v[0] === '"') {
@@ -285,7 +286,7 @@ export function yamlLoad(text) {
         i++;
       }
       const m = /^"((?:[^"\\]|\\.)*)"$/.exec(s);
-      if (!m) fail(n, 'chaîne entre guillemets non terminée');
+      if (!m) fail(n, fr`chaîne entre guillemets non terminée`);
       return dq(m[1], n);
     }
     if (v[0] === "'") {
@@ -296,11 +297,11 @@ export function yamlLoad(text) {
         i++;
       }
       const m = /^'((?:[^']|'')*)'$/.exec(s);
-      if (!m) fail(n, 'chaîne entre apostrophes non terminée');
+      if (!m) fail(n, fr`chaîne entre apostrophes non terminée`);
       return m[1].replace(/''/g, "'");
     }
     if (v[0] === '&' || v[0] === '*' || v[0] === '!')
-      fail(n, `ancres, alias et balises YAML (${v[0]}) ne sont pas pris en charge`);
+      fail(n, fr`ancres, alias et balises YAML (${v[0]}) ne sont pas pris en charge`);
     // Scalaire simple sur plusieurs lignes : les lignes plus indentées le prolongent
     // Toute ligne plus indentée que la clé (ou que le tiret) prolonge le scalaire ; une ligne vide y fait un saut de ligne
     let s = v;
@@ -389,12 +390,12 @@ export function yamlLoad(text) {
     const out = {};
     const entry = (text, n) => {
       const m = KEY.exec(text);
-      if (!m) fail(n, `« clé: valeur » attendu, trouvé « ${text} »`);
+      if (!m) fail(n, fr`« clé: valeur » attendu, trouvé « ${text} »`);
       let key = m[1];
       if (key[0] === '"') key = dq(key.slice(1, -1), n);
       else if (key[0] === "'") key = key.slice(1, -1).replace(/''/g, "'");
       else key = key.trim();
-      if (Object.prototype.hasOwnProperty.call(out, key)) fail(n, `clé « ${key} » en double`);
+      if (Object.prototype.hasOwnProperty.call(out, key)) fail(n, fr`clé « ${key} » en double`);
       const val = (m[2] || '').trim();
       if (val === '') {
         skip();
@@ -416,7 +417,7 @@ export function yamlLoad(text) {
       const l = code(L[i].raw);
       const k = indentOf(l);
       if (k < indent) break;
-      if (k > indent) fail(L[i].n, 'indentation inattendue');
+      if (k > indent) fail(L[i].n, fr`indentation inattendue`);
       if (/^\s*-(\s|$)/.test(l)) break;
       const n = L[i].n;
       i++;
@@ -426,7 +427,7 @@ export function yamlLoad(text) {
   }
   const v = node(0);
   skip();
-  if (i < L.length) fail(L[i].n, 'contenu inattendu après le document');
+  if (i < L.length) fail(L[i].n, fr`contenu inattendu après le document`);
   return v;
 }
 
@@ -442,18 +443,18 @@ export function ingestRead(text, name) {
   const s = String(text).replace(/^\uFEFF/, '');
   const add = (n, def, origin) => {
     if (!isObj(def)) {
-      errors.push(`${origin} : définition de pipeline attendue`);
+      errors.push(fr`${origin} : définition de pipeline attendue`);
       return;
     }
     if (!Array.isArray(def.processors)) {
-      errors.push(`${origin} : liste processors absente`);
+      errors.push(fr`${origin} : liste processors absente`);
       return;
     }
     out.push({ name: n, def, origin });
   };
   const fromObject = (o, origin) => {
     if (!isObj(o)) {
-      errors.push(`${origin} : objet JSON attendu`);
+      errors.push(fr`${origin} : objet JSON attendu`);
       return;
     }
     if (Array.isArray(o.processors)) return add(o.name || name || 'pipeline', o, origin);
@@ -463,7 +464,7 @@ export function ingestRead(text, name) {
       entries.forEach(([n, d]) => add(n, d, `${origin}, pipeline ${n}`));
       return;
     }
-    errors.push(`${origin} : ni processors, ni pipelines nommés`);
+    errors.push(fr`${origin} : ni processors, ni pipelines nommés`);
   };
   // Console : « PUT _ingest/pipeline/nom » suivi de son corps JSON
   if (/^\s*(PUT|POST)\s+\/?_ingest\/pipeline\//m.test(s)) {
@@ -487,10 +488,10 @@ export function ingestRead(text, name) {
       try {
         o = JSON.parse(body);
       } catch (e) {
-        errors.push(`ligne ${r.line} : corps JSON illisible (${e.message})`);
+        errors.push(fr`ligne ${r.line} : corps JSON illisible (${e.message})`);
         return;
       }
-      add(decodeURIComponent(pm[1]), o, `ligne ${r.line}`);
+      add(decodeURIComponent(pm[1]), o, fr`ligne ${r.line}`);
     });
     return { pipelines: out, errors };
   }
@@ -499,10 +500,10 @@ export function ingestRead(text, name) {
     try {
       o = JSON.parse(s);
     } catch (e) {
-      errors.push(`JSON illisible : ${e.message}`);
+      errors.push(fr`JSON illisible : ${e.message}`);
       return { pipelines: out, errors };
     }
-    if (Array.isArray(o)) o.forEach((d, k) => fromObject(d, `élément ${k + 1}`));
+    if (Array.isArray(o)) o.forEach((d, k) => fromObject(d, fr`élément ${k + 1}`));
     else fromObject(o, name || 'document');
     return { pipelines: out, errors };
   }
@@ -513,7 +514,7 @@ export function ingestRead(text, name) {
     errors.push(e.message);
     return { pipelines: out, errors };
   }
-  if (y === null || y === undefined) errors.push('document vide');
+  if (y === null || y === undefined) errors.push(fr`document vide`);
   else fromObject(y, name || 'document');
   return { pipelines: out, errors };
 }
@@ -549,13 +550,14 @@ class IngestUnsupported extends Error {}
 // Ce que le moteur d’expressions de VRL (crate regex de Rust, sans retour arrière) n’accepte pas
 function javaReUnsupported(re, i, c, n, depth) {
   if (c === '(' && !depth && re[i + 1] === '?') {
-    if (re[i + 2] === '=' || re[i + 2] === '!') return 'anticipation (?=…) ou (?!…)';
-    if (re[i + 2] === '<' && (re[i + 3] === '=' || re[i + 3] === '!')) return 'rétrospection (?<=…) ou (?<!…)';
-    if (re[i + 2] === '>') return 'groupe atomique (?>…)';
+    if (re[i + 2] === '=' || re[i + 2] === '!') return fr`anticipation (?=…) ou (?!…)`;
+    if (re[i + 2] === '<' && (re[i + 3] === '=' || re[i + 3] === '!')) return fr`rétrospection (?<=…) ou (?<!…)`;
+    if (re[i + 2] === '>') return fr`groupe atomique (?>…)`;
   }
-  if (c === '\\' && /[1-9]/.test(n || '')) return `référence arrière \\${n}`;
-  if (c === '\\' && n === 'k' && re[i + 2] === '<') return 'référence arrière nommée \\k<…>';
-  if (!depth && c === '+' && i > 0 && /[*+?}]/.test(re[i - 1]) && re[i - 2] !== '\\') return 'quantificateur possessif';
+  if (c === '\\' && /[1-9]/.test(n || '')) return fr`référence arrière \\${n}`;
+  if (c === '\\' && n === 'k' && re[i + 2] === '<') return fr`référence arrière nommée \\k<…>`;
+  if (!depth && c === '+' && i > 0 && /[*+?}]/.test(re[i - 1]) && re[i - 2] !== '\\')
+    return fr`quantificateur possessif`;
   return null;
 }
 function javaRe(re) {
@@ -567,7 +569,7 @@ function javaRe(re) {
     const bad = javaReUnsupported(re, i, c, re[i + 1], depth);
     if (bad)
       throw new IngestUnsupported(
-        `l’expression régulière « ${re.length > 70 ? re.slice(0, 70) + '…' : re} » utilise une ${bad}, que le moteur d’expressions de VRL (Rust) n’accepte pas : à reprendre à la main`
+        fr`l’expression régulière « ${re.length > 70 ? re.slice(0, 70) + '…' : re} » utilise une ${bad}, que le moteur d’expressions de VRL (Rust) n’accepte pas : à reprendre à la main`
       );
     if (c === '\\') {
       const n = re[i + 1];
@@ -703,7 +705,7 @@ function ingPainless(src) {
   };
   const next = () => toks[p++];
   const expect = v => {
-    if (!is(v)) throw new Error(`« ${v} » attendu${peek() ? `, trouvé « ${peek().v} »` : ''}`);
+    if (!is(v)) throw new Error(fr`« ${v} » attendu${peek() ? fr`, trouvé « ${peek().v} »` : ''}`);
     p++;
   };
   const BIN = {
@@ -812,8 +814,8 @@ function ingPainless(src) {
           name = next().v;
           next();
           init = { decl: false, v: expr(0) };
-        } else if (!is(';')) throw new Error('boucle for : initialisation non prise en charge');
-        if (is(',')) throw new Error('boucle for à plusieurs compteurs non prise en charge');
+        } else if (!is(';')) throw new Error(fr`boucle for : initialisation non prise en charge`);
+        if (is(',')) throw new Error(fr`boucle for à plusieurs compteurs non prise en charge`);
         expect(';');
         const c = is(';') ? null : expr(0);
         expect(';');
@@ -844,12 +846,12 @@ function ingPainless(src) {
             upd = u1.v;
             step = u2.v === '+=' ? k : -k;
           } else
-            throw new Error('boucle for : seul un pas « i++ », « i-- », « i += k » ou « i -= k » est pris en charge');
+            throw new Error(fr`boucle for : seul un pas « i++ », « i-- », « i += k » ou « i -= k » est pris en charge`);
         }
         expect(')');
         const body = stmt();
         if (upd && !name) name = upd;
-        if (upd && upd !== name) throw new Error('boucle for : le pas ne porte pas sur le compteur');
+        if (upd && upd !== name) throw new Error(fr`boucle for : le pas ne porte pas sur le compteur`);
         // for (int i = A; i < liste.size() [- K]; i++) : les éléments de la liste (ou les caractères du texte)
         let bound = c && c.k === 'bin' && c.op === '<' && c.l.k === 'id' && c.l.v === name ? c.r : null;
         let trim = 0;
@@ -877,7 +879,7 @@ function ingPainless(src) {
       } else name = next().v;
       if (is(':')) next();
       else if (peek() && peek().t === 'id' && peek().v === 'in') next();
-      else throw new Error('boucle for à compteur non prise en charge (seule « for (x : liste) » l’est)');
+      else throw new Error(fr`boucle for à compteur non prise en charge (seule « for (x : liste) » l’est)`);
       const list = expr(0);
       expect(')');
       return { k: 'for', name, list, body: stmt() };
@@ -934,7 +936,7 @@ function ingPainless(src) {
       return { k: 'throw', v };
     }
     if (t.t === 'id' && ['while', 'do', 'switch'].includes(t.v))
-      throw new Error(`instruction « ${t.v} » non prise en charge`);
+      throw new Error(fr`instruction « ${t.v} » non prise en charge`);
     // Fonction déclarée dans le script : « type nom(…) { … } »
     if (
       (isType(0) || (peek() && peek().t === 'id' && peek().v === 'void')) &&
@@ -957,7 +959,7 @@ function ingPainless(src) {
         let cur = null;
         let ang = 0;
         while (!is(')') || ang > 0) {
-          if (p >= toks.length) throw new Error(`fonction « ${name} » : parenthèse fermante absente`);
+          if (p >= toks.length) throw new Error(fr`fonction « ${name} » : parenthèse fermante absente`);
           if (is('<')) ang++;
           else if (P_ANG(peek())) ang -= P_ANG(peek());
           else if (is(',') && ang === 0) {
@@ -974,7 +976,7 @@ function ingPainless(src) {
         expect('{');
         const body = block();
         expect('}');
-        if (fns.has(name)) throw new Error(`fonction « ${name} » déclarée deux fois (surcharge non prise en charge)`);
+        if (fns.has(name)) throw new Error(fr`fonction « ${name} » déclarée deux fois (surcharge non prise en charge)`);
         fns.set(name, { params, body });
         return { k: 'nop' };
       }
@@ -1005,7 +1007,7 @@ function ingPainless(src) {
       const r = expr(0);
       endStmt();
       if (!['id', 'member', 'index'].includes(e.k))
-        throw new Error('affectation à une expression qui n’est pas un champ ou une variable');
+        throw new Error(fr`affectation à une expression qui n’est pas un champ ou une variable`);
       return { k: 'set', target: e, v: op === '=' ? r : { k: 'bin', op: op[0], l: e, r } };
     }
     endStmt();
@@ -1125,7 +1127,7 @@ function ingPainless(src) {
   }
   function primary() {
     const t = next();
-    if (!t) throw new Error('expression incomplète');
+    if (!t) throw new Error(fr`expression incomplète`);
     if (t.t === 'num') return { k: 'num', v: t.v, int: t.int };
     if (t.t === 'str') return { k: 'str', v: t.v };
     if (t.t === 're') return { k: 're', v: t.v };
@@ -1153,7 +1155,7 @@ function ingPainless(src) {
         else break;
       }
       expect(']');
-      if (pairs && items.length) throw new Error('littéral mêlant liste et table');
+      if (pairs && items.length) throw new Error(fr`littéral mêlant liste et table`);
       return pairs ? { k: 'map', items: pairs } : { k: 'list', items };
     }
     if (t.t === 'id') {
@@ -1161,7 +1163,7 @@ function ingPainless(src) {
       if (t.v === 'null') return { k: 'null' };
       if (t.v === 'new') {
         const ty = next();
-        if (!ty || ty.t !== 'id') throw new Error('type attendu après new');
+        if (!ty || ty.t !== 'id') throw new Error(fr`type attendu après new`);
         if (is('<')) {
           let d = 0;
           do {
@@ -1199,7 +1201,7 @@ function ingPainless(src) {
         if (ty.v === 'CIDR' && a.length === 1) return { k: 'cidr', arg: a[0] };
         if (ty.v === 'StringTokenizer' && (a.length === 1 || a.length === 2))
           return { k: 'tok', str: a[0], delims: a[1] || null };
-        throw new Error(`« new ${ty.v} » non pris en charge`);
+        throw new Error(fr`« new ${ty.v} » non pris en charge`);
       }
       if (is('(')) {
         next();
@@ -1207,14 +1209,14 @@ function ingPainless(src) {
       }
       return { k: 'id', v: t.v };
     }
-    throw new Error(`symbole inattendu « ${t.v} »`);
+    throw new Error(fr`symbole inattendu « ${t.v} »`);
   }
   function postfix(e) {
     for (;;) {
       if (is('.') || is('?.')) {
         const safe = next().v === '?.';
         const nm = next();
-        if (!nm || nm.t !== 'id') throw new Error('nom de membre attendu');
+        if (!nm || nm.t !== 'id') throw new Error(fr`nom de membre attendu`);
         if (is('(')) {
           next();
           e = { k: 'mcall', obj: e, name: nm.v, args: args(), safe };
@@ -1232,13 +1234,13 @@ function ingPainless(src) {
         e = { k: 'incdec', e, op: next().v };
         continue;
       }
-      if (is('->') || is('::')) throw new Error('lambda non prise en charge');
+      if (is('->') || is('::')) throw new Error(fr`lambda non prise en charge`);
       break;
     }
     return e;
   }
   const prog = block();
-  if (p < toks.length) throw new Error(`symbole inattendu « ${toks[p].v} »`);
+  if (p < toks.length) throw new Error(fr`symbole inattendu « ${toks[p].v} »`);
   prog.fns = fns;
   return prog;
 }
@@ -1470,8 +1472,8 @@ class IngestGen {
   ko(where, why, code) {
     this.t.stats.ko++;
     this.t.todo = true;
-    this.note('err', `${where} non traduit`, why, code);
-    const flat = String(why).replace(/[\r\n]+/g, ' ');
+    this.note('err', fr`${where} non traduit`, why, code);
+    const flat = french(String(why)).replace(/[\r\n]+/g, ' ');
     // Tri : un script ou un processeur sans équivalent, le modèle peut proposer ; une option absente ou refusée par
     // Elasticsearch, c’est l’entrée qui est fausse (none) ; un pipeline appelé absent des fichiers, une explication
     const painless = !!code || /painless|script/i.test(`${where} ${why}`);
@@ -1484,16 +1486,16 @@ class IngestGen {
           : 'model';
     const h = this.t.holes
       ? this.t.holes.add({
-          kind: painless ? 'painless' : String(where).replace(/^.*\]\s*/, '') || String(where),
+          kind: painless ? 'painless' : french(String(where)).replace(/^.*\]\s*/, '') || String(where),
           slot: 'vrl.block',
           assist,
           source: code || where,
           reason: flat,
           title: `${where}${this.t.pipeline ? ` (${this.t.pipeline})` : ''}`,
-          marker: id => `# À REPRENDRE : ${flat} · ${AIH_ANCHOR} ${id}`
+          marker: id => fr`# À REPRENDRE : ${flat} · ${AIH_ANCHOR} ${id}`
         })
       : null;
-    this.comment(h ? h.marker.slice(2) : `À REPRENDRE : ${why}`);
+    this.comment(h ? h.marker.slice(2) : fr`À REPRENDRE : ${why}`);
     if (code)
       String(code)
         .split('\n')
@@ -1506,7 +1508,7 @@ class IngestGen {
     if (hasMustache(n)) return { kind: 'dyn', expr: this.tpl(n), path: n };
     const full = n;
     if (n.startsWith('_source.')) n = n.slice(8);
-    if (n === '') return { kind: 'bad', why: 'nom de champ vide' };
+    if (n === '') return { kind: 'bad', why: fr`nom de champ vide` };
     // String.split de Java : les éléments vides de fin disparaissent, un élément vide ailleurs rend le chemin invalide
     const split = x => {
       const a = x.split('.');
@@ -1515,12 +1517,12 @@ class IngestGen {
     };
     const invalid = {
       kind: 'bad',
-      why: `chemin « ${full} » invalide : Elasticsearch échoue (path [${full}] is not valid)`
+      why: fr`chemin « ${full} » invalide : Elasticsearch échoue (path [${full}] is not valid)`
     };
     if (n.startsWith('_ingest.')) {
       const k = n.slice(8);
       if (k === '_value' || k.startsWith('_value.')) {
-        if (!this.value) return { kind: 'bad', why: '_ingest._value hors d’un foreach' };
+        if (!this.value) return { kind: 'bad', why: fr`_ingest._value hors d’un foreach` };
         const rest = k === '_value' ? [] : split(k.slice(7));
         if (rest.some(x => x === '')) return invalid;
         return rest.length
@@ -1530,12 +1532,12 @@ class IngestGen {
       if (k === '_key')
         return this.key
           ? { kind: 'var', vrl: this.key, path: full, key: true }
-          : { kind: 'bad', why: '_ingest._key hors d’un foreach sur une table' };
+          : { kind: 'bad', why: fr`_ingest._key hors d’un foreach sur une table` };
       if (INGEST_VARS[k]) {
         if (k === 'timestamp') this.t.uses.timestamp = true;
         return { kind: 'var', vrl: INGEST_VARS[k], path: full, readonly: true };
       }
-      return { kind: 'bad', why: `métadonnée d’ingestion « ${full} » inconnue` };
+      return { kind: 'bad', why: fr`métadonnée d’ingestion « ${full} » inconnue` };
     }
     if (INGEST_META.includes(n)) {
       this.t.uses.meta = true;
@@ -1819,7 +1821,7 @@ class IngestGen {
       return;
     }
     if (r.kind !== 'field' && r.kind !== 'sub' && r.kind !== 'dyn') {
-      this.emit(`fail = ${vq(r.why || 'champ invalide')}`);
+      this.emit(`fail = ${vq(r.why || fr`champ invalide`)}`);
       return;
     }
     const root = r.kind === 'sub' ? r.base : '.';
@@ -1905,8 +1907,8 @@ class IngestGen {
       }
       if (/^[#^/!>=]/.test(p.ref)) {
         this.ko(
-          'Modèle Mustache',
-          `la section ${p.tag} n’est pas prise en charge (seules les valeurs {{champ}} le sont)`
+          fr`Modèle Mustache`,
+          fr`la section ${p.tag} n’est pas prise en charge (seules les valeurs {{champ}} le sont)`
         );
         out.push('""');
         continue;
@@ -1965,7 +1967,7 @@ class IngestGen {
       }
       if (sig === '/') {
         if (stack.length < 2 || top.section !== name) {
-          this.ko('Modèle Mustache', `section {{/${name}}} sans ouverture correspondante`);
+          this.ko(fr`Modèle Mustache`, fr`section {{/${name}}} sans ouverture correspondante`);
           return '""';
         }
         stack.pop();
@@ -1975,7 +1977,7 @@ class IngestGen {
     }
     if (last < t.length) stack[stack.length - 1].children.push({ lit: t.slice(last) });
     if (stack.length > 1) {
-      this.ko('Modèle Mustache', `section {{#${stack[stack.length - 1].section}}} non fermée`);
+      this.ko(fr`Modèle Mustache`, fr`section {{#${stack[stack.length - 1].section}}} non fermée`);
       return '""';
     }
     const acc = this.tmp('texte');
@@ -2152,8 +2154,8 @@ Object.assign(IngestGen.prototype, {
           const arr = this.plA(f);
           if (e.set) {
             this.approx(
-              'Painless : HashSet',
-              'L’ordre des éléments d’un HashSet n’est pas défini en Java ; la traduction garde l’ordre d’insertion (les doublons sont retirés).'
+              fr`Painless : HashSet`,
+              fr`L’ordre des éléments d’un HashSet n’est pas défini en Java ; la traduction garde l’ordre d’insertion (les doublons sont retirés).`
             );
             return { c: `unique(${arr})`, t: 'list' };
           }
@@ -2169,7 +2171,7 @@ Object.assign(IngestGen.prototype, {
         return {
           c: `{ ${e.items
             .map(([k, v]) => {
-              if (k.k !== 'str') throw new Error('clé de table non littérale');
+              if (k.k !== 'str') throw new Error(fr`clé de table non littérale`);
               return `${vq(k.v)}: ${X(v).c}`;
             })
             .join(', ')} }`,
@@ -2180,15 +2182,15 @@ Object.assign(IngestGen.prototype, {
         // object!(.) : VRL ne tient pas la racine pour une table, les fonctions qui en exigent une seraient faillibles
         if (e.v === 'ctx') return { c: 'object!(.)', t: 'map' };
         if (env.locals.has(e.v)) {
-          if (env.locals.get(e.v) === 're') throw new Error('expression régulière employée hors de matcher()');
-          if (env.locals.get(e.v) === 'matcher') throw new Error('Matcher employé autrement que par ses méthodes');
+          if (env.locals.get(e.v) === 're') throw new Error(fr`expression régulière employée hors de matcher()`);
+          if (env.locals.get(e.v) === 'matcher') throw new Error(fr`Matcher employé autrement que par ses méthodes`);
           return { c: `p_${e.v}`, t: env.locals.get(e.v) || 'any' };
         }
         if (e.v === 'params') {
           env.usesParams = true;
           return { c: 'p_params', t: 'map' };
         }
-        throw new Error(`variable inconnue « ${e.v} »`);
+        throw new Error(fr`variable inconnue « ${e.v} »`);
       }
       case 'member':
       case 'index': {
@@ -2233,7 +2235,7 @@ Object.assign(IngestGen.prototype, {
         const fn = PL_INST[e.type];
         if (e.type === 'Number') return { c: `(is_integer(${a.c}) || is_float(${a.c}))`, t: 'bool' };
         if (e.type === 'Object' || e.type === 'def') return { c: `(${a.c} != null)`, t: 'bool' };
-        if (!fn) throw new Error(`instanceof ${e.type} non pris en charge`);
+        if (!fn) throw new Error(fr`instanceof ${e.type} non pris en charge`);
         return { c: `${fn}(${a.c})`, t: 'bool' };
       }
       case 'cast': {
@@ -2290,11 +2292,11 @@ Object.assign(IngestGen.prototype, {
       case 'lambdaValue':
         return this.plLambdaValue(e.lam, env);
       case 'lambda':
-        throw new Error('lambda hors de forEach ou removeIf');
+        throw new Error(fr`lambda hors de forEach ou removeIf`);
       case 'exc':
-        throw new Error('exception employée hors de throw');
+        throw new Error(fr`exception employée hors de throw`);
       case 'incdec':
-        throw new Error('++ et -- ne sont pris en charge qu’en instruction');
+        throw new Error(fr`++ et -- ne sont pris en charge qu’en instruction`);
       case 'sbnew':
         return { c: e.arg ? this.plStr(X(e.arg)) : '""', t: 'str' };
       case 'newarr': {
@@ -2302,7 +2304,7 @@ Object.assign(IngestGen.prototype, {
         const n = this.plTmp(this.plCast('int', X(e.size)).c);
         if (env.canFail)
           this.emit(
-            `if is_integer(${n.c}) && int!(${n.c}) > ${LOOP_MAX} { fail = "tableau de plus de ${LOOP_MAX} cases" }`
+            fr`if is_integer(${n.c}) && int!(${n.c}) > ${LOOP_MAX} { fail = "tableau de plus de ${LOOP_MAX} cases" }`
           );
         return this.plTmp(
           `if is_integer(${n.c}) { map_values(chunks(truncate(${this.plRng(LOOP_MAX)}, int!(${n.c})), 1)) -> |_c| { null } } else { [] }`,
@@ -2310,9 +2312,9 @@ Object.assign(IngestGen.prototype, {
         );
       }
       case 're':
-        throw new Error('expression régulière hors d’un =~');
+        throw new Error(fr`expression régulière hors d’un =~`);
     }
-    throw new Error(`expression « ${e.k} » non prise en charge`);
+    throw new Error(fr`expression « ${e.k} » non prise en charge`);
   },
   plBin(e, env) {
     const op = e.op;
@@ -2323,7 +2325,7 @@ Object.assign(IngestGen.prototype, {
     }
     if (op === '=~' || op === '==~') {
       const a = this.plExpr(e.l, env);
-      if (e.r.k !== 're' && e.r.k !== 'str') throw new Error('=~ attend une expression régulière littérale');
+      if (e.r.k !== 're' && e.r.k !== 'str') throw new Error(fr`=~ attend une expression régulière littérale`);
       env.regex = true;
       const re = javaRe(e.r.v);
       const full = op === '==~' ? `^(?:${re})$` : re;
@@ -2338,13 +2340,13 @@ Object.assign(IngestGen.prototype, {
     if (op === '>>' || op === '>>>' || op === '<<') {
       // Décalage d’un nombre constant de bits : division (arrondie vers le bas, comme >> en Java) ou multiplication
       if (e.r.k !== 'num' || !e.r.int || Number(e.r.v) > 62)
-        throw new Error(`opérateur « ${op} » sans décalage constant non pris en charge`);
+        throw new Error(fr`opérateur « ${op} » sans décalage constant non pris en charge`);
       const f = 1n << BigInt(e.r.v);
       const x = this.plTmp(this.plExpr(e.l, env).c);
       if (op === '>>>')
         this.approx(
-          'Painless : opérateur >>>',
-          'Le décalage non signé est traduit comme >> : identique pour les entiers positifs, pas pour les négatifs.'
+          fr`Painless : opérateur >>>`,
+          fr`Le décalage non signé est traduit comme >> : identique pour les entiers positifs, pas pour les négatifs.`
         );
       return this.plTmp(
         op === '<<'
@@ -2355,12 +2357,12 @@ Object.assign(IngestGen.prototype, {
     if (op === '&' || op === '|' || op === '^') {
       // Masque constant seulement : VRL n’a pas d’opérateur sur les bits ; chaque bit du masque est extrait par division et reste
       const k = e.r.k === 'num' && e.r.int ? e.r : e.l.k === 'num' && e.l.int ? e.l : null;
-      if (op !== '&' || !k) throw new Error(`opérateur « ${op} » sans masque constant non pris en charge`);
+      if (op !== '&' || !k) throw new Error(fr`opérateur « ${op} » sans masque constant non pris en charge`);
       const m = BigInt(k.v);
-      if (m < 0n || m >= 1n << 62n) throw new Error('masque binaire hors de 0..2^62 non pris en charge');
+      if (m < 0n || m >= 1n << 62n) throw new Error(fr`masque binaire hors de 0..2^62 non pris en charge`);
       this.approx(
-        'Painless : opérateur &',
-        'Le masque binaire est calculé par divisions et restes : exact pour des entiers positifs, pas pour des négatifs.'
+        fr`Painless : opérateur &`,
+        fr`Le masque binaire est calculé par divisions et restes : exact pour des entiers positifs, pas pour des négatifs.`
       );
       const x = this.plTmp(this.plExpr(k === e.r ? e.l : e.r, env).c);
       if (m === 0n) return { c: '0', t: 'int' };
@@ -2406,7 +2408,7 @@ Object.assign(IngestGen.prototype, {
         ? { c: `(${a.c} ${op} ${b.c})`, t: a.t === 'int' && b.t === 'int' ? 'int' : 'num' }
         : { c: `((${a.c} ${op} ${b.c}) ?? null)`, t: 'any' };
     }
-    throw new Error(`opérateur « ${op} » non pris en charge`);
+    throw new Error(fr`opérateur « ${op} » non pris en charge`);
   },
   plCall(e, env) {
     const name = e.name;
@@ -2448,7 +2450,7 @@ Object.assign(IngestGen.prototype, {
           t: 'str'
         };
       }
-      throw new Error(`Matcher.${name} non pris en charge`);
+      throw new Error(fr`Matcher.${name} non pris en charge`);
     }
     // ChronoUnit.NANOS.between(début, fin)
     if (
@@ -2467,7 +2469,7 @@ Object.assign(IngestGen.prototype, {
         HOURS: 3600000000000,
         DAYS: 86400000000000
       }[e.obj.name];
-      if (!f) throw new Error(`ChronoUnit.${e.obj.name} non pris en charge`);
+      if (!f) throw new Error(fr`ChronoUnit.${e.obj.name} non pris en charge`);
       const a = args();
       const x = this.plTmp(a[0].c);
       const y = this.plTmp(a[1].c);
@@ -2520,8 +2522,8 @@ Object.assign(IngestGen.prototype, {
         a.length === 1
       ) {
         this.approx(
-          'Painless : dates',
-          'Une date illisible fait échouer le script en Painless (le document part en on_failure) ; la traduction donne null et continue.'
+          fr`Painless : dates`,
+          fr`Une date illisible fait échouer le script en Painless (le document part en on_failure) ; la traduction donne null et continue.`
         );
         const s = this.plTmp(a[0].c);
         return this.plTmp(
@@ -2531,8 +2533,8 @@ Object.assign(IngestGen.prototype, {
       }
       if (cls === 'Instant' && (name === 'ofEpochMilli' || name === 'ofEpochSecond') && a.length === 1) {
         this.approx(
-          'Painless : dates',
-          'Une date illisible fait échouer le script en Painless (le document part en on_failure) ; la traduction donne null et continue.'
+          fr`Painless : dates`,
+          fr`Une date illisible fait échouer le script en Painless (le document part en on_failure) ; la traduction donne null et continue.`
         );
         return Object.assign(
           this.plTmp(
@@ -2580,8 +2582,8 @@ Object.assign(IngestGen.prototype, {
         return this.plFormat(e.args[0].v, a.slice(1));
       if (cls === 'Json' && name === 'dump' && a.length === 1) {
         this.approx(
-          'Painless : Json.dump',
-          'encode_json écrit les clés dans l’ordre alphabétique ; Json.dump les écrit dans l’ordre du document. Le contenu est le même, pas le texte.'
+          fr`Painless : Json.dump`,
+          fr`encode_json écrit les clés dans l’ordre alphabétique ; Json.dump les écrit dans l’ordre du document. Le contenu est le même, pas le texte.`
         );
         return { c: `encode_json(${a[0].c})`, t: 'str' };
       }
@@ -2605,7 +2607,7 @@ Object.assign(IngestGen.prototype, {
       }
       if (cls === 'Objects' && name === 'isNull') return { c: `(${a[0].c} == null)`, t: 'bool' };
       if (cls === 'Objects' && name === 'nonNull') return { c: `(${a[0].c} != null)`, t: 'bool' };
-      throw new Error(`méthode ${cls}.${name} non prise en charge`);
+      throw new Error(fr`méthode ${cls}.${name} non prise en charge`);
     }
     // ctx.containsKey('a'), ctx.a.containsKey('b')
     const path = this.plPath(e.obj);
@@ -2614,7 +2616,7 @@ Object.assign(IngestGen.prototype, {
       const segs = (path ? path.segs : []).concat(e.args[0].v);
       return { c: `exists(${this.vpath(segs)})`, t: 'bool' };
     }
-    if (name === 'getClass' || name === 'hashCode') throw new Error(`méthode ${name} non prise en charge`);
+    if (name === 'getClass' || name === 'hashCode') throw new Error(fr`méthode ${name} non prise en charge`);
     const r = this.plExpr(e.obj, env);
     // Les arguments d’une méthode de flux (lambdas, Collectors) sont lus par plStreamCall
     const STREAM = [
@@ -2636,7 +2638,7 @@ Object.assign(IngestGen.prototype, {
     const str = this.plStr(r);
     if (r.t === 'tok') {
       if (!(e.obj.k === 'id' && env.locals.has(e.obj.v)))
-        throw new Error('StringTokenizer utilisé sans variable locale');
+        throw new Error(fr`StringTokenizer utilisé sans variable locale`);
       const L = r.c;
       if (name === 'nextToken') {
         const ix = this.plTmp(`get(${L}, ["i"]) ?? 0`);
@@ -2649,7 +2651,7 @@ Object.assign(IngestGen.prototype, {
         return { c: `((get(${L}, ["i"]) ?? 0) < length(array(get(${L}, ["t"]) ?? []) ?? []))`, t: 'bool' };
       if (name === 'countTokens')
         return { c: `(length(array(get(${L}, ["t"]) ?? []) ?? []) - (int(get(${L}, ["i"]) ?? 0) ?? 0))`, t: 'any' };
-      throw new Error(`méthode StringTokenizer.${name} non prise en charge`);
+      throw new Error(fr`méthode StringTokenizer.${name} non prise en charge`);
     }
     if (e.safe && path) env.safeCall = true;
     switch (name) {
@@ -2705,8 +2707,8 @@ Object.assign(IngestGen.prototype, {
           // Instant.toString (ISO_INSTANT) : secondes toujours écrites, fraction de 0, 3, 6 ou 9 chiffres, « Z »
           if (!r.inst)
             this.approx(
-              'Painless : ZonedDateTime.toString',
-              'La date est écrite en UTC au format ISO (comme un Instant) ; Java garde le fuseau d’origine et omet les secondes nulles.'
+              fr`Painless : ZonedDateTime.toString`,
+              fr`La date est écrite en UTC au format ISO (comme un Instant) ; Java garde le fuseau d’origine et omet les secondes nulles.`
             );
           return this.plTmp(
             `if is_timestamp(${r.c}) { format_timestamp!(timestamp!(${r.c}), "%Y-%m-%dT%H:%M:%S%.fZ") } else { "" }`,
@@ -2740,7 +2742,7 @@ Object.assign(IngestGen.prototype, {
         }
         // def v = ctx.a.remove('b') : la valeur est lue puis le champ supprimé
         if (a.length !== 1 || e.args[0].k !== 'str' || !(path || isRoot))
-          throw new Error('méthode « remove » non prise en charge');
+          throw new Error(fr`méthode « remove » non prise en charge`);
         const segs = (path ? path.segs : []).concat(e.args[0].v);
         const v = this.plTmp(this.get(this.plRef(segs)));
         this.emit(`del(${this.vpath(segs)})`);
@@ -2823,7 +2825,7 @@ Object.assign(IngestGen.prototype, {
           if (e.args[1].k === 'num' && e.args[1].int && Number(e.args[1].v) > 0)
             return { c: `split(${this.plS(r)}, ${sep}, limit: ${Number(e.args[1].v)})`, t: 'list' };
           if (!(e.args[1].k === 'num' && Number(e.args[1].v) === 0))
-            throw new Error('split avec une limite calculée non pris en charge');
+            throw new Error(fr`split avec une limite calculée non pris en charge`);
         }
         return this.plJavaSplit(this.plS(r), sep);
       }
@@ -2872,7 +2874,7 @@ Object.assign(IngestGen.prototype, {
           `if (get(${r.c}, [${a[0].c}]) ?? null) != null { get(${r.c}, [${a[0].c}]) ?? null } else { ${a[1].c} }`
         );
     }
-    throw new Error(`méthode « ${name} » non prise en charge`);
+    throw new Error(fr`méthode « ${name} » non prise en charge`);
   },
 
   /* Instructions d’un script */
@@ -2953,7 +2955,7 @@ Object.assign(IngestGen.prototype, {
   // LOOP_MAX tours ; une boucle qui tournerait davantage fait échouer le processeur au lieu de s’arrêter en silence
   plCountLoop(s, env) {
     if (!env.canFail)
-      throw new Error('boucle for à compteur ou while non prise en charge hors d’un script de processeur');
+      throw new Error(fr`boucle for à compteur ou while non prise en charge hors d’un script de processeur`);
     const name = s.name;
     if (s.init) {
       if (s.init.decl) this.plStmtInner({ k: 'let', name, v: s.init.v }, env);
@@ -2968,7 +2970,7 @@ Object.assign(IngestGen.prototype, {
     this.emit(`${loop.brk} = false`);
     if (trip)
       this.emit(
-        `if ${trip.cnt} > ${LOOP_MAX} { fail = ${vq(`boucle de plus de ${LOOP_MAX} tours : non traduite au-delà`)} }`
+        `if ${trip.cnt} > ${LOOP_MAX} { fail = ${vq(fr`boucle de plus de ${LOOP_MAX} tours : non traduite au-delà`)} }`
       );
     const k = this.tmp('_k');
     this.open(`for_each(chunks(${trip ? `truncate(${rng}, ${trip.cnt})` : rng}, 1)) -> |${k}, _c|`);
@@ -3012,7 +3014,7 @@ Object.assign(IngestGen.prototype, {
     this.close();
     if (trip && s.init && !s.init.decl) this.emit(`p_${name} = int!(${trip.a0}) + ${trip.cnt} * ${s.step}`);
     if (!trip)
-      this.emit(`if !${loop.brk} { fail = ${vq(`boucle de plus de ${LOOP_MAX} tours : non traduite au-delà`)} }`);
+      this.emit(`if !${loop.brk} { fail = ${vq(fr`boucle de plus de ${LOOP_MAX} tours : non traduite au-delà`)} }`);
   },
   // Tri par insertion (VRL n’a pas de tri) : stable, comme Collections.sort. key(x) donne la clé comparée ; une liste
   // qui mêle textes et nombres laisse ok à false (ClassCastException en Java)
@@ -3022,7 +3024,7 @@ Object.assign(IngestGen.prototype, {
     if (cmp) {
       // Comparateur (a, b) -> f(a).compareTo(f(b)) : tri selon la clé f ; (a, b) -> f(b).compareTo(f(a)) : ordre inverse
       const bad = () =>
-        new Error('tri : seul un comparateur « (a, b) -> clé(a).compareTo(clé(b)) » est pris en charge');
+        new Error(fr`tri : seul un comparateur « (a, b) -> clé(a).compareTo(clé(b)) » est pris en charge`);
       if (
         cmp.k === 'mcall' &&
         cmp.obj.k === 'id' &&
@@ -3060,13 +3062,13 @@ Object.assign(IngestGen.prototype, {
       }
     }
     this.approx(
-      'Painless : tri',
-      'Les textes sont comparés octet par octet (UTF-8) ; Java compare des unités UTF-16 : l’ordre ne diffère que pour les caractères au-delà de U+FFFF.'
+      fr`Painless : tri`,
+      fr`Les textes sont comparés octet par octet (UTF-8) ; Java compare des unités UTF-16 : l’ordre ne diffère que pour les caractères au-delà de U+FFFF.`
     );
     const cur = this.plExpr(listAst, env);
     const r = this.plSortList(this.plA(cur), desc, keyOf);
     if (env.canFail)
-      this.emit(`if !${r.ok} { fail = "tri d’une liste de valeurs non comparables (ClassCastException)" }`);
+      this.emit(fr`if !${r.ok} { fail = "tri d’une liste de valeurs non comparables (ClassCastException)" }`);
     return this.plAssign(listAst, { c: r.c, t: 'list' }, env, { mutation: true });
   },
   plSortList(arr, desc, key) {
@@ -3122,7 +3124,7 @@ Object.assign(IngestGen.prototype, {
         );
         return { c: `(${v}.cur != null)`, t: 'bool' };
       case 'find':
-        if (args.length) throw new Error('Matcher.find(début) non pris en charge');
+        if (args.length) throw new Error(fr`Matcher.find(début) non pris en charge`);
         if ((env.loops || []).length > m.depth) m.multi = true;
         this.emit(`${v}.i = int!(${v}.i) + 1`);
         this.emit(`${v}.cur = get!(${v}.ms, [${v}.i])`);
@@ -3135,7 +3137,7 @@ Object.assign(IngestGen.prototype, {
             : args[0].k === 'str'
               ? vq(args[0].v)
               : null;
-        if (!g) throw new Error('Matcher.group avec un groupe calculé non pris en charge');
+        if (!g) throw new Error(fr`Matcher.group avec un groupe calculé non pris en charge`);
         return { c: `(get(${v}.cur, [${g}]) ?? null)`, t: 'any' };
       }
       case 'groupCount':
@@ -3143,8 +3145,8 @@ Object.assign(IngestGen.prototype, {
       case 'start':
       case 'end': {
         // Début de la première correspondance : le plus court préfixe suivi du motif (recherche la plus à gauche, comme Java)
-        if (args.length) throw new Error(`Matcher.${method}(groupe) non pris en charge`);
-        if (m.multi) throw new Error(`Matcher.${method}() après plusieurs find() non pris en charge`);
+        if (args.length) throw new Error(fr`Matcher.${method}(groupe) non pris en charge`);
+        if (m.multi) throw new Error(fr`Matcher.${method}() après plusieurs find() non pris en charge`);
         const pre = this.plTmp(
           `strlen(string(get(parse_regex(string!(${v}.s), ${vraw(`^(?s)(?P<pre_>.*?)(?:${m.re})`, 'r')}) ?? {}, ["pre_"]) ?? null) ?? "")`,
           'int'
@@ -3153,7 +3155,7 @@ Object.assign(IngestGen.prototype, {
         return this.plTmp(`${pre.c} + strlen(string(get(${v}.cur, ["0"]) ?? null) ?? "")`, 'int');
       }
     }
-    throw new Error(`Matcher.${method} non pris en charge`);
+    throw new Error(fr`Matcher.${method} non pris en charge`);
   },
   // String.format : %s, %d, %x, %X, avec remplissage par des zéros ou des espaces (%05d, %08X, %3s), %%
   plFormat(fmt, args) {
@@ -3170,7 +3172,7 @@ Object.assign(IngestGen.prototype, {
         continue;
       }
       const a = args[k++];
-      if (!a) throw new Error('String.format : argument manquant');
+      if (!a) throw new Error(fr`String.format : argument manquant`);
       let v;
       if (m[3] === 's') v = this.plStr(a);
       else {
@@ -3191,7 +3193,7 @@ Object.assign(IngestGen.prototype, {
       parts.push(v);
     }
     if (/%[^sdxX%]/.test(fmt.replace(/%(0?)(\d*)([sdxX%])/g, '')))
-      throw new Error('String.format : format non pris en charge');
+      throw new Error(fr`String.format : format non pris en charge`);
     if (last < fmt.length) parts.push(vq(fmt.slice(last)));
     return { c: parts.length ? `(${parts.join(' + ')})` : '""', t: 'str' };
   },
@@ -3209,7 +3211,7 @@ Object.assign(IngestGen.prototype, {
     const lam = e.args[0];
     const each = fn => {
       if (!lam || lam.k !== 'lambda' || lam.params.length !== 1)
-        throw new Error(`${name} : lambda à un paramètre attendue`);
+        throw new Error(fr`${name} : lambda à un paramètre attendue`);
       const n = lam.params[0];
       const prev = env.locals.get(n);
       env.locals.set(n, 'any');
@@ -3277,7 +3279,7 @@ Object.assign(IngestGen.prototype, {
               'str'
             );
         }
-        throw new Error('collect : seuls Collectors.toList, toSet et joining sont pris en charge');
+        throw new Error(fr`collect : seuls Collectors.toList, toSet et joining sont pris en charge`);
       }
       case 'toList':
         return { c: this.plA(r), t: 'list' };
@@ -3296,7 +3298,7 @@ Object.assign(IngestGen.prototype, {
         if (!e.args.length) return { c: this.plSortList(this.plA(r), false, null).c, t: 'list' };
         break;
     }
-    throw new Error(`stream().${name} non pris en charge`);
+    throw new Error(fr`stream().${name} non pris en charge`);
   },
   plStmts(list, env) {
     for (const s of list) this.plStmt(s, env);
@@ -3544,7 +3546,7 @@ Object.assign(IngestGen.prototype, {
         return this.plCountLoop(s, env);
       case 'throw': {
         // throw : le script s’arrête et le processeur échoue avec le message de l’exception
-        if (!env.canFail || !s.v || s.v.k !== 'exc') throw new Error('throw non pris en charge ici');
+        if (!env.canFail || !s.v || s.v.k !== 'exc') throw new Error(fr`throw non pris en charge ici`);
         const msg = s.v.args.length ? this.plStr(this.plExpr(s.v.args[0], env)) : '""';
         this.emit(`fail = ${msg}`);
         this.emit(`${env.retVar} = true`);
@@ -3557,8 +3559,8 @@ Object.assign(IngestGen.prototype, {
       }
       case 'try': {
         this.approx(
-          'Painless : try/catch',
-          'Le bloc try est traduit, pas le catch : là où Painless lèverait une exception (conversion impossible, valeur nulle), la traduction donne une valeur nulle et continue.'
+          fr`Painless : try/catch`,
+          fr`Le bloc try est traduit, pas le catch : là où Painless lèverait une exception (conversion impossible, valeur nulle), la traduction donne une valeur nulle et continue.`
         );
         this.plStmts(s.body, env);
         this.plStmts(s.fin, env);
@@ -3567,7 +3569,7 @@ Object.assign(IngestGen.prototype, {
       case 'break':
       case 'continue': {
         const loop = env.loops && env.loops[env.loops.length - 1];
-        if (!loop) throw new Error(`${s.k} hors d’une boucle`);
+        if (!loop) throw new Error(fr`${s.k} hors d’une boucle`);
         this.emit(`${s.k === 'break' ? loop.brk : loop.cnt} = true`);
         if (s.k === 'break') loop.brkPossible = true;
         else loop.cntPossible = true;
@@ -3614,7 +3616,7 @@ Object.assign(IngestGen.prototype, {
               this.emit(`${v} = ${this.plStr(this.plExpr(e.args[1], env))} + ${v}`);
               return;
             }
-            throw new Error(`StringBuilder.${e.name} non pris en charge`);
+            throw new Error(fr`StringBuilder.${e.name} non pris en charge`);
           }
         }
         // Collections.sort(l), Collections.sort(l, cmp), l.sort(null), l.sort((a, b) -> clé(a).compareTo(clé(b)))
@@ -3658,14 +3660,14 @@ Object.assign(IngestGen.prototype, {
         return;
       }
     }
-    throw new Error(`instruction « ${s.k} » non prise en charge`);
+    throw new Error(fr`instruction « ${s.k} » non prise en charge`);
   },
   // obj.forEach(x -> …) sur une liste, obj.forEach((k, v) -> …) sur une table : boucle sur place
   plForEach(e, env) {
     const lam = e.args[0];
     if (/"k":"(ret|break|continue)"/.test(JSON.stringify(lam.body)))
-      throw new Error('lambda avec return, break ou continue non prise en charge');
-    if (lam.params.length > 2) throw new Error('lambda à plus de deux paramètres non prise en charge');
+      throw new Error(fr`lambda avec return, break ou continue non prise en charge`);
+    if (lam.params.length > 2) throw new Error(fr`lambda à plus de deux paramètres non prise en charge`);
     const o = this.plExpr(e.obj, env);
     const two = lam.params.length === 2;
     const src = two ? this.plO(o) : this.plA(o);
@@ -3709,7 +3711,7 @@ Object.assign(IngestGen.prototype, {
     const single = b.length === 1 ? (b[0].k === 'expr' ? b[0].e : b[0].k === 'ret' ? b[0].v : null) : null;
     if (single) return this.plExpr(single, env);
     if (/"k":"(break|continue|throw)"/.test(JSON.stringify(b)))
-      throw new Error('lambda avec break, continue ou throw non prise en charge');
+      throw new Error(fr`lambda avec break, continue ou throw non prise en charge`);
     const sub = Object.assign({}, env, {
       res: this.tmp('res'),
       retVar: this.tmp('ret'),
@@ -3726,7 +3728,7 @@ Object.assign(IngestGen.prototype, {
   },
   plRemoveIf(e, env) {
     const lam = e.args[0];
-    if (lam.params.length !== 1) throw new Error('removeIf : lambda à un paramètre attendue');
+    if (lam.params.length !== 1) throw new Error(fr`removeIf : lambda à un paramètre attendue`);
     const cond = { k: 'lambdaValue', lam };
     const n = lam.params[0];
     const prev = env.locals.get(n);
@@ -3775,7 +3777,7 @@ Object.assign(IngestGen.prototype, {
   plAssign(target, v, env, opt = {}) {
     // ctx tout entier modifié par référence (handleMap(ctx)) : la copie redevient le document
     if (target.k === 'id' && target.v === 'ctx') {
-      if (!(opt.wb || opt.mutation)) throw new Error('ctx ne peut pas être remplacé');
+      if (!(opt.wb || opt.mutation)) throw new Error(fr`ctx ne peut pas être remplacé`);
       this.emit(`if is_object(${v.c}) { . = object!(${v.c}) }`);
       this.plEvent({ root: 'ctx', segs: [] }, 'wb', env, opt.wb);
       return;
@@ -3788,7 +3790,7 @@ Object.assign(IngestGen.prototype, {
       return;
     }
     if (target.k === 'id') {
-      if (target.v === 'ctx') throw new Error('ctx ne peut pas être remplacé');
+      if (target.v === 'ctx') throw new Error(fr`ctx ne peut pas être remplacé`);
       // Un type n’est gardé que si chaque valeur affectée le respecte : sinon la variable devient inconnue (« any »)
       if (!env.locals.has(target.v)) env.locals.set(target.v, v.t === 'null' ? 'any' : v.t);
       else if (env.locals.get(target.v) !== v.t) env.locals.set(target.v, 'any');
@@ -3823,7 +3825,7 @@ Object.assign(IngestGen.prototype, {
     // ctx.a[clé] = v avec une clé calculée : chemin construit à l’exécution
     if (y.k === 'id' && y.v === 'ctx' && parts.length) {
       if (INGEST_META.some(m => parts[0] === vq(m)))
-        throw new Error('affectation à une métadonnée par une clé calculée non prise en charge');
+        throw new Error(fr`affectation à une métadonnée par une clé calculée non prise en charge`);
       env.unsafe = true;
       this.emit(`. = set!(., [${parts.join(', ')}], ${v.c})`);
       this.plEvent({ root: 'ctx', segs: desc }, opt.wb || opt.mutation ? 'wb' : 'replace', env, opt.wb);
@@ -3834,7 +3836,7 @@ Object.assign(IngestGen.prototype, {
       this.emit(`p_${y.v} = set!(p_${y.v}, [${parts.join(', ')}], ${v.c})`);
       return this.plLocalMutated(y.v, env, desc, opt.wb, opt.mutation);
     }
-    throw new Error('affectation non prise en charge');
+    throw new Error(fr`affectation non prise en charge`);
   },
 
   /* ---------- Références ----------
@@ -3984,10 +3986,10 @@ Object.assign(IngestGen.prototype, {
     if (!o) return;
     if (o.ambiguous)
       throw new Error(
-        `la variable « ${name.replace(/_f\d+$/, '')} » désigne un objet différent selon le chemin suivi : la modifier n’est pas pris en charge`
+        fr`la variable « ${name.replace(/_f\d+$/, '')} » désigne un objet différent selon le chemin suivi : la modifier n’est pas pris en charge`
       );
     this.wbDepth = (this.wbDepth || 0) + 1;
-    if (this.wbDepth > 64) throw new Error('chaîne de références trop longue');
+    if (this.wbDepth > 64) throw new Error(fr`chaîne de références trop longue`);
     try {
       for (const leaf of o.leaves)
         this.plUnder(leaf.conds, () =>
@@ -4000,14 +4002,14 @@ Object.assign(IngestGen.prototype, {
   // Appel d’une fonction déclarée dans le script : son corps est recopié sur place, variables renommées
   plInline(e, env) {
     const fn = env.fns && env.fns.get(e.name);
-    if (!fn) throw new Error(`fonction « ${e.name} » non prise en charge`);
+    if (!fn) throw new Error(fr`fonction « ${e.name} » non prise en charge`);
     plRecursion(env.fns);
     // Entrée dans un groupe de fonctions récursives (une fonction qui s’appelle, ou plusieurs qui s’appellent entre elles) :
     // on garde le plus grand nombre de niveaux dont la copie reste de taille raisonnable
     const g = fn.group;
     if (g && !(env.stack || []).some(n => env.fns.get(n).group === g)) {
       if (!env.canFail)
-        throw new Error(`fonction « ${e.name} » récursive : non prise en charge hors d’un script de processeur`);
+        throw new Error(fr`fonction « ${e.name} » récursive : non prise en charge hors d’un script de processeur`);
       const start0 = this.lines.length;
       const ind = this.ind;
       const outer = this.inlineBudget;
@@ -4044,7 +4046,7 @@ Object.assign(IngestGen.prototype, {
       }
       this.inlineBudget = outer;
       throw new Error(
-        `fonction « ${e.name} » récursive : la recopier sur ${REC_MIN} niveaux dépasse ce que Vector compile raisonnablement`
+        fr`fonction « ${e.name} » récursive : la recopier sur ${REC_MIN} niveaux dépasse ce que Vector compile raisonnablement`
       );
     }
     return this.plInline1(e, env);
@@ -4065,8 +4067,8 @@ Object.assign(IngestGen.prototype, {
       // Appel récursif : la fonction est recopiée sur un nombre borné de niveaux ; au-delà, un conteneur (table ou liste) fait
       // échouer le processeur, un texte ou un nombre passe par une dernière copie où tout nouvel appel récursif échoue.
       if (!env.canFail)
-        throw new Error(`fonction « ${e.name} » récursive : non prise en charge hors d’un script de processeur`);
-      const msg = `fonction ${e.name} : document plus profond que les ${fn.group.limit} niveaux traduits`;
+        throw new Error(fr`fonction « ${e.name} » récursive : non prise en charge hors d’un script de processeur`);
+      const msg = fr`fonction ${e.name} : document plus profond que les ${fn.group.limit} niveaux traduits`;
       if (terminal) {
         this.emit(`fail = ${vq(msg)}`);
         return { c: 'null', t: 'null' };
@@ -4076,13 +4078,13 @@ Object.assign(IngestGen.prototype, {
         limitGuard = msg;
       }
       this.approx(
-        'Painless : récursion bornée',
-        `Une fonction récursive du script est recopiée sur un nombre borné de niveaux d’imbrication (une table ou une liste dans une autre). Au-delà, le processeur échoue au lieu de traiter le document : une donnée plus profonde est refusée, jamais traitée de travers.`
+        fr`Painless : récursion bornée`,
+        fr`Une fonction récursive du script est recopiée sur un nombre borné de niveaux d’imbrication (une table ou une liste dans une autre). Au-delà, le processeur échoue au lieu de traiter le document : une donnée plus profonde est refusée, jamais traitée de travers.`
       );
     }
     if (e.args.length !== fn.params.length)
       throw new Error(
-        `fonction « ${e.name} » appelée avec ${e.args.length} argument(s) pour ${fn.params.length} attendu(s)`
+        fr`fonction « ${e.name} » appelée avec ${e.args.length} argument(s) pour ${fn.params.length} attendu(s)`
       );
     const args = e.args.map(a => this.plExpr(a, env));
     const n = ++this.t.k;
@@ -4164,7 +4166,7 @@ Object.assign(IngestGen.prototype, {
       // Partie d’une variable (x.liste.add(v), m[k].put(…)) ou chemin de ctx à clé calculée : la valeur est lue, modifiée,
       // puis remise à sa place
       const lv = this.plLv(obj, env);
-      if (!lv) throw new Error(`${e.name} sur une expression qui n’est ni un champ ni une variable`);
+      if (!lv) throw new Error(fr`${e.name} sur une expression qui n’est ni un champ ni une variable`);
       const cur = this.plTmp(this.plExpr(lv, env).c);
       const nv = this.plMutValue(e.name, cur, a);
       return this.plAssign(lv, nv, env, { mutation: true });
@@ -4231,7 +4233,7 @@ Object.assign(IngestGen.prototype, {
         return done(false);
       }
     }
-    throw new Error(`${e.name} sur ctx non pris en charge`);
+    throw new Error(fr`${e.name} sur ctx non pris en charge`);
   },
   // Nouvelle valeur d’une table ou d’une liste après add, addAll, clear, put, putAll ou remove
   plMutValue(name, cur, a) {
@@ -4251,7 +4253,7 @@ Object.assign(IngestGen.prototype, {
       case 'remove':
         return this.plTmp(`remove!(${cur.c}, [${a[0].t === 'int' ? a[0].c : this.plStr(a[0])}])`);
     }
-    throw new Error(`${name} non pris en charge`);
+    throw new Error(fr`${name} non pris en charge`);
   },
   // Condition « if » d’un processeur : expression ou script, rendue dans une variable booléenne
   plCondition(src) {
@@ -4301,12 +4303,12 @@ Object.assign(IngestGen.prototype, {
    */
   seq(list, where, okVar, failVar) {
     if (list !== undefined && list !== null && !Array.isArray(list))
-      return this.ko(where, 'une liste de processeurs est attendue');
+      return this.ko(where, fr`une liste de processeurs est attendue`);
     (list || []).forEach((p, k) => this.processor(p, `${where}[${k}]`, okVar, failVar));
   },
   processor(p, where, okVar, failVar) {
     if (!isObj(p) || Object.keys(p).length !== 1) {
-      this.ko(where, 'un processeur est un objet à une seule clé, son type');
+      this.ko(where, fr`un processeur est un objet à une seule clé, son type`);
       return;
     }
     const [type, o0] = Object.entries(p)[0];
@@ -4333,7 +4335,7 @@ Object.assign(IngestGen.prototype, {
     if (o.if !== undefined && o.if !== null) {
       const src = isObj(o.if) ? o.if.source : o.if;
       if (isObj(o.if) && o.if.lang && o.if.lang !== 'painless') {
-        this.ko(label, `condition en langage ${o.if.lang}`);
+        this.ko(label, fr`condition en langage ${o.if.lang}`);
         this.diags.pop();
         this.close();
         return;
@@ -4344,7 +4346,7 @@ Object.assign(IngestGen.prototype, {
       try {
         c = this.plCondition(String(src));
       } catch (e) {
-        this.ko(label, `condition Painless « ${String(src).slice(0, 120)} » : ${e.message}`);
+        this.ko(label, fr`condition Painless « ${String(src).slice(0, 120)} » : ${e.message}`);
         this.diags.pop();
         this.close();
         return;
@@ -4356,7 +4358,7 @@ Object.assign(IngestGen.prototype, {
         const recv = this.plPath(c.nullable.obj);
         if (recv)
           this.emit(
-            `if ${this.get(this.plRef(recv.segs))} == null { fail = ${vq(`cannot convert null to boolean (condition « ${String(src)} »)`)} }`
+            `if ${this.get(this.plRef(recv.segs))} == null { fail = ${vq(fr`cannot convert null to boolean (condition « ${String(src)} »)`)} }`
           );
       }
       this.open(`if fail == null && ${c.v} == true`);
@@ -4416,7 +4418,7 @@ Object.assign(IngestGen.prototype, {
     return { name, def, ok, ech };
   },
   pipelineEnter(f) {
-    this.comment(`début du pipeline ${f.name}`);
+    this.comment(fr`début du pipeline ${f.name}`);
     this.emit(`${f.ok} = true`);
     this.emit(`${f.ech} = null`);
     this.emit(`ingest_pipeline = ${vq(f.name)}`);
@@ -4428,7 +4430,7 @@ Object.assign(IngestGen.prototype, {
     this.pipeline = f.name;
     this.seq(f.def.processors, `${f.name}.processors`, f.ok, f.ech);
     this.pipelineFailure(f.def, f.name, f.ok, f.ech, 'fail');
-    this.comment(`fin du pipeline ${f.name}`);
+    this.comment(fr`fin du pipeline ${f.name}`);
     this.pipeline = prev;
     this.t.stack.pop();
     this.t.stats.ok++;
@@ -4436,25 +4438,25 @@ Object.assign(IngestGen.prototype, {
   condNotes(env) {
     if (env.unsafe)
       this.approx(
-        'Painless : accès sans ?.',
-        'Une condition ou un script lit ctx.a.b sans l’opérateur ?. : Painless échoue si ctx.a est absent (le document part en on_failure), la traduction tient la valeur pour nulle et continue.'
+        fr`Painless : accès sans ?.`,
+        fr`Une condition ou un script lit ctx.a.b sans l’opérateur ?. : Painless échoue si ctx.a est absent (le document part en on_failure), la traduction tient la valeur pour nulle et continue.`
       );
     if (env.compare)
       this.note(
         'info',
-        'Painless : comparaisons',
-        'Une comparaison <, >, <= ou >= entre valeurs qui ne sont pas des nombres fait échouer Painless ; la traduction la tient pour fausse.'
+        fr`Painless : comparaisons`,
+        fr`Une comparaison <, >, <= ou >= entre valeurs qui ne sont pas des nombres fait échouer Painless ; la traduction la tient pour fausse.`
       );
     if (env.division)
       this.approx(
-        'Painless : division',
-        'Une division entre deux entiers donne un entier en Painless, un nombre décimal en VRL.'
+        fr`Painless : division`,
+        fr`Une division entre deux entiers donne un entier en Painless, un nombre décimal en VRL.`
       );
   },
   dispatch(type, o, label, okVar, failVar) {
     const fn = this[`p_${type}`];
     if (!fn) {
-      this.ko(label, INGEST_UNSUPPORTED[type] || `processeur ${type} inconnu de la traduction`);
+      this.ko(label, INGEST_UNSUPPORTED[type] || fr`processeur ${type} inconnu de la traduction`);
       return;
     }
     const known = INGEST_OPTIONS[type];
@@ -4462,8 +4464,8 @@ Object.assign(IngestGen.prototype, {
       const extra = Object.keys(o).filter(k => !INGEST_COMMON.includes(k) && !known.includes(k));
       if (extra.length)
         this.approx(
-          `${type} : option${extra.length > 1 ? 's' : ''} ${extra.join(', ')}`,
-          `${label} : ${extra.join(', ')} ${extra.length > 1 ? 'ne sont pas reprises' : 'n’est pas reprise'} par la traduction.`
+          fr`${type} : option${extra.length > 1 ? 's' : ''} ${extra.join(', ')}`,
+          fr`${label} : ${extra.join(', ')} ${extra.length > 1 ? fr`ne sont pas reprises` : fr`n’est pas reprise`} par la traduction.`
         );
     }
     // Une construction non rendable lève IngestUnsupported : ce qui a été écrit pour ce processeur est retiré
@@ -4571,31 +4573,27 @@ export const INGEST_OPTIONS = {
   fingerprint: ['fields', 'target_field', 'method', 'salt', 'ignore_missing']
 };
 // Processeurs sans traduction : la raison donnée au rapport
-const INGEST_UNSUPPORTED = {
-  enrich:
-    'enrich interroge un index d’enrichissement d’Elasticsearch : à remplacer par une table d’enrichissement Vector (CSV, MaxMind) ou un dictionnaire ClickHouse.',
-  inference: 'inference appelle un modèle de machine learning d’Elasticsearch : aucun équivalent dans Vector.',
-  attachment: 'attachment extrait le texte de documents (Tika) : aucun équivalent dans Vector.',
-  set_security_user:
-    'set_security_user lit l’utilisateur authentifié par Elasticsearch : sans objet hors d’Elasticsearch.',
-  circle: 'circle convertit des formes géographiques : aucun équivalent dans Vector.',
-  geo_grid: 'geo_grid calcule des cellules géographiques : aucun équivalent dans Vector.',
-  network_direction:
-    'network_direction classe les adresses selon des réseaux nommés : à reprendre avec ip_cidr_contains.',
-  redact: 'redact masque des motifs grok : à reprendre avec redact ou replace en VRL.',
-  cef: 'cef lit le format Common Event Format : à reprendre avec parse_cef.',
-  date_index_name:
-    'date_index_name calcule le nom d’index : sans objet avec ClickHouse, la table est fixée par la configuration.',
-  ip_location: 'ip_location : à reprendre avec une table d’enrichissement geoip de Vector.',
-  normalize_for_stream: 'normalize_for_stream réécrit le document au format OpenTelemetry : à reprendre.',
-  recover_failure_document: 'recover_failure_document reprend un document du failure store : sans objet.',
+const INGEST_UNSUPPORTED = lazy(() => ({
+  enrich: fr`enrich interroge un index d’enrichissement d’Elasticsearch : à remplacer par une table d’enrichissement Vector (CSV, MaxMind) ou un dictionnaire ClickHouse.`,
+  inference: fr`inference appelle un modèle de machine learning d’Elasticsearch : aucun équivalent dans Vector.`,
+  attachment: fr`attachment extrait le texte de documents (Tika) : aucun équivalent dans Vector.`,
+  set_security_user: fr`set_security_user lit l’utilisateur authentifié par Elasticsearch : sans objet hors d’Elasticsearch.`,
+  circle: fr`circle convertit des formes géographiques : aucun équivalent dans Vector.`,
+  geo_grid: fr`geo_grid calcule des cellules géographiques : aucun équivalent dans Vector.`,
+  network_direction: fr`network_direction classe les adresses selon des réseaux nommés : à reprendre avec ip_cidr_contains.`,
+  redact: fr`redact masque des motifs grok : à reprendre avec redact ou replace en VRL.`,
+  cef: fr`cef lit le format Common Event Format : à reprendre avec parse_cef.`,
+  date_index_name: fr`date_index_name calcule le nom d’index : sans objet avec ClickHouse, la table est fixée par la configuration.`,
+  ip_location: fr`ip_location : à reprendre avec une table d’enrichissement geoip de Vector.`,
+  normalize_for_stream: fr`normalize_for_stream réécrit le document au format OpenTelemetry : à reprendre.`,
+  recover_failure_document: fr`recover_failure_document reprend un document du failure store : sans objet.`,
   terminate: null
-};
+}));
 Object.assign(IngestGen.prototype, {
   field(o, label, name) {
     const n = name || 'field';
     if (o[n] === undefined || o[n] === null || o[n] === '') {
-      this.ko(label, `option ${n} absente : Elasticsearch refuse le processeur`);
+      this.ko(label, fr`option ${n} absente : Elasticsearch refuse le processeur`);
       return null;
     }
     const r = this.ref(o[n]);
@@ -4648,7 +4646,7 @@ Object.assign(IngestGen.prototype, {
       this.emit(`kept = {}`);
       for (const k of keep) {
         const r = this.ref(k);
-        if (r.kind !== 'field') return this.ko(label, `keep « ${k} »`);
+        if (r.kind !== 'field') return this.ko(label, fr`keep « ${k} »`);
         this.emit(`if ${this.has(r)} { kept = set!(kept, ${this.arr(r.segs)}, ${this.get(r)}) }`);
       }
       this.emit('. = kept');
@@ -4656,7 +4654,7 @@ Object.assign(IngestGen.prototype, {
       return;
     }
     const fields = lsList(o.field);
-    if (!fields.length) return this.ko(label, 'option field absente');
+    if (!fields.length) return this.ko(label, fr`option field absente`);
     const ignore = this.bool(o.ignore_missing, false);
     for (const f of fields) {
       const r = this.ref(f);
@@ -4784,7 +4782,7 @@ Object.assign(IngestGen.prototype, {
     this.note(
       'info',
       'urldecode → decode_percent',
-      'URLDecoder de Java lit + comme une espace, ce que fait la traduction ; une séquence %xx invalide fait échouer Elasticsearch, VRL la garde.'
+      fr`URLDecoder de Java lit + comme une espace, ce que fait la traduction ; une séquence %xx invalide fait échouer Elasticsearch, VRL la garde.`
     );
     this.t.stats.ok++;
   },
@@ -4792,7 +4790,7 @@ Object.assign(IngestGen.prototype, {
     this.strProc(o, label, x => `replace(${x}, r'<[^>]*>', "")`);
     this.approx(
       'html_strip',
-      'Les balises sont retirées par une expression régulière : Elasticsearch décode aussi les entités (&amp;…) et retire le contenu des <script> et <style>.'
+      fr`Les balises sont retirées par une expression régulière : Elasticsearch décode aussi les entités (&amp;…) et retire le contenu des <script> et <style>.`
     );
   },
   // ByteSizeValue : un nombre suivi d’une unité (b, kb, mb, gb, tb, pb ou leur initiale), puissances de 1024 ;
@@ -4819,7 +4817,7 @@ Object.assign(IngestGen.prototype, {
     this.note(
       'info',
       'bytes',
-      'Une valeur décimale (1.5kb) est acceptée par Elasticsearch avec un avertissement de dépréciation, et tronquée à l’octet : la traduction fait de même.'
+      fr`Une valeur décimale (1.5kb) est acceptée par Elasticsearch avec un avertissement de dépréciation, et tronquée à l’octet : la traduction fait de même.`
     );
     this.t.stats.ok++;
   },
@@ -4828,7 +4826,7 @@ Object.assign(IngestGen.prototype, {
     if (!r) return;
     const type = String(o.type || '');
     if (!['integer', 'long', 'float', 'double', 'string', 'boolean', 'ip', 'auto'].includes(type))
-      return this.ko(label, `type « ${type} » inconnu`);
+      return this.ko(label, fr`type « ${type} » inconnu`);
     const tr = o.target_field !== undefined ? this.ref(o.target_field) : r;
     const ignore = this.bool(o.ignore_missing, false);
     this.read(r, 'v', ignore);
@@ -4923,15 +4921,15 @@ Object.assign(IngestGen.prototype, {
     if (type === 'float')
       this.note(
         'info',
-        'convert float',
-        'Elasticsearch convertit en float (32 bits) : la traduction garde la précision d’un double, l’écart n’apparaît qu’au-delà de sept chiffres significatifs.'
+        fr`convert float`,
+        fr`Elasticsearch convertit en float (32 bits) : la traduction garde la précision d’un double, l’écart n’apparaît qu’au-delà de sept chiffres significatifs.`
       );
     this.t.stats.ok++;
   },
   p_split(o, label) {
     const r = this.field(o, label);
     if (!r) return;
-    if (o.separator === undefined) return this.ko(label, 'option separator absente');
+    if (o.separator === undefined) return this.ko(label, fr`option separator absente`);
     const tr = o.target_field !== undefined ? this.ref(o.target_field) : r;
     const ignore = this.bool(o.ignore_missing, false);
     const keepTrail = this.bool(o.preserve_trailing, false);
@@ -4958,7 +4956,7 @@ Object.assign(IngestGen.prototype, {
   },
   p_gsub(o, label) {
     if (o.pattern === undefined || o.replacement === undefined)
-      return this.ko(label, 'options pattern et replacement obligatoires');
+      return this.ko(label, fr`options pattern et replacement obligatoires`);
     const rep = javaReplacement(o.replacement);
     // « (..)(?!$) » remplacé par « $1- » (adresse MAC) : l’anticipation signifie « sauf le dernier groupe ». On remplace tous
     // les groupes de deux caractères, puis on retire le séparateur de queue quand le texte est de longueur paire.
@@ -4982,7 +4980,7 @@ Object.assign(IngestGen.prototype, {
     const r = this.field(o, label);
     if (!r) return;
     const order = o.order === undefined ? 'asc' : String(o.order);
-    if (order !== 'asc' && order !== 'desc') return this.ko(label, `order « ${order} » : asc ou desc attendu`);
+    if (order !== 'asc' && order !== 'desc') return this.ko(label, fr`order « ${order} » : asc ou desc attendu`);
     const tr = o.target_field !== undefined ? this.ref(o.target_field) : r;
     this.read(r, 'v');
     this.open('if fail == null');
@@ -5004,14 +5002,14 @@ Object.assign(IngestGen.prototype, {
     this.close();
     this.approx(
       'sort',
-      'Les textes sont comparés octet par octet (UTF-8) ; Java compare des unités UTF-16 : l’ordre ne diffère que pour les caractères au-delà de U+FFFF.'
+      fr`Les textes sont comparés octet par octet (UTF-8) ; Java compare des unités UTF-16 : l’ordre ne diffère que pour les caractères au-delà de U+FFFF.`
     );
     this.t.stats.ok++;
   },
   p_join(o, label) {
     const r = this.field(o, label);
     if (!r) return;
-    if (o.separator === undefined) return this.ko(label, 'option separator absente');
+    if (o.separator === undefined) return this.ko(label, fr`option separator absente`);
     const tr = o.target_field !== undefined ? this.ref(o.target_field) : r;
     this.read(r, 'v');
     this.open('if fail == null');
@@ -5033,7 +5031,7 @@ Object.assign(IngestGen.prototype, {
     if (!r) return;
     const root = this.bool(o.add_to_root, false);
     if (root && o.target_field !== undefined)
-      return this.ko(label, 'add_to_root et target_field ensemble : Elasticsearch refuse le processeur');
+      return this.ko(label, fr`add_to_root et target_field ensemble : Elasticsearch refuse le processeur`);
     const tr = o.target_field !== undefined ? this.ref(o.target_field) : r;
     const strict = this.bool(o.strict_json_parsing, true);
     const merge = String(o.add_to_root_conflict_strategy || 'replace') === 'merge';
@@ -5063,13 +5061,13 @@ Object.assign(IngestGen.prototype, {
     if (!strict)
       this.approx(
         'json strict_json_parsing: false',
-        'Elasticsearch ne lit que la première valeur et ignore la suite ; parse_json de VRL refuse un texte qui n’est pas entièrement du JSON.'
+        fr`Elasticsearch ne lit que la première valeur et ignore la suite ; parse_json de VRL refuse un texte qui n’est pas entièrement du JSON.`
       );
     if (o.allow_duplicate_keys !== true)
       this.note(
         'info',
-        'json : clés en double',
-        'Elasticsearch refuse un objet dont une clé apparaît deux fois (allow_duplicate_keys: false) ; parse_json garde la dernière.'
+        fr`json : clés en double`,
+        fr`Elasticsearch refuse un objet dont une clé apparaît deux fois (allow_duplicate_keys: false) ; parse_json garde la dernière.`
       );
     this.t.stats.ok++;
   }
@@ -5083,7 +5081,7 @@ Object.assign(IngestGen.prototype, {
     const r = this.field(o, label);
     if (!r) return;
     const formats = lsList(o.formats).map(String);
-    if (!formats.length) return this.ko(label, 'option formats absente');
+    if (!formats.length) return this.ko(label, fr`option formats absente`);
     const tr = this.ref(o.target_field !== undefined ? o.target_field : '@timestamp');
     // Fuseau : littéral, ou modèle ({{event.timezone}}) calculé pour chaque document
     let tz = '"UTC"';
@@ -5107,8 +5105,8 @@ Object.assign(IngestGen.prototype, {
     }
     if (o.locale !== undefined && !/^(en|ENGLISH|ROOT)/i.test(String(o.locale)) && formats.some(f => /MMM|EEE/.test(f)))
       this.approx(
-        'date locale',
-        `Les noms de mois et de jours en « ${o.locale} » ne sont pas reconnus : parse_timestamp ne lit que l’anglais.`
+        fr`date locale`,
+        fr`Les noms de mois et de jours en « ${o.locale} » ne sont pas reconnus : parse_timestamp ne lit que l’anglais.`
       );
     this.read(r, 'v');
     this.open('if fail == null');
@@ -5148,8 +5146,8 @@ Object.assign(IngestGen.prototype, {
           );
           this.note(
             'info',
-            'Date sans année',
-            `Le format « ${f} » n’a pas d’année : comme Elasticsearch, la traduction prend l’année en cours.`
+            fr`Date sans année`,
+            fr`Le format « ${f} » n’a pas d’année : comme Elasticsearch, la traduction prend l’année en cours.`
           );
         } else this.emit(`ts = parse_timestamp(string!(s), ${vq(sf)}, timezone: ${tz}) ?? null`);
       }
@@ -5174,17 +5172,17 @@ Object.assign(IngestGen.prototype, {
     const r = this.field(o, label);
     if (!r) return;
     const pats = lsList(o.patterns).map(String);
-    if (!pats.length) return this.ko(label, 'option patterns absente');
+    if (!pats.length) return this.ko(label, fr`option patterns absente`);
     const custom = isObj(o.pattern_definitions) ? o.pattern_definitions : {};
     if (o.ecs_compatibility === 'v1')
       this.approx(
         'grok ecs_compatibility: v1',
-        'Les motifs ECS d’Elasticsearch (v1) diffèrent des motifs historiques de VRL pour quelques noms de champs (SYSLOGBASE, HTTPD…).'
+        fr`Les motifs ECS d’Elasticsearch (v1) diffèrent des motifs historiques de VRL pour quelques noms de champs (SYSLOGBASE, HTTPD…).`
       );
     const types = [];
     // Motifs personnalisés : remplacés par leur définition (qui peut en appeler d’autres) ; types :int, :long… relevés
     const expand = (x, depth) => {
-      if (depth > 20) throw new Error('motifs personnalisés en boucle');
+      if (depth > 20) throw new Error(fr`motifs personnalisés en boucle`);
       // %{NOM:champ:type}, type vide admis ; « @ » d’un nom de champ (@timestamp) est refusé par le grok de VRL : il est
       // écrit _x40_ dans le motif et rétabli sur les captures
       return x.replace(/%\{(\w+)(?::([^:}]+))?(?::(\w*))?\}/g, (m, name, f, t) => {
@@ -5257,17 +5255,17 @@ Object.assign(IngestGen.prototype, {
     if (pats.length > 1 && pats.some(x => !/^\^/.test(x)))
       this.note(
         'info',
-        'grok : plusieurs motifs',
-        'Elasticsearch réunit les motifs en une seule alternative et garde la correspondance la plus à gauche du texte ; la traduction essaie les motifs dans l’ordre. Les résultats ne diffèrent que si un motif suivant correspond plus tôt dans le texte.'
+        fr`grok : plusieurs motifs`,
+        fr`Elasticsearch réunit les motifs en une seule alternative et garde la correspondance la plus à gauche du texte ; la traduction essaie les motifs dans l’ordre. Les résultats ne diffèrent que si un motif suivant correspond plus tôt dans le texte.`
       );
     this.t.stats.ok++;
   },
   p_dissect(o, label) {
     const r = this.field(o, label);
     if (!r) return;
-    if (!o.pattern) return this.ko(label, 'option pattern absente');
+    if (!o.pattern) return this.ko(label, fr`option pattern absente`);
     const d = dissectRegex(String(o.pattern), null, true);
-    if (d.warnings.length) return this.ko(label, d.warnings.join(' ; '));
+    if (d.warnings.length) return this.ko(label, d.warnings.join(fr` ; `));
     const ignore = this.bool(o.ignore_missing, false);
     this.read(r, 'v', ignore);
     this.open('if fail == null');
@@ -5292,7 +5290,7 @@ Object.assign(IngestGen.prototype, {
     this.note(
       'info',
       'dissect → parse_regex',
-      'Le motif dissect est converti en expression régulière ancrée avec groupes nommés.'
+      fr`Le motif dissect est converti en expression régulière ancrée avec groupes nommés.`
     );
     this.t.stats.ok++;
   },
@@ -5300,7 +5298,7 @@ Object.assign(IngestGen.prototype, {
     const r = this.field(o, label);
     if (!r) return;
     if (o.field_split === undefined || o.value_split === undefined)
-      return this.ko(label, 'options field_split et value_split obligatoires');
+      return this.ko(label, fr`options field_split et value_split obligatoires`);
     const ignore = this.bool(o.ignore_missing, false);
     const prefix = (o.target_field ? `${o.target_field}.` : '') + (o.prefix || '');
     const inc = o.include_keys !== undefined ? lsList(o.include_keys).map(String) : null;
@@ -5355,7 +5353,7 @@ Object.assign(IngestGen.prototype, {
     this.t.stats.ok++;
   },
   p_dot_expander(o, label) {
-    if (o.field === undefined) return this.ko(label, 'option field absente');
+    if (o.field === undefined) return this.ko(label, fr`option field absente`);
     const base = o.path ? o.path.split('.') : [];
     const override = this.bool(o.override, false);
     // Chemin complet : en VRL, + ne concatène pas deux listes (append le fait)
@@ -5406,13 +5404,13 @@ Object.assign(IngestGen.prototype, {
     this.t.stats.ok++;
   },
   p_drop(o, label) {
-    if (this.inLoop) return this.ko(label, 'drop dans un foreach');
+    if (this.inLoop) return this.ko(label, fr`drop dans un foreach`);
     this.t.uses.drop = true;
     this.emit('abort');
     this.t.stats.ok++;
   },
   p_fail(o, label) {
-    if (o.message === undefined) return this.ko(label, 'option message absente');
+    if (o.message === undefined) return this.ko(label, fr`option message absente`);
     this.emit(`fail = ${hasMustache(o.message) ? this.tpl(String(o.message)) : vq(o.message)}`);
     this.t.stats.ok++;
   },
@@ -5421,30 +5419,30 @@ Object.assign(IngestGen.prototype, {
     this.t.stats.ok++;
   },
   p_pipeline(o, label) {
-    if (o.name === undefined) return this.ko(label, 'option name absente');
+    if (o.name === undefined) return this.ko(label, fr`option name absente`);
     const pkgRef = ingestPipelineRef(o.name);
     if (!pkgRef && hasMustache(o.name))
       return this.ko(
         label,
-        `pipeline dont le nom est calculé (${o.name}) : le pipeline appelé n’est connu qu’à l’exécution`
+        fr`pipeline dont le nom est calculé (${o.name}) : le pipeline appelé n’est connu qu’à l’exécution`
       );
     const name = pkgRef || String(o.name);
     const def = this.t.defs.get(name);
     if (!def) {
       if (this.bool(o.ignore_missing_pipeline, false)) {
-        this.comment(`pipeline ${name} absent, ignoré (ignore_missing_pipeline)`);
+        this.comment(fr`pipeline ${name} absent, ignoré (ignore_missing_pipeline)`);
         this.t.stats.ok++;
         return;
       }
       return this.ko(
         label,
-        `le pipeline « ${name} » n’est pas dans les fichiers fournis : ajoutez sa définition pour qu’il soit traduit en place`
+        fr`le pipeline « ${name} » n’est pas dans les fichiers fournis : ajoutez sa définition pour qu’il soit traduit en place`
       );
     }
     if (this.t.stack.includes(name))
       return this.ko(
         label,
-        `appel circulaire de pipelines (${this.t.stack.concat(name).join(' → ')}) : Elasticsearch le refuse`
+        fr`appel circulaire de pipelines (${this.t.stack.concat(name).join(' → ')}) : Elasticsearch le refuse`
       );
     this.t.called.add(name);
     this.t.stack.push(name);
@@ -5452,14 +5450,14 @@ Object.assign(IngestGen.prototype, {
     this.pipeline = name;
     const ok = this.tmp('ok');
     const ech = this.tmp('echec');
-    this.comment(`début du pipeline ${name}`);
+    this.comment(fr`début du pipeline ${name}`);
     this.emit(`${ok} = true`);
     this.emit(`${ech} = null`);
     this.emit(`ingest_pipeline = ${vq(name)}`);
     this.seq(def.processors, `${name}.processors`, ok, ech);
     this.pipelineFailure(def, name, ok, ech, 'fail');
     this.emit(`ingest_pipeline = ${vq(prevPipe)}`);
-    this.comment(`fin du pipeline ${name}`);
+    this.comment(fr`fin du pipeline ${name}`);
     // L’échec du pipeline appelé, rattrapé ou non par son on_failure, devient celui du processeur pipeline
     this.emit(`fail = ${ech}`);
     this.pipeline = prevPipe;
@@ -5484,7 +5482,7 @@ Object.assign(IngestGen.prototype, {
   p_foreach(o, label) {
     const r = this.field(o, label);
     if (!r) return;
-    if (!isObj(o.processor)) return this.ko(label, 'option processor absente');
+    if (!isObj(o.processor)) return this.ko(label, fr`option processor absente`);
     const ignore = this.bool(o.ignore_missing, false);
     const fv = this.tmp('liste');
     const outs = this.tmp('sortie');
@@ -5553,10 +5551,10 @@ Object.assign(IngestGen.prototype, {
     if (o.id !== undefined)
       return this.ko(
         label,
-        `script enregistré « ${o.id} » : copiez sa source dans le processeur pour qu’il soit traduit`
+        fr`script enregistré « ${o.id} » : copiez sa source dans le processeur pour qu’il soit traduit`
       );
-    if (o.lang && o.lang !== 'painless') return this.ko(label, `script en langage ${o.lang}`);
-    if (typeof o.source !== 'string') return this.ko(label, 'option source absente');
+    if (o.lang && o.lang !== 'painless') return this.ko(label, fr`script en langage ${o.lang}`);
+    if (typeof o.source !== 'string') return this.ko(label, fr`option source absente`);
     const idiom = ingestPruneIdiom(o.source);
     if (idiom && this.pruneIdiom(idiom, label)) {
       this.t.stats.ok++;
@@ -5579,7 +5577,7 @@ Object.assign(IngestGen.prototype, {
       this.lines.length = start;
       this.ind = ind;
       this.flagHome = home;
-      return this.ko(label, `script Painless : ${e.message}`, o.source);
+      return this.ko(label, fr`script Painless : ${e.message}`, o.source);
     }
     this.flagHome = home;
     // params lus sans être déclarés : une table vide, comme dans Painless
@@ -5611,8 +5609,8 @@ Object.assign(IngestGen.prototype, {
         `parts = map_values(parts) -> |x| { replace(string!(x), ${vq(plan.restore.from)}, ${vq(plan.restore.to)}) }`
       );
     this.approx(
-      'Séparateur avec anticipation',
-      `Le séparateur « ${pat} » est rendu sans anticipation ni rétrospection, à l’aide de caractères de contrôle (\x1D, \x1E) : un texte qui en contient serait mal découpé.`
+      fr`Séparateur avec anticipation`,
+      fr`Le séparateur « ${pat} » est rendu sans anticipation ni rétrospection, à l’aide de caractères de contrôle (\x1D, \x1E) : un texte qui en contient serait mal découpé.`
     );
   },
   // uri_parts : découpage RFC 3986, parties décodées comme le fait java.net.URI
@@ -5664,7 +5662,7 @@ Object.assign(IngestGen.prototype, {
     this.close();
     this.approx(
       'uri_parts',
-      'Le découpage suit la RFC 3986 et décode les parties comme java.net.URI ; une adresse que java.net.URI refuse mais que java.net.URL accepte peut donner un résultat différent.'
+      fr`Le découpage suit la RFC 3986 et décode les parties comme java.net.URI ; une adresse que java.net.URI refuse mais que java.net.URL accepte peut donner un résultat différent.`
     );
   },
   p_registered_domain(o, label) {
@@ -5695,7 +5693,7 @@ Object.assign(IngestGen.prototype, {
     this.note(
       'info',
       'registered_domain → parse_etld',
-      'La liste des suffixes publics de VRL peut différer de celle d’Elasticsearch selon les versions : un suffixe récent peut être classé autrement.'
+      fr`La liste des suffixes publics de VRL peut différer de celle d’Elasticsearch selon les versions : un suffixe récent peut être classé autrement.`
     );
     this.t.stats.ok++;
   },
@@ -5734,7 +5732,7 @@ Object.assign(IngestGen.prototype, {
     this.close();
     this.approx(
       'community_id',
-      'Le calcul suit la spécification Community ID v1 (fonction community_id de VRL) ; pour l’ICMP, Elasticsearch apparie les types requête/réponse avant le calcul, ce que la traduction ne fait pas.'
+      fr`Le calcul suit la spécification Community ID v1 (fonction community_id de VRL) ; pour l’ICMP, Elasticsearch apparie les types requête/réponse avant le calcul, ce que la traduction ne fait pas.`
     );
   },
   // user_agent : parse_user_agent (mode enriched, base uap-core comme Elasticsearch), champs renommés à la manière d’ECS
@@ -5769,7 +5767,7 @@ Object.assign(IngestGen.prototype, {
     this.close();
     this.approx(
       'user_agent → parse_user_agent',
-      'Les deux s’appuient sur les expressions d’uap-core, mais dans des versions qui peuvent différer : vérifiez les navigateurs récents. properties et regex_file ne sont pas repris.'
+      fr`Les deux s’appuient sur les expressions d’uap-core, mais dans des versions qui peuvent différer : vérifiez les navigateurs récents. properties et regex_file ne sont pas repris.`
     );
   },
   p_geoip(o, label) {
@@ -5829,10 +5827,9 @@ Object.assign(IngestGen.prototype, {
     if (bad.length)
       return this.ko(
         label,
-        `propriété${bad.length > 1 ? 's' : ''} ${bad.map(x => `« ${x} »`).join(', ')} inconnue${bad.length > 1 ? 's' : ''} pour une base ${kind} (Elasticsearch refuse ce pipeline)`
+        fr`propriété${bad.length > 1 ? 's' : ''} ${bad.map(x => fr`« ${x} »`).join(', ')} inconnue${bad.length > 1 ? 's' : ''} pour une base ${kind} (Elasticsearch refuse ce pipeline)`
       );
-    const CONT =
-      '{ "AF": "Africa", "AN": "Antarctica", "AS": "Asia", "EU": "Europe", "NA": "North America", "OC": "Oceania", "SA": "South America" }';
+    const CONT = `{ "AF": "Africa", "AN": "Antarctica", "AS": "Asia", "EU": "Europe", "NA": "North America", "OC": "Oceania", "SA": "South America" }`;
     const LINE = {
       ip: 'out.ip = ip',
       asn: 'if g.autonomous_system_number != null { out.asn = g.autonomous_system_number }',
@@ -5854,8 +5851,8 @@ Object.assign(IngestGen.prototype, {
     for (const p of props) if (LINE[p]) this.emit(LINE[p]);
     if (props.includes('network'))
       this.approx(
-        'geoip : network',
-        'La table d’enrichissement de Vector ne donne pas le réseau (CIDR) de la plage MaxMind : la propriété network n’est pas écrite.'
+        fr`geoip : network`,
+        fr`La table d’enrichissement de Vector ne donne pas le réseau (CIDR) de la plage MaxMind : la propriété network n’est pas écrite.`
       );
     this.emit('if length(out) > 0 {');
     this.ind++;
@@ -5865,18 +5862,18 @@ Object.assign(IngestGen.prototype, {
     this.close();
     this.close();
     this.approx(
-      'geoip → table d’enrichissement',
-      `Une table geoip (${db}) est déclarée dans enrichment_tables : montez la base MaxMind dans le conteneur Vector : sans elle, Vector refuse la configuration (error[E401]) ; le nom du continent est déduit de son code).`
+      fr`geoip → table d’enrichissement`,
+      fr`Une table geoip (${db}) est déclarée dans enrichment_tables : montez la base MaxMind dans le conteneur Vector : sans elle, Vector refuse la configuration (error[E401]) ; le nom du continent est déduit de son code).`
     );
   },
   p_csv(o, label) {
     const r = this.field(o, label);
     if (!r) return;
     const cols = lsList(o.target_fields).map(String);
-    if (!cols.length) return this.ko(label, 'option target_fields absente');
+    if (!cols.length) return this.ko(label, fr`option target_fields absente`);
     const sep = String(o.separator === undefined ? ',' : o.separator);
     if (o.quote !== undefined && String(o.quote) !== '"')
-      return this.ko(label, `caractère de citation « ${o.quote} » : parse_csv de VRL ne connaît que "`);
+      return this.ko(label, fr`caractère de citation « ${o.quote} » : parse_csv de VRL ne connaît que "`);
     const ignore = this.bool(o.ignore_missing, false);
     const trim = this.bool(o.trim, false);
     this.read(r, 'v', ignore);
@@ -5908,7 +5905,7 @@ Object.assign(IngestGen.prototype, {
     this.close();
     this.approx(
       'csv → parse_csv',
-      'parse_csv de VRL suit le format CSV standard ; Elasticsearch tolère moins les guillemets au milieu d’une cellule.'
+      fr`parse_csv de VRL suit le format CSV standard ; Elasticsearch tolère moins les guillemets au milieu d’une cellule.`
     );
   },
   p_reroute(o, label, okVar) {
@@ -5939,7 +5936,7 @@ Object.assign(IngestGen.prototype, {
     this.emit(`${okVar} = false`);
     this.approx(
       'reroute',
-      'Le document change de destination (%_index, data_stream.*) et le pipeline s’arrête ; Elasticsearch jouerait ensuite le pipeline par défaut de la nouvelle destination, ce que la traduction ne fait pas.'
+      fr`Le document change de destination (%_index, data_stream.*) et le pipeline s’arrête ; Elasticsearch jouerait ensuite le pipeline par défaut de la nouvelle destination, ce que la traduction ne fait pas.`
     );
   },
   /*
@@ -5950,7 +5947,7 @@ Object.assign(IngestGen.prototype, {
    */
   p_fingerprint(o, label) {
     const fields = lsList(o.fields).map(String).sort();
-    if (!fields.length) return this.ko(label, 'option fields absente');
+    if (!fields.length) return this.ko(label, fr`option fields absente`);
     const method = String(o.method || 'SHA-1').toUpperCase();
     const hash = {
       'SHA-1': 'sha1(fp)',
@@ -5958,7 +5955,7 @@ Object.assign(IngestGen.prototype, {
       'SHA-256': 'sha2(fp, variant: "SHA-256")',
       'SHA-512': 'sha2(fp, variant: "SHA-512")'
     }[method];
-    if (!hash) return this.ko(label, `méthode ${o.method} : VRL n’a pas de MurmurHash3`);
+    if (!hash) return this.ko(label, fr`méthode ${o.method} : VRL n’a pas de MurmurHash3`);
     const tr = this.ref(o.target_field !== undefined ? o.target_field : 'fingerprint');
     const ignore = this.bool(o.ignore_missing, false);
     // Valeur de départ lue par get : VRL évaluerait sinon sha1(fp) à la compilation, avec la valeur initiale
@@ -6032,13 +6029,13 @@ Object.assign(IngestGen.prototype, {
     this.note(
       'info',
       'fingerprint',
-      'L’empreinte est calculée comme par Elasticsearch pour le texte, les entiers, les booléens et les listes ou tables de premier niveau ; un nombre décimal, une date ou une imbrication plus profonde donnent une empreinte différente (mais stable).'
+      fr`L’empreinte est calculée comme par Elasticsearch pour le texte, les entiers, les booléens et les listes ou tables de premier niveau ; un nombre décimal, une date ou une imbrication plus profonde donnent une empreinte différente (mais stable).`
     );
     if (tr.kind === 'meta')
       this.note(
         'info',
         'fingerprint → _id',
-        'L’empreinte servait d’identifiant de document (_id) à Elasticsearch : elle est rangée dans %_id, que la table ClickHouse ne reçoit pas ; une table ReplacingMergeTree peut s’en servir pour dédoublonner si vous l’écrivez dans une colonne.'
+        fr`L’empreinte servait d’identifiant de document (_id) à Elasticsearch : elle est rangée dans %_id, que la table ClickHouse ne reçoit pas ; une table ReplacingMergeTree peut s’en servir pour dédoublonner si vous l’écrivez dans une colonne.`
       );
     this.t.stats.ok++;
   }
@@ -6109,7 +6106,7 @@ const INGEST_CHUNK = 30000;
 // Rend les programmes VRL du pipeline : un seul si court, sinon une suite de transforms qui se passent l’état
 function ingestProgram(name, def, t) {
   const g = new IngestGen(t, name);
-  g.comment(`Pipeline d’ingestion ${name}${def.description ? ` — ${String(def.description).split('\n')[0]}` : ''}`);
+  g.comment(fr`Pipeline d’ingestion ${name}${def.description ? ` — ${String(def.description).split('\n')[0]}` : ''}`);
   g.emit('doc0 = .');
   g.emit('ok = true');
   g.emit('echec = null');
@@ -6127,7 +6124,9 @@ function ingestProgram(name, def, t) {
   if (body.lines.some(l => /ingest_grok_match_index/.test(l))) g.emit('ingest_grok_match_index = null');
   const head = g.lines.slice();
   g.lines = [];
-  g.comment('Échec non rattrapé : Elasticsearch refuse le document ; il est rendu tel qu’il est arrivé, avec la cause');
+  g.comment(
+    fr`Échec non rattrapé : Elasticsearch refuse le document ; il est rendu tel qu’il est arrivé, avec la cause`
+  );
   g.open('if echec != null');
   g.materialize(['echec', 'ingest_on_failure_message']);
   g.emit('. = doc0');
@@ -6207,19 +6206,19 @@ export function translateIngest(inputs, cfg, opts) {
   const errors = [];
   for (const inp of [].concat(inputs)) {
     const r = ingestRead(inp.text, inp.name);
-    r.errors.forEach(e => errors.push(`${inp.name || 'entrée'} : ${e}`));
+    r.errors.forEach(e => errors.push(fr`${inp.name || fr`entrée`} : ${e}`));
     for (const p of r.pipelines) {
       if (defs.has(p.name))
         notes.add(
           'warn',
-          `Pipeline « ${p.name} » défini deux fois`,
-          'La dernière définition lue est gardée, comme le ferait un second PUT.'
+          fr`Pipeline « ${p.name} » défini deux fois`,
+          fr`La dernière définition lue est gardée, comme le ferait un second PUT.`
         );
       defs.set(p.name, p.def);
     }
   }
-  errors.forEach(e => notes.add('err', 'Lecture impossible', e));
-  if (!defs.size) return { error: errors[0] || 'aucun pipeline d’ingestion lisible', notes: notes.list };
+  errors.forEach(e => notes.add('err', fr`Lecture impossible`, e));
+  if (!defs.size) return { error: errors[0] || fr`aucun pipeline d’ingestion lisible`, notes: notes.list };
   const called = new Set();
   for (const d of defs.values()) ingestCalls(d).forEach(n => called.add(n));
   let tops = [...defs.keys()].filter(n => !called.has(n));
@@ -6227,7 +6226,7 @@ export function translateIngest(inputs, cfg, opts) {
   const pipelines = [];
   const enrich = {};
   const stats = { ok: 0, approx: 0, ko: 0 };
-  const used = new Set(['agent_in', 'aiguillage', 'bilan', 'sortie', 'echecs']);
+  const used = new Set(['agent_in', 'aiguillage', 'bilan', fr`sortie`, 'echecs']);
   // AI help : un script ou un processeur non traduit devient un trou (bloc VRL), ancré dans son commentaire « À REPRENDRE »
   const holes = aihHoles('ingest');
   for (const name of tops) {
@@ -6250,22 +6249,24 @@ export function translateIngest(inputs, cfg, opts) {
       vrls = ingestProgram(name, defs.get(name), t);
     } catch (e) {
       if (e instanceof RangeError) {
-        pn.add('err', 'Pipeline trop imbriqué', 'La traduction a dépassé la profondeur permise.');
+        pn.add('err', fr`Pipeline trop imbriqué`, fr`La traduction a dépassé la profondeur permise.`);
         vrls = [''];
       } else throw e;
     }
-    const vrl = vrls.join('\n# ---- transform suivant ----\n');
+    const vrl = vrls.join(fr`
+# ---- transform suivant ----
+`);
     if (t.uses.meta)
       pn.add(
         'info',
-        'Métadonnées _index, _id…',
-        'Les métadonnées du document (ctx._index…) sont rangées dans celles de l’événement Vector (%_index…), sans être écrites dans la table.'
+        fr`Métadonnées _index, _id…`,
+        fr`Les métadonnées du document (ctx._index…) sont rangées dans celles de l’événement Vector (%_index…), sans être écrites dans la table.`
       );
     if (t.uses.drop)
       pn.add(
         'info',
         'drop → abort',
-        'Un document supprimé par drop n’est pas écrit : le programme s’arrête (abort) et Vector écarte l’événement.'
+        fr`Un document supprimé par drop n’est pas écrit : le programme s’arrête (abort) et Vector écarte l’événement.`
       );
     const r = { notes: pn.list, stats: t.stats };
     for (const k of Object.keys(stats)) stats[k] += t.stats[k];
@@ -6291,8 +6292,8 @@ export function translateIngest(inputs, cfg, opts) {
   if (unused.length)
     notes.add(
       'info',
-      'Pipelines appelés seulement',
-      `${unused.join(', ')} : appelé${unused.length > 1 ? 's' : ''} par un pipeline qui n’est pas traduit.`
+      fr`Pipelines appelés seulement`,
+      fr`${unused.join(', ')} : appelé${unused.length > 1 ? 's' : ''} par un pipeline qui n’est pas traduit.`
     );
   // Configuration Vector : Elastic Agent (sortie Logstash) ou Beats, puis les pipelines, puis le bilan des échecs
   const isrc = cfg.vector.ingest_source || {};
@@ -6307,15 +6308,15 @@ export function translateIngest(inputs, cfg, opts) {
       if (!itls.ca_file)
         notes.add(
           'info',
-          'Certificats clients de la source',
-          'Aucune ca_file : Vector vérifiera les certificats clients avec les autorités du système.'
+          fr`Certificats clients de la source`,
+          fr`Aucune ca_file : Vector vérifiera les certificats clients avec les autorités du système.`
         );
     }
   } else {
     notes.add(
       'warn',
-      'Source Elastic Agent sans TLS',
-      `Vector écoute sur ${listen} en clair : tout hôte qui atteint ce port peut y envoyer des documents. Renseignez vector.ingest_source.tls (crt_file et key_file, et verify_client avec ca_file pour exiger un certificat des agents), restreignez vector.ingest_source.address, et activez ssl dans la sortie Logstash d’Elastic Agent.`
+      fr`Source Elastic Agent sans TLS`,
+      fr`Vector écoute sur ${listen} en clair : tout hôte qui atteint ce port peut y envoyer des documents. Renseignez vector.ingest_source.tls (crt_file et key_file, et verify_client avec ca_file pour exiger un certificat des agents), restreignez vector.ingest_source.address, et activez ssl dans la sortie Logstash d’Elastic Agent.`
     );
   }
   if (cfg.vector.log_namespace !== false) sources.agent_in.log_namespace = true;
@@ -6326,7 +6327,7 @@ export function translateIngest(inputs, cfg, opts) {
         id: 'agent_in',
         kind: 'source',
         type: 'logstash',
-        label: 'Elastic Agent, Beats',
+        label: fr`Elastic Agent, Beats`,
         detail: `${listen}${sources.agent_in.tls ? ' (TLS)' : ''}`
       }
     ],
@@ -6345,8 +6346,8 @@ export function translateIngest(inputs, cfg, opts) {
       if (!m)
         notes.add(
           'warn',
-          `Aiguillage de « ${p.name} »`,
-          `Ce nom ne suit pas la convention des intégrations (logs-<dataset>-<version>) : seuls les événements dont @metadata.pipeline vaut « ${p.name} » y passent. Elastic Agent choisit le pipeline par le modèle d’index du data stream : adaptez la condition au besoin.`
+          fr`Aiguillage de « ${p.name} »`,
+          fr`Ce nom ne suit pas la convention des intégrations (logs-<dataset>-<version>) : seuls les événements dont @metadata.pipeline vaut « ${p.name} » y passent. Elastic Agent choisit le pipeline par le modèle d’index du data stream : adaptez la condition au besoin.`
         );
     }
     transforms.aiguillage = { type: 'route', inputs: ['agent_in'], reroute_unmatched: true, route };
@@ -6354,7 +6355,7 @@ export function translateIngest(inputs, cfg, opts) {
       id: 'aiguillage',
       kind: 'transform',
       type: 'route',
-      label: 'Aiguillage',
+      label: fr`Aiguillage`,
       detail: `${pipelines.length} pipelines`
     });
     graph.edges.push(['agent_in', 'aiguillage']);
@@ -6370,7 +6371,7 @@ export function translateIngest(inputs, cfg, opts) {
       kind: 'transform',
       type: 'remap',
       label: p.name,
-      detail: `${p.processors} processeur${p.processors > 1 ? 's' : ''}${p.chain.length > 1 ? `, ${p.chain.length} transforms` : ''}`,
+      detail: fr`${p.processors} processeur${p.processors > 1 ? 's' : ''}${p.chain.length > 1 ? `, ${p.chain.length} transforms` : ''}`,
       todo: p.verdict === 'todo'
     });
     graph.edges.push([inputs[0].split('.')[0], p.transform]);
@@ -6385,7 +6386,7 @@ export function translateIngest(inputs, cfg, opts) {
     reroute_unmatched: true,
     route: { echecs: 'exists(%ingest_failure)' }
   };
-  graph.nodes.push({ id: 'bilan', kind: 'transform', type: 'route', label: 'Bilan', detail: 'échecs à part' });
+  graph.nodes.push({ id: 'bilan', kind: 'transform', type: 'route', label: fr`Bilan`, detail: fr`échecs à part` });
   pipelines.forEach(p => graph.edges.push([p.transform, 'bilan']));
   if (pipelines.length > 1) graph.edges.push(['aiguillage', 'bilan']);
   const v = { ns: cfg.vector.log_namespace !== false, env: new Set(), note: (l, t2, d) => notes.add(l, t2, d) };
@@ -6405,15 +6406,15 @@ export function translateIngest(inputs, cfg, opts) {
       ],
       expr: 'ixf'
     };
-    const r = clickhouseOutput(v, cfg, index, 'Sortie');
+    const r = clickhouseOutput(v, cfg, index, fr`Sortie`);
     for (const [lv, t2, d] of r.notes) notes.add(lv, t2, d);
     transforms.sortie_lignes = { type: 'remap', inputs: ['bilan._unmatched'], source: r.shape };
     graph.nodes.push({
       id: 'sortie_lignes',
       kind: 'transform',
       type: 'remap',
-      label: 'Mise en forme ClickHouse',
-      detail: 'colonnes de la table'
+      label: fr`Mise en forme ClickHouse`,
+      detail: fr`colonnes de la table`
     });
     graph.edges.push(['bilan', 'sortie_lignes']);
     r.sink.inputs = ['sortie_lignes'];
@@ -6430,27 +6431,27 @@ export function translateIngest(inputs, cfg, opts) {
       id: n,
       kind: 'sink',
       type: k.type,
-      label: n === 'echecs' ? 'Documents en échec' : 'Sortie',
+      label: n === 'echecs' ? fr`Documents en échec` : fr`Sortie`,
       detail: k.type
     });
     graph.edges.push([k.inputs[0].split('.')[0], n]);
   }
   notes.add(
     'info',
-    'Documents en échec',
-    'Un document qu’Elasticsearch aurait refusé est écrit dans /var/lib/vector/ingest-echecs-*.ndjson tel qu’il est arrivé, avec la cause dans les métadonnées (%ingest_failure) : remplacez cette sortie par la vôtre.'
+    fr`Documents en échec`,
+    fr`Un document qu’Elasticsearch aurait refusé est écrit dans /var/lib/vector/ingest-echecs-*.ndjson tel qu’il est arrivé, avec la cause dans les métadonnées (%ingest_failure) : remplacez cette sortie par la vôtre.`
   );
   if (!opts.sinks && !toCh)
     notes.add(
       'info',
-      'Sortie console',
-      'Les documents traités sont écrits sur la sortie standard : remplacez le sink « sortie » par la destination voulue, ou choisissez vector.elasticsearch_output: clickhouse pour écrire dans ClickHouse.'
+      fr`Sortie console`,
+      fr`Les documents traités sont écrits sur la sortie standard : remplacez le sink « sortie » par la destination voulue, ou choisissez vector.elasticsearch_output: clickhouse pour écrire dans ClickHouse.`
     );
   const doc = vectorDocument(
     v,
     { sources, transforms, sinks, enrich },
     cfg,
-    `depuis ${defs.size} pipeline${defs.size > 1 ? 's' : ''} d’ingestion Elasticsearch`
+    fr`depuis ${defs.size} pipeline${defs.size > 1 ? 's' : ''} d’ingestion Elasticsearch`
   );
   const order = { err: 0, warn: 1, opt: 2, info: 3 };
   notes.list.sort((a, b) => order[a.level] - order[b.level]);
@@ -6464,7 +6465,7 @@ export function translateIngest(inputs, cfg, opts) {
     pipelines,
     holes: holes.finish(doc.yaml),
     env: [...v.env],
-    sentence: `${pipelines.length} pipeline${pipelines.length > 1 ? 's' : ''} traduit${pipelines.length > 1 ? 's' : ''} en VRL${defs.size > pipelines.length ? `, ${defs.size - pipelines.length} appelé${defs.size - pipelines.length > 1 ? 's' : ''} en place` : ''}.`
+    sentence: fr`${pipelines.length} pipeline${pipelines.length > 1 ? 's' : ''} traduit${pipelines.length > 1 ? 's' : ''} en VRL${defs.size > pipelines.length ? fr`, ${defs.size - pipelines.length} appelé${defs.size - pipelines.length > 1 ? 's' : ''} en place` : ''}.`
   };
   return result;
 }
@@ -6612,7 +6613,7 @@ Object.assign(IngestGen.prototype, {
   pruneIdiom(idiom, label) {
     const others = idiom.sentinels.filter(x => x !== '');
     if (!idiom.nulls && (others.length || idiom.empty)) return false;
-    this.comment('Script reconnu : valeurs vides retirées à toute profondeur');
+    this.comment(fr`Script reconnu : valeurs vides retirées à toute profondeur`);
     if (others.length)
       this.emit(
         `. = map_values(object!(.), recursive: true) -> |pv| { if includes([${others.map(vq).join(', ')}], pv) { null } else { pv } }`
@@ -6622,19 +6623,19 @@ Object.assign(IngestGen.prototype, {
     );
     if (idiom.uneven)
       this.approx(
-        'Script de nettoyage',
-        `${label} : les valeurs retirées diffèrent entre objets et listes ; la traduction retire les mêmes partout.`
+        fr`Script de nettoyage`,
+        fr`${label} : les valeurs retirées diffèrent entre objets et listes ; la traduction retire les mêmes partout.`
       );
     else if (!idiom.lists)
       this.approx(
-        'Script de nettoyage',
-        `${label} : le script ne retire les valeurs que des objets ; compact de VRL les retire aussi des listes (un null dans une liste disparaît).`
+        fr`Script de nettoyage`,
+        fr`${label} : le script ne retire les valeurs que des objets ; compact de VRL les retire aussi des listes (un null dans une liste disparaît).`
       );
     else
       this.note(
         'info',
-        'Script de nettoyage reconnu',
-        'Le script Painless qui retire les valeurs vides à toute profondeur devient compact (et map_values pour les valeurs sentinelles) en VRL.'
+        fr`Script de nettoyage reconnu`,
+        fr`Le script Painless qui retire les valeurs vides à toute profondeur devient compact (et map_values pour les valeurs sentinelles) en VRL.`
       );
     return true;
   }

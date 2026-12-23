@@ -40,6 +40,7 @@ import {
   verifyRetouch,
   verifyRun
 } from './verify.js';
+import { fr, french } from '../i18n/index.js';
 
 /*
  * Une traduction qui ne sait pas faire laisse un commentaire « À TRADUIRE » (filtre ruby de Logstash) ou « À REPRENDRE »
@@ -96,7 +97,7 @@ const asstFirstError = out => {
     .split('\n')
     .map(l => l.trim())
     .filter(Boolean);
-  return (lines.find(l => /error\[E\d+\]|error:|Error/.test(l)) || lines[0] || 'refus sans message').slice(0, 200);
+  return (lines.find(l => /error\[E\d+\]|error:|Error/.test(l)) || lines[0] || fr`refus sans message`).slice(0, 200);
 };
 
 // La configuration où seul ce cas porte la proposition, jugée par Vector
@@ -130,18 +131,18 @@ async function asstPropose(config, cases, x) {
     let why = '';
     if (c.kind === 'ruby') {
       const r = assistRuby(c.code, { ns: x.cfg.vector.log_namespace !== false, tag: String(k + 1) });
-      if (r.error) why = `règles : ${r.error}`;
+      if (r.error) why = fr`règles : ${r.error}`;
       else {
-        const v = await asstCompile(config, cases, c, { vrl: r.vrl, origin: 'règles' });
+        const v = await asstCompile(config, cases, c, { vrl: r.vrl, origin: fr`règles` });
         if (v.valid) {
-          keep(r.vrl, 'règles', r.notes);
+          keep(r.vrl, fr`règles`, r.notes);
           continue;
         }
-        why = `règles : Vector refuse la proposition (${asstFirstError(v.output)})`;
+        why = fr`règles : Vector refuse la proposition (${asstFirstError(v.output)})`;
       }
-    } else why = 'aucune règle pour Painless';
+    } else why = fr`aucune règle pour Painless`;
     if (!x.model) {
-      rec.reason = `${why} ; --local-model peut en demander une à un modèle de ce poste`;
+      rec.reason = fr`${why} ; --local-model peut en demander une à un modèle de ce poste`;
       continue;
     }
     let previous = '';
@@ -150,27 +151,27 @@ async function asstPropose(config, cases, x) {
       try {
         answer = await asstModelAsk(x.model, assistPrompt(c, previous));
       } catch (e) {
-        why = `modèle local : ${e.message}`;
+        why = fr`modèle local : ${e.message}`;
         break;
       }
       const g = assistFromModel(answer);
       if (g.error) {
-        why = `modèle local : ${g.error}`;
-        if (/ne peut pas garder/.test(g.error)) break;
+        why = fr`modèle local : ${g.error}`;
+        if (/ne peut pas garder/.test(french(g.error))) break;
         previous = g.error;
         continue;
       }
-      const origin = `modèle local ${x.model.model}`;
+      const origin = fr`modèle local ${x.model.model}`;
       const v = await asstCompile(config, cases, c, { vrl: g.vrl, origin });
       if (v.valid) {
         keep(g.vrl, origin, [
-          'Proposition d’un modèle : relisez-la ligne à ligne, le banc ne prouve que l’échantillon.'
+          fr`Proposition d’un modèle : relisez-la ligne à ligne, le banc ne prouve que l’échantillon.`
         ]);
         why = '';
         break;
       }
       previous = String(v.output).slice(0, 1500);
-      why = `modèle local : Vector refuse la proposition (${asstFirstError(v.output)})${a < x.model.attempts ? '' : ` après ${a} essai${a > 1 ? 's' : ''}`}`;
+      why = fr`modèle local : Vector refuse la proposition (${asstFirstError(v.output)})${a < x.model.attempts ? '' : fr` après ${a} essai${a > 1 ? 's' : ''}`}`;
     }
     if (!proposals[c.id]) rec.reason = why;
   }
@@ -191,8 +192,9 @@ function asstTransfer(fromCases, proposals, toCases) {
 }
 const asstHead = yaml => (String(yaml).match(/^(#[^\n]*\n)+/) || [''])[0];
 function asstProposedYAML(full, cases, proposals) {
-  const note =
-    '# PROPOSITIONS À VÉRIFIER (passerelle assist) : les blocs marqués « PROPOSITION À VÉRIFIER » ne sont pas des traductions.\n# Relisez-les, puis confirmez-les avec le rapport de « passerelle assist » avant tout usage.\n';
+  const note = fr`# PROPOSITIONS À VÉRIFIER (passerelle assist) : les blocs marqués « PROPOSITION À VÉRIFIER » ne sont pas des traductions.
+# Relisez-les, puis confirmez-les avec le rapport de « passerelle assist » avant tout usage.
+`;
   return asstHead(full.yaml) + note + '\n' + toYAML(assistApply(full.config, cases, proposals)) + '\n';
 }
 
@@ -219,14 +221,14 @@ function asstVerdict(cmp, outEvents, x) {
   if (!cmp.events && !outEvents)
     return {
       state: 'inconclusive',
-      reason: 'aucun événement en sortie : l’échantillon est vide ou entièrement écarté par le pipeline',
+      reason: fr`aucun événement en sortie : l’échantillon est vide ou entièrement écarté par le pipeline`,
       docs: 0,
       diffs: []
     };
   if (cmp.diffs.length)
     return {
       state: 'different',
-      reason: `${cmp.events - cmp.identical} événement(s) sur ${cmp.events} diffèrent de la référence`,
+      reason: fr`${cmp.events - cmp.identical} événement(s) sur ${cmp.events} diffèrent de la référence`,
       docs: cmp.events,
       diffs: shown
     };
@@ -241,19 +243,19 @@ async function asstItemRuby(x, file, n) {
   const item = { title, source: file, cases: [] };
   const finish = (state, reason, extra) => {
     Object.assign(item, { state, reason: reason || '', elapsed_ms: Date.now() - t0 }, extra || {});
-    process.stderr.write(`${ASST_MARK[state]} ${ASSIST_STATES[state]} : ${title}${reason ? ` — ${reason}` : ''}\n`);
+    process.stderr.write(fr`${ASST_MARK[state]} ${ASSIST_STATES[state]} : ${title}${reason ? ` — ${reason}` : ''}\n`);
     return item;
   };
   const text = fs.readFileSync(file, 'utf8');
   const full = translateLogstash(text, x.cfg);
-  if (full.error || full.empty) return finish('error', `traduction impossible : ${full.error || 'résultat vide'}`);
+  if (full.error || full.empty) return finish('error', fr`traduction impossible : ${full.error || fr`résultat vide`}`);
   const cases = assistCases(full.config).filter(c => c.kind === 'ruby');
-  if (!cases.length) return finish('none', 'aucun filtre ruby à reprendre');
+  if (!cases.length) return finish('none', fr`aucun filtre ruby à reprendre`);
   const base = await validateVector(toYAML(full.config) + '\n', 'yaml');
   if (!base.valid)
     return finish(
       'error',
-      `Vector refuse déjà la traduction, avant toute proposition (${asstFirstError(base.output)})`
+      fr`Vector refuse déjà la traduction, avant toute proposition (${asstFirstError(base.output)})`
     );
   const { proposals, records } = await asstPropose(full.config, cases, x);
   item.cases = records;
@@ -263,21 +265,21 @@ async function asstItemRuby(x, file, n) {
       name: `${title.replace(/\.[^.]*$/, '')}.propositions.yaml`,
       content: asstProposedYAML(full, cases, proposals)
     });
-  if (!made) return finish('refused', `${cases.length} cas, aucune proposition`);
+  if (!made) return finish('refused', fr`${cases.length} cas, aucune proposition`);
   const missing = cases.length - made;
   if (!x.replay)
     return finish(
       'not_replayed',
-      `${made} proposition${made > 1 ? 's' : ''} sur ${cases.length} cas, compilée${made > 1 ? 's' : ''} par Vector mais non rejouée${made > 1 ? 's' : ''} : ${x.replayHint}`
+      fr`${made} proposition${made > 1 ? 's' : ''} sur ${cases.length} cas, compilée${made > 1 ? 's' : ''} par Vector mais non rejouée${made > 1 ? 's' : ''} : ${x.replayHint}`
     );
   if (missing)
     return finish(
       'inconclusive',
-      `${missing} cas sur ${cases.length} sans proposition : le pipeline ne peut pas être comparé en entier`
+      fr`${missing} cas sur ${cases.length} sans proposition : le pipeline ne peut pas être comparé en entier`
     );
 
   const parts = eqPipelineParts(text);
-  if (parts.error) return finish('not_replayed', `pipeline non rejouable : ${parts.error}`);
+  if (parts.error) return finish('not_replayed', fr`pipeline non rejouable : ${parts.error}`);
   parts.caveats.forEach(c => x.notes.add(c));
   const dir = path.join(x.work, id);
   const dirs = { vec: path.join(dir, 'vector'), ls: path.join(dir, 'logstash') };
@@ -288,11 +290,11 @@ async function asstItemRuby(x, file, n) {
   // Le pipeline réduit à ses filtres, comme « verify pipelines » : mêmes cas, repris dans le même ordre
   const red = translateLogstash(eqVectorSource(parts, path.join(dirs.vec, 'out'), id), x.cfg);
   if (red.error || red.empty)
-    return finish('error', `traduction du pipeline réduit impossible : ${red.error || 'résultat vide'}`);
+    return finish('error', fr`traduction du pipeline réduit impossible : ${red.error || fr`résultat vide`}`);
   const redCases = assistCases(red.config).filter(c => c.kind === 'ruby');
   const redProps = asstTransfer(cases, proposals, redCases);
   if (Object.keys(redProps).length !== redCases.length)
-    return finish('error', 'les cas du pipeline réduit ne correspondent pas à ceux du pipeline entier');
+    return finish('error', fr`les cas du pipeline réduit ne correspondent pas à ceux du pipeline entier`);
   const translation = { verdict: verdictOf(red), coverage: coverage(red.stats).percent };
   const failure = await verifyPlayVector(
     verifyRetouch(toYAML(assistApply(red.config, redCases, redProps)) + '\n', path.join(dirs.vec, 'data')),
@@ -308,7 +310,7 @@ async function asstItemRuby(x, file, n) {
   const ref = Object.fromEntries(Object.entries(got.ref).map(([k, v]) => [k, asstDrop(v, x.ignore)]));
   for (const k of Object.keys(vec)) vec[k] = asstDrop(vec[k], x.ignore);
   const cmp = eqComparePipelineOutputs(ref, vec, parts.outputNames, [x.now - 60000, Date.now() + 60000], {
-    labels: { ref: x.o.reference ? 'référence' : 'Logstash', vec: 'Vector avec la proposition' }
+    labels: { ref: x.o.reference ? fr`référence` : 'Logstash', vec: fr`Vector avec la proposition` }
   });
   const v = asstVerdict(
     cmp,
@@ -342,38 +344,38 @@ function asstIngestReplayConfig(config, dir) {
 }
 async function asstItemPainless(x, files) {
   const t0 = Date.now();
-  const title = files.length === 1 ? path.basename(files[0]) : `${files.length} pipelines d’ingestion`;
+  const title = files.length === 1 ? path.basename(files[0]) : fr`${files.length} pipelines d’ingestion`;
   const item = { title, source: files.join(', '), cases: [] };
   const finish = (state, reason, extra) => {
     Object.assign(item, { state, reason: reason || '', elapsed_ms: Date.now() - t0 }, extra || {});
-    process.stderr.write(`${ASST_MARK[state]} ${ASSIST_STATES[state]} : ${title}${reason ? ` — ${reason}` : ''}\n`);
+    process.stderr.write(fr`${ASST_MARK[state]} ${ASSIST_STATES[state]} : ${title}${reason ? ` — ${reason}` : ''}\n`);
     return item;
   };
   const r = translateIngest(ingestInputs(files), x.cfg);
-  if (r.error) return finish('error', `traduction impossible : ${r.error}`);
+  if (r.error) return finish('error', fr`traduction impossible : ${r.error}`);
   const cases = assistCases(r.config).filter(c => c.kind === 'painless');
-  if (!cases.length) return finish('none', 'aucun script Painless à reprendre');
+  if (!cases.length) return finish('none', fr`aucun script Painless à reprendre`);
   const base = await validateVector(toYAML(r.config) + '\n', 'yaml');
   if (!base.valid)
     return finish(
       'error',
-      `Vector refuse déjà la traduction, avant toute proposition (${asstFirstError(base.output)})`
+      fr`Vector refuse déjà la traduction, avant toute proposition (${asstFirstError(base.output)})`
     );
   const { proposals, records } = await asstPropose(r.config, cases, x);
   item.cases = records;
   const made = Object.keys(proposals).length;
   if (made) x.files.push({ name: 'ingest.propositions.yaml', content: asstProposedYAML(r, cases, proposals) });
-  if (!made) return finish('refused', `${cases.length} cas, aucune proposition`);
+  if (!made) return finish('refused', fr`${cases.length} cas, aucune proposition`);
   const missing = cases.length - made;
   if (!x.replay)
     return finish(
       'not_replayed',
-      `${made} proposition${made > 1 ? 's' : ''} sur ${cases.length} cas, compilée${made > 1 ? 's' : ''} par Vector mais non rejouée${made > 1 ? 's' : ''} : ${x.replayHint}`
+      fr`${made} proposition${made > 1 ? 's' : ''} sur ${cases.length} cas, compilée${made > 1 ? 's' : ''} par Vector mais non rejouée${made > 1 ? 's' : ''} : ${x.replayHint}`
     );
   if (missing)
     return finish(
       'inconclusive',
-      `${missing} cas sur ${cases.length} sans proposition : les pipelines ne peuvent pas être comparés en entier`
+      fr`${missing} cas sur ${cases.length} sans proposition : les pipelines ne peuvent pas être comparés en entier`
     );
 
   const dir = path.join(x.work, 'ingest');
@@ -391,18 +393,18 @@ async function asstItemPainless(x, files) {
   if (v.error || v.code !== 0)
     return finish(
       'error',
-      `Vector : ${v.timedOut ? 'délai dépassé' : v.error ? v.out : `code ${v.code}, ${lastLines(v.out, 3)}`}`
+      fr`Vector : ${v.timedOut ? fr`délai dépassé` : v.error ? v.out : `code ${v.code}, ${lastLines(v.out, 3)}`}`
     );
   const vec = asstDrop(asstEvents(path.join(dir, 'sortie.ndjson')), x.ignore);
   let refEvents;
   try {
     refEvents = asstDrop(asstEvents(x.o.reference), x.ignore);
   } catch (e) {
-    return finish('error', `référence illisible : ${e.message}`);
+    return finish('error', fr`référence illisible : ${e.message}`);
   }
   const translation = { verdict: verdictOf(r), coverage: coverage(r.stats).percent };
   const cmp = eqComparePipelineOutputs({ '': refEvents }, { '': vec }, [''], [x.now - 60000, Date.now() + 60000], {
-    labels: { ref: 'référence', vec: 'Vector avec la proposition' }
+    labels: { ref: fr`référence`, vec: fr`Vector avec la proposition` }
   });
   const w = asstVerdict(cmp, vec.length > 0, x);
   return finish(w.state, w.reason, { translation, docs: w.docs, diffs: w.diffs });
@@ -417,7 +419,7 @@ function asstWriteReport(rep, files, o) {
     json: r => JSON.stringify(r, null, 2) + '\n'
   };
   const fmt = o.format || 'md';
-  if (!render[fmt]) fail(`--format attend md, html, csv ou json pour assist, pas « ${fmt} »`);
+  if (!render[fmt]) fail(fr`--format attend md, html, csv ou json pour assist, pas « ${fmt} »`);
   if (!o.out) {
     process.stdout.write(render[fmt](rep));
     return;
@@ -427,7 +429,7 @@ function asstWriteReport(rep, files, o) {
   for (const f of ['md', 'html', 'csv', 'json']) fs.writeFileSync(`${base}.${f}`, render[f](rep));
   for (const f of files) fs.writeFileSync(path.join(o.out, f.name), f.content);
   process.stderr.write(
-    `rapport → ${base}.{md,html,csv,json}${files.length ? `\npropositions (à vérifier) → ${files.map(f => path.join(o.out, f.name)).join(', ')}` : ''}\n`
+    fr`rapport → ${base}.{md,html,csv,json}${files.length ? fr`\npropositions (à vérifier) → ${files.map(f => path.join(o.out, f.name)).join(', ')}` : ''}\n`
   );
 }
 function asstExit(rep, o) {
@@ -442,11 +444,11 @@ async function asstRun(o, kind) {
   if (!o._.length)
     fail(
       ruby
-        ? 'aucun pipeline à lire. Exemple : passerelle assist ruby pipelines/web.conf --sample echantillon.ndjson --logstash-bin /usr/share/logstash/bin/logstash --out aide/'
-        : 'aucun pipeline à lire. Exemple : passerelle assist painless pipelines/ --local-model --sample echantillon.ndjson --reference attendu.ndjson --out aide/'
+        ? fr`aucun pipeline à lire. Exemple : passerelle assist ruby pipelines/web.conf --sample echantillon.ndjson --logstash-bin /usr/share/logstash/bin/logstash --out aide/`
+        : fr`aucun pipeline à lire. Exemple : passerelle assist painless pipelines/ --local-model --sample echantillon.ndjson --reference attendu.ndjson --out aide/`
     );
   const mode = o.ecs || 'v8';
-  if (!EQ_ECS_MODES.includes(mode)) fail(`--ecs attend ${EQ_ECS_MODES.join(' ou ')}, pas « ${mode} »`);
+  if (!EQ_ECS_MODES.includes(mode)) fail(fr`--ecs attend ${EQ_ECS_MODES.join(fr` ou `)}, pas « ${mode} »`);
   const cfg0 = loadCfgOrFail(o);
   const cfg = mergeConfig(cfg0, { vector: { ecs_compatibility: mode } });
 
@@ -458,8 +460,8 @@ async function asstRun(o, kind) {
     const base = aihProfiles(cfg, { cli: o }).profiles.get('default');
     const m = { endpoint: base.endpoint, api: base.api, model: base.model };
     if (!o['model-api'] && !(cfg.ai_help && cfg.ai_help.endpoint)) m.api = am.api || m.api;
-    if (!m.model) fail('--local-model demande le nom du modèle : --model-name ou assist.model.model');
-    if (!['ollama', 'openai'].includes(m.api)) fail(`--model-api attend ollama ou openai, pas « ${m.api} »`);
+    if (!m.model) fail(fr`--local-model demande le nom du modèle : --model-name ou assist.model.model`);
+    if (!['ollama', 'openai'].includes(m.api)) fail(fr`--model-api attend ollama ou openai, pas « ${m.api} »`);
     try {
       m.target = await aihLoopbackTarget(m.endpoint);
     } catch (e) {
@@ -481,13 +483,13 @@ async function asstRun(o, kind) {
 
   // Le rejeu : un échantillon et une référence
   const replayHint = ruby
-    ? '--sample et --logstash-bin (ou --reference) permettent de la rejouer'
-    : '--sample et --reference permettent de la rejouer';
-  if (o.sample && !fs.existsSync(o.sample)) fail(`échantillon introuvable : ${o.sample}`);
+    ? fr`--sample et --logstash-bin (ou --reference) permettent de la rejouer`
+    : fr`--sample et --reference permettent de la rejouer`;
+  if (o.sample && !fs.existsSync(o.sample)) fail(fr`échantillon introuvable : ${o.sample}`);
   if (ruby && o['logstash-bin'] && o.reference)
-    fail('--logstash-bin et --reference sont deux références : choisissez l’une');
+    fail(fr`--logstash-bin et --reference sont deux références : choisissez l’une`);
   if (!ruby && o['logstash-bin'])
-    fail('--logstash-bin ne sert qu’aux filtres ruby : pour Painless, la référence est un fichier (--reference)');
+    fail(fr`--logstash-bin ne sert qu’aux filtres ruby : pour Painless, la référence est un fichier (--reference)`);
   const replay = !!(o.sample && (o.reference || (ruby && o['logstash-bin'])));
   const sample = o.sample
     ? fs
@@ -495,12 +497,12 @@ async function asstRun(o, kind) {
         .split('\n')
         .filter(l => l.trim())
     : [];
-  if (replay && !sample.length) fail(`échantillon vide : ${o.sample}`);
+  if (replay && !sample.length) fail(fr`échantillon vide : ${o.sample}`);
   const vectorBin = o['vector-bin'] || process.env.PASSERELLE_VECTOR_BIN || 'vector';
   process.env.PASSERELLE_VECTOR_BIN = vectorBin;
   const ignore = [].concat(o.ignore || []);
   const files = collect(o._, ruby ? /\.(conf|cfg|logstash)$/i : /\.(ya?ml|json)(\.link)?$/i);
-  if (!files.length) fail(ruby ? 'aucun fichier .conf trouvé' : 'aucun fichier .yml, .yaml ou .json trouvé');
+  if (!files.length) fail(ruby ? fr`aucun fichier .conf trouvé` : fr`aucun fichier .yml, .yaml ou .json trouvé`);
   const now = Date.now();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'passerelle-assist-'));
   const x = {
@@ -528,7 +530,7 @@ async function asstRun(o, kind) {
     throw e;
   } finally {
     if (!o.keep) fs.rmSync(work, { recursive: true, force: true });
-    else process.stderr.write(`fichiers de travail conservés : ${work}\n`);
+    else process.stderr.write(fr`fichiers de travail conservés : ${work}\n`);
   }
   const rep = {
     kind,
@@ -540,29 +542,31 @@ async function asstRun(o, kind) {
         replay
           ? {
               Référence: o.reference
-                ? `événements déjà produits (${path.basename(o.reference)})`
-                : `Logstash ${path.basename(o['logstash-bin'])}, ecs_compatibility ${mode}`
+                ? fr`événements déjà produits (${path.basename(o.reference)})`
+                : fr`Logstash ${path.basename(o['logstash-bin'])}, ecs_compatibility ${mode}`
             }
           : {}
       ),
-      sample: replay ? `${sample.length} événement${sample.length > 1 ? 's' : ''} (${path.basename(o.sample)})` : '',
+      sample: replay ? fr`${sample.length} événement${sample.length > 1 ? 's' : ''} (${path.basename(o.sample)})` : '',
       model: model
-        ? `${model.api}, modèle ${model.model}, ${model.target.addr}:${model.target.port} (boucle locale ; il ne reçoit que le code des cas, jamais un événement)`
-        : 'aucun : règles seules',
+        ? fr`${model.api}, modèle ${model.model}, ${model.target.addr}:${model.target.port} (boucle locale ; il ne reçoit que le code des cas, jamais un événement)`
+        : fr`aucun : règles seules`,
       notes: [...x.notes]
-        .concat(replay ? [] : [`Aucune proposition n’a été rejouée : ${replayHint}.`])
+        .concat(replay ? [] : [fr`Aucune proposition n’a été rejouée : ${replayHint}.`])
         .concat(
           replay && sample.length < 100
-            ? ['Un échantillon de moins de 100 événements ne dit rien des cas rares : élargissez-le avant de conclure.']
+            ? [
+                fr`Un échantillon de moins de 100 événements ne dit rien des cas rares : élargissez-le avant de conclure.`
+              ]
             : []
         )
-        .concat(ignore.length ? [`Champs écartés des deux côtés avant la comparaison : ${ignore.join(', ')}.`] : [])
+        .concat(ignore.length ? [fr`Champs écartés des deux côtés avant la comparaison : ${ignore.join(', ')}.`] : [])
     },
     values_hidden: !!o['no-values'],
     items
   };
   rep.summary = assistSummarize(items);
-  process.stderr.write(`${assistSentence(rep.summary, ruby ? 'pipeline' : 'jeu de pipelines')}\n`);
+  process.stderr.write(`${assistSentence(rep.summary, ruby ? 'pipeline' : fr`jeu de pipelines`)}\n`);
   asstWriteReport(rep, x.files, o);
   asstExit(rep, o);
 }
@@ -570,5 +574,5 @@ async function asstRun(o, kind) {
 export function assistCommand(o) {
   const sub = o._.shift();
   if (sub === 'ruby' || sub === 'painless') return asstRun(o, sub).catch(e => fail(e.message));
-  return fail(`sous-commande inconnue : assist ${sub || ''}`.trim() + ' (ruby ou painless)');
+  return fail(fr`sous-commande inconnue : assist ${sub || ''}`.trim() + fr` (ruby ou painless)`);
 }

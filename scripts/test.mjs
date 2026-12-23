@@ -986,7 +986,7 @@ check(
   'fuseau : explicite par défaut, omis avec timezone: UTC'
 );
 // Le README et le guide montrent la sortie réelle du moteur : le SQL suit la requête du premier exemple
-for (const file of ['README.md', 'README.en.md', 'docs/GUIDE.md']) {
+for (const file of ['README.md', 'README.en.md', 'docs/GUIDE.md', 'docs/GUIDE.en.md']) {
   const text = rd(file);
   const out = E.translateDSL(text.match(/```json\n([\s\S]*?)```/)[1], E.DEFAULT_CONFIG, { index: 'logs-*' });
   check(
@@ -996,11 +996,13 @@ for (const file of ['README.md', 'README.en.md', 'docs/GUIDE.md']) {
 }
 // Un lien de la documentation vers un fichier du dépôt, ou vers une section, mène quelque part
 {
-  const pages = ['README.md', 'README.en.md', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/README.md'].concat(
-    readdirSync(join(ROOT, 'docs'))
-      .filter(f => f.endsWith('.md'))
-      .map(f => `docs/${f}`)
-  );
+  const pages = ['README', 'CONTRIBUTING', 'SECURITY', 'CHANGELOG', 'tests/README']
+    .flatMap(p => [`${p}.md`, `${p}.en.md`])
+    .concat(
+      readdirSync(join(ROOT, 'docs'))
+        .filter(f => f.endsWith('.md'))
+        .map(f => `docs/${f}`)
+    );
   // Comme GitHub : minuscules, sans ponctuation, espaces en tirets
   const slug = t =>
     t
@@ -1019,6 +1021,46 @@ for (const file of ['README.md', 'README.en.md', 'docs/GUIDE.md']) {
         broken.push(`${page} → ${url}`);
     }
   check(!broken.length, 'documentation : chaque lien interne mène à un fichier et à une section', broken.join(', '));
+  // Chaque guide existe dans les deux langues, avec les mêmes sections, les mêmes tableaux et les mêmes blocs de code
+  const guides = pages.filter(
+    p => !p.endsWith('.en.md') && !/^(README|CHANGELOG|CONTRIBUTING|tests\/README)\.md$/.test(p)
+  );
+  const shape = p => {
+    const text = rd(p);
+    return {
+      titres: [...prose(p).matchAll(/^(#+) /gm)].map(m => m[1].length).join(''),
+      blocs: (text.match(/^```\w*$/gm) || []).join(),
+      lignes: (prose(p).match(/^\|/gm) || []).length,
+      points: (prose(p).match(/^\s*(?:- |\d+\. )/gm) || []).length
+    };
+  };
+  const uneven = guides.flatMap(p => {
+    const en = p.replace(/\.md$/, '.en.md');
+    if (!pages.includes(en)) return [`${p} sans ${en}`];
+    const [a, b] = [shape(p), shape(en)];
+    return Object.keys(a).flatMap(k => (a[k] === b[k] ? [] : [`${en}, ${k} : ${b[k]} au lieu de ${a[k]}`]));
+  });
+  check(
+    guides.length > 5 && !uneven.length,
+    'documentation : le même plan en français et en anglais',
+    uneven.join(' ; ')
+  );
+  // Un guide mène aux guides de sa langue
+  const strays = pages
+    .filter(p => p.endsWith('.en.md'))
+    .flatMap(p =>
+      [...prose(p).matchAll(/\]\(([^)#\s]+\.md)(?:#[^)]*)?\)/g)]
+        .map(m => m[1])
+        .filter(
+          u =>
+            !/^[a-z]+:/.test(u) &&
+            !u.endsWith('.en.md') &&
+            pages.includes(join(dirname(p), u).replace(/\.md$/, '.en.md'))
+        )
+        .filter(u => join(dirname(p), u) !== p.replace(/\.en\.md$/, '.md'))
+        .map(u => `${p} → ${u}`)
+    );
+  check(!strays.length, 'documentation : un guide anglais mène aux guides anglais', strays.join(', '));
 }
 // Sans schéma des colonnes, une colonne peut être NULL : le SQL est juste dans les deux cas. Seule la présence d’un champ
 // dépend encore du type, et la remarque le dit
@@ -2824,7 +2866,7 @@ check(
   // Et les titres écrits en toutes lettres dans le moteur, joués ou non
   for (const f of readdirSync(join(ROOT, 'src/engine')).filter(x => x.endsWith('.js')))
     for (const m of rd(`src/engine/${f}`).matchAll(
-      /\b(?:notes\.add|note|remark)\(\s*(?:'(?:err|warn|opt|info)',\s*)'((?:[^'\\]|\\.)+)'|\bapprox\(\s*'((?:[^'\\]|\\.)+)'/g
+      /\b(?:notes\.add|note|remark)\(\s*(?:'(?:err|warn|opt|info)',\s*)(?:fr)?['`]((?:[^'`\\$]|\\.)+)['`]|\bapprox\(\s*(?:fr)?['`]((?:[^'`\\$]|\\.)+)['`]/g
     )) {
       const title = m[1] || m[2];
       seen.set(title, E.remarkCode(title));
@@ -2978,11 +3020,17 @@ check(
     for (const m of readFileSync(join(dir, f), 'utf8').matchAll(/^(?:import|export)\b[^;]*?\bfrom '([^']+)';/gm)) {
       const rel = /^\.\.?\/[\w./-]+\.js$/.test(m[1]) ? posix.normalize(here + m[1]) : null;
       if (rel && !rel.startsWith('..')) targets.push(rel);
+      else if (rel && rel.startsWith('../i18n/'))
+        continue; // les textes des deux langues, sans dépendance eux non plus
       else foreign.push(`${f} → ${m[1]}`);
     }
     deps.set(f, [...new Set(targets)]);
   }
-  check(!foreign.length, 'moteur : les modules n’importent que des modules du moteur', foreign.join(', '));
+  check(
+    !foreign.length,
+    'moteur : les modules n’importent que des modules du moteur et les deux langues',
+    foreign.join(', ')
+  );
 
   // Composantes fortement connexes (Tarjan) : celles de plus d'un module sont des cycles
   const index = new Map();

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runProcess } from './common.js';
 import { opsWithSpan } from './ops.js';
+import { fr } from '../i18n/index.js';
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -23,33 +24,36 @@ export function vectorRefusals(tree, dataDir) {
   const refuse = (where, why) => {
     if (!out.some(r => r.where === where)) out.push({ where, why });
   };
-  if (!isObj(tree)) return [{ where: '(configuration)', why: 'Vector n’en a tiré aucun objet' }];
+  if (!isObj(tree)) return [{ where: '(configuration)', why: fr`Vector n’en a tiré aucun objet` }];
   if (isObj(tree.secret) && Object.keys(tree.secret).length)
-    refuse('secret', 'magasin de secrets : Vector lance une commande ou lit un fichier dès le chargement');
+    refuse('secret', fr`magasin de secrets : Vector lance une commande ou lit un fichier dès le chargement`);
   if (isObj(tree.enrichment_tables) && Object.keys(tree.enrichment_tables).length)
-    refuse('enrichment_tables', 'table d’enrichissement : Vector lit le fichier (CSV, base GeoIP) dès le chargement');
+    refuse('enrichment_tables', fr`table d’enrichissement : Vector lit le fichier (CSV, base GeoIP) dès le chargement`);
   const g = isObj(tree.global) ? tree.global : {};
   if (g.data_dir != null && g.data_dir !== dataDir)
-    refuse('data_dir', 'le service fixe data_dir pendant la validation');
+    refuse('data_dir', fr`le service fixe data_dir pendant la validation`);
   const walk = (node, where, parent) => {
     if (Array.isArray(node)) return node.forEach((x, i) => walk(x, `${where}[${i}]`, parent));
     if (typeof node === 'string') {
-      if (/^file:/i.test(node)) refuse(where, 'adresse file: (lecture d’un fichier)');
-      else if (SYSTEM_PATH.test(node)) refuse(where, 'chemin sous /proc ou /sys');
+      if (/^file:/i.test(node)) refuse(where, fr`adresse file: (lecture d’un fichier)`);
+      else if (SYSTEM_PATH.test(node)) refuse(where, fr`chemin sous /proc ou /sys`);
       return;
     }
     if (!isObj(node)) return;
     for (const [k, v] of Object.entries(node)) {
       if (v === null || v === undefined) continue;
       const at = `${where}.${k}`;
-      if (k === 'file' || k === 'files') refuse(at, 'programme lu dans un fichier : mettez le VRL dans « source »');
-      else if (k === 'data_dir') refuse(at, 'data_dir de composant : le service le fixe pendant la validation');
+      if (k === 'file' || k === 'files') refuse(at, fr`programme lu dans un fichier : mettez le VRL dans « source »`);
+      else if (k === 'data_dir') refuse(at, fr`data_dir de composant : le service le fixe pendant la validation`);
       else if (/_(file|path)$/.test(k) && !(TLS_FILES.has(k) && parent === 'tls'))
-        refuse(at, 'fichier lu dès le chargement (identifiants, configuration)');
+        refuse(at, fr`fichier lu dès le chargement (identifiants, configuration)`);
       if (k === 'librdkafka_options' && isObj(v)) {
         for (const o of Object.keys(v))
           if (KAFKA_RISKY.test(o))
-            refuse(`${at}.${o}`, 'option librdkafka qui lit un fichier, charge une bibliothèque ou lance une commande');
+            refuse(
+              `${at}.${o}`,
+              fr`option librdkafka qui lit un fichier, charge une bibliothèque ou lance une commande`
+            );
         continue;
       }
       walk(v, at, k);
@@ -59,7 +63,7 @@ export function vectorRefusals(tree, dataDir) {
     const comps = isObj(tree[kind]) ? tree[kind] : {};
     for (const [id, c] of Object.entries(comps)) {
       if (isObj(c) && c.type === 'lua')
-        refuse(`${kind}.${id}`, 'transformation lua : son code s’exécute dès la validation');
+        refuse(`${kind}.${id}`, fr`transformation lua : son code s’exécute dès la validation`);
       walk(c, `${kind}.${id}`, kind);
     }
   }
@@ -108,9 +112,9 @@ export async function validateVector(text, format) {
       try {
         o = JSON.parse(body);
       } catch (e) {
-        return { valid: false, exit_code: null, output: `JSON illisible : ${e.message}` };
+        return { valid: false, exit_code: null, output: fr`JSON illisible : ${e.message}` };
       }
-      if (!isObj(o)) return { valid: false, exit_code: null, output: 'JSON : un objet est attendu' };
+      if (!isObj(o)) return { valid: false, exit_code: null, output: fr`JSON : un objet est attendu` };
       body = JSON.stringify(Object.assign(o, { data_dir: dataDir }), null, 2);
       ext = 'yaml';
     } else if (ext === 'yaml')
@@ -151,8 +155,8 @@ export async function validateVector(text, format) {
         .filter(l => !/^Converting /.test(l))
         .join('\n');
       const output = /unrecognized subcommand/.test(said)
-        ? 'validation refusée : ce Vector ne connaît pas « convert-config », dont le service a besoin pour lire la configuration avant de la valider. Installez une version récente de Vector (0.59 est celle de la CI).'
-        : said || 'Vector n’a pas pu lire la configuration.';
+        ? fr`validation refusée : ce Vector ne connaît pas « convert-config », dont le service a besoin pour lire la configuration avant de la valider. Installez une version récente de Vector (0.59 est celle de la CI).`
+        : said || fr`Vector n’a pas pu lire la configuration.`;
       return { valid: false, exit_code: conv.code || 1, output };
     }
     const refused = vectorRefusals(parsed, dataDir);
@@ -162,9 +166,9 @@ export async function validateVector(text, format) {
         exit_code: null,
         refused,
         output: [
-          'Refusé par Passerelle avant toute exécution de Vector : la validation du service ne lit aucun fichier, ne lance aucune commande et n’exécute aucun code.',
-          ...refused.map(r => `- ${r.where} : ${r.why}`),
-          'Validez ces éléments sur la machine de Vector (vector validate), ou avec passerelle verify pipelines.'
+          fr`Refusé par Passerelle avant toute exécution de Vector : la validation du service ne lit aucun fichier, ne lance aucune commande et n’exécute aucun code.`,
+          ...refused.map(r => fr`- ${r.where} : ${r.why}`),
+          fr`Validez ces éléments sur la machine de Vector (vector validate), ou avec passerelle verify pipelines.`
         ].join('\n')
       };
     // 2. La validation elle-même, sur le texte contrôlé

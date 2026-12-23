@@ -1,5 +1,7 @@
 # Tests
 
+[English version](README.en.md)
+
 Deux niveaux, du plus rapide au plus probant.
 
 ## Instantanés : `npm test`
@@ -13,6 +15,13 @@ npm run test:update
 ```
 
 S’y ajoutent des garde-fous ciblés : refus des clés inconnues, verdicts, paramètres de requête, sorties Elasticsearch, profondeur d’imbrication, et le graphe des modules du moteur (il n’importe que ses propres fichiers, aucun cycle d’import hors celui, connu, de la base et du DSL, la façade réexporte tout), ainsi que les liens de la documentation et ses chiffres de couverture : `scripts/couverture.mjs` compte ce que le moteur traduit et ce que les cas des deux bancs (différentiel, Logstash / Vector) rejouent sans écart, et le test échoue si `docs/COUVERTURE.md` ou le README ne le disent plus.
+
+`npm test` lance `tests/langues/run.mjs` (`npm run test:langues`) : le français et l’anglais disent la même chose et traduisent de la même façon. Il éprouve :
+
+- que chaque texte étiqueté du code a son anglais, qu’aucun texte français n’est resté sans étiquette, et qu’aucune traduction ne sert plus ;
+- que quelque 770 entrées donnent dans les deux langues le même verdict, les mêmes codes de remarque, les mêmes empreintes, le même SQL et le même VRL ;
+- que chaque phrase proposée par l’accueil mène à la même section ;
+- que la ligne de commande et l’API répondent dans la langue demandée, y compris pour des requêtes simultanées dans deux langues.
 
 `npm test` lance aussi `tests/server/run.mjs` : le serveur et la ligne de commande, interrogés à travers une fausse instance ClickHouse et un faux binaire Vector (Linux seulement). Il couvre les codes HTTP, les refus de sécurité, les options et les codes de sortie.
 
@@ -255,7 +264,7 @@ Un fichier dans `examples/logs/`, son cas dans `tests/logs/cases.mjs` (`npm test
 
 ## Interface : `npm run test:ui`
 
-Ouvre `dist/passerelle.html` dans Chromium avec Playwright : la section requête, « Log vers Vector » (juste sous « Requêtes » : l’exemple nginx reconnu et prêt, ses six onglets, la trace de pile Java rattachée en ECS), les deux outils d’« Ingestion » (Elasticsearch et Logstash, avec la topologie de ce dernier) et chaque outil d’« Autres sources » (Kibana, Grafana, Watcher, schéma, analyseurs), traduisent leur exemple et affichent un verdict, leurs onglets s’ouvrent ; la navigation compte huit entrées ; dans l’outil Kibana, un panneau choisi montre son SQL, un export ouvert par le sélecteur de fichiers remplace l’exemple et un second s’y ajoute ; des watches, un export Kibana ou un pipeline Logstash déposés sur une autre section vont à leur outil, et le menu d’exemples suit l’outil ; une vue « kibana » ou « ls » mémorisée par une ancienne version mène à l’outil Kibana ou à l’outil Logstash ; sur un écran de téléphone, rien ne déborde ; et la page ne produit aucune erreur. axe-core passe sur chaque vue et chaque onglet, en clair et en sombre, sans aucune violation admise ; le clavier ferme un fichier et parcourt les onglets. Playwright n’est pas une dépendance du projet : `npm run build:ui`, puis `npm install --no-save playwright axe-core` et `npx playwright install chromium` (ou `PLAYWRIGHT_FROM=<dossier où playwright se résout>`). La CI joue ce test dans le job `interface`.
+Ouvre `dist/passerelle.html` dans Chromium avec Playwright : la section requête, « Log vers Vector » (juste sous « Requêtes » : l’exemple nginx reconnu et prêt, ses six onglets, la trace de pile Java rattachée en ECS), les deux outils d’« Ingestion » (Elasticsearch et Logstash, avec la topologie de ce dernier) et chaque outil d’« Autres sources » (Kibana, Grafana, Watcher, schéma, analyseurs), traduisent leur exemple et affichent un verdict, leurs onglets s’ouvrent ; la navigation compte huit entrées ; dans l’outil Kibana, un panneau choisi montre son SQL, un export ouvert par le sélecteur de fichiers remplace l’exemple et un second s’y ajoute ; des watches, un export Kibana ou un pipeline Logstash déposés sur une autre section vont à leur outil, et le menu d’exemples suit l’outil ; une vue « kibana » ou « ls » mémorisée par une ancienne version mène à l’outil Kibana ou à l’outil Logstash ; sur un écran de téléphone, rien ne déborde ; et la page ne produit aucune erreur. La page s’ouvre dans la langue du navigateur, en change sur place sans rien perdre, et ne montre aucun texte français en anglais, sur quelque 150 écrans. axe-core passe sur chaque vue et chaque onglet, en clair et en sombre, sans aucune violation admise ; le clavier ferme un fichier et parcourt les onglets. Playwright n’est pas une dépendance du projet : `npm run build:ui`, puis `npm install --no-save playwright axe-core` et `npx playwright install chromium` (ou `PLAYWRIGHT_FROM=<dossier où playwright se résout>`). La CI joue ce test dans le job `interface`.
 
 ## Bancs ClickHouse : `npm run test:attributes` et `npm run test:clickhouse`
 

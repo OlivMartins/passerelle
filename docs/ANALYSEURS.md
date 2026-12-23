@@ -1,5 +1,7 @@
 # Analyseurs personnalisés
 
+[English version](ANALYSEURS.en.md)
+
 Un champ `text` d’Elasticsearch est découpé en mots par son analyseur, à l’indexation comme à la recherche. ClickHouse n’a pas d’analyseur nommé : Passerelle traduit celui d’un index en une colonne `Array(String)` calculée (`MATERIALIZED`), un index plein texte posé dessus, et les requêtes qui cherchent dans cette colonne.
 
 ```bash

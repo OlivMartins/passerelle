@@ -1,5 +1,7 @@
 # Log vers Vector : d’un échantillon de journal à un pipeline VRL
 
+[English version](LOG-VERS-VECTOR.en.md)
+
 Vous avez des journaux, pas encore de pipeline. Collez quelques lignes dans la section **Log vers Vector** de l’interface (ou passez le fichier à `passerelle log2vector`, ou à `POST /v1/translate/log`) : Passerelle reconnaît le format, écrit le programme VRL qui découpe chaque ligne en champs typés et nommés, et une configuration Vector complète dont les **tests unitaires rejouent vos lignes**. `vector test` vérifie alors, champ par champ, chaque valeur que Passerelle annonce.
 
 Rien ne quitte le navigateur : l’analyse est locale, comme les autres traductions.

@@ -1,0 +1,237 @@
+{
+  "_": "Ce qui, dans src/, est écrit en français sans être un texte à traduire : états enregistrés dans des fichiers ou rendus par l’API, types de champs, consignes envoyées au modèle d’AI help, vocabulaire de la barre de l’accueil. Une valeur est donnée par son début. a_l_affichage : valeurs traduites par tr() au moment de les montrer. sans_valeur : textes dont l’anglais se passe d’une des valeurs. lectures : expressions régulières relues à la main, qui lisent french(texte), une entrée de la personne ou les deux langues (« * » : tout le fichier). meme_anglais : anglais commun à deux textes français que rien ne relit.",
+  "fichiers": [
+    "src/node/aide.js"
+  ],
+  "valeurs": {
+    "src/engine/aihelp/accept.js": [
+      "gardée",
+      "compilée",
+      "exécutée",
+      "confirmée",
+      "non jouée"
+    ],
+    "src/engine/aihelp/collect.js": [
+      "entrée illisible"
+    ],
+    "src/engine/aihelp/holes.js": [
+      "une expression booléenne ClickHouse",
+      "une expression ClickHouse du type attendu",
+      "une expression d’agrégat ClickHouse",
+      "un seul SELECT ClickHouse qui ne lit que la CTE ",
+      "un type ClickHouse (et son codec éventuel)",
+      "un bloc VRL pour un transform remap",
+      "un bloc VRL pour les lignes que le format retenu",
+      "l’entrée corrigée, dans le même format, traduite",
+      "entrée illisible"
+    ],
+    "src/engine/aihelp/request.js": [
+      "{\"status\":\"ok\",\"code\":\"positionCaseInsensitive(m",
+      "{\"status\":\"ok\",\"code\":\"sum(bytes)\",\"assumptions\"",
+      "{\"status\":\"ok\",\"code\":\"SELECT service AS svc, co",
+      "{\"status\":\"ok\",\"code\":\"String CODEC(ZSTD(3))\",\"a",
+      "{\"status\":\"ok\",\"code\":\".total = to_int!(.qty) * ",
+      "{\"status\":\"ok\",\"code\":\"SELECT service, count() A",
+      "{\"status\":\"ok\",\"code\":\"SELECT `user.name`, windo",
+      "(schéma non déclaré : n’emploie que les colonnes",
+      "Tu expliques à un ingénieur pourquoi Passerelle ",
+      "en anglais",
+      "en français",
+      ", en quelques phrases, sans bloc de code applica",
+      "Tu remplis un emplacement laissé vide par le tra",
+      "Contrat de l’emplacement {} : {}.",
+      "Réponds uniquement par un objet JSON : {\"status\"",
+      "Règles : les valeurs masquées s’écrivent telles ",
+      "Règles : les valeurs masquées s’écrivent {p1:Str",
+      "Écris les hypothèses (assumptions) en anglais.",
+      "Emplacement : {}{}",
+      " ({} sur {})",
+      "Colonnes : {}",
+      "CTE fournie (ne lis qu’elle) :\nWITH {}",
+      "Voisinage traduit :\n{}",
+      "Raison du traducteur : {}",
+      "Exemples :\n{}",
+      "- {}, source {}\n  réponse {}",
+      "Sorte : {}",
+      "Table : {}",
+      "Source :\n{}"
+    ],
+    "src/engine/assist.js": [
+      "Your previous answer was refused by the VRL comp"
+    ],
+    "src/engine/base.js": [
+      "select from where order group by limit and or no"
+    ],
+    "src/engine/grafana.js": [
+      "Unique Count"
+    ],
+    "src/engine/ingest.js": [
+      "unique(append({}, {}))"
+    ],
+    "src/engine/intent.js": [
+      "3 mapping|schema|index template|index mapping|mo",
+      "4 model endpoint|model token|endpoint du modele|",
+      "a partir de",
+      "partir de",
+      "le la les l un une des de du d mon ma mes ton ta",
+      "en anglais",
+      "en français",
+      "Tu aiguilles la demande d’un utilisateur de Pass"
+    ],
+    "src/engine/logvrl.js": [
+      "booléen"
+    ],
+    "src/node/aihelp/accept.js": [
+      "gardée",
+      "compilée",
+      "exécutée",
+      "confirmée"
+    ],
+    "src/node/aihelp/cli.js": [
+      "refusée"
+    ],
+    "src/node/aihelp/doctor.js": [
+      "Tu écris une expression ClickHouse pour Passerel",
+      "Emplacement : ch.bool (condition sur logs.events"
+    ],
+    "src/node/aihelp/eval.js": [
+      "gardée",
+      "compilée",
+      "exécutée",
+      "confirmée",
+      "différente",
+      "sans trou"
+    ],
+    "src/node/aihelp/intent.js": [
+      "hors format"
+    ],
+    "src/node/aihelp/jobs.js": [
+      "annulé",
+      "en attente",
+      "annulée",
+      "refusée",
+      "règles",
+      "Ta proposition précédente a été refusée par Pass",
+      "proposée",
+      "modèle",
+      "gardée",
+      "compilée",
+      "exécutée"
+    ],
+    "src/node/aihelp/oracles.js": [
+      "confirmée",
+      "non comparée",
+      "emplacement {}",
+      "différente"
+    ],
+    "src/ui/aihelp/index.js": [
+      "gardée",
+      "compilée",
+      "exécutée",
+      "confirmée",
+      "acceptée",
+      "entrée illisible",
+      "en cours · demande",
+      "en cours"
+    ],
+    "src/ui/app.js": [
+      "Les téléviseurs d’été",
+      "Contrôle « {0} »",
+      "Français",
+      "FR : passer en français"
+    ],
+    "src/ui/inventaire.js": [
+      "passerelle : travailleur prêt"
+    ]
+  },
+  "a_l_affichage": [
+    "entier",
+    "flottant",
+    "horodatage",
+    "booléen",
+    "nul",
+    "gardée",
+    "compilée",
+    "exécutée",
+    "confirmée",
+    "acceptée",
+    "impossible",
+    "indisponible",
+    "annulée",
+    "en attente",
+    "en cours",
+    "en cours · demande",
+    "proposée",
+    "différente",
+    "non comparée",
+    "entrée illisible",
+    "inconnu",
+    "Référence"
+  ],
+  "sans_valeur": [
+    "{0} : le schéma déclaré de {1} (clickhouse.columns, profil de la table) ne {2} connaît pas. ClickHouse refusera la requête si la table ne {3} pas : ajoutez {4} au schéma, ou une correspondance dans field_mapping."
+  ],
+  "lectures": {
+    "src/engine/remarques.js": [
+      "*"
+    ],
+    "src/engine/analysis.js": [
+      "/langue|stemmer"
+    ],
+    "src/engine/assist.js": [
+      "/^(\\s*)# (?:À TRADUIRE",
+      "/^(\\s*)# (?:À REPRENDRE"
+    ],
+    "src/engine/board.js": [
+      "/(^|\\W)(ratio|taux|rate)"
+    ],
+    "src/engine/dsl.js": [
+      "/^(top|groupes)_/",
+      "/^puis /"
+    ],
+    "src/engine/equivalence.js": [
+      "/Passerelle ?: .* (?:à traduire|to translate)/"
+    ],
+    "src/engine/ingest.js": [
+      "/absente|obligatoire",
+      "/^(plus|minus)/"
+    ],
+    "src/engine/intent.js": [
+      "/\\b(?:je|j|veux"
+    ],
+    "src/engine/kibana.js": [
+      "/^(percentile|median",
+      "/^(Index sans correspondance",
+      "/^Schéma des colonnes non fourni/"
+    ],
+    "src/engine/watcher.js": [
+      "/_(elasticsearch_cluster_status",
+      "/([?&](?:token|access_token|jeton"
+    ],
+    "src/ui/app.js": [
+      "/configuration|requête/i",
+      "/^## (Objets|Détail par objet|Objects"
+    ],
+    "src/engine/aihelp/collect.js": [
+      "*"
+    ],
+    "src/engine/aihelp/request.js": [
+      "/^utilisateur\\d+|masque"
+    ],
+    "src/ui/aihelp/index.js": [
+      "/cours|proposée/"
+    ]
+  },
+  "meme_anglais": [
+    "Notes",
+    "the last {0}",
+    "them",
+    "it",
+    "Routing",
+    "Summary",
+    "## Summary"
+  ],
+  "ponctuation": [
+    "for loop with a counter not supported (only “for (x : list)” is)"
+  ]
+}

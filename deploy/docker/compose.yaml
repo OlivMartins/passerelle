@@ -8,6 +8,9 @@
 #   docker compose up --build
 #
 # Le jeton du modèle est un secret en fichier (/run/secrets/model_token), jamais une variable d'environnement.
+#
+# English: Passerelle and AI help, with a remote model. Same commands: the token of the API, the address and the name of
+# the model, then the token of the model as a file owned by uid 1000. Add export PASSERELLE_LANG=en for English messages.
 name: passerelle
 services:
   passerelle:
@@ -21,9 +24,10 @@ services:
     tmpfs:
       - /tmp
     environment:
-      PASSERELLE_TOKEN: ${PASSERELLE_TOKEN:?jeton de l'API requis (openssl rand -hex 32)}
-      PASSERELLE_MODEL_ENDPOINT: ${PASSERELLE_MODEL_ENDPOINT:?adresse https:// du service de modèle requise}
-      PASSERELLE_MODEL: ${PASSERELLE_MODEL:?nom du modèle requis}
+      PASSERELLE_TOKEN: ${PASSERELLE_TOKEN:?jeton de l'API requis / API token required (openssl rand -hex 32)}
+      PASSERELLE_LANG: ${PASSERELLE_LANG:-fr}
+      PASSERELLE_MODEL_ENDPOINT: ${PASSERELLE_MODEL_ENDPOINT:?adresse https:// du service de modèle requise / https:// address of the model service required}
+      PASSERELLE_MODEL: ${PASSERELLE_MODEL:?nom du modèle requis / name of the model required}
     secrets:
       - model_token
     volumes:

@@ -6,6 +6,7 @@
  *   node tests/charge/run.mjs          30 Mio
  *   node tests/charge/run.mjs 10       autre taille, en Mio
  */
+import '../francais.mjs';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';

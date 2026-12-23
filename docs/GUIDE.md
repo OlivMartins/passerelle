@@ -2,7 +2,9 @@
 
 Ce que Passerelle fait de chaque fichier, et les réglages qui changent le résultat. Pour installer le service, l’API et l’exploitation : [INSTALL.md](INSTALL.md).
 
-Sommaire : [L’interface](#linterface) · [Avant, après](#avant-après) · [Lire une traduction](#lire-une-traduction) · [Les verdicts](#les-verdicts) · [La configuration](#la-configuration) · [Tableaux de bord Kibana](#tableaux-de-bord-kibana) · [Requêtes d’alertes et de tableaux de bord](#requêtes-dalertes-et-de-tableaux-de-bord) · [Watches Elasticsearch](#watches-elasticsearch) · [Logstash vers Vector](#logstash-vers-vector) · [Kibana, Grafana, schéma, ingestion](#kibana-grafana-schéma-ingestion) · [Prouver l’équivalence sur vos données](#prouver-léquivalence-sur-vos-données) · [Aide aux cas à reprendre](#aide-aux-cas-à-reprendre)
+Sommaire : [L’interface](#linterface) · [Choisir la langue](#choisir-la-langue) · [Avant, après](#avant-après) · [Lire une traduction](#lire-une-traduction) · [Les verdicts](#les-verdicts) · [La configuration](#la-configuration) · [Tableaux de bord Kibana](#tableaux-de-bord-kibana) · [Requêtes d’alertes et de tableaux de bord](#requêtes-dalertes-et-de-tableaux-de-bord) · [Watches Elasticsearch](#watches-elasticsearch) · [Logstash vers Vector](#logstash-vers-vector) · [Kibana, Grafana, schéma, ingestion](#kibana-grafana-schéma-ingestion) · [Prouver l’équivalence sur vos données](#prouver-léquivalence-sur-vos-données) · [Aide aux cas à reprendre](#aide-aux-cas-à-reprendre)
+
+[English version](GUIDE.en.md)
 
 ## L’interface
 
@@ -25,6 +27,18 @@ L’interface s’ouvre sur une question : « Que voulez-vous migrer ? ». Dépo
 **Ce qui entre est borné.** Tout est traduit dans votre navigateur : rien ne part vers un serveur ni vers un modèle, et rien n’est gardé dans le navigateur. La page ne lit que du texte (archives, images et exécutables sont écartés), 200 fichiers et 64 Mio au plus, 32 Mio par fichier. Dans un dossier, `.git`, `node_modules` et les fichiers cachés sont ignorés, et seules les extensions connues sont lues. Un `passerelle.yaml` trouvé dans un lot n’est jamais importé : la configuration se change sur sa page. Les noms de fichiers sont affichés comme du texte et nettoyés avant d’entrer dans l’archive.
 
 **Une page épurée.** Une colonne étroite, une icône et un mot par section : Accueil, Requêtes, Kibana, Logs, Ingestion, Autres (Grafana, Watcher, schéma, analyseurs), puis Réglages et Docs (API, IaC, architecture). Le détail de chaque section est dans son infobulle, et chaque section s’ouvre sur son seul titre.
+
+## Choisir la langue
+
+Passerelle parle français et anglais partout : la page, les remarques, les commentaires écrits dans le SQL et le VRL, les rapports, la ligne de commande et l’API.
+
+| Où | Comment |
+|---|---|
+| La page | Le bouton `EN` / `FR` en bas de la colonne de gauche. La première fois, la page suit la langue de votre navigateur. Votre choix y est gardé ; `?lang=fr` dans l’adresse le fixe aussi. |
+| La ligne de commande | `--lang fr` sur toute commande, ou `PASSERELLE_LANG=fr`. Sinon, la langue du système (`LC_ALL`, `LC_MESSAGES`, `LANG`), et le français par défaut. |
+| L’API | `?lang=fr` dans l’adresse, ou l’en-tête `Accept-Language`. Sinon, la langue du service, fixée par `PASSERELLE_LANG`. |
+
+**La traduction, elle, ne change pas.** Les deux langues donnent les mêmes verdicts, le même SQL et le même VRL ; seuls les commentaires et les messages diffèrent. Ce qu’un programme lit garde une seule forme : le code des remarques (`SCHEMA_MISSING`), le nom des fichiers de rapport, les colonnes d’une watch (`declenchee`), les champs JSON et les états d’AI help (`gardée`, `refusée`).
 
 ## Avant, après
 

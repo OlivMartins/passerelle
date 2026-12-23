@@ -12,6 +12,7 @@
  * Linux seulement (les faux binaires sont des scripts exécutables).
  *   node tests/assist/run.mjs
  */
+import '../francais.mjs';
 import {
   readFileSync,
   writeFileSync,
@@ -427,6 +428,18 @@ section('B. passerelle assist ruby (règles seules, faux Vector et faux Logstash
       rep.kind === 'ruby' && it.state === 'confirmed' && it.docs === 6 && it.cases.length === 1,
       'un pipeline, un cas, six événements',
       J(rep.items)
+    );
+    const before = readFileSync(FAKE_LOG, 'utf8');
+    const en = json(
+      await acli(['ruby', WEB, '--sample', SAMPLE, '--logstash-bin', FAKE_LOGSTASH, '--format', 'json'], {
+        PASSERELLE_LANG: 'en'
+      })
+    );
+    writeFileSync(FAKE_LOG, before);
+    check(
+      en && en.items[0].state === 'confirmed' && en.items[0].cases[0].vrl === it.cases[0].vrl,
+      'en anglais : le même cas, la même proposition, confirmée',
+      J(en && en.items)
     );
     const c = it.cases[0];
     check(

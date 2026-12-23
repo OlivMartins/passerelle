@@ -2,6 +2,7 @@
 import { isObj, VERDICTS } from './base.js';
 import { rawAlias } from './dsl.js';
 import { eqBucketRows, eqLeafMetrics } from './equivalence.js';
+import { fr, lang, lazy, locale } from '../i18n/index.js';
 
 /*
  * kibanaBoard (kibana.js) lit la disposition et la forme de chaque panneau ; ce module met les lignes en graphiques.
@@ -54,7 +55,7 @@ function keyOf(row, d) {
       .join(' › ');
   const k = cell(row, d.name);
   if (d.kind === 'time') return timeOf(k);
-  return k === null || k === undefined || k === '' ? '(vide)' : d.kind === 'number' ? Number(k) : String(k);
+  return k === null || k === undefined || k === '' ? fr`(vide)` : d.kind === 'number' ? Number(k) : String(k);
 }
 /*
  * L’instruction SQL dont le panneau affiche le résultat : celle du regroupement le plus profond, sinon les mesures
@@ -65,8 +66,8 @@ export function boardStatement(q) {
   const sh = q.shape || {};
   const by = t => st.find(s => s.title === t);
   if (sh.docs) return by('Documents') || null;
-  if ((sh.dims || []).length) return by(`Agrégation ${sh.dims.map(d => d.name).join(' › ')}`) || null;
-  return by('Mesures globales') || st.find(s => /^(Comptage|Total)/.test(s.title)) || null;
+  if ((sh.dims || []).length) return by(fr`Agrégation ${sh.dims.map(d => d.name).join(' › ')}`) || null;
+  return by(fr`Mesures globales`) || st.find(s => s.title === fr`Comptage` || /^Total \(/.test(s.title)) || null;
 }
 // Réponse d’Elasticsearch → lignes portant les colonnes du SQL traduit
 export function boardEsRows(q, body) {
@@ -107,8 +108,8 @@ export function boardCompareDocs(q, es, ch) {
   const missing = es.map(line).filter(k => !seen.get(k) || !seen.set(k, seen.get(k) - 1));
   if (missing.length)
     out.push({
-      text: `${missing.length} documents absents côté CH, ex. ${missing[0].slice(0, 160)}`,
-      safe: `${missing.length} documents absents côté CH`
+      text: fr`${missing.length} documents absents côté CH, ex. ${missing[0].slice(0, 160)}`,
+      safe: fr`${missing.length} documents absents côté CH`
     });
   return out;
 }
@@ -205,19 +206,19 @@ function pictureOf(panel, q, rows) {
 }
 
 /* ---------- Écriture des nombres et des dates ---------- */
-const nf = o => new Intl.NumberFormat('fr-FR', o);
-const NF = {
+const nf = o => new Intl.NumberFormat(locale(), o);
+const NF = lazy(() => ({
   int: nf({ maximumFractionDigits: 0 }),
   dec: nf({ maximumSignificantDigits: 3 }),
   big: nf({ notation: 'compact', maximumFractionDigits: 1 }),
   pct: nf({ style: 'percent', maximumFractionDigits: 2 })
-};
+}));
 export function boardNumber(v, format) {
   if (v === null || v === undefined) return '–';
   if (typeof v !== 'number') return String(v);
   if (format === 'percent') return NF.pct.format(v);
   if (format === 'bytes') {
-    const u = ['o', 'Kio', 'Mio', 'Gio', 'Tio', 'Pio'];
+    const u = lang() === 'en' ? ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] : ['o', 'Kio', 'Mio', 'Gio', 'Tio', 'Pio'];
     const i = Math.min(u.length - 1, v ? Math.max(0, Math.floor(Math.log2(Math.abs(v)) / 10)) : 0);
     return `${NF.dec.format(v / 1024 ** i)} ${u[i]}`;
   }
@@ -227,9 +228,9 @@ export function boardNumber(v, format) {
 function dateText(ms, o, tz) {
   const opt = Object.assign({ hourCycle: 'h23' }, o);
   try {
-    return new Intl.DateTimeFormat('fr-FR', Object.assign({ timeZone: tz || 'UTC' }, opt)).format(ms);
+    return new Intl.DateTimeFormat(locale(), Object.assign({ timeZone: tz || 'UTC' }, opt)).format(ms);
   } catch {
-    return new Intl.DateTimeFormat('fr-FR', Object.assign({ timeZone: 'UTC' }, opt)).format(ms);
+    return new Intl.DateTimeFormat(locale(), Object.assign({ timeZone: 'UTC' }, opt)).format(ms);
   }
 }
 const keyText = (k, kind, tz, span) =>
@@ -364,7 +365,7 @@ function drawXY(pic, colors, o) {
     w,
     h,
     out,
-    `${shown.length} série${shown.length > 1 ? 's' : ''}, ${n} points, maximum ${boardNumber(top, fmt)}`
+    fr`${shown.length} série${shown.length > 1 ? 's' : ''}, ${n} points, maximum ${boardNumber(top, fmt)}`
   );
 }
 const svg = (w, h, parts, label) =>
@@ -385,7 +386,7 @@ function drawBars(items, o) {
     const r = Math.min(4, len / 2);
     return `<g class="bd-hit" ${tipAttr(it.name, [['', vals[i], 0]])}><rect x="0" y="${f1(y)}" width="${w}" height="${f1(rowH)}"/><text class="bd-lb" x="${f1(L - 8)}" y="${f1(y + rowH / 2 + 4)}" text-anchor="end">${escHTML(clip(it.name, chars))}</text><path class="bd-s0" d="M${f1(L)} ${f1(y + (rowH - bh) / 2)}h${f1(len - r)}q${f1(r)} 0 ${f1(r)} ${f1(r)}v${f1(bh - 2 * r)}q0 ${f1(r)} ${f1(-r)} ${f1(r)}h${f1(r - len)}z"/><text class="bd-vl" x="${f1(L + len + 6)}" y="${f1(y + rowH / 2 + 4)}">${escHTML(vals[i])}</text></g>`;
   });
-  return svg(w, h, out, `${items.length} valeurs, la plus grande : ${boardNumber(max, list[0] && list[0].format)}`);
+  return svg(w, h, out, fr`${items.length} valeurs, la plus grande : ${boardNumber(max, list[0] && list[0].format)}`);
 }
 function drawPie(items, colors, o) {
   const list = items.filter(i => i.value > 0 && colors(i.name) >= 0);
@@ -399,7 +400,7 @@ function drawPie(items, colors, o) {
   const rest = all - list.reduce((t, i) => t + i.value, 0);
   const parts = list
     .map(i => [i, colors(i.name)])
-    .concat(rest > all * 1e-9 ? [[{ name: 'Autres', value: rest }, 8]] : []);
+    .concat(rest > all * 1e-9 ? [[{ name: fr`Autres`, value: rest }, 8]] : []);
   const out = parts.map(([it, c]) => {
     const a1 = a0 + Math.min(it.value / all, 0.99999) * 2 * Math.PI;
     const big = a1 - a0 > Math.PI ? 1 : 0;
@@ -438,7 +439,7 @@ function drawHeat(pic, o) {
     out.push(
       `<text class="bd-ax" x="${f1(L + (i + 0.5) * cw)}" y="${f1(Math.min(h - 4, 2 + pic.y.length * ch + 14))}" text-anchor="middle">${escHTML(text(i))}</text>`
     );
-  return svg(w, h, out, `carte de chaleur, ${pic.y.length} lignes, maximum ${boardNumber(max, pic.format)}`);
+  return svg(w, h, out, fr`carte de chaleur, ${pic.y.length} lignes, maximum ${boardNumber(max, pic.format)}`);
 }
 function drawTable(pic, tz, limit) {
   const isNum = pic.head.map((_, j) => !!pic.num[j] && pic.rows.some(r => typeof r[j] === 'number'));
@@ -462,14 +463,14 @@ function drawTable(pic, tz, limit) {
   return `<div class="bd-tw" tabindex="0"><table><thead><tr>${pic.head.map((x, j) => `<th${isNum[j] ? ' class="n"' : ''}>${escHTML(x)}</th>`).join('')}</tr></thead><tbody>${pic.rows
     .slice(0, limit)
     .map(r => `<tr>${r.map(td).join('')}</tr>`)
-    .join('')}</tbody></table>${more > 0 ? `<p>… et ${more} ligne${more > 1 ? 's' : ''}</p>` : ''}</div>`;
+    .join('')}</tbody></table>${more > 0 ? `<p>${fr`… et ${more} ligne${more > 1 ? 's' : ''}`}</p>` : ''}</div>`;
 }
 // N’importe quel graphique en tableau : les mêmes valeurs, lisibles sans couleur ni survol
 function tableOf(pic) {
   if (pic.type === 'table') return pic;
   if (pic.type === 'items')
     return {
-      head: ['', 'Valeur'],
+      head: ['', fr`Valeur`],
       num: [null, (pic.items[0] && pic.items[0].format) || 'number'],
       rows: pic.items.map(i => [i.name, i.value])
     };
@@ -544,13 +545,13 @@ function boardText(md) {
     })
     .join('')}</div>`;
 }
-export const BOARD_STATES = {
-  identical: 'identique',
-  different: 'écart',
-  error: 'erreur',
-  inconclusive: 'non concluant',
-  not_compared: 'non comparé'
-};
+export const BOARD_STATES = lazy(() => ({
+  identical: fr`identique`,
+  different: fr`écart`,
+  error: fr`erreur`,
+  inconclusive: fr`non concluant`,
+  not_compared: fr`non comparé`
+}));
 /*
  * Le contenu d’un panneau : graphique(s), légende, ou la raison de son absence.
  *   data  { queries: [{ ch: lignes, es: lignes }], state, reason, diffs }
@@ -562,7 +563,7 @@ export function boardPanel(panel, data, o) {
   const todo = (panel.issues || []).find(i => i.kind === 'todo');
   const drawn = panel.queries.map((q, i) => ({ q, d: (data.queries || [])[i] || {} })).filter(x => x.q.shape);
   if (!drawn.length || panel.chart === 'none')
-    return none(todo ? `${todo.label} : ${todo.detail}` : 'Ce panneau n’a pas de rendu.');
+    return none(todo ? fr`${todo.label} : ${todo.detail}` : fr`Ce panneau n’a pas de rendu.`);
   const sides = o.side === 'both' ? ['es', 'ch'] : [o.side || 'ch'];
   // Plusieurs requêtes : un graphique chacune, à sa propre échelle, plutôt que deux échelles sur un même axe
   const n = drawn.length;
@@ -573,7 +574,7 @@ export function boardPanel(panel, data, o) {
     const colors = colorsOf(list);
     const legend =
       list[0] && list[0].type === 'xy' && colors.kept.length > 1
-        ? `<ul class="bd-legend">${colors.kept.map((name, i) => `<li><i class="bd-k${i}"></i>${escHTML(name)}</li>`).join('')}${colors.more > 0 ? `<li>+ ${colors.more} non dessinée${colors.more > 1 ? 's' : ''}</li>` : ''}</ul>`
+        ? `<ul class="bd-legend">${colors.kept.map((name, i) => `<li><i class="bd-k${i}"></i>${escHTML(name)}</li>`).join('')}${colors.more > 0 ? `<li>${fr`+ ${colors.more} non dessinée${colors.more > 1 ? 's' : ''}`}</li>` : ''}</ul>`
         : '';
     const max = Math.max(0, ...list.map(topOf));
     const h = Math.max(
@@ -586,8 +587,8 @@ export function boardPanel(panel, data, o) {
       const err = d[`${s}_error`];
       const body = pic
         ? (o.table ? drawTable(tableOf(pic), o.tz, 200) : drawPicture(panel, pic, colors, { w, h, tz: o.tz, max })) ||
-          none('Aucune donnée sur la période.')
-        : none(err || 'Pas de résultat.');
+          none(fr`Aucune donnée sur la période.`)
+        : none(err || fr`Pas de résultat.`);
       return `<div class="bd-side" style="max-height:${h + (sides.length > 1 ? 21 : 0)}px">${head}${body}</div>`;
     };
     return `<div class="bd-part">${n > 1 ? `<p class="bd-h">${escHTML(q.title)}</p>` : ''}${o.table ? '' : legend}<div class="bd-sides">${sides.map(col).join('')}</div></div>`;
@@ -596,15 +597,15 @@ export function boardPanel(panel, data, o) {
 }
 
 /* ---------- Données fictives ---------- */
-const SAMPLE_NAMES = [
+const SAMPLE_NAMES = lazy(() => [
   [/method/i, ['GET', 'POST', 'PUT', 'DELETE']],
   [/status|code/i, ['200', '404', '500', '301', '503']],
   [/level|severity/i, ['info', 'warn', 'error', 'debug']],
-  [/path|url|uri/i, ['/accueil', '/recherche', '/panier', '/compte', '/api']],
-  [/host|node|instance/i, ['hote-1', 'hote-2', 'hote-3', 'hote-4', 'hote-5']],
+  [/path|url|uri/i, [fr`/accueil`, fr`/recherche`, fr`/panier`, fr`/compte`, '/api']],
+  [/host|node|instance/i, [1, 2, 3, 4, 5].map(i => fr`hote-${i}`)],
   [/service|app/i, ['service-a', 'service-b', 'service-c', 'service-d']],
   [/user/i, ['u-01', 'u-02', 'u-03', 'u-04', 'u-05']]
-];
+]);
 /*
  * Lignes fictives pour chaque requête d’un panneau, dans les colonnes du SQL traduit. Même panneau, mêmes valeurs :
  * le générateur part de la clé du panneau. end : fin de la période, en millisecondes.
@@ -628,13 +629,13 @@ export function boardSample(board, panel, end) {
         const value = (f, i) =>
           /time|date/i.test(f)
             ? new Date(end - i * 61000).toISOString()
-            : ((SAMPLE_NAMES.find(([re]) => re.test(f)) || [])[1] || ['exemple'])[Math.floor(rnd() * 3) % 3] ||
-              'exemple';
+            : ((SAMPLE_NAMES.find(([re]) => re.test(f)) || [])[1] || [fr`exemple`])[Math.floor(rnd() * 3) % 3] ||
+              fr`exemple`;
         return { ch: Array.from({ length: 12 }, (_, i) => Object.fromEntries(cols.map(f => [f, value(f, i)]))) };
       }
       const keysOf = d => {
         const body = Object.values(aggOf(q.dsl.aggs, sh.dims, d) || {})[0] || {};
-        if (d.hidden) return ['tout'];
+        if (d.hidden) return [fr`tout`];
         if (d.kind === 'time') return Array.from({ length: 48 }, (_, i) => end - span + (i * span) / 48);
         if (d.kind === 'number') return Array.from({ length: 12 }, (_, i) => i * (Number(body.interval) || 1));
         if (isObj(body.filters)) return Object.keys(body.filters);
@@ -642,7 +643,7 @@ export function boardSample(board, panel, end) {
         const names = (SAMPLE_NAMES.find(([re]) => re.test(d.fields ? d.fields[0] : `${d.name} ${body.field || ''}`)) ||
           [])[1];
         const size = Math.min(+body.size || 5, names ? names.length : 6);
-        return Array.from({ length: size }, (_, i) => (names ? names[i] : `valeur ${i + 1}`));
+        return Array.from({ length: size }, (_, i) => (names ? names[i] : fr`valeur ${i + 1}`));
       };
       let rows = [{ row: {}, k: 1, t: 0.5 }];
       for (const d of sh.dims) {
@@ -654,7 +655,7 @@ export function boardSample(board, panel, end) {
               {},
               r.row,
               d.fields
-                ? Object.fromEntries(d.fields.map((f, j) => [`${d.name}_${rawAlias(f)}`, j ? 'exemple' : k]))
+                ? Object.fromEntries(d.fields.map((f, j) => [`${d.name}_${rawAlias(f)}`, j ? fr`exemple` : k]))
                 : { [d.name]: k }
             ),
             k: r.k * weight[i],
@@ -669,12 +670,12 @@ export function boardSample(board, panel, end) {
           sh.values.forEach((v, i) => {
             const c = columnOf(v.path);
             const x =
-              v.format === 'percent' || /(^|\W)(ratio|taux)/i.test(v.label)
+              v.format === 'percent' || /(^|\W)(ratio|taux|rate)\b/i.test(v.label)
                 ? 0.02 + 0.04 * wave * rnd()
                 : 420 * k * wave;
             if (c === 'doc_count') return;
-            const last = /^Derni/.test(v.label)
-              ? '/exemple'
+            const last = /^(Derni|Last )/.test(v.label)
+              ? fr`/exemple`
               : /distinct/i.test(v.label)
                 ? Math.ceil(x / 40)
                 : x * (1 + i * 0.9);
@@ -727,14 +728,14 @@ export function boardGrid(board, o) {
         const pos =
           narrow || both ? '' : ` style="grid-column:${x + 1}/span ${Math.min(w, 48 - x)};grid-row:${y + 1}/span ${h}"`;
         const state = d.state
-          ? `<span class="bd-state bd-${d.state}" title="${escHTML(d.reason || (d.diffs || []).join(' ; '))}">${BOARD_STATES[d.state]}</span>`
+          ? `<span class="bd-state bd-${d.state}" title="${escHTML(d.reason || (d.diffs || []).join(fr` ; `))}">${BOARD_STATES[d.state]}</span>`
           : '';
         const table = (o.tables || new Set()).has(p.key);
         const act = p.queries.some(q => q.shape)
-          ? `<button type="button" class="bd-act" data-bd-table="${escHTML(p.key)}" aria-pressed="${table}" aria-label="${escHTML(`Voir ${table ? 'le graphique' : 'les valeurs'} : ${p.title}`)}" title="${table ? 'Voir le graphique' : 'Voir les valeurs'}">${table ? ICON.chart : ICON.table}</button>`
+          ? `<button type="button" class="bd-act" data-bd-table="${escHTML(p.key)}" aria-pressed="${table}" aria-label="${escHTML(fr`Voir ${table ? fr`le graphique` : fr`les valeurs`} : ${p.title}`)}" title="${table ? fr`Voir le graphique` : fr`Voir les valeurs`}">${table ? ICON.chart : ICON.table}</button>`
           : '';
         const title = o.open
-          ? `<button type="button" class="bd-title" data-go="${escHTML(p.source || p.key)}" title="${escHTML(p.title)} : voir la requête">${escHTML(p.title)}</button>`
+          ? `<button type="button" class="bd-title" data-go="${escHTML(p.source || p.key)}" title="${fr`${escHTML(p.title)} : voir la requête`}">${escHTML(p.title)}</button>`
           : `<span class="bd-title">${escHTML(p.title)}</span>`;
         // Dans la grille, un petit panneau n’a pas la place de la raison : elle reste dans l’infobulle de l’état
         const why =
@@ -743,7 +744,7 @@ export function boardGrid(board, o) {
                 [d.reason]
                   .concat(d.diffs || [])
                   .filter(Boolean)
-                  .join(' ; ')
+                  .join(fr` ; `)
               )}</p>`
             : '';
         return `<article class="bd-card"${pos}>${p.title ? `<header><i class="dot v-${p.verdict}" role="img" aria-label="${VERDICTS[p.verdict] || ''}" title="${VERDICTS[p.verdict] || ''}"></i>${title}${state}${o.actions === false ? '' : act}</header>` : ''}<div class="bd-body">${boardPanel(p, d, { w: px, h: Math.max(40, py), tz: o.tz || board.tz, side: o.side, table })}</div>${why}</article>`;
@@ -891,31 +892,34 @@ export function boardReportHTML(rep) {
     Object.values(b.results).some(r => (r.queries || []).some(q => q.es || q.es_error))
   );
   const many = {
-    identical: 'identiques',
-    different: 'écarts',
-    error: 'erreurs',
-    inconclusive: 'non concluants',
-    not_compared: 'non comparés'
+    identical: fr`identiques`,
+    different: fr`écarts`,
+    error: fr`erreurs`,
+    inconclusive: fr`non concluants`,
+    not_compared: fr`non comparés`
   };
   const line = Object.keys(BOARD_STATES)
     .filter(k => s.byState[k])
     .map(k => `<span class="bd-state bd-${k}">${s.byState[k]} ${(s.byState[k] > 1 ? many : BOARD_STATES)[k]}</span>`)
     .join(' ');
-  return `<!DOCTYPE html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escHTML(rep.boards.map(b => b.title).join(', '))} : ${both ? 'avant et après' : 'après migration'}</title>
-<style>${BOARD_PAGE_CSS}${BOARD_CSS}</style></head><body class="bd-page">
-<header><h1>${both ? 'Elasticsearch et ClickHouse, panneau par panneau' : 'Tableaux de bord sur ClickHouse'}</h1>
-<p>${escHTML(
+  const title = escHTML(rep.boards.map(b => b.title).join(', '));
+  const engines = escHTML(
     Object.entries(rep.engines)
       .map(([k, v]) => `${k} ${v}`)
       .join(' · ')
-  )}<br>Du ${escHTML(long(rep.window.from))} au ${escHTML(long(rep.window.to))} (UTC). Passerelle ${escHTML(rep.passerelle)}, rapport du ${escHTML(long(rep.generated_at))}.</p>
+  );
+  const about = fr`${engines}<br>Du ${escHTML(long(rep.window.from))} au ${escHTML(long(rep.window.to))} (UTC). Passerelle ${escHTML(rep.passerelle)}, rapport du ${escHTML(long(rep.generated_at))}.`;
+  return `<!DOCTYPE html>
+<html lang="${lang()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${fr`${title} : ${both ? fr`avant et après` : fr`après migration`}`}</title>
+<style>${BOARD_PAGE_CSS}${BOARD_CSS}</style></head><body class="bd-page">
+<header><h1>${both ? fr`Elasticsearch et ClickHouse, panneau par panneau` : fr`Tableaux de bord sur ClickHouse`}</h1>
+<p>${about}</p>
 <p>${line}</p>${rep.notes.map(n => `<p class="bd-why">${escHTML(n)}</p>`).join('')}</header>
 <main id="bd">${rep.boards
     .map(
       b =>
-        `<section><h2>${escHTML(b.title)}</h2>${b.tz && b.tz !== 'UTC' ? `<p class="bd-why">Heures des graphiques : ${escHTML(b.tz)}, le fuseau du tableau de bord.</p>` : ''}${boardGrid(b, { width: 1180, side: both ? 'both' : 'ch', data: p => b.results[p.key], actions: false })}</section>`
+        `<section><h2>${escHTML(b.title)}</h2>${b.tz && b.tz !== 'UTC' ? `<p class="bd-why">${fr`Heures des graphiques : ${escHTML(b.tz)}, le fuseau du tableau de bord.`}</p>` : ''}${boardGrid(b, { width: 1180, side: both ? 'both' : 'ch', data: p => b.results[p.key], actions: false })}</section>`
     )
     .join('')}</main>
 <script>(${boardHover})(document.getElementById('bd'))</script></body></html>

@@ -9,6 +9,7 @@
  * Ailleurs, PLAYWRIGHT_FROM désigne un dossier où « playwright » se résout, et PLAYWRIGHT_CHANNEL=chrome lance le Chrome
  * du poste à la place du Chromium de Playwright.
  */
+import '../francais.mjs';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -58,7 +59,7 @@ const check = (ok, name, detail) => {
 const browser = await chromium.launch(
   process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}
 );
-const p = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+const p = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1400, height: 900 } });
 const errs = [];
 p.on('pageerror', e => errs.push(`pageerror ${e.message}`));
 p.on('console', m => {
@@ -545,7 +546,7 @@ await p.waitForTimeout(600);
 }
 // « Autres » reprend le dernier outil utilisé, jamais Kibana ; l’adresse #kibana ouvre Kibana
 {
-  const p2 = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const p2 = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1400, height: 900 } });
   await p2.addInitScript(() => localStorage.setItem('passerelle:tool', JSON.stringify('kibana')));
   p2.on('pageerror', e => errs.push(`pageerror ${e.message}`));
   await p2.goto(`file://${page_}#kibana`);
@@ -604,7 +605,7 @@ await p.waitForTimeout(600);
 }
 // Une vue « ls » (l’ancienne section Pipelines) mémorisée par une version précédente mène à l’outil Logstash d’Ingestion
 {
-  const p2 = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const p2 = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1400, height: 900 } });
   await p2.addInitScript(() => {
     localStorage.setItem('passerelle:view', JSON.stringify('ls'));
     localStorage.setItem('passerelle:ingest-tool', JSON.stringify('ingest'));
@@ -628,7 +629,12 @@ await p.waitForTimeout(600);
 }
 // Téléphone, 390 px : rien de coupé, les actions sous la main, une section s’ouvre en haut
 {
-  const pt = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const pt = await browser.newPage({
+    locale: 'fr-FR',
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true
+  });
   pt.on('pageerror', e => errs.push(`pageerror ${e.message}`));
   await pt.goto(`file://${page_}`);
   const cut = [];
@@ -677,7 +683,7 @@ await p.waitForTimeout(600);
 }
 // L’essai en ligne (GitHub Pages) : la même page, servie en https sans service derrière. Elle ne demande rien à personne
 {
-  const po = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const po = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1400, height: 900 } });
   po.on('pageerror', e => errs.push(`pageerror ${e.message}`));
   const asked = [];
   po.on('request', r => asked.push(r.url()));
@@ -695,7 +701,7 @@ await p.waitForTimeout(600);
 }
 // Accueil : une barre de recherche. Une demande, un contenu collé ou un fichier déposé mènent à la bonne section
 {
-  const ph = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const ph = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1400, height: 900 } });
   ph.on('pageerror', e => errs.push(`pageerror ${e.message}`));
   ph.on('console', m => {
     if (m.type() === 'error') errs.push(`console ${m.text()}`);
@@ -945,7 +951,7 @@ await p.waitForTimeout(600);
 }
 // Fichiers apportés à la page : trois clics de l’accueil au résultat, un dossier en lot, le collage, les garde-fous
 {
-  const pl = await browser.newPage({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+  const pl = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1280, height: 800 }, acceptDownloads: true });
   pl.on('pageerror', e => errs.push(`pageerror ${e.message}`));
   pl.on('console', m => {
     if (m.type() === 'error') errs.push(`console ${m.text()}`);
@@ -1166,7 +1172,7 @@ await p.waitForTimeout(600);
 }
 // Mobile : 7 entrées dans la barre du bas, rien ne déborde, le banc Kibana s’affiche ; l’accueil tient dans l’écran
 {
-  const p3 = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const p3 = await browser.newPage({ locale: 'fr-FR', viewport: { width: 390, height: 844 } });
   p3.on('pageerror', e => errs.push(`pageerror ${e.message}`));
   await p3.goto(`file://${page_}`);
   await p3.click('.nav-item[data-view="kibana"]');
@@ -1374,7 +1380,7 @@ server:
     ['ouverte depuis un fichier', `file://${page_}`],
     ['servie', `http://127.0.0.1:${port}/`]
   ]) {
-    const pg = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const pg = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1400, height: 900 } });
     pg.on('pageerror', e => perrs.push(`pageerror ${e.message}`));
     pg.on('console', m => m.type() === 'error' && perrs.push(`console ${m.text()}`));
     await pg.goto(url);
@@ -1445,7 +1451,7 @@ server:
     }
     await pg.close();
   }
-  const ps = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const ps = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1400, height: 900 } });
   const perrs = [];
   ps.on('pageerror', e => perrs.push(`pageerror ${e.message}`));
   // Les 401 sont attendus (le service demande son jeton, que le panneau fait saisir), comme l’icône que le navigateur
@@ -1614,7 +1620,7 @@ server:
   }
   // Service à jeton : la page dit qu’elle traduit avec les valeurs par défaut, et charge la configuration sur demande
   {
-    const pc = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const pc = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1400, height: 900 } });
     await pc.goto(`http://127.0.0.1:${port}/#config`);
     const conf = () => pc.locator('#cfg-preview').innerText();
     const shown = await pc.isVisible('#cfg-lock');
@@ -1644,7 +1650,7 @@ server:
   }
   // Accueil servi : quand l’aiguillage local ne trouve rien, AI help est proposé ; le jeton se saisit sous la barre
   {
-    const pa = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const pa = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1400, height: 900 } });
     pa.on('pageerror', e => perrs.push(`pageerror ${e.message}`));
     pa.on('console', m => {
       if (m.type() === 'error' && !/status of 401/.test(m.text()) && !/favicon\.ico$/.test(m.location().url))
@@ -1693,7 +1699,7 @@ server:
   }
   // Téléphone : le panneau devient une feuille en bas de l’écran, sans débordement
   {
-    const pm = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const pm = await browser.newPage({ locale: 'fr-FR', viewport: { width: 390, height: 844 } });
     pm.on('pageerror', e => perrs.push(`pageerror ${e.message}`));
     await pm.goto(`http://127.0.0.1:${port}/`);
     await pm.click('[data-view="dsl"]');
@@ -1728,7 +1734,7 @@ server:
 
 // Le verdict et sa raison ; le mapping ajouté sur place lève le doute
 {
-  const pm = await browser.newPage({ viewport: { width: 1300, height: 900 } });
+  const pm = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1300, height: 900 } });
   pm.on('pageerror', e => errs.push(`pageerror ${e.message}`));
   await pm.goto(`file://${page_}`);
   await pm.click('.nav-item[data-view="dsl"]');
@@ -1800,8 +1806,12 @@ server:
 {
   const found = new Map();
   let states = 0;
-  for (const colorScheme of ['light', 'dark']) {
-    const pa = await browser.newPage({ viewport: { width: 1300, height: 900 }, colorScheme });
+  // Clair en français, sombre en anglais : les deux palettes et les deux langues, sans doubler la durée
+  for (const [colorScheme, locale] of [
+    ['light', 'fr-FR'],
+    ['dark', 'en-US']
+  ]) {
+    const pa = await browser.newPage({ locale, viewport: { width: 1300, height: 900 }, colorScheme });
     await pa.goto(`file://${page_}`);
     await pa.evaluate(AXE);
     const audit = async where => {
@@ -1862,7 +1872,7 @@ server:
   );
 
   // Au clavier
-  const pk = await browser.newPage({ viewport: { width: 1300, height: 700 } });
+  const pk = await browser.newPage({ locale: 'fr-FR', viewport: { width: 1300, height: 700 } });
   await pk.goto(`file://${page_}`);
   await pk.click('.nav-item[data-view="dsl"]');
   await pk.setInputFiles('#view-dsl input[type="file"]', [
@@ -1919,7 +1929,11 @@ server:
 
   // Quitter avec un lot non téléchargé : le navigateur demande confirmation ; sans lot, ou une fois l’archive prise, non
   const leaves = async lot => {
-    const pq = await browser.newPage({ viewport: { width: 1300, height: 800 }, acceptDownloads: true });
+    const pq = await browser.newPage({
+      locale: 'fr-FR',
+      viewport: { width: 1300, height: 800 },
+      acceptDownloads: true
+    });
     await pq.goto(`file://${page_}`);
     let asked = false;
     pq.on('dialog', d => {
@@ -1941,6 +1955,183 @@ server:
   };
   const got = [await leaves(false), await leaves(true), await leaves('saved')];
   check(got.join() === 'false,true,false', 'quitter avec un lot non téléchargé : confirmation demandée', got.join());
+}
+
+// Le choix de la langue : au premier affichage, puis sur place, sans rien perdre
+{
+  // Du français dans ce que la page montre : textes, infobulles, champs. « Français » est le nom du bouton de langue
+  const frenchIn = pg =>
+    pg.evaluate(() => {
+      const FRENCH =
+        /[àâçèêëîïôûùœ]|[a-z]é|é[a-z]|(?:^|[\s’'(])(?:le|la|les|des|du|une|est|sont|dans|pour|avec|sans|sur|aux|cette|votre|vos|aucun|aucune|champ|requête)(?=[\s.,:;)]|$)/i;
+      // Le nom du bouton de langue, et l’analyseur « français » de l’onglet Analyseurs, dont l’exemple est du français
+      const KNOWN = /^Français$|passer en français$|t[ée]l[ée]|[Œœ]/i;
+      const out = new Set();
+      const see = t => {
+        const s = String(t || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (s && !KNOWN.test(s) && FRENCH.test(s)) out.add(s.slice(0, 90));
+      };
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        if (n.nodeType === Node.TEXT_NODE) {
+          if (!n.parentElement.closest('script, style')) see(n.data);
+          continue;
+        }
+        for (const a of ['title', 'aria-label', 'placeholder', 'alt']) see(n.getAttribute(a));
+        if (n.tagName === 'TEXTAREA') for (const line of n.value.split('\n')) see(line);
+      }
+      return [...out];
+    });
+  const VIEWS = ['dsl', 'kibana', 'logs', 'ingest', 'tools', 'config', 'api'];
+  const open = async (locale, query = '', size = { width: 1300, height: 900 }) => {
+    const pg = await browser.newPage({ locale, viewport: size, acceptDownloads: true });
+    pg.on('pageerror', e => errs.push(`pageerror ${e.message}`));
+    await pg.goto(`file://${page_}${query}`);
+    return pg;
+  };
+  const htmlLang = pg => pg.evaluate(() => document.documentElement.lang);
+
+  const first = [];
+  for (const [locale, query] of [
+    ['fr-CA', ''],
+    ['en-GB', ''],
+    ['de-DE', ''],
+    ['fr-FR', '?lang=en'],
+    ['en-US', '?lang=fr'],
+    ['fr-FR', '?lang=xx']
+  ]) {
+    const pg = await open(locale, query);
+    first.push(await htmlLang(pg));
+    await pg.close();
+  }
+  check(
+    first.join() === 'fr,en,en,en,fr,fr',
+    'langue au premier affichage : celle du navigateur, l’anglais sinon, ou celle du lien',
+    first.join()
+  );
+
+  // Toute la page en anglais : chaque section, chaque exemple, chaque onglet
+  const pe = await open('en-US');
+  const left = new Map();
+  let screens = 0;
+  const look = async where => {
+    await pe.waitForTimeout(200);
+    screens++;
+    for (const t of await frenchIn(pe)) if (!left.has(t)) left.set(t, where);
+  };
+  const tabs = async where => {
+    const list = pe.locator('.view:not([hidden]) [role="tab"]:visible');
+    for (let i = 0; i < (await list.count()); i++) {
+      await list.nth(i).click();
+      await look(`${where}, onglet ${i + 1}`);
+    }
+  };
+  await look('accueil');
+  for (const v of VIEWS) {
+    await pe.click(`.nav-item[data-view="${v}"]`);
+    await look(v);
+    await tabs(v);
+    const sel = pe.locator('.view:not([hidden]) [data-act="example"]:visible').first();
+    if (!(await sel.count())) continue;
+    const n = await sel.locator('option').count();
+    for (let i = 0; i < n - 1; i++) {
+      await sel.selectOption(String(i));
+      await look(`${v}, exemple ${i + 1}`);
+      await tabs(`${v}, exemple ${i + 1}`);
+    }
+  }
+  await pe.click('.nav-item[data-view="ingest"]');
+  await pe.click('#view-ingest [data-ingest="ls"]');
+  await tabs('Logstash');
+  for (const t of ['grafana', 'watcher', 'schema', 'analyzers']) {
+    await pe.click('.nav-item[data-view="tools"]');
+    await pe.click(`[data-tool="${t}"]`);
+    await tabs(t);
+  }
+  await pe.click('.nav-item[data-view="home"]');
+  await pe.click('[data-act="home-example"]');
+  await pe.waitForSelector('#view-lot:not([hidden])');
+  await look('lot');
+  check(
+    left.size === 0 && screens > 60,
+    `page en anglais : aucun texte français sur ${screens} écrans`,
+    [...left]
+      .slice(0, 12)
+      .map(([t, w]) => `${w} : « ${t} »`)
+      .join(' | ')
+  );
+  await pe.close();
+
+  // Changer de langue sur place : le verdict, le SQL et le texte saisi restent
+  const pc = await open('fr-FR');
+  await pc.click('.nav-item[data-view="dsl"]');
+  const mine = '{"query":{"match":{"message":"délai dépassé"}},"size":0}';
+  await pc.fill('#view-dsl textarea', mine);
+  await pc.waitForTimeout(400);
+  const seen = () =>
+    pc.evaluate(() => ({
+      input: document.querySelector('#view-dsl textarea').value,
+      verdict: document.querySelector('#view-dsl .verdict, #view-dsl [data-role="verdict"]')?.textContent.trim(),
+      view: document.querySelector('.nav-item[aria-current="page"]').dataset.view,
+      button: document.querySelector('#lang-btn').textContent.trim()
+    }));
+  const before = await seen();
+  await pc.click('#lang-btn');
+  await pc.waitForTimeout(500);
+  const after = await seen();
+  check(
+    after.input === mine && after.view === 'dsl' && after.button !== before.button && (await htmlLang(pc)) === 'en',
+    'changer de langue garde la section et le texte saisi',
+    JSON.stringify([before, after])
+  );
+  await pc.reload();
+  const kept = await htmlLang(pc);
+  await pc.click('#lang-btn');
+  await pc.reload();
+  check(kept === 'en' && (await htmlLang(pc)) === 'fr', 'la langue choisie est gardée au chargement suivant', kept);
+
+  // Un exemple ouvert suit la langue ; le lot aussi, dans ses verdicts et ses causes
+  await pc.click('.nav-item[data-view="kibana"]');
+  const kb = () => pc.locator('#view-tools').innerText();
+  const frText = await kb();
+  await pc.click('#lang-btn');
+  await pc.waitForTimeout(500);
+  const enText = await kb();
+  check(
+    /Supervision du site web/.test(frText) && /Website monitoring/.test(enText) && !/Supervision du site/.test(enText),
+    'un exemple ouvert passe dans la langue choisie',
+    enText.slice(0, 200)
+  );
+  await pc.click('.nav-item[data-view="home"]');
+  await pc.click('[data-act="home-example"]');
+  await pc.waitForSelector('#view-lot:not([hidden])');
+  const lotEn = await pc.locator('#view-lot').innerText();
+  await pc.click('#lang-btn');
+  await pc.waitForTimeout(400);
+  const lotFr = await pc.locator('#view-lot').innerText();
+  check(
+    /to review|to rework/i.test(lotEn) && /à vérifier|à reprendre/i.test(lotFr) && !/to review|to rework/i.test(lotFr),
+    'un lot ouvert change de langue sans se refermer',
+    `${lotEn.slice(0, 150)} / ${lotFr.slice(0, 150)}`
+  );
+  await pc.close();
+
+  // Sur téléphone : rien ne déborde, le bouton de langue reste atteignable
+  const wide = [];
+  for (const locale of ['fr-FR', 'en-US']) {
+    const pt = await open(locale, '', { width: 360, height: 780 });
+    for (const v of ['home', ...VIEWS]) {
+      await pt.evaluate(view => document.querySelector(`.nav-item[data-view="${view}"]`).click(), v);
+      await pt.waitForTimeout(150);
+      const over = await pt.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      if (over > 0) wide.push(`${locale} ${v} +${over}`);
+    }
+    if (!(await pt.locator('#lang-btn').isVisible())) wide.push(`${locale} : bouton de langue caché`);
+    await pt.close();
+  }
+  check(wide.length === 0, 'téléphone : aucune section ne déborde, dans les deux langues', wide.join(', '));
 }
 
 check(errs.length === 0, 'aucune erreur de page ni de console', errs.join(' | '));

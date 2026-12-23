@@ -11,6 +11,7 @@ import {
 } from '../engine/index.js';
 import { fail } from './common.js';
 import { opsCheckConfig } from './ops.js';
+import { fr } from '../i18n/index.js';
 
 export function loadConfig(file) {
   let over = {};
@@ -19,25 +20,25 @@ export function loadConfig(file) {
     try {
       text = fs.readFileSync(file, 'utf8');
     } catch (e) {
-      throw new Error(`configuration illisible (${file}) : ${e.code || e.message}`);
+      throw new Error(fr`configuration illisible (${file}) : ${e.code || e.message}`);
     }
     over = /\.json$/i.test(file) ? JSON.parse(text) : parseYAMLConfig(text);
-    if (!isObj(over)) throw new Error(`configuration invalide (${file})`);
+    if (!isObj(over)) throw new Error(fr`configuration invalide (${file})`);
     // Une clé mal écrite laisserait la valeur par défaut en place sans que personne ne le voie
     const unknown = unknownKeys(over, Object.assign({ version: 1 }, DEFAULT_CONFIG), '');
     if (unknown.length)
       throw new Error(
-        `clé${unknown.length > 1 ? 's' : ''} inconnue${unknown.length > 1 ? 's' : ''} dans ${file} : ${unknown.join(', ')}`
+        fr`clé${unknown.length > 1 ? 's' : ''} inconnue${unknown.length > 1 ? 's' : ''} dans ${file} : ${unknown.join(', ')}`
       );
     for (const [t, profile] of Object.entries((over.clickhouse && over.clickhouse.tables) || {})) {
       if (profile.preset !== undefined && !PRESETS[profile.preset])
         throw new Error(
-          `préréglage inconnu pour la table ${t} dans ${file} : ${profile.preset} (${Object.keys(PRESETS).join(' ou ')})`
+          fr`préréglage inconnu pour la table ${t} dans ${file} : ${profile.preset} (${Object.keys(PRESETS).join(fr` ou `)})`
         );
     }
     const out = over.vector && over.vector.elasticsearch_output;
     if (out !== undefined && !['elasticsearch', 'clickhouse'].includes(out))
-      throw new Error(`vector.elasticsearch_output attend elasticsearch ou clickhouse, pas « ${out} » (${file})`);
+      throw new Error(fr`vector.elasticsearch_output attend elasticsearch ou clickhouse, pas « ${out} » (${file})`);
   }
   const cfg = mergeConfig(DEFAULT_CONFIG, {
     clickhouse: over.clickhouse,

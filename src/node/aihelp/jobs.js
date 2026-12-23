@@ -26,6 +26,7 @@ import { aihChat } from './client.js';
 import { aihShown } from './config.js';
 import { AIH_BENCH_SKIP, aihLang, aihOracleGuard, aihOracleSql, aihOracleVrl } from './oracles.js';
 import { aihWork } from './pool.js';
+import { fr } from '../../i18n/index.js';
 
 const JOBS = new Map();
 const MAX_JOBS = 200;
@@ -46,7 +47,7 @@ async function acquire(p, signal) {
     return;
   }
   if (l.waiting.length >= 64)
-    throw new HttpError(429, 'trop de demandes en attente pour ce profil, réessayez plus tard');
+    throw new HttpError(429, fr`trop de demandes en attente pour ce profil, réessayez plus tard`);
   await new Promise((resolve, reject) => {
     const w = { resolve, reject };
     l.waiting.push(w);
@@ -72,9 +73,9 @@ function quota(p, usage) {
   const now = Date.now();
   l.calls = l.calls.filter(t => now - t < 60000);
   if (p.requests_per_minute && l.calls.length >= p.requests_per_minute)
-    return `quota de ${p.requests_per_minute} demandes par minute atteint, reprise dans ${Math.ceil((60000 - (now - l.calls[0])) / 1000)} s`;
+    return fr`quota de ${p.requests_per_minute} demandes par minute atteint, reprise dans ${Math.ceil((60000 - (now - l.calls[0])) / 1000)} s`;
   if (p.tokens_per_day && usage.tokens >= p.tokens_per_day)
-    return `budget de ${p.tokens_per_day} jetons par jour épuisé (ai_help.tokens_per_day)`;
+    return fr`budget de ${p.tokens_per_day} jetons par jour épuisé (ai_help.tokens_per_day)`;
   l.calls.push(now);
   return '';
 }
@@ -108,7 +109,7 @@ function cachePut(p, key, v) {
     fs.mkdirSync(expand(p.cache_dir), { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(expand(p.cache_dir), `${key}.json`), JSON.stringify(v), { mode: 0o600 });
   } catch (e) {
-    log('warn', 'AI help : cache illisible ou en lecture seule', { error: e.code || e.message });
+    log('warn', fr`AI help : cache illisible ou en lecture seule`, { error: e.code || e.message });
   }
 }
 
@@ -156,10 +157,10 @@ export const aihJob = id => JOBS.get(id) || null;
  * met « logs » dans ai_help.data.domains, et l’utilisateur consent à chaque demande (consent: "lignes").
  */
 export function aihConsent(b) {
-  if (b && b.domain === 'logs' && b.consent !== 'lignes')
+  if (b && b.domain === 'logs' && b.consent !== 'lignes' && b.consent !== 'lines')
     throw new HttpError(
       403,
-      'Log vers Vector : les lignes non reconnues partiraient vers le modèle (masquées : adresses, courriels, secrets remplacés). Renvoyez la demande avec consent: "lignes" si l’utilisateur y consent.'
+      fr`Log vers Vector : les lignes non reconnues partiraient vers le modèle (masquées : adresses, courriels, secrets remplacés). Renvoyez la demande avec consent: "lignes" si l’utilisateur y consent.`
     );
 }
 function sweep() {
@@ -176,18 +177,18 @@ export async function aihCreateJob(body, ctx) {
   const b = body || {};
   const chk = ctx.check;
   if (!chk || !chk.enabled)
-    throw new HttpError(503, 'AI help est désactivé dans la configuration du service (ai_help.enabled)');
-  if (chk.errors.length) throw new HttpError(503, `configuration ai_help refusée : ${chk.errors[0]}`);
+    throw new HttpError(503, fr`AI help est désactivé dans la configuration du service (ai_help.enabled)`);
+  if (chk.errors.length) throw new HttpError(503, fr`configuration ai_help refusée : ${chk.errors[0]}`);
   const def = chk.profiles.get('default');
   if (typeof b.domain !== 'string' || !b.domain)
     throw new HttpError(
       400,
-      'domain attendu (dsl, kibana, grafana, watcher, logstash, ingest, logs, schema, analyzers)'
+      fr`domain attendu (dsl, kibana, grafana, watcher, logstash, ingest, logs, schema, analyzers)`
     );
   if (!def.data.domains.includes(b.domain))
-    throw new HttpError(403, `domaine « ${b.domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`);
+    throw new HttpError(403, fr`domaine « ${b.domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`);
   aihConsent(b);
-  if (typeof b.input !== 'string' || !b.input.trim()) throw new HttpError(400, 'input attendu : le texte à traduire');
+  if (typeof b.input !== 'string' || !b.input.trim()) throw new HttpError(400, fr`input attendu : le texte à traduire`);
   // Règle anti-SSRF : aucune adresse de modèle ne vient de la requête ; seule la configuration du service compte
   const cfg = aihEngineConfig(ctx.cfg, b.engine_config);
   sweep();
@@ -235,7 +236,7 @@ export async function aihCreateJob(body, ctx) {
   };
   JOBS.set(job.id, job);
   opsInc('passerelle_ai_help_jobs_created_total', { domain: job.domain });
-  run(job, ctx).catch(e => log('error', 'AI help : travail interrompu', { job: job.id, error: e.message }));
+  run(job, ctx).catch(e => log('error', fr`AI help : travail interrompu`, { job: job.id, error: e.message }));
   return job;
 }
 export function aihCancel(job) {
@@ -279,12 +280,14 @@ async function runHole(job, it, ctx) {
   if (h.assist === 'explain' || h.assist === 'none') {
     it.status = 'indisponible';
     it.why =
-      h.assist === 'none' ? 'rien à proposer : c’est l’entrée qui est à corriger' : 'explication seulement (Expliquer)';
+      h.assist === 'none'
+        ? fr`rien à proposer : c’est l’entrée qui est à corriger`
+        : fr`explication seulement (Expliquer)`;
     return;
   }
   if (!it.req) {
     it.status = 'indisponible';
-    it.why = 'demande impossible à préparer';
+    it.why = fr`demande impossible à préparer`;
     return;
   }
   if (it.req.error) {
@@ -377,7 +380,7 @@ async function runHole(job, it, ctx) {
         );
       } catch (e) {
         opsInc('passerelle_ai_help_upstream_errors_total', { class: e.cls || 'autre' });
-        audit(ctx, job, h, p, it.req, null, Date.now() - t0, `erreur ${e.cls || ''}`.trim(), messages);
+        audit(ctx, job, h, p, it.req, null, Date.now() - t0, fr`erreur ${e.cls || ''}`.trim(), messages);
         if (e.cls === 'aborted') throw new Error('annulé');
         it.status = 'indisponible';
         it.why = e.message;
@@ -408,14 +411,14 @@ async function runHole(job, it, ctx) {
     };
     it.attempts.push(attempt);
     if (!j || typeof j.code !== 'string' || !['ok', 'impossible'].includes(j.status)) {
-      feedback = 'réponse hors du format demandé ({"status":"ok"|"impossible","code":"…","assumptions":[…]})';
+      feedback = fr`réponse hors du format demandé ({"status":"ok"|"impossible","code":"…","assumptions":[…]})`;
       attempt.error = feedback;
       emit(job, 'check', { hole: h.id, attempt: n, step: 'format', status: 'err', detail: feedback });
       continue;
     }
     if (j.status === 'impossible') {
       it.status = 'impossible';
-      it.why = (j.assumptions || []).join(' ; ') || 'le modèle juge l’emplacement impossible à remplir fidèlement';
+      it.why = (j.assumptions || []).join(fr` ; `) || fr`le modèle juge l’emplacement impossible à remplir fidèlement`;
       return;
     }
     stage('proposée');
@@ -443,7 +446,7 @@ async function runHole(job, it, ctx) {
     feedback = attempt.error;
   }
   it.status = 'refusée';
-  it.why = `aucune proposition n’a passé les épreuves en ${attempts} essai${attempts > 1 ? 's' : ''} : ${feedback}`;
+  it.why = fr`aucune proposition n’a passé les épreuves en ${attempts} essai${attempts > 1 ? 's' : ''} : ${feedback}`;
 }
 
 // Les épreuves d’une proposition ; rend vrai si elle est gardée (au moins), faux si elle est refusée
@@ -472,7 +475,7 @@ async function judge(job, it, ctx, rawCode, meta, p, lang) {
   }
   const unknown = aihUnboundParams(code).filter(k => !(it.req.params || {})[k]);
   if (unknown.length) {
-    attempt.error = `paramètre inconnu : ${unknown.join(', ')} (seuls ${Object.keys(it.req.params || {}).join(', ') || 'aucun'} existent)`;
+    attempt.error = fr`paramètre inconnu : ${unknown.join(', ')} (seuls ${Object.keys(it.req.params || {}).join(', ') || fr`aucun`} existent)`;
     check({ step: 'guard', status: 'err', detail: attempt.error });
     return false;
   }
@@ -481,7 +484,7 @@ async function judge(job, it, ctx, rawCode, meta, p, lang) {
   const bound = aihBind(code, it.req, lang);
   const applied = it.text ? aihApply(it.text, h, bound) : null;
   if (it.text && applied === null) {
-    attempt.error = 'le marqueur du trou est absent du texte traduit';
+    attempt.error = fr`le marqueur du trou est absent du texte traduit`;
     check({ step: 'apply', status: 'err', detail: attempt.error });
     return false;
   }
@@ -493,7 +496,7 @@ async function judge(job, it, ctx, rawCode, meta, p, lang) {
         : [];
   for (const r of results) {
     if (!check(r)) {
-      attempt.error = `${r.step === 'compile' ? 'compilation' : 'exécution'} : ${r.detail}`;
+      attempt.error = fr`${r.step === 'compile' ? 'compilation' : fr`exécution`} : ${r.detail}`;
       return false;
     }
   }
@@ -525,9 +528,9 @@ export async function aihJudgeCode(body, ctx) {
   const b = body || {};
   const def = ctx.check.profiles.get('default');
   if (!def.data.domains.includes(b.domain))
-    throw new HttpError(403, `domaine « ${b.domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`);
+    throw new HttpError(403, fr`domaine « ${b.domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`);
   if (typeof b.code !== 'string' || !b.code.trim())
-    throw new HttpError(400, 'code attendu : la proposition à éprouver');
+    throw new HttpError(400, fr`code attendu : la proposition à éprouver`);
   const prep = await ctx.pool.run({
     op: 'prepare',
     domain: String(b.domain),
@@ -542,7 +545,7 @@ export async function aihJudgeCode(body, ctx) {
     }
   });
   const h = prep.holes.find(x => x.id === String(b.hole));
-  if (!h) throw new HttpError(404, `trou inconnu dans cette traduction : ${b.hole}`);
+  if (!h) throw new HttpError(404, fr`trou inconnu dans cette traduction : ${b.hole}`);
   // Le code de l’utilisateur porte ses valeurs en clair : rien à relier ni à rétablir à l’application
   const job = {
     id: 'modifier',
@@ -594,11 +597,11 @@ export async function aihProve(b, cfg, data) {
     ai: { literals: d.literals, redact: d.redact, schema: d.schema, max_request_bytes: d.max_request_bytes }
   });
   const h = prep.holes.find(x => x.id === String(b.hole));
-  if (!h) return { status: 'refusée', why: `trou inconnu dans cette traduction : ${b.hole}`, checks: [], hole: null };
+  if (!h) return { status: 'refusée', why: fr`trou inconnu dans cette traduction : ${b.hole}`, checks: [], hole: null };
   if (h.slot === 'input.fix' || typeof b.code !== 'string' || !b.code.trim())
     return {
       status: 'refusée',
-      why: h.slot === 'input.fix' ? 'une entrée corrigée se traduit, elle ne s’éprouve pas' : 'code attendu',
+      why: h.slot === 'input.fix' ? fr`une entrée corrigée se traduit, elle ne s’éprouve pas` : fr`code attendu`,
       checks: [],
       hole: h
     };

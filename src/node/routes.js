@@ -31,6 +31,7 @@ import {
   watcherTranslate
 } from '../engine/index.js';
 import { VERSION } from './common.js';
+import { fr } from '../i18n/index.js';
 
 /* ---------- Partagé avec la ligne de commande ---------- */
 export function schemaBlocks(body) {
@@ -83,14 +84,14 @@ export function aihEnvelope(body) {
   if (!j || typeof j !== 'object' || Object.keys(j).length !== 1 || !j.ai_help || typeof j.ai_help !== 'object')
     return out;
   const e = j.ai_help;
-  if (e.input === undefined) return Object.assign(out, { error: 'ai_help.input attendu : l’entrée à traduire' });
+  if (e.input === undefined) return Object.assign(out, { error: fr`ai_help.input attendu : l’entrée à traduire` });
   if (e.accepted !== undefined && !Array.isArray(e.accepted))
-    return Object.assign(out, { error: 'ai_help.accepted attend une liste d’acceptations' });
+    return Object.assign(out, { error: fr`ai_help.accepted attend une liste d’acceptations` });
   out.body = typeof e.input === 'string' ? e.input : JSON.stringify(e.input);
   for (const [i, a] of (e.accepted || []).entries()) {
     const r = aihReadAcceptance(a);
-    if (!r.ok) return Object.assign(out, { error: `ai_help.accepted[${i}] : ${r.error}` });
-    out.accepted.push(Object.assign(r.acceptance, { file: `requête[${i}]` }));
+    if (!r.ok) return Object.assign(out, { error: fr`ai_help.accepted[${i}] : ${r.error}` });
+    out.accepted.push(Object.assign(r.acceptance, { file: fr`requête[${i}]` }));
   }
   return out;
 }
@@ -125,17 +126,17 @@ const ROUTES = {
       try {
         j = JSON.parse(body);
       } catch (e) {
-        return json(400, { error: `JSON invalide : ${e.message}` });
+        return json(400, { error: fr`JSON invalide : ${e.message}` });
       }
       if (typeof j.pipelines !== 'string')
-        return json(400, { error: 'champ « pipelines » attendu : le texte de pipelines.yml' });
+        return json(400, { error: fr`champ « pipelines » attendu : le texte de pipelines.yml` });
       if (
         j.files !== undefined &&
         (typeof j.files !== 'object' ||
           Array.isArray(j.files) ||
           Object.values(j.files).some(x => typeof x !== 'string'))
       )
-        return json(400, { error: '« files » attend un objet { chemin: contenu }' });
+        return json(400, { error: fr`« files » attend un objet { chemin: contenu }` });
       yml = j.pipelines;
       files = j.files || {};
     }
@@ -180,7 +181,7 @@ const ROUTES = {
       inputs = null;
     }
     if (!inputs) inputs = [{ name: sp.get('name') || 'pipeline', text: body }];
-    if (!inputs.length) return json(400, { error: 'aucun pipeline', verdict: 'unrecognized' });
+    if (!inputs.length) return json(400, { error: fr`aucun pipeline`, verdict: 'unrecognized' });
     const r = translateIngest(inputs, cfg);
     if (r.error) return json(422, { error: r.error, verdict: 'unrecognized', notes: r.notes });
     const aihOut = aihServe('ingest', r);
@@ -200,18 +201,18 @@ const ROUTES = {
   '/v1/inventory/kibana': (body, sp, cfg, aihServe) => {
     const fmt = sp.get('format') || 'json';
     if (!['json', 'md', 'html', 'csv'].includes(fmt))
-      return json(400, { error: `format inconnu « ${fmt} » (json, md, html ou csv)` });
+      return json(400, { error: fr`format inconnu « ${fmt} » (json, md, html ou csv)` });
     const tz = sp.get('timezone') || null;
-    if (tz && !validTimeZone(tz)) return json(400, { error: `fuseau inconnu « ${tz} »` });
+    if (tz && !validTimeZone(tz)) return json(400, { error: fr`fuseau inconnu « ${tz} »` });
     const inv = kibanaInventory(body, cfg, { timeZone: tz });
     if (!inv.summary.objects && !Object.keys(inv.source.ignored).length)
       return json(422, {
-        error: `aucun objet sauvegardé lisible${inv.source.errors.length ? ` (${inv.source.errors[0]})` : ''}`
+        error: fr`aucun objet sauvegardé lisible${inv.source.errors.length ? ` (${inv.source.errors[0]})` : ''}`
       });
     inv.ai_help = aihServe('kibana', inv);
     if (fmt === 'md') return text(200, inventoryMarkdown(inv), { 'content-type': 'text/markdown; charset=utf-8' });
     if (fmt === 'html')
-      return text(200, inventoryHTML(inv, 'Inventaire Kibana'), {
+      return text(200, inventoryHTML(inv, fr`Inventaire Kibana`), {
         'content-type': 'text/html; charset=utf-8',
         'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
       });
@@ -226,16 +227,16 @@ const ROUTES = {
   '/v1/translate/watcher': (body, sp, cfg, aihServe) => {
     const fmt = sp.get('format') || 'json';
     if (!['json', 'md', 'html', 'csv'].includes(fmt))
-      return json(400, { error: `format inconnu « ${fmt} » (json, md, html ou csv)` });
+      return json(400, { error: fr`format inconnu « ${fmt} » (json, md, html ou csv)` });
     const rep = watcherTranslate(body, cfg, {});
     if (!rep.entries.length)
       return json(422, {
-        error: `aucune watch lisible${rep.source.errors.length ? ` (${rep.source.errors[0]})` : ''}`
+        error: fr`aucune watch lisible${rep.source.errors.length ? ` (${rep.source.errors[0]})` : ''}`
       });
     rep.ai_help = aihServe('watcher', rep);
     if (fmt === 'md') return text(200, watcherReportMarkdown(rep), { 'content-type': 'text/markdown; charset=utf-8' });
     if (fmt === 'html')
-      return text(200, watcherReportHTML(rep, 'Watches Elasticsearch'), {
+      return text(200, watcherReportHTML(rep, fr`Watches Elasticsearch`), {
         'content-type': 'text/html; charset=utf-8',
         'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
       });
@@ -252,7 +253,7 @@ const ROUTES = {
     if (r.error) return json(422, { error: r.error, verdict: 'unrecognized' });
     if (r.empty)
       return json(422, {
-        error: 'aucune requête Elasticsearch dans ce tableau de bord',
+        error: fr`aucune requête Elasticsearch dans ce tableau de bord`,
         verdict: 'unrecognized'
       });
     const aihOut = aihServe('grafana', r);
@@ -272,17 +273,17 @@ const ROUTES = {
     // Corps : un mapping, un modèle d'index ou une réponse d'API (texte ou JSON), ou JSON { "files": { "nom": "contenu" } }
     const fmt = sp.get('format') === 'sql' ? 'sql' : 'json';
     const blocks = schemaBlocks(body);
-    if (!blocks) return json(400, { error: '« files » attend un objet { nom: contenu }' });
+    if (!blocks) return json(400, { error: fr`« files » attend un objet { nom: contenu }` });
     const r = schemaFromDocuments(blocks, cfg, {
       preset: sp.get('preset') || undefined,
       compact: sp.get('compact') === 'true',
       json: sp.get('json') === 'true',
       table: sp.get('table') || undefined
     });
-    if (r.empty) return json(400, { error: 'aucun mapping lisible', verdict: 'unrecognized' });
+    if (r.empty) return json(400, { error: fr`aucun mapping lisible`, verdict: 'unrecognized' });
     if (r.error) return json(422, { error: r.error, verdict: 'unrecognized' });
     if (fmt === 'sql')
-      return text(200, `-- Généré par Passerelle ${VERSION} — verdict : ${VERDICTS[verdictOf(r)]}\n\n${r.sql}`, {
+      return text(200, fr`-- Généré par Passerelle ${VERSION} — verdict : ${VERDICTS[verdictOf(r)]}\n\n${r.sql}`, {
         'content-type': 'text/plain; charset=utf-8'
       });
     const aihOut = aihServe('schema', r);
@@ -300,9 +301,9 @@ const ROUTES = {
 
   '/v1/schema/analyzers': (body, sp, cfg, aihServe) => {
     const blocks = schemaBlocks(body);
-    if (!blocks) return json(400, { error: '« files » attend un objet { nom: contenu }' });
+    if (!blocks) return json(400, { error: fr`« files » attend un objet { nom: contenu }` });
     const r = schemaFromDocuments(blocks, cfg, {});
-    if (r.empty) return json(400, { error: 'aucun mapping lisible', verdict: 'unrecognized' });
+    if (r.empty) return json(400, { error: fr`aucun mapping lisible`, verdict: 'unrecognized' });
     if (r.error) return json(422, { error: r.error, verdict: 'unrecognized' });
     const rep = anReport(r.tables, sp.get('text') || undefined, sp.get('field') || undefined);
     if (sp.get('format') === 'md') return text(200, rep.markdown, { 'content-type': 'text/markdown; charset=utf-8' });

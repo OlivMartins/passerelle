@@ -19,6 +19,7 @@ import net from 'node:net';
 import tls from 'node:tls';
 import { expand, VERSION } from '../common.js';
 import { aihLocalHost, aihLoopbackIp, aihToken } from './config.js';
+import { fr, lazy } from '../../i18n/index.js';
 
 const MAX_RESPONSE = 4 * 1024 * 1024;
 
@@ -37,15 +38,15 @@ function target(p) {
   try {
     u = new URL(expand(p.endpoint).trim());
   } catch {
-    throw new AihError('config', 'adresse du modèle illisible (ai_help.endpoint)');
+    throw new AihError('config', fr`adresse du modèle illisible (ai_help.endpoint)`);
   }
   const host = u.hostname.replace(/^\[|\]$/g, '');
   const local = aihLocalHost(host);
   // Défense en profondeur : même si les contrôles de démarrage étaient contournés, rien ne part en clair sur le réseau
   if (u.protocol === 'http:' && !local)
-    throw new AihError('config', `http:// n’est admis que sur la boucle locale (${u.host}) : utilisez https://`);
+    throw new AihError('config', fr`http:// n’est admis que sur la boucle locale (${u.host}) : utilisez https://`);
   if (u.protocol !== 'http:' && u.protocol !== 'https:')
-    throw new AihError('config', `${u.protocol}// n’est pas admis pour le modèle`);
+    throw new AihError('config', fr`${u.protocol}// n’est pas admis pour le modèle`);
   return {
     u,
     host,
@@ -101,48 +102,50 @@ function tunnel(px, t, ms, signal) {
       agent: false,
       signal
     });
-    const timer = setTimeout(() => req.destroy(new AihError('timeout', 'délai de connexion dépassé (proxy)')), ms);
+    const timer = setTimeout(() => req.destroy(new AihError('timeout', fr`délai de connexion dépassé (proxy)`)), ms);
     req.on('connect', (res, socket) => {
       clearTimeout(timer);
       if (res.statusCode !== 200) {
         socket.destroy();
         return reject(
-          new AihError('connect', `le proxy refuse le tunnel vers ${t.host}:${t.port} (HTTP ${res.statusCode})`)
+          new AihError('connect', fr`le proxy refuse le tunnel vers ${t.host}:${t.port} (HTTP ${res.statusCode})`)
         );
       }
       resolve(socket);
     });
     req.on('error', e => {
       clearTimeout(timer);
-      reject(e instanceof AihError ? e : new AihError('connect', `proxy injoignable (${e.code || e.message})`));
+      reject(e instanceof AihError ? e : new AihError('connect', fr`proxy injoignable (${e.code || e.message})`));
     });
     req.end();
   });
 }
 
 /* ---------- Une requête HTTP, sans rejeu ---------- */
-const TLS_CODES = {
-  UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'certificat non reconnu : renseignez tls.ca_file (autorité qui l’a signé)',
-  UNABLE_TO_GET_ISSUER_CERT_LOCALLY: 'certificat non reconnu : renseignez tls.ca_file (autorité qui l’a signé)',
-  SELF_SIGNED_CERT_IN_CHAIN: 'certificat non reconnu (autorité privée) : renseignez tls.ca_file',
-  DEPTH_ZERO_SELF_SIGNED_CERT: 'certificat autosigné non reconnu : renseignez tls.ca_file',
-  CERT_HAS_EXPIRED: 'certificat du service de modèle expiré',
-  CERT_NOT_YET_VALID: 'certificat du service de modèle pas encore valide',
-  ERR_TLS_CERT_ALTNAME_INVALID: 'le certificat ne couvre pas ce nom : vérifiez l’adresse ou tls.server_name'
-};
+const TLS_CODES = lazy(() => ({
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: fr`certificat non reconnu : renseignez tls.ca_file (autorité qui l’a signé)`,
+  UNABLE_TO_GET_ISSUER_CERT_LOCALLY: fr`certificat non reconnu : renseignez tls.ca_file (autorité qui l’a signé)`,
+  SELF_SIGNED_CERT_IN_CHAIN: fr`certificat non reconnu (autorité privée) : renseignez tls.ca_file`,
+  DEPTH_ZERO_SELF_SIGNED_CERT: fr`certificat autosigné non reconnu : renseignez tls.ca_file`,
+  CERT_HAS_EXPIRED: fr`certificat du service de modèle expiré`,
+  CERT_NOT_YET_VALID: fr`certificat du service de modèle pas encore valide`,
+  ERR_TLS_CERT_ALTNAME_INVALID: fr`le certificat ne couvre pas ce nom : vérifiez l’adresse ou tls.server_name`
+}));
 function netError(e, t) {
   if (e instanceof AihError) return e;
   const code = e.code || '';
-  if (code === 'ABORT_ERR' || e.name === 'AbortError') return new AihError('aborted', 'demande annulée');
+  if (code === 'ABORT_ERR' || e.name === 'AbortError') return new AihError('aborted', fr`demande annulée`);
   if (TLS_CODES[code]) return new AihError('tls', TLS_CODES[code], { code });
   if (code === 'ECONNREFUSED')
-    return new AihError('connect', `connexion refusée sur ${t.u.host} (le service de modèle tourne-t-il ?)`, { code });
+    return new AihError('connect', fr`connexion refusée sur ${t.u.host} (le service de modèle tourne-t-il ?)`, {
+      code
+    });
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN')
-    return new AihError('dns', `nom introuvable : ${t.host} (DNS)`, { code });
+    return new AihError('dns', fr`nom introuvable : ${t.host} (DNS)`, { code });
   if (code === 'ECONNRESET' || code === 'EPIPE' || /socket hang up/.test(e.message))
-    return new AihError('cut', 'coupure de la connexion par le service de modèle', { code });
+    return new AihError('cut', fr`coupure de la connexion par le service de modèle`, { code });
   if (/^ERR_TLS|^ERR_SSL|EPROTO/.test(code) || /certificate|SSL/i.test(e.message))
-    return new AihError('tls', `échec de la négociation TLS (${code || e.message})`, { code });
+    return new AihError('tls', fr`échec de la négociation TLS (${code || e.message})`, { code });
   return new AihError('connect', `${code || e.message}`, { code });
 }
 async function once(p, t, { method, path, body, accept, signal, onData }) {
@@ -152,7 +155,7 @@ async function once(p, t, { method, path, body, accept, signal, onData }) {
   try {
     token = aihToken(p);
   } catch (e) {
-    throw new AihError('config', `jeton illisible (model_token_file : ${e.code || e.message})`);
+    throw new AihError('config', fr`jeton illisible (model_token_file : ${e.code || e.message})`);
   }
   if (token)
     headers[String(p.auth_header || 'Authorization').toLowerCase()] = p.auth_scheme
@@ -174,7 +177,7 @@ async function once(p, t, { method, path, body, accept, signal, onData }) {
     try {
       const all = await dns.promises.lookup(t.host, { all: true });
       if (!t.secure && !all.every(a => aihLoopbackIp(a.address)))
-        throw new AihError('config', `${t.host} ne désigne pas la boucle locale : http:// refusé`);
+        throw new AihError('config', fr`${t.host} ne désigne pas la boucle locale : http:// refusé`);
       address = (all.find(a => a.family === 4) || all[0]).address;
     } catch (e) {
       throw netError(e, t);
@@ -213,7 +216,7 @@ async function once(p, t, { method, path, body, accept, signal, onData }) {
         return fail(
           new AihError(
             'http',
-            `redirection refusée (HTTP ${status} vers ${res.headers.location || '?'}) : corrigez ai_help.endpoint`
+            fr`redirection refusée (HTTP ${status} vers ${res.headers.location || '?'}) : corrigez ai_help.endpoint`
           )
         );
       }
@@ -223,7 +226,7 @@ async function once(p, t, { method, path, body, accept, signal, onData }) {
       res.on('data', d => {
         size += d.length;
         if (size > MAX_RESPONSE) {
-          req.destroy(new AihError('format', 'réponse trop longue'));
+          req.destroy(new AihError('format', fr`réponse trop longue`));
           return;
         }
         // got : des données déjà livrées au fil de l’eau, après quoi une demande ne se rejoue plus
@@ -249,12 +252,15 @@ async function once(p, t, { method, path, body, accept, signal, onData }) {
     });
     // Délai de connexion : jusqu’à la socket prête (TLS compris), puis délai total
     const connectTimer = setTimeout(
-      () => req.destroy(new AihError('timeout', `délai de connexion dépassé (${connectMs / 1000} s) vers ${t.u.host}`)),
+      () =>
+        req.destroy(new AihError('timeout', fr`délai de connexion dépassé (${connectMs / 1000} s) vers ${t.u.host}`)),
       connectMs
     );
     const total = setTimeout(
       () =>
-        req.destroy(new AihError('timeout', `délai dépassé (${totalMs / 1000} s) : le modèle n’a pas répondu à temps`)),
+        req.destroy(
+          new AihError('timeout', fr`délai dépassé (${totalMs / 1000} s) : le modèle n’a pas répondu à temps`)
+        ),
       totalMs
     );
     req.on('socket', s => {
@@ -279,7 +285,7 @@ const sleep = (ms, signal) =>
         'abort',
         () => {
           clearTimeout(t);
-          reject(new AihError('aborted', 'demande annulée'));
+          reject(new AihError('aborted', fr`demande annulée`));
         },
         { once: true }
       );
@@ -295,18 +301,18 @@ const retryAfter = h => {
 function statusError(r) {
   const excerpt = r.text.slice(0, 160).replace(/\s+/g, ' ').trim();
   if (r.status === 401 || r.status === 403)
-    return new AihError('auth', `jeton refusé par le service de modèle (HTTP ${r.status}) : vérifiez model_token`, {
+    return new AihError('auth', fr`jeton refusé par le service de modèle (HTTP ${r.status}) : vérifiez model_token`, {
       status: r.status
     });
   if (r.status === 404)
-    return new AihError('model', `modèle ou route absent (HTTP 404) : vérifiez ai_help.model et ai_help.endpoint`, {
+    return new AihError('model', fr`modèle ou route absent (HTTP 404) : vérifiez ai_help.model et ai_help.endpoint`, {
       status: 404
     });
   if (r.status === 429) {
     const ra = retryAfter(r.headers);
     return new AihError(
       'quota',
-      `quota du service de modèle atteint (HTTP 429)${ra !== null ? `, reprise dans ${Math.ceil(ra / 1000)} s` : ''}`,
+      fr`quota du service de modèle atteint (HTTP 429)${ra !== null ? fr`, reprise dans ${Math.ceil(ra / 1000)} s` : ''}`,
       { status: 429, retryAfter: ra }
     );
   }
@@ -319,7 +325,7 @@ export async function aihRequest(p, req) {
   const retries = Math.max(0, Number.isInteger(p.retries) ? p.retries : 2);
   let last = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    if (req.signal && req.signal.aborted) throw new AihError('aborted', 'demande annulée');
+    if (req.signal && req.signal.aborted) throw new AihError('aborted', fr`demande annulée`);
     let r;
     try {
       r = await once(p, t, req);
@@ -337,7 +343,7 @@ export async function aihRequest(p, req) {
       if (!ok)
         throw new AihError(
           'format',
-          `type de contenu inattendu (${r.ctype || 'absent'}) : ce n’est pas une API de modèle`
+          fr`type de contenu inattendu (${r.ctype || fr`absent`}) : ce n’est pas une API de modèle`
         );
       return r;
     }
@@ -363,7 +369,7 @@ export async function aihModels(p, signal) {
   try {
     j = JSON.parse(r.text);
   } catch {
-    throw new AihError('format', 'réponse illisible (liste des modèles)');
+    throw new AihError('format', fr`réponse illisible (liste des modèles)`);
   }
   const list = p.api === 'ollama' ? (j.models || []).map(m => m.name || m.model) : (j.data || []).map(m => m.id);
   return list.filter(x => typeof x === 'string');
@@ -448,7 +454,7 @@ export async function aihChat(p, { messages, schema, onToken, signal, structured
   if (need > p.context - p.max_output_tokens)
     throw new AihError(
       'too_big',
-      `demande trop longue pour la fenêtre du modèle : ≈ ${need} jetons, pour ${p.context - p.max_output_tokens} disponibles (context − max_output_tokens)`
+      fr`demande trop longue pour la fenêtre du modèle : ≈ ${need} jetons, pour ${p.context - p.max_output_tokens} disponibles (context − max_output_tokens)`
     );
   const t = target(p);
   const key = `${t.u.host}|${p.model}|${p.api}`;
@@ -545,7 +551,7 @@ export async function aihChat(p, { messages, schema, onToken, signal, structured
       try {
         j = JSON.parse(r.text);
       } catch {
-        throw new AihError('format', 'réponse illisible');
+        throw new AihError('format', fr`réponse illisible`);
       }
       if (p.api === 'ollama') {
         text = j.message && typeof j.message.content === 'string' ? j.message.content : null;
@@ -561,7 +567,7 @@ export async function aihChat(p, { messages, schema, onToken, signal, structured
         if (j.system_fingerprint) fingerprint = j.system_fingerprint;
       }
       if (j.model) model = j.model;
-      if (typeof text !== 'string') throw new AihError('format', 'réponse illisible (contenu absent)');
+      if (typeof text !== 'string') throw new AihError('format', fr`réponse illisible (contenu absent)`);
     }
     if (p.structured_output === 'auto' && !STRUCTURED.has(key)) STRUCTURED.set(key, mode);
     const clean = thinkless(text);

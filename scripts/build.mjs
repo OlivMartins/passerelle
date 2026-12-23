@@ -131,9 +131,12 @@ function buildArchive() {
     ['systemd/passerelle.service', join(ROOT, 'packaging/passerelle.service'), 0o644],
     ['systemd/ai-help.conf', join(ROOT, 'packaging/ai-help.conf'), 0o644],
     ['etc/passerelle.yaml', join(ROOT, 'packaging/passerelle.yaml'), 0o644],
+    ['etc/passerelle.en.yaml', join(ROOT, 'packaging/passerelle.en.yaml'), 0o644],
     ['etc/passerelle.env.example', join(ROOT, 'packaging/passerelle.env.example'), 0o644],
+    ['etc/passerelle.env.en.example', join(ROOT, 'packaging/passerelle.env.en.example'), 0o644],
     ['install.sh', join(ROOT, 'packaging/install.sh'), 0o755],
     ['README.md', join(ROOT, 'docs/INSTALL.md'), 0o644],
+    ['README.en.md', join(ROOT, 'docs/INSTALL.en.md'), 0o644],
     ['LICENSE', join(ROOT, 'LICENSE'), 0o644],
     ['NOTICE', join(ROOT, 'NOTICE'), 0o644],
     ['THIRD_PARTY_LICENSES/nodejs.txt', nodeLicense(), 0o644]

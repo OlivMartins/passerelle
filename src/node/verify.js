@@ -36,6 +36,7 @@ import {
 import { verifyDashboards } from './boards.js';
 import { collect, expand, fail, outDir, VERSION } from './common.js';
 import { loadCfgOrFail } from './config.js';
+import { fr } from '../i18n/index.js';
 
 /*
  * Le banc différentiel prouve la traduction sur un jeu de données de test. « passerelle verify » rejoue la même
@@ -60,11 +61,11 @@ const ES_ALLOWED = [
 export function esClient(cfg, override) {
   const es = cfg.elasticsearch;
   const endpoint = expand(override || es.endpoint).replace(/\/+$/, '');
-  if (!endpoint) throw new Error('elasticsearch.endpoint n’est pas configuré (ou --es URL)');
+  if (!endpoint) throw new Error(fr`elasticsearch.endpoint n’est pas configuré (ou --es URL)`);
   try {
     new URL(endpoint);
   } catch {
-    throw new Error(`elasticsearch.endpoint illisible : ${endpoint}`);
+    throw new Error(fr`elasticsearch.endpoint illisible : ${endpoint}`);
   }
   const headers = { 'content-type': 'application/json', accept: 'application/json' };
   const key = expand(es.api_key);
@@ -76,7 +77,7 @@ export function esClient(cfg, override) {
     const route = path.split('?')[0];
     if (!ES_ALLOWED.some(([m, re]) => m === method && re.test(route)))
       throw new Error(
-        `appel Elasticsearch refusé : ${method} ${route} (lecture seule : GET /, POST /<index>/_search et POST /_watcher/_query/watches)`
+        `${fr`appel Elasticsearch refusé : ${method} ${route} (lecture seule : GET /, POST /`}<index>${fr`/_search et POST /_watcher/_query/watches)`}`
       );
     try {
       const r = await fetch(endpoint + path, {
@@ -90,7 +91,7 @@ export function esClient(cfg, override) {
       try {
         parsed = JSON.parse(text);
       } catch {
-        parsed = { error: { type: 'réponse illisible', reason: text.slice(0, 160) } };
+        parsed = { error: { type: fr`réponse illisible`, reason: text.slice(0, 160) } };
       }
       return { status: r.status, body: parsed };
     } catch (e) {
@@ -98,9 +99,11 @@ export function esClient(cfg, override) {
         status: 0,
         body: {
           error: {
-            type: 'connexion',
+            type: fr`connexion`,
             reason:
-              e.name === 'TimeoutError' ? 'délai dépassé' : (e.cause && (e.cause.code || e.cause.message)) || e.message
+              e.name === 'TimeoutError'
+                ? fr`délai dépassé`
+                : (e.cause && (e.cause.code || e.cause.message)) || e.message
           }
         }
       };
@@ -129,7 +132,7 @@ export function esClient(cfg, override) {
 function clickhouseReader(cfg) {
   const ch = cfg.clickhouse;
   const ep = expand(ch.endpoint).replace(/\/+$/, '');
-  if (!ep) throw new Error('clickhouse.endpoint n’est pas configuré');
+  if (!ep) throw new Error(fr`clickhouse.endpoint n’est pas configuré`);
   const timeout = Number(cfg.verify.timeout) || 60;
   async function query(sql) {
     const url = new URL(ep + '/');
@@ -152,7 +155,7 @@ function clickhouseReader(cfg) {
       r = await fetch(url, { method: 'POST', headers, body: sql, signal: AbortSignal.timeout(timeout * 1000 + 5000) });
     } catch (e) {
       return {
-        error: `ClickHouse injoignable : ${e.name === 'TimeoutError' ? 'délai dépassé' : (e.cause && (e.cause.code || e.cause.message)) || e.message}`
+        error: fr`ClickHouse injoignable : ${e.name === 'TimeoutError' ? fr`délai dépassé` : (e.cause && (e.cause.code || e.cause.message)) || e.message}`
       };
     }
     const text = (await r.text()).trim();
@@ -168,7 +171,7 @@ function clickhouseReader(cfg) {
           .map(l => JSON.parse(l))
       };
     } catch {
-      return { error: `réponse illisible de ClickHouse : ${text.slice(0, 120)}` };
+      return { error: fr`réponse illisible de ClickHouse : ${text.slice(0, 120)}` };
     }
   }
   return { query };
@@ -189,9 +192,9 @@ function verifyParseQuery(text, index) {
   try {
     dsl = body ? JSON.parse(preprocessDSL(body)) : {};
   } catch (e) {
-    return { error: `JSON invalide : ${e.message}` };
+    return { error: fr`JSON invalide : ${e.message}` };
   }
-  if (!isObj(dsl)) return { error: 'la requête doit être un objet JSON' };
+  if (!isObj(dsl)) return { error: fr`la requête doit être un objet JSON` };
   if (dsl.params && isObj(dsl.params.body)) {
     idx = idx || dsl.params.index || '';
     dsl = dsl.params.body;
@@ -206,7 +209,7 @@ function verifyParseQuery(text, index) {
 function verifyCollectQueries(o, cfg) {
   const out = [];
   const files = collect(o._, /\.(json|txt|es|ndjson)$/i);
-  if (!files.length) fail('aucun fichier .json, .txt, .es ou .ndjson trouvé');
+  if (!files.length) fail(fr`aucun fichier .json, .txt, .es ou .ndjson trouvé`);
   const kibana = files.filter(f => /\.ndjson$/i.test(f));
   for (const f of files.filter(x => !kibana.includes(x))) {
     const r = verifyParseQuery(fs.readFileSync(f, 'utf8'), o.index);
@@ -236,7 +239,7 @@ function verifyCollectQueries(o, cfg) {
                 index: o.index || q.pattern || '',
                 dsl: q.dsl
               }
-            : { title, source: kibana.join(', '), error: q.error || 'requête non reconstituée' }
+            : { title, source: kibana.join(', '), error: q.error || fr`requête non reconstituée` }
         );
       }
   }
@@ -260,7 +263,7 @@ function verifyWriteReport(rep, o) {
     json: r => JSON.stringify(r, null, 2) + '\n'
   };
   const fmt = o.format || 'md';
-  if (!render[fmt]) fail(`--format attend md, html, csv ou json pour verify, pas « ${fmt} »`);
+  if (!render[fmt]) fail(fr`--format attend md, html, csv ou json pour verify, pas « ${fmt} »`);
   if (!o.out) {
     process.stdout.write(render[fmt](rep));
     return;
@@ -268,7 +271,7 @@ function verifyWriteReport(rep, o) {
   outDir(o.out);
   const base = path.join(o.out, `equivalence-${rep.kind}-${verifyStamp(new Date(rep.generated_at))}`);
   for (const f of ['md', 'html', 'csv', 'json']) fs.writeFileSync(`${base}.${f}`, render[f](rep));
-  process.stderr.write(`rapport → ${base}.{md,html,csv,json}\n`);
+  process.stderr.write(fr`rapport → ${base}.{md,html,csv,json}\n`);
 }
 function verifyExit(rep, o) {
   const s = rep.summary.byState;
@@ -284,14 +287,14 @@ export function verifyDiffs(diffs, cfg, o) {
     ? list
         .slice(0, max)
         .concat([
-          `… et ${list.length - max} autre${list.length - max > 1 ? 's' : ''} écart${list.length - max > 1 ? 's' : ''}`
+          fr`… et ${list.length - max} autre${list.length - max > 1 ? 's' : ''} écart${list.length - max > 1 ? 's' : ''}`
         ])
     : list;
 }
 
 async function verifyQueries(o) {
   if (!o._.length)
-    fail('aucune requête à comparer. Exemple : passerelle verify queries requetes/ --index "logs-*" --out rapport/');
+    fail(fr`aucune requête à comparer. Exemple : passerelle verify queries requetes/ --index "logs-*" --out rapport/`);
   const cfg = loadCfgOrFail(o);
   let es;
   let chr;
@@ -309,13 +312,15 @@ async function verifyQueries(o) {
   if (win.error) fail(win.error);
   const queries = verifyCollectQueries(o, cfg);
   if (o['max-queries'] !== undefined && queries.length > Number(o['max-queries']))
-    fail(`${queries.length} requêtes, plus que --max-queries ${o['max-queries']} : chacune pèse sur les deux moteurs`);
+    fail(
+      fr`${queries.length} requêtes, plus que --max-queries ${o['max-queries']} : chacune pèse sur les deux moteurs`
+    );
 
   // Les deux moteurs répondent-ils ? Mieux vaut le savoir avant la première requête
   const info = await es.info();
   if (info.status !== 200)
     fail(
-      `Elasticsearch ne répond pas sur ${es.endpoint} (${info.body.error ? `${info.body.error.type || ''} ${info.body.error.reason || ''}`.trim() : `HTTP ${info.status}`})`
+      fr`Elasticsearch ne répond pas sur ${es.endpoint} (${info.body.error ? `${info.body.error.type || ''} ${info.body.error.reason || ''}`.trim() : `HTTP ${info.status}`})`
     );
   const ver = await chr.query('SELECT version() AS v');
   if (ver.error) fail(ver.error);
@@ -330,29 +335,29 @@ async function verifyQueries(o) {
     items.push(item);
     const finish = (state, reason, extra) => {
       Object.assign(item, { state, reason: reason || '', elapsed_ms: Date.now() - t0 }, extra || {});
-      process.stderr.write(`${VERIFY_MARK[state]} ${EQ_STATES[state]} : ${q.title}${reason ? ` — ${reason}` : ''}\n`);
+      process.stderr.write(fr`${VERIFY_MARK[state]} ${EQ_STATES[state]} : ${q.title}${reason ? ` — ${reason}` : ''}\n`);
     };
     if (q.error) {
       finish('error', q.error);
       continue;
     }
     if (!q.index) {
-      finish('error', 'index inconnu : précisez --index');
+      finish('error', fr`index inconnu : précisez --index`);
       continue;
     }
     if (q.dsl.pit) {
-      finish('not_compared', 'la requête porte un point-in-time : à rejouer à la main');
+      finish('not_compared', fr`la requête porte un point-in-time : à rejouer à la main`);
       continue;
     }
     const index = q.index;
     const translate = dsl => translateDSL(JSON.stringify(dsl), cfg, { index });
     const first = translate(q.dsl);
     if (first.error) {
-      finish('error', `traduction : ${first.error}`, { translation: { verdict: 'unrecognized' } });
+      finish('error', fr`traduction : ${first.error}`, { translation: { verdict: 'unrecognized' } });
       continue;
     }
     if (first.parameters && first.parameters.length) {
-      finish('not_compared', `paramètres à fournir : ${first.parameters.map(p => p.source).join(', ')}`, {
+      finish('not_compared', fr`paramètres à fournir : ${first.parameters.map(p => p.source).join(', ')}`, {
         table: first.table,
         translation: { verdict: verdictOf(first) }
       });
@@ -366,7 +371,7 @@ async function verifyQueries(o) {
     const roots = Object.keys(dsl.aggs || dsl.aggregations || {});
     const composite = roots.length === 1 && (dsl.aggs || dsl.aggregations)[roots[0]].composite ? roots[0] : null;
     if (!composite && roots.some(r => (dsl.aggs || dsl.aggregations)[r].composite)) {
-      finish('not_compared', 'agrégation composite avec d’autres agrégations : à comparer à la main', {
+      finish('not_compared', fr`agrégation composite avec d’autres agrégations : à comparer à la main`, {
         table: first.table,
         translation: { verdict: verdictOf(first) }
       });
@@ -422,10 +427,10 @@ async function verifyQueries(o) {
         Elasticsearch: `${info.body.version ? info.body.version.number : '?'}${info.body.cluster_name && !o['no-values'] ? ` (cluster ${info.body.cluster_name})` : ''}`,
         ClickHouse: `${ver.rows[0] ? ver.rows[0].v : '?'}, base ${expand(cfg.clickhouse.database) || 'default'}`
       },
-      notes: [`« now » figé à ${new Date(win.to).toISOString()} pour les deux moteurs.`].concat(
+      notes: [fr`« now » figé à ${new Date(win.to).toISOString()} pour les deux moteurs.`].concat(
         o['no-window']
           ? [
-              'Aucune fenêtre ajoutée : les requêtes sont comparées sur la période qu’elles décrivent, dernières minutes comprises.'
+              fr`Aucune fenêtre ajoutée : les requêtes sont comparées sur la période qu’elles décrivent, dernières minutes comprises.`
             ]
           : []
       )
@@ -434,7 +439,7 @@ async function verifyQueries(o) {
     items
   };
   rep.summary = eqSummarize(items);
-  process.stderr.write(`${eqSentence(rep.summary, 'requête')}\n`);
+  process.stderr.write(`${eqSentence(rep.summary, fr`requête`)}\n`);
   verifyWriteReport(rep, o);
   verifyExit(rep, o);
 }
@@ -447,7 +452,7 @@ export function verifyRun(bin, args, opts) {
     try {
       fd = opts.stdin ? fs.openSync(opts.stdin, 'r') : null;
     } catch {
-      return resolve({ code: -1, out: `lecture impossible : ${opts.stdin}`, error: true });
+      return resolve({ code: -1, out: fr`lecture impossible : ${opts.stdin}`, error: true });
     }
     const child = nodeSpawn(bin, args, {
       env: opts.env || process.env,
@@ -482,7 +487,7 @@ export function verifyRun(bin, args, opts) {
         code: spawnError ? -1 : code,
         out: spawnError
           ? spawnError.code === 'ENOENT'
-            ? `binaire introuvable : ${bin}`
+            ? fr`binaire introuvable : ${bin}`
             : spawnError.message
           : tail.replace(/\x1b\[[0-9;]*m/g, ''),
         timedOut,
@@ -524,7 +529,7 @@ export async function verifyPlayVector(yaml, vecDir, input, vectorBin, timeout) 
     timeout
   });
   return v.error || v.code !== 0
-    ? `Vector : ${v.timedOut ? 'délai dépassé' : v.error ? v.out : `code ${v.code}, ${lastLines(v.out, 3)}`}`
+    ? fr`Vector : ${v.timedOut ? fr`délai dépassé` : v.error ? v.out : `code ${v.code}, ${lastLines(v.out, 3)}`}`
     : null;
 }
 // La référence : les événements déjà produits par le pipeline du client, ou son Logstash rejouant l’échantillon.
@@ -535,7 +540,7 @@ export async function verifyReference(o, parts, dirs, input, mode, id, timeout) 
     try {
       st = fs.statSync(o.reference);
     } catch {
-      return { error: `référence introuvable : ${o.reference}` };
+      return { error: fr`référence introuvable : ${o.reference}` };
     }
     if (st.isDirectory())
       return {
@@ -545,7 +550,7 @@ export async function verifyReference(o, parts, dirs, input, mode, id, timeout) 
       };
     if (parts.outputNames.length === 1) return { ref: { [parts.outputNames[0]]: verifyEvents(o.reference) } };
     return {
-      error: `le pipeline a ${parts.outputNames.length} sorties (${parts.outputNames.join(', ')}) : --reference attend un dossier avec un <sortie>.ndjson par sortie`
+      error: `${fr`le pipeline a ${parts.outputNames.length} sorties (${parts.outputNames.join(', ')}) : --reference attend un dossier avec un`} <sortie>${fr`.ndjson par sortie`}`
     };
   }
   const lsConf = path.join(dirs.ls, 'replay.conf');
@@ -570,7 +575,7 @@ export async function verifyReference(o, parts, dirs, input, mode, id, timeout) 
   );
   if (l.error || l.code !== 0)
     return {
-      error: `Logstash : ${l.timedOut ? 'délai dépassé' : l.error ? l.out : `code ${l.code}, ${lastLines(l.out, 3)}`}`
+      error: fr`Logstash : ${l.timedOut ? fr`délai dépassé` : l.error ? l.out : `code ${l.code}, ${lastLines(l.out, 3)}`}`
     };
   return { ref: verifyOutputs(path.join(dirs.ls, 'out'), id, parts.outputNames) };
 }
@@ -578,21 +583,23 @@ export async function verifyReference(o, parts, dirs, input, mode, id, timeout) 
 async function verifyPipelines(o) {
   if (!o._.length)
     fail(
-      'aucun pipeline à comparer. Exemple : passerelle verify pipelines pipelines/web.conf --sample echantillon.ndjson --logstash-bin /usr/share/logstash/bin/logstash'
+      fr`aucun pipeline à comparer. Exemple : passerelle verify pipelines pipelines/web.conf --sample echantillon.ndjson --logstash-bin /usr/share/logstash/bin/logstash`
     );
   if (!o.sample)
-    fail('--sample FICHIER est nécessaire : les événements d’entrée, un par ligne (un export du topic Kafka d’entrée)');
-  if (!fs.existsSync(o.sample)) fail(`échantillon introuvable : ${o.sample}`);
+    fail(
+      fr`--sample FICHIER est nécessaire : les événements d’entrée, un par ligne (un export du topic Kafka d’entrée)`
+    );
+  if (!fs.existsSync(o.sample)) fail(fr`échantillon introuvable : ${o.sample}`);
   const mode = o.ecs || 'v8';
-  if (!EQ_ECS_MODES.includes(mode)) fail(`--ecs attend ${EQ_ECS_MODES.join(' ou ')}, pas « ${mode} »`);
+  if (!EQ_ECS_MODES.includes(mode)) fail(fr`--ecs attend ${EQ_ECS_MODES.join(fr` ou `)}, pas « ${mode} »`);
   if (!o['logstash-bin'] && !o.reference)
     fail(
-      'la référence manque : --logstash-bin (le Logstash du client rejoue l’échantillon) ou --reference (les événements que son pipeline a produits)'
+      fr`la référence manque : --logstash-bin (le Logstash du client rejoue l’échantillon) ou --reference (les événements que son pipeline a produits)`
     );
   const cfg0 = loadCfgOrFail(o);
   const cfg = mergeConfig(cfg0, { vector: { ecs_compatibility: mode } });
   const files = collect(o._, /\.(conf|cfg|logstash)$/i);
-  if (!files.length) fail('aucun fichier .conf trouvé');
+  if (!files.length) fail(fr`aucun fichier .conf trouvé`);
   const vectorBin = o['vector-bin'] || process.env.PASSERELLE_VECTOR_BIN || 'vector';
   const sample = fs
     .readFileSync(o.sample, 'utf8')
@@ -612,7 +619,7 @@ async function verifyPipelines(o) {
       items.push(item);
       const finish = (state, reason, extra) => {
         Object.assign(item, { state, reason: reason || '', elapsed_ms: Date.now() - t0 }, extra || {});
-        process.stderr.write(`${VERIFY_MARK[state]} ${EQ_STATES[state]} : ${title}${reason ? ` — ${reason}` : ''}\n`);
+        process.stderr.write(fr`${VERIFY_MARK[state]} ${EQ_STATES[state]} : ${title}${reason ? ` — ${reason}` : ''}\n`);
       };
       const parts = eqPipelineParts(fs.readFileSync(file, 'utf8'));
       if (parts.error) {
@@ -629,7 +636,7 @@ async function verifyPipelines(o) {
       // Vector : la configuration que produit Passerelle pour le pipeline réduit à ses filtres, sans retouche
       const t = translateLogstash(eqVectorSource(parts, path.join(dirs.vec, 'out'), id), cfg);
       if (t.error || t.empty) {
-        finish('error', `traduction impossible : ${t.error || 'résultat vide'}`, {
+        finish('error', fr`traduction impossible : ${t.error || fr`résultat vide`}`, {
           translation: { verdict: 'unrecognized' }
         });
         continue;
@@ -655,17 +662,17 @@ async function verifyPipelines(o) {
       const vec = verifyOutputs(path.join(dirs.vec, 'out'), id, parts.outputNames);
       // Une minute de marge de part et d’autre : l’horodatage d’ingestion tombe pendant l’exécution
       const cmp = eqComparePipelineOutputs(ref, vec, parts.outputNames, [now - 60000, Date.now() + 60000], {
-        labels: { ref: o.reference ? 'référence' : 'Logstash', vec: 'Vector' }
+        labels: { ref: o.reference ? fr`référence` : 'Logstash', vec: 'Vector' }
       });
       const shown = verifyDiffs(cmp.diffs, cfg, o);
       if (!cmp.events && !Object.values(vec).some(l => l.length))
         finish(
           'inconclusive',
-          'aucun événement en sortie : l’échantillon est vide ou entièrement écarté par le pipeline',
+          fr`aucun événement en sortie : l’échantillon est vide ou entièrement écarté par le pipeline`,
           { translation, docs: 0 }
         );
       else if (cmp.diffs.length)
-        finish('different', `${cmp.events - cmp.identical} événement(s) sur ${cmp.events} diffèrent`, {
+        finish('different', fr`${cmp.events - cmp.identical} événement(s) sur ${cmp.events} diffèrent`, {
           translation,
           docs: cmp.events,
           diffs: shown
@@ -674,7 +681,7 @@ async function verifyPipelines(o) {
     }
   } finally {
     if (!o.keep) fs.rmSync(work, { recursive: true, force: true });
-    else process.stderr.write(`fichiers de travail conservés : ${work}\n`);
+    else process.stderr.write(fr`fichiers de travail conservés : ${work}\n`);
   }
   const rep = {
     kind: 'pipelines',
@@ -684,14 +691,14 @@ async function verifyPipelines(o) {
       window: null,
       engines: {
         Référence: o.reference
-          ? `événements déjà produits (${path.basename(o.reference)})`
-          : `Logstash ${path.basename(o['logstash-bin'])}, ecs_compatibility ${mode}`,
+          ? fr`événements déjà produits (${path.basename(o.reference)})`
+          : fr`Logstash ${path.basename(o['logstash-bin'])}, ecs_compatibility ${mode}`,
         Vector: `${vectorBin}, ecs_compatibility ${mode}`
       },
-      sample: `${sample.length} événement${sample.length > 1 ? 's' : ''} (${path.basename(o.sample)})`,
+      sample: fr`${sample.length} événement${sample.length > 1 ? 's' : ''} (${path.basename(o.sample)})`,
       notes: [...notes].concat(
         sample.length < 100
-          ? ['Un échantillon de moins de 100 événements ne dit rien des cas rares : élargissez-le avant de conclure.']
+          ? [fr`Un échantillon de moins de 100 événements ne dit rien des cas rares : élargissez-le avant de conclure.`]
           : []
       )
     },
@@ -709,5 +716,5 @@ export function verifyCommand(o) {
   if (sub === 'queries') return verifyQueries(o).catch(e => fail(e.message));
   if (sub === 'pipelines') return verifyPipelines(o).catch(e => fail(e.message));
   if (sub === 'dashboards') return verifyDashboards(o, { esClient, clickhouseReader }).catch(e => fail(e.message));
-  return fail(`sous-commande inconnue : verify ${sub || ''}`.trim() + ' (queries, dashboards ou pipelines)');
+  return fail(fr`sous-commande inconnue : verify ${sub || ''}`.trim() + fr` (queries, dashboards ou pipelines)`);
 }

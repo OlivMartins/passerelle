@@ -1,0 +1,107 @@
+# Passerelle configuration — to version with your pipelines (infrastructure as code)
+# Secrets stay environment variables ${…}, resolved at deployment.
+
+version: 1
+clickhouse:
+  endpoint: https://clickhouse.internal:8443
+  database: logs
+  user: '${CLICKHOUSE_USER}'
+  password: '${CLICKHOUSE_PASSWORD}'
+  # Write account of the Vector output (vector.elasticsearch_output: clickhouse), separate from the validation account
+  # sink_user: '${CLICKHOUSE_SINK_USER}'
+  # sink_password: '${CLICKHOUSE_SINK_PASSWORD}'
+  cluster: ''
+  default_table: logs.events
+  time_field: timestamp
+  timezone: ''                        # UTC if the server and the date columns are in UTC: the SQL then no longer needs to state the time zone
+  text_fields: [message, error.message]
+  index_mapping:
+    'logs-*': logs.events
+    'nginx-*': logs.nginx_access
+    'metrics-*': metrics.samples
+  field_mapping:
+    '@timestamp': timestamp
+  # Types of the columns of the target table, to translate optional (Nullable), multivalued (Array)
+  # and integer fields faithfully. To produce them:
+  #   SELECT concat('    ', name, ': ', type) FROM system.columns WHERE database = 'logs' AND table = 'events' FORMAT TSVRaw
+  columns: {}
+  empty_as_missing: false             # true: in a String column that is not Nullable, the empty string stands for a missing field
+  composite_mode: page                # stream: a composite aggregation becomes a single query, without paging, read as a stream
+  text_match: tokens                  # strict: each searched word is checked with a regular expression, for the exact splitting of Elasticsearch
+  lists:
+    threshold: 0                      # beyond this number of values, a list (terms, should…) leaves the SQL for a table; 0: never
+    table: ''                         # table of the lists; empty: passerelle_lists in the database
+    names: {}                         # fingerprint of a list → readable name
+kafka:
+  bootstrap_servers: ''
+  security_protocol: ''
+  sasl_mechanism: SCRAM-SHA-512
+  username: '${KAFKA_USERNAME}'
+  password: '${KAFKA_PASSWORD}'
+  ca_file: /etc/vector/certs/ca.pem
+  consumer_group: ''
+  input_topics: []
+  output_topic: ''
+vector:
+  format: yaml
+  log_namespace: true
+  logstash_compat: true
+  acknowledgements: true
+  shadow_mode: false
+  ecs_compatibility: v8               # like Logstash 8 and later; disabled for pipelines written before ECS. A setting of the pipeline wins
+# Equivalence on your data (passerelle verify): the Elasticsearch to query, read-only
+# elasticsearch:
+#   endpoint: https://elasticsearch.internal:9200
+#   user: '${ES_USER}'
+#   password: '${ES_PASSWORD}'
+#   api_key: '${ES_API_KEY}'          # wins over user and password
+# verify:
+#   time_field: ''                    # date field on the Elasticsearch side; empty: the one that field_mapping sends to the time column
+#   window: { length: 1h, lag: 10m }  # 1 h ending 10 minutes before the start
+#   tolerance: 1e-9
+#   examples: 3
+#   timeout: 60
+# AI help: a language model proposes what the engine could not translate (docs/AI-HELP.en.md). By default, a remote service
+# reached over https with a token; http:// and an optional token only on the loopback (local model, tests).
+# ai_help:
+#   enabled: false
+#   endpoint: https://llm.internal.example/v1
+#   api: openai                       # openai (vLLM, llama.cpp, LM Studio, LiteLLM, providers) | ollama
+#   model: qwen3-coder-30b
+#   model_token: '${PASSERELLE_MODEL_TOKEN}'   # never in clear text; or model_token_file (Docker secret, systemd LoadCredential)
+#   # model_token_file: ${CREDENTIALS_DIRECTORY}/model_token   # with /usr/local/share/doc/passerelle/ai-help.conf
+#   # cache_dir: ${CACHE_DIRECTORY}
+#   tls: { ca_file: /etc/passerelle/llm-ca.pem }
+#   context: 32768
+#   timeout: 120
+#   tokens_per_day: 0                 # 0: no limit
+#   data: { literals: mask }          # values of the queries masked when sent, restored after the checks
+#   accepted_dir: /etc/passerelle/ai-help   # accepted proposals, replayed without a model on each translation
+# Help with the cases "to rework" (passerelle assist): a local model, optional, contacted only with --local-model.
+# Section replaced by ai_help (read until 2.0, with a warning):
+# assist:
+#   model:
+#     endpoint: http://127.0.0.1:11434  # only the loopback is allowed (127.0.0.1, ::1, localhost), over http
+#     api: ollama                       # or openai: a local server compatible with /v1/chat/completions
+#     model: ''
+#     timeout: 300                      # seconds, per request
+#     max_attempts: 2                   # attempts per case
+# Operation of the service (passerelle serve): scoped tokens, identity of the reverse proxy, audit, metrics, traces
+# server:
+#   tokens:                           # in addition to PASSERELLE_TOKEN, which keeps every scope (name "principal")
+#     - name: ci                      # the name appears in the log, the audit and the metrics; never the value
+#       token: '${PASSERELLE_TOKEN_CI}'
+#       scopes: [translate, validate] # translate: translations, inventory, schema, /v1/config; validate: validations; metrics: /metrics
+#     - name: prometheus
+#       token: '${PASSERELLE_TOKEN_PROMETHEUS}'
+#       scopes: [metrics]
+#   trusted_proxies: [127.0.0.1]      # addresses or CIDR networks of the reverse proxy; only they set the identity, the client address and X-Request-Id
+#   identity_header: X-Forwarded-User # the user authenticated by the proxy (SSO), carried over to the log and the audit
+#   metrics: true                     # false: /metrics does not exist
+#   audit_log: /var/log/passerelle/audit.jsonl   # empty: the audit goes through the log of the service (msg "audit")
+#   tracing:
+#     endpoint: http://collector:4318/v1/traces   # OTLP/HTTP as JSON; empty: no traces
+#     headers:
+#       authorization: 'Bearer ${OTEL_AUTHORIZATION}'
+#     sample_ratio: 1                 # 0 to 1; a caller that decided to sample (traceparent) is followed
+#     service_name: passerelle
