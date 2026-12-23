@@ -626,6 +626,24 @@ await p.waitForTimeout(600);
   );
   await p2.close();
 }
+// L’essai en ligne (GitHub Pages) : la même page, servie en https sans service derrière. Elle ne demande rien à personne
+{
+  const po = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  po.on('pageerror', e => errs.push(`pageerror ${e.message}`));
+  const asked = [];
+  po.on('request', r => asked.push(r.url()));
+  const URL_ = 'https://essai.test/passerelle/';
+  await po.route(URL_, r => r.fulfill({ contentType: 'text/html; charset=utf-8', body: readFileSync(page_, 'utf8') }));
+  await po.goto(URL_);
+  await po.click('[data-act="home-example"]');
+  await po.waitForTimeout(500);
+  for (const v of ['dsl', 'kibana', 'logs', 'ingest', 'tools', 'config']) {
+    await po.click(`.nav-item[data-view="${v}"]`);
+    await po.waitForTimeout(150);
+  }
+  check(asked.length === 1, 'page en ligne : aucune requête après son propre chargement', asked.slice(1).join(' '));
+  await po.close();
+}
 // Accueil : une barre de recherche. Une demande, un contenu collé ou un fichier déposé mènent à la bonne section
 {
   const ph = await browser.newPage({ viewport: { width: 1400, height: 900 } });
@@ -657,6 +675,22 @@ await p.waitForTimeout(600);
     );
     check(words <= 30, 'accueil : peu de mots à lire (30 au plus, hors propositions)', String(words));
     await ph.keyboard.press('Escape');
+  }
+  // Pas de fichier sous la main : un lot d’exemple en un clic, qui ne laisse ni schéma ni question à la fermeture
+  {
+    await ph.click('[data-act="home-example"]');
+    await ph.waitForTimeout(700);
+    const title = await ph.locator('[data-role="lot-title"]').innerText();
+    const verdicts = await ph.locator('#view-lot tr .badge, #view-lot tr [class*="verdict"]').count();
+    const asks = await ph.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    const schema = await ph.locator('[data-act="lot-schema-off"]').isVisible();
+    check(
+      (await shown()) === 'lot' && title === 'Lot « exemple » : 5 fichiers' && verdicts >= 5 && !asks && !schema,
+      'accueil : « Voir un exemple » ouvre un lot de cinq fichiers, sans schéma appliqué ni question à la fermeture',
+      `${await shown()} ${title} verdicts:${verdicts} question:${asks} schéma:${schema}`
+    );
+    await ph.click('.brand');
+    await ph.waitForTimeout(150);
   }
   // « Je veux traduire mon Dashboard kibana en requête SQL » : la phrase de Kibana d’abord, onglet SQL, puis Entrée
   await ask('Je veux traduire mon Dashboard kibana en requête SQL');

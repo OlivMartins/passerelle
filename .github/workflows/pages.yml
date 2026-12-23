@@ -1,0 +1,60 @@
+# L'essai en ligne : https://olivmartins.github.io/passerelle/
+# La page publiée est celle de la dernière release, octet pour octet : téléchargée, sa provenance vérifiée, puis servie.
+# Se déclenche après chaque release, ou à la main (onglet Actions > Pages > Run workflow).
+# Une fois pour toutes, dans les réglages du dépôt : Settings > Pages > Source : « GitHub Actions ».
+name: Pages
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un seul déploiement à la fois ; celui qui a commencé se termine
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  page:
+    name: Page de la dernière release
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Pages est-il activé ?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/pages" --silent 2>/dev/null; then
+            echo "::error::GitHub Pages n'est pas activé. Settings > Pages > Source : « GitHub Actions », puis relancez ce workflow."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prendre la page de la release et vérifier sa provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir site
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern passerelle.html --output site/index.html
+          gh attestation verify site/index.html --repo "$GITHUB_REPOSITORY"
+          # Image montrée par les réseaux et les messageries quand on partage le lien
+          cp docs/assets/apercu.png site/
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

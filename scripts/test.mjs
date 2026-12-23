@@ -986,7 +986,7 @@ check(
   'fuseau : explicite par défaut, omis avec timezone: UTC'
 );
 // Le README et le guide montrent la sortie réelle du moteur : le SQL suit la requête du premier exemple
-for (const file of ['README.md', 'docs/GUIDE.md']) {
+for (const file of ['README.md', 'README.en.md', 'docs/GUIDE.md']) {
   const text = rd(file);
   const out = E.translateDSL(text.match(/```json\n([\s\S]*?)```/)[1], E.DEFAULT_CONFIG, { index: 'logs-*' });
   check(
@@ -996,7 +996,7 @@ for (const file of ['README.md', 'docs/GUIDE.md']) {
 }
 // Un lien de la documentation vers un fichier du dépôt, ou vers une section, mène quelque part
 {
-  const pages = ['README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/README.md'].concat(
+  const pages = ['README.md', 'README.en.md', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/README.md'].concat(
     readdirSync(join(ROOT, 'docs'))
       .filter(f => f.endsWith('.md'))
       .map(f => `docs/${f}`)

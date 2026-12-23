@@ -17,6 +17,14 @@
   <img src="https://img.shields.io/badge/test%C3%A9%20avec-Vector%200.59-53636B?style=flat-square&labelColor=1B2A33" alt="Testé avec Vector 0.59">
 </p>
 
+<p align="center">
+  <a href="https://olivmartins.github.io/passerelle/"><b>Essayer en ligne</b></a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="#démarrer"><b>Installer</b></a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="README.en.md"><b>English</b></a>
+</p>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.gif">
   <img src="docs/assets/demo-light.gif" width="100%" alt="Démonstration : les fichiers d’une migration déposés d’un coup reçoivent chacun un verdict ; une requête devient du SQL ClickHouse, un journal Java un pipeline VRL, un pipeline Logstash une topologie Vector, et un export Kibana montre le SQL de chaque panneau">
@@ -24,7 +32,9 @@
 
 ## Démarrer
 
-**Sans rien installer.** Téléchargez [`passerelle.html`](https://github.com/OlivMartins/passerelle/releases/latest/download/passerelle.html), ouvrez-le dans votre navigateur et déposez vos fichiers, ou un dossier entier. Tout fonctionne hors ligne : rien ne quitte votre poste.
+**Sans rien installer.** Ouvrez [olivmartins.github.io/passerelle](https://olivmartins.github.io/passerelle/) et déposez vos fichiers, ou un dossier entier. Pas de fichier sous la main ? « Voir un exemple ». Tout est traduit dans votre navigateur : vos fichiers ne sont envoyés nulle part.
+
+La même page se [télécharge](https://github.com/OlivMartins/passerelle/releases/latest/download/passerelle.html) et s’ouvre hors ligne.
 
 **Sur un serveur Linux x86_64**, pour l’API, la ligne de commande et l’interface partagée :
 
