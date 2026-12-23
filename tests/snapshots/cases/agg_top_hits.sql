@@ -18,11 +18,20 @@ WITH
         GROUP BY svc
         ORDER BY count() DESC, svc ASC
         LIMIT 3
+    ),
+    lignes_derniers AS (
+        SELECT
+            service AS svc,
+            timestamp
+        FROM logs.events
+        WHERE service IN (SELECT svc FROM top_svc)
+        ORDER BY svc, timestamp DESC
+        LIMIT 2 BY svc
     )
 SELECT
     service AS svc,
     *
 FROM logs.events
-WHERE service IN (SELECT svc FROM top_svc)
+WHERE (service, timestamp) IN (SELECT * FROM lignes_derniers)
 ORDER BY svc, timestamp DESC
 LIMIT 2 BY svc;

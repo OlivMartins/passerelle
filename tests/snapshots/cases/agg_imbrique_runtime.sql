@@ -54,12 +54,22 @@ WITH
         GROUP BY svc, h
         ORDER BY count() DESC, h ASC
         LIMIT 3 BY svc
+    ),
+    lignes_derniers AS (
+        SELECT
+            service AS svc,
+            hote AS h,
+            timestamp
+        FROM base
+        WHERE (service, hote) IN (SELECT svc, h FROM top_h)
+        ORDER BY svc, h, timestamp DESC
+        LIMIT 1 BY svc, h
     )
 SELECT
     service AS svc,
     hote AS h,
     *
 FROM base
-WHERE (service, hote) IN (SELECT svc, h FROM top_h)
+WHERE (service, hote, timestamp) IN (SELECT * FROM lignes_derniers)
 ORDER BY svc, h, timestamp DESC
 LIMIT 1 BY svc, h;

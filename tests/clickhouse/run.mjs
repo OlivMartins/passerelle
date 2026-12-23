@@ -456,6 +456,67 @@ const fresh = name => {
   );
 }
 
+/* ---------- Lectures : ce que chaque requête lit de la table ---------- */
+// Un terms imbriqué lit la table une fois par niveau : la forme à une seule lecture, qui agrège d’emblée au grain le plus
+// fin, a été mesurée plus lente (jusqu’à six fois) ou à court de mémoire dès que les groupes sont nombreux. top_hits ne
+// lit les colonnes lourdes que pour les lignes qu’il rend.
+{
+  const dir = fresh('lectures');
+  const ROWS = 400000;
+  clickhouse(
+    dir,
+    `CREATE DATABASE IF NOT EXISTS logs; CREATE TABLE logs.events (timestamp DateTime64(3, 'UTC'), service LowCardinality(String), host LowCardinality(String), message String) ENGINE = MergeTree ORDER BY timestamp;
+INSERT INTO logs.events SELECT toDateTime64('2026-10-01 00:00:00', 3, 'UTC') + number / 10, 's' || toString(cityHash64(number) % 10), 'h' || toString(cityHash64(number, 1) % 50), repeat(hex(cityHash64(number, 2)), 20) FROM numbers(${ROWS});`
+  );
+  const cfg = E.mergeConfig(E.DEFAULT_CONFIG, {
+    clickhouse: {
+      columns: {
+        timestamp: "DateTime64(3, 'UTC')",
+        service: 'LowCardinality(String)',
+        host: 'LowCardinality(String)',
+        message: 'String'
+      }
+    }
+  });
+  // Lignes et octets lus, donnés par ClickHouse avec le résultat (FORMAT JSON)
+  const lu = sql =>
+    JSON.parse(
+      execFileSync(CH_BIN, CH_PRE.concat(['--path', dir, '--output-format', 'JSON']), {
+        encoding: 'utf8',
+        input: sql,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        timeout: 120000
+      })
+    ).statistics;
+  const terms = (field, size, aggs) => ({ terms: { field, size }, ...(aggs ? { aggs } : {}) });
+  const cases = [
+    ['terms', { a: terms('service', 3) }, 1],
+    ['terms à deux niveaux', { a: terms('service', 3, { b: terms('host', 2) }) }, 2],
+    [
+      'histogramme sous un terms',
+      { a: terms('service', 3, { b: { date_histogram: { field: '@timestamp', calendar_interval: 'hour' } } }) },
+      2
+    ],
+    ['top_hits', { a: terms('service', 3, { b: { top_hits: { size: 2, sort: [{ '@timestamp': 'desc' }] } } }) }, 2]
+  ];
+  for (const [label, aggs, reads] of cases) {
+    const t = E.translateDSL(JSON.stringify({ size: 0, aggs }), cfg, { index: 'logs-x' });
+    const sql = t.statements.at(-1).sql.replace(/;\s*$/, '');
+    const s = lu(sql);
+    const times = s.rows_read / ROWS;
+    check(times < reads + 0.2, `lectures, ${label} : la table au plus ${reads} fois`, `${times.toFixed(2)} fois`);
+    if (label !== 'top_hits') continue;
+    const all = lu(
+      "SELECT max(timestamp), max(host), max(message) FROM logs.events WHERE service IN ('s0', 's1', 's2')"
+    ).bytes_read;
+    check(
+      s.bytes_read < all / 4,
+      `lectures, ${label} : les colonnes lourdes ne sont lues que pour les lignes rendues`,
+      `${Math.round(s.bytes_read / 1e6)} Mo, contre ${Math.round(all / 1e6)} Mo pour toutes les lignes de trois groupes`
+    );
+  }
+}
+
 rmSync(WORK, { recursive: true, force: true });
 process.stdout.write(
   failures ? `\n${failures} échec(s)\n` : '\nTout s’exécute sur ClickHouse, et chaque valeur contrôlée est juste.\n'

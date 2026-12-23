@@ -336,7 +336,7 @@ FROM
         sum(event.duration) AS m1_sum,
         varPopOrNull(event.duration) AS m1_variance,
         stddevPopOrNull(event.duration) AS m1_std_deviation,
-        sumOrNull(event.duration * event.duration) AS m1_sum_of_squares
+        sumOrNull(pow(event.duration, 2)) AS m1_sum_of_squares
     FROM logs.web
     WHERE $__timeFilter_ms(timestamp)
     GROUP BY time

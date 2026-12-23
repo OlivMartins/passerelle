@@ -1,6 +1,7 @@
 /* Passerelle — moteur partie 5 : ingest pipelines Elasticsearch → VRL */
 import {
   dissectRegex,
+  escRe,
   isObj,
   makeNotes,
   oneLine,
@@ -2099,6 +2100,28 @@ Object.assign(IngestGen.prototype, {
     const B = simple(b);
     return `if is_integer(${A}) && is_integer(${B}) { int!(${A}) ${op} int!(${B}) } else if (is_integer(${A}) || is_float(${A})) && (is_integer(${B}) || is_float(${B})) { to_float!(${A}) ${op} to_float!(${B}) } else { ${other} }`;
   },
+  /*
+   * Division de Java : entre deux entiers, un entier tronqué vers zéro ; sinon un nombre décimal. VRL n’a que la division
+   * décimale : le reste est retiré avant, pour qu’un grand entier (des nanosecondes) ne soit pas arrondi au voisin.
+   * Un diviseur nul, que Java refuse entre entiers, donne null.
+   */
+  plDiv(a, b, literal) {
+    const A = this.plTmp(a.c).c;
+    if (literal) {
+      const L = b.c;
+      const whole = `to_int(round((int!(${A}) - mod(int!(${A}), ${L})) / ${L}))`;
+      return this.plTmp(
+        b.t === 'int'
+          ? `if is_integer(${A}) { ${whole} } else if is_float(${A}) { to_float!(${A}) / ${L} } else { null }`
+          : `if is_integer(${A}) || is_float(${A}) { to_float!(${A}) / ${L} } else { null }`
+      );
+    }
+    const B = this.plTmp(b.c).c;
+    const whole = `to_int(round((int!(${A}) - (mod(int!(${A}), int!(${B})) ?? 0)) / int!(${B}) ?? 0.0))`;
+    return this.plTmp(
+      `if is_integer(${A}) && is_integer(${B}) { if int!(${B}) == 0 { null } else { ${whole} } } else if (is_integer(${A}) || is_float(${A})) && (is_integer(${B}) || is_float(${B})) { (to_float!(${A}) / to_float!(${B})) ?? null } else { null }`
+    );
+  },
   // Conversion d’une valeur de type inconnu en entier ou en flottant (null si impossible), sans fusion d’erreur
   plCast(kind, a) {
     const X = /^[\w]+$/.test(a.c) ? a.c : this.plTmp(a.c).c;
@@ -2402,7 +2425,7 @@ Object.assign(IngestGen.prototype, {
     }
     if (['-', '*'].includes(op) && !known) return this.plTmp(this.plNum(op, a, b));
     if (['-', '*', '/', '%'].includes(op)) {
-      if (op === '/') env.division = true;
+      if (op === '/') return this.plDiv(a, b, e.r.k === 'num' && Number(e.r.v) !== 0);
       // VRL n’a pas d’opérateur % : le reste est la fonction mod()
       if (op === '%') {
         // Entiers connus et diviseur littéral non nul : mod() ne peut pas échouer, une fusion d’erreur serait refusée (E651)
@@ -2414,9 +2437,7 @@ Object.assign(IngestGen.prototype, {
           `if is_integer(${A}) && is_integer(${B}) && int!(${B}) != 0 { mod(int!(${A}), int!(${B})) ?? null } else if (is_integer(${A}) || is_float(${A})) && (is_integer(${B}) || is_float(${B})) { mod(to_float!(${A}), to_float!(${B})) ?? null } else { null }`
         );
       }
-      return known && op !== '/'
-        ? { c: `(${a.c} ${op} ${b.c})`, t: a.t === 'int' && b.t === 'int' ? 'int' : 'num' }
-        : { c: `((${a.c} ${op} ${b.c}) ?? null)`, t: 'any' };
+      return { c: `(${a.c} ${op} ${b.c})`, t: a.t === 'int' && b.t === 'int' ? 'int' : 'num' };
     }
     throw new Error(fr`opérateur « ${op} » non pris en charge`);
   },
@@ -4474,11 +4495,6 @@ Object.assign(IngestGen.prototype, {
         fr`Painless : comparaisons`,
         fr`Une comparaison <, >, <= ou >= entre valeurs qui ne sont pas des nombres fait échouer Painless ; la traduction la tient pour fausse.`
       );
-    if (env.division)
-      this.approx(
-        fr`Painless : division`,
-        fr`Une division entre deux entiers donne un entier en Painless, un nombre décimal en VRL.`
-      );
   },
   dispatch(type, o, label, okVar, failVar) {
     const fn = this[`p_${type}`];
@@ -5140,7 +5156,14 @@ Object.assign(IngestGen.prototype, {
     this.emit(`s = if v == null { null } else { ${jstrOf('v')} }`);
     this.emit('ts = null');
     this.open('if s != null');
-    for (const f of formats) {
+    // Formats nommés d’Elasticsearch qui disent la même chose que les noms du processeur
+    const NAMED = [
+      [/^(iso8601|(strict_)?date(_optional)?_time(_nanos)?|(strict_)?date(_optional_time)?)$/, 'ISO8601'],
+      [/^epoch_second$/, 'UNIX'],
+      [/^epoch_millis$/, 'UNIX_MS']
+    ];
+    for (const f0 of formats) {
+      const f = (NAMED.find(([re]) => re.test(f0)) || [])[1] || f0;
       this.open('if ts == null');
       if (f === 'ISO8601') {
         // Contrairement à Logstash, Elasticsearch n’accepte pas une espace à la place du T
@@ -5168,8 +5191,12 @@ Object.assign(IngestGen.prototype, {
         const pat = f.replace(/^8/, '');
         // java.time : ZZ et ZZZ valent Z, ZZZZZ vaut XXX ; seuls X, XX et XXX lisent « Z »
         const offsets = pat.replace(/Z{5}/g, 'XXX').replace(/Z{2,3}(?!Z)/g, 'Z');
-        const sf = joda2strf(offsets);
+        let sf = joda2strf(offsets);
         const zulu = /X/.test(offsets.replace(/'[^']*'/g, ''));
+        // Elasticsearch ne vérifie pas que le jour de la semaine va avec la date ; parse_timestamp refuserait la date
+        const day = /^%[aA]/.test(sf);
+        const text = day ? `replace(string!(s), r'^[A-Za-z]+', "")` : 'string!(s)';
+        if (day) sf = sf.slice(2);
         const odd = dateLetters(offsets);
         if (odd.length)
           this.approx(
@@ -5180,14 +5207,14 @@ Object.assign(IngestGen.prototype, {
         if (!/%[Yy]/.test(sf)) {
           // Sans année : l’année en cours (UTC), sans correction autour du 1er janvier
           this.emit(
-            `ts = parse_timestamp(${dateArgs('format_timestamp!(now(), format: "%Y", timezone: "UTC") + " " + string!(s)', '%Y ' + sf, zulu)}, timezone: ${tz}) ?? null`
+            `ts = parse_timestamp(${dateArgs(`format_timestamp!(now(), format: "%Y", timezone: "UTC") + " " + ${text}`, '%Y ' + sf, zulu)}, timezone: ${tz}) ?? null`
           );
           this.note(
             'info',
             fr`Date sans année`,
             fr`Le format « ${f} » n’a pas d’année : comme Elasticsearch, la traduction prend l’année en cours.`
           );
-        } else this.emit(`ts = parse_timestamp(${dateArgs('string!(s)', sf, zulu)}, timezone: ${tz}) ?? null`);
+        } else this.emit(`ts = parse_timestamp(${dateArgs(text, sf, zulu)}, timezone: ${tz}) ?? null`);
       }
       this.close();
     }
@@ -5720,7 +5747,8 @@ Object.assign(IngestGen.prototype, {
     const r = this.field(o, label);
     if (!r) return;
     const pre = o.target_field ? `${o.target_field}.` : '';
-    const ignore = this.bool(o.ignore_missing, false);
+    // Vrai par défaut, contrairement aux autres processeurs
+    const ignore = this.bool(o.ignore_missing, true);
     this.read(r, 'v', ignore);
     this.open('if fail == null');
     this.emit('d = if is_string(v) { string!(v) } else { "" }');
@@ -5730,8 +5758,9 @@ Object.assign(IngestGen.prototype, {
     this.close('} else {');
     this.ind++;
     this.set(this.ref(`${pre}domain`), 'd');
-    this.set(this.ref(`${pre}registered_domain`), 'e.etld_plus');
-    this.set(this.ref(`${pre}top_level_domain`), 'e.etld');
+    // Elasticsearch rend ces deux parties en minuscules
+    this.set(this.ref(`${pre}registered_domain`), 'downcase(string!(e.etld_plus))');
+    this.set(this.ref(`${pre}top_level_domain`), 'downcase(string!(e.etld))');
     this.emit(
       'sub = if ends_with(d, "." + string!(e.etld_plus)) { slice!(d, 0, strlen(d) - strlen(string!(e.etld_plus)) - 1) } else { "" }'
     );
@@ -5804,6 +5833,11 @@ Object.assign(IngestGen.prototype, {
     this.emit('out.name = if ua.browser.family == null { "Other" } else { ua.browser.family }');
     this.emit('vs = filter(ver) -> |_i, x| { x != null }');
     this.emit('if length(vs) > 0 { out.version = join!(vs, ".") }');
+    // Quatrième nombre d’une version (84.0.4147.89) : uap-core le lit, VRL ne le donne que dans la version entière
+    this.emit('full = parse_regex(string(ua.browser.version) ?? "", r\'^(?P<v>\\d+\\.\\d+\\.\\d+\\.\\d+)\') ?? null');
+    this.emit(
+      'if full != null && length(vs) == 3 && starts_with(string!(full.v), join!(vs, ".") + ".") { out.version = full.v }'
+    );
     this.emit('if ua.os.family != null { out.os.name = ua.os.family }');
     this.emit('ov = filter([ua.os.major, ua.os.minor, ua.os.patch]) -> |_i, x| { x != null }');
     this.emit(
@@ -5936,7 +5970,16 @@ Object.assign(IngestGen.prototype, {
     this.failCast('v', r.path, 'java.lang.String');
     this.close('} else {');
     this.ind++;
-    this.emit(`row, err = parse_csv(string!(v), delimiter: ${vq(sep)})`);
+    // Elasticsearch lit une cellule entre guillemets précédée d’espaces ; parse_csv garderait les guillemets dans la valeur
+    if (/\s/.test(sep)) this.emit('line = string!(v)');
+    else {
+      const quoted = '"(?:[^"]|"")*"';
+      const gap = `${escRe(sep)}[ \\t]+`;
+      this.emit(
+        `line = replace_with(string!(v), ${vraw(`${quoted}|${gap}${quoted}`, 'r')}) -> |m| { replace(m.string, ${vraw(`^${gap}`, 'r')}, ${vq(sep)}) }`
+      );
+    }
+    this.emit(`row, err = parse_csv(line, delimiter: ${vq(sep)})`);
     this.open('if err != null');
     this.emit('fail = "Unmatched quote"');
     this.close('} else {');

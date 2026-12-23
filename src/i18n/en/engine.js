@@ -690,6 +690,8 @@ export default catalogue({
     'A global aggregation can only be defined at the top level of the aggregations.',
   'Top hits {0} › {1}': 'Top hits {0} › {1}',
   'top_hits « {0} » → LIMIT n BY': 'top_hits “{0}” → LIMIT n BY',
+  'LIMIT n BY renvoie les n meilleurs documents de chaque groupe. Une première lecture, limitée aux colonnes de regroupement et de tri, choisit les lignes ; les autres colonnes ne sont lues que pour elles. Les groupes sortent par clé : leur classement est celui de la requête du regroupement.':
+    'LIMIT n BY returns the n best documents of each group. A first read, limited to the grouping and sorting columns, chooses the rows; the other columns are only read for those. Groups come out by key: their ranking is the one of the grouping query.',
   'LIMIT n BY renvoie les n meilleurs documents de chaque groupe. Les groupes sortent par clé : leur classement est celui de la requête du regroupement.':
     'LIMIT n BY returns the n best documents of each group. Groups come out by key: their ranking is the one of the grouping query.',
   'buckets_path « {0} » ne mène pas à un regroupement traduit du premier niveau.':
@@ -778,8 +780,8 @@ export default catalogue({
   '{0} : si le nombre de valeurs distinctes reste sous ~10 000, le type LowCardinality(String) accélère nettement GROUP BY et réduit le stockage.':
     '{0}: if the number of distinct values stays under ~10,000, the LowCardinality(String) type speeds up GROUP BY noticeably and reduces storage.',
   'Top N imbriqués': 'Nested top N',
-  'Les terms imbriqués d’Elasticsearch (top N par parent) sont reproduits en deux temps : une CTE top_<nom> retient les N premiers groupes du parent, puis la requête principale s’y limite, avec des comptes exacts là où Elasticsearch les estime par shard. Le filtre commun est nommé une fois (CTE base). ordre_<nom> garde le rang des groupes du parent quand il ne se lit pas dans la ligne. ClickHouse recopie une CTE à chaque emploi : la table est lue une fois par CTE top_ et une fois par la requête principale.':
-    'Elasticsearch’s nested terms (top N per parent) are reproduced in two steps: a CTE top_<name> keeps the first N groups of the parent, then the main query is limited to them, with exact counts where Elasticsearch estimates them per shard. The common filter is named once (CTE base). ordre_<name> keeps the rank of the parent’s groups when it cannot be read from the row. ClickHouse copies a CTE each time it is used: the table is read once per top_ CTE and once by the main query.',
+  'Les terms imbriqués d’Elasticsearch (top N par parent) sont reproduits en deux temps : une CTE top_<nom> retient les N premiers groupes du parent, puis la requête principale s’y limite, avec des comptes exacts là où Elasticsearch les estime par shard. Le filtre commun est nommé une fois (CTE base). ordre_<nom> garde le rang des groupes du parent quand il ne se lit pas dans la ligne. ClickHouse recopie une CTE à chaque emploi : la table est lue une fois par CTE top_ et une fois par la requête principale. Une lecture unique demanderait d’agréger d’emblée tous les groupes : plus lent, et bien plus gourmand en mémoire dès qu’ils sont nombreux.':
+    'Elasticsearch’s nested terms (top N per parent) are reproduced in two steps: a CTE top_<name> keeps the first N groups of the parent, then the main query is limited to them, with exact counts where Elasticsearch estimates them per shard. The common filter is named once (CTE base). ordre_<name> keeps the rank of the parent’s groups when it cannot be read from the row. ClickHouse copies a CTE each time it is used: the table is read once per top_ CTE and once by the main query. A single read would require aggregating every group up front: slower, and much heavier in memory as soon as there are many.',
   'Variables Grafana': 'Grafana variables',
   '{0} : interpolées par Grafana (${variable:singlequote}), une liste quand plusieurs valeurs sont choisies.':
     '{0}: interpolated by Grafana (${variable:singlequote}), a list when several values are selected.',
@@ -1166,9 +1168,6 @@ export default catalogue({
   'Painless : comparaisons': 'Painless: comparisons',
   'Une comparaison <, >, <= ou >= entre valeurs qui ne sont pas des nombres fait échouer Painless ; la traduction la tient pour fausse.':
     'A <, >, <= or >= comparison between values that are not numbers makes Painless fail; the translation takes it as false.',
-  'Painless : division': 'Painless: division',
-  'Une division entre deux entiers donne un entier en Painless, un nombre décimal en VRL.':
-    'Dividing two integers gives an integer in Painless, a decimal number in VRL.',
   'processeur {0} inconnu de la traduction': 'processor {0} unknown to the translation',
   '{0} : {1} {2} par la traduction.': '{0}: {1} {2} by the translation.',
   'ne sont pas reprises': 'are not carried over',
@@ -1506,6 +1505,9 @@ export default catalogue({
   'décalage temporel (time shift)': 'time shift',
   '« {0} » compare à la période décalée de {1} : une seconde requête sur cette période est nécessaire.':
     '“{0}” compares with the time range shifted by {1}: a second query over that range is needed.',
+  'valeur fixe': 'fixed value',
+  '« {0} » vaut toujours {1} et n’est pas dans le SQL : posez-la dans le panneau, comme ligne de seuil.':
+    '“{0}” is always {1} and is not in the SQL: set it in the panel, as a threshold line.',
   'plage de temps réduite': 'reduced time range',
   '« {0} » ne lit que les dernières {1} de la période : à reprendre.':
     '“{0}” only reads the last {1} of the time range: to rework.',

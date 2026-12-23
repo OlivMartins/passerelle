@@ -331,6 +331,41 @@ const traduire = f => {
   );
 }
 
+// Division de Java, formats de date nommés, registered_domain sans son champ
+{
+  const [d] = play(traduire('painless_division.yml'), [
+    {
+      ns: 1684862313999999999,
+      n: 7,
+      m: -7,
+      f: 5.5,
+      d: 3,
+      liste: [1, 2, 3],
+      s: '1708409385',
+      s_ms: 1708409385123,
+      iso: '2024-09-06T10:19:56.000001Z'
+    }
+  ]);
+  const att = {
+    ms: 1684862314000,
+    secondes: 1684862314,
+    moitie: 3,
+    negatif: -3,
+    decimale: 3.5,
+    melange: 2.75,
+    milieu: 1,
+    quotient: 2,
+    taux: 233,
+    quart: 0,
+    quand_s: '2024-02-20T06:09:45.000Z',
+    quand_ms: '2024-02-20T06:09:45.123Z',
+    quand_iso: '2024-09-06T10:19:56.000Z'
+  };
+  for (const [k, v] of Object.entries(att))
+    check(same(d[k], v), `division et dates ${k}`, `attendu ${JSON.stringify(v)}, obtenu ${JSON.stringify(d[k])}`);
+  check(d.__echec === undefined, 'registered_domain : un champ absent n’est pas un échec', JSON.stringify(d.__echec));
+}
+
 if (failed) {
   console.log(`\n${failed} échec(s)`);
   process.exit(1);

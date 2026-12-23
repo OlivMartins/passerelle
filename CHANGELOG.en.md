@@ -4,6 +4,41 @@
 
 The notable changes of Passerelle. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [semantic versioning](https://semver.org/). English notes start with 1.13.0; the earlier versions are described in French in [CHANGELOG.md](CHANGELOG.md).
 
+## [1.15.0] - 2026-12-23
+
+**Kibana compared panel by panel, and `top_hits` nine times faster.**
+
+### To translate again
+
+Four results were wrong, whether the translation was reported as “ready” or not:
+
+- **Standard deviation on large numbers** (`extended_stats`, Lens “Standard deviation”): the sum of squares overflowed on a 64-bit integer, a duration in nanoseconds for instance, and became negative. The standard deviation itself was right.
+- **Counter rate** (Lens `counter_rate`): after a reset, Kibana shows the new value of the counter. The translation showed 0.
+- **`bucket_script` with a condition**: at the first bucket, where a derivative does not exist yet, it returns a missing value like Elasticsearch, not the one of the “else”.
+- **`registered_domain`** (ingest): an absent field is no longer a failure, since `ignore_missing` is true by default.
+
+### Speed
+
+- **`top_hits`**: the grouping and sorting columns choose the rows, and the others are only read for those. On 5 million rows: 0.13 s instead of 1.2 s, and twenty times less data read.
+- **Nested `terms`**: the single-read form was measured on 20 million rows. It is up to six times slower, or runs out of memory, as soon as there are many groups. The two reads therefore stay.
+
+### Kibana
+
+- **Forty panels** are played on Elasticsearch 7.17, 8.19 and 9.5 and on ClickHouse, up from ten: twenty-one Lens operations and nineteen visualization types, listed in the coverage page.
+- **Fixed value** of Lens: it is not in the SQL, and this is now said.
+
+### Ingest pipelines
+
+- **Division**: integer between two integers, as in Java. It used to be reported as “to review”.
+- **Dates**: `epoch_second`, `epoch_millis`, `strict_date_optional_time` and their variants are read. The day of the week is no longer checked, as in Elasticsearch.
+- **`csv`**: a quoted cell can be preceded by spaces.
+- **`user_agent`**: the version has its four numbers (`84.0.4147.89`).
+
+### Benches
+
+- `npm run test:clickhouse` measures what each form of aggregation reads from the table, in rows and in bytes.
+- Two more Elastic data streams in the CI: thirteen in all.
+
 ## [1.14.0] - 2026-12-23
 
 **“Ready” means: same result.** A pipeline reported as ready that gives something else than Logstash or Elasticsearch now makes the tests fail. The differences found are fixed, or reported.
@@ -90,6 +125,7 @@ These constructs were reported as “ready” and gave another result. **If your
 - One more development dependency, for these checks: `acorn`. The delivered program still has no dependency.
 - The page weighs 1.8 MB instead of 1.6 (504 KB compressed instead of 420).
 
+[1.15.0]: https://github.com/OlivMartins/passerelle/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/OlivMartins/passerelle/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/OlivMartins/passerelle/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...v1.13.0

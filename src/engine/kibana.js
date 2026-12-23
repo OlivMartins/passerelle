@@ -1507,6 +1507,11 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         return;
       }
       if (c.operationType === 'static_value') {
+        env.issues.push({
+          kind: 'review',
+          label: fr`valeur fixe`,
+          detail: fr`« ${label} » vaut toujours ${p.value === undefined ? '100' : String(p.value)} et n’est pas dans le SQL : posez-la dans le panneau, comme ligne de seuil.`
+        });
         ids.set(id, null);
         return;
       }
@@ -1562,10 +1567,10 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
             moving_fn: { buckets_path: src, window: p.window || 5, script: 'MovingFunctions.unweightedAvg(values)' }
           };
         else {
-          // counter_rate : dérivée du maximum, négatives écartées (remise à zéro du compteur)
+          // counter_rate : la hausse depuis la tranche d’avant ; après une remise à zéro du compteur, la valeur elle-même
           const dv = aggName(used, 'derivee');
           metrics[dv] = { derivative: { buckets_path: src } };
-          def = { bucket_script: { buckets_path: { d: dv }, script: 'params.d > 0 ? params.d : 0' } };
+          def = { bucket_script: { buckets_path: { d: dv, m: src }, script: 'params.d >= 0 ? params.d : params.m' } };
         }
       } else if (c.operationType === 'math') {
         if (p.tinymathAst === undefined) throw new Error(fr`formule sans arbre de calcul (tinymathAst)`);

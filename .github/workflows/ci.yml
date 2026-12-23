@@ -166,7 +166,7 @@ jobs:
         run: |
           git init -q "$RUNNER_TEMP/integrations" && cd "$RUNNER_TEMP/integrations"
           git remote add origin https://github.com/elastic/integrations
-          git sparse-checkout set packages/admin_by_request_epm packages/apache packages/auditd packages/aws packages/azure_app_service packages/cisa_kevs packages/nagios_xi packages/nginx packages/oracle_weblogic packages/system
+          git sparse-checkout set packages/admin_by_request_epm packages/apache packages/auditd packages/aws packages/azure_app_service packages/cisa_kevs packages/cloudflare_logpush packages/nagios_xi packages/nginx packages/oracle_weblogic packages/proofpoint_tap packages/system
           git fetch -q --depth 1 --filter=blob:none origin ec998de916b70ef0ad702606a2813ce2965f296b && git checkout -q FETCH_HEAD
           git init -q "$RUNNER_TEMP/maxmind" && cd "$RUNNER_TEMP/maxmind"
           git remote add origin https://github.com/maxmind/MaxMind-DB

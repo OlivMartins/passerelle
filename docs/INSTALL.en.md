@@ -1,4 +1,4 @@
-# Passerelle 1.14.0 — Linux x86_64
+# Passerelle 1.15.0 — Linux x86_64
 
 [Version française](INSTALL.md)
 
@@ -40,13 +40,13 @@ SHA256SUMS                     checksums
 ## Installation
 
 ```bash
-sha256sum -c passerelle-1.14.0-linux-x86_64.tar.gz.sha256
-tar xzf passerelle-1.14.0-linux-x86_64.tar.gz
-cd passerelle-1.14.0-linux-x86_64
+sha256sum -c passerelle-1.15.0-linux-x86_64.tar.gz.sha256
+tar xzf passerelle-1.15.0-linux-x86_64.tar.gz
+cd passerelle-1.15.0-linux-x86_64
 sudo ./install.sh --lang en
 ```
 
-The checksum detects a damaged file. To check as well that the archive was built by the CI of the repository, from the tag of the release: `gh attestation verify passerelle-1.14.0-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
+The checksum detects a damaged file. To check as well that the archive was built by the CI of the repository, from the tag of the release: `gh attestation verify passerelle-1.15.0-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
 
 The script checks the architecture, the glibc and the integrity of the files. It then creates the system user `passerelle` and installs `/usr/local/bin/passerelle`, `/etc/passerelle/` and the systemd unit. A random API token is written to `/etc/passerelle/passerelle.env`, then the service starts.
 

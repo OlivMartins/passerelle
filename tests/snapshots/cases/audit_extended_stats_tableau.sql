@@ -9,6 +9,6 @@ SELECT
     sumArray(nums) AS s_sum,
     varPopArrayOrNull(nums) AS s_variance,
     stddevPopArrayOrNull(nums) AS s_std_deviation,
-    sumArrayOrNull(arrayMap(v -> v * v, nums)) AS s_sum_of_squares
+    sumArrayOrNull(arrayMap(v -> pow(v, 2), nums)) AS s_sum_of_squares
 FROM logs.events
 WHERE status >= 500;

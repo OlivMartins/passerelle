@@ -383,6 +383,8 @@ transforms:
             out.name = if ua.browser.family == null { "Other" } else { ua.browser.family }
             vs = filter(ver) -> |_i, x| { x != null }
             if length(vs) > 0 { out.version = join!(vs, ".") }
+            full = parse_regex(string(ua.browser.version) ?? "", r'^(?P<v>\d+\.\d+\.\d+\.\d+)') ?? null
+            if full != null && length(vs) == 3 && starts_with(string!(full.v), join!(vs, ".") + ".") { out.version = full.v }
             if ua.os.family != null { out.os.name = ua.os.family }
             ov = filter([ua.os.major, ua.os.minor, ua.os.patch]) -> |_i, x| { x != null }
             if length(ov) > 0 { out.os.version = join!(ov, "."); out.os.full = string!(ua.os.family) + " " + join!(ov, ".") }

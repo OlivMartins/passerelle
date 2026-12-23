@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
- * Banc des tableaux de bord : chaque panneau de examples/kibana/supervision_web.ndjson, rejoué comme Kibana l’exécute sur
- * Elasticsearch (« avant ») et, traduit, sur ClickHouse (« après »), puis comparé.
+ * Banc des tableaux de bord : chaque panneau de examples/kibana/supervision_web.ndjson, puis chaque forme de formes.mjs,
+ * rejoué comme Kibana l’exécute sur Elasticsearch (« avant ») et, traduit, sur ClickHouse (« après »), puis comparé.
  *
  *   node tests/boards/run.mjs [--es=URL] [--require]
  *
@@ -22,6 +22,7 @@ import * as E from '../../src/engine/index.js';
 import { boardRun, boardSummary } from '../../src/node/boards.js';
 import { DAY, END, ES_INDEX, INDEX, WINDOW, chDDL, chRow, documents, nested } from './dataset.mjs';
 import { doublure } from './doublure.mjs';
+import * as FORMES from './formes.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const rd = p => readFileSync(join(ROOT, p), 'utf8');
@@ -372,6 +373,23 @@ if (!hasCH) {
     }).length;
     const drawn = b.results[byTitle(b, 'Requêtes par service').key].queries[0].ch.reduce((n, r) => n + r.doc_count, 0);
     check(drawn === total, `Requêtes par service : ${total} documents dans le graphique`, drawn);
+
+    // Les opérations de Lens et les visualisations que l’exemple n’a pas (formes.mjs). La doublure ne les connaît pas
+    // toutes : sans Elasticsearch, seul le SQL est joué.
+    const forms = E.kibanaBoard([FORMES.NDJSON], cfg, { key: FORMES.CLE, seconds: DAY / 1000 });
+    check(panelsOf(forms).length === FORMES.PANNEAUX.length, `${FORMES.PANNEAUX.length} formes lues`);
+    forms.results = await boardRun(forms, cfg, WINDOW, { search: ES ? search : null, sql });
+    for (const p of panelsOf(forms)) {
+      const r = forms.results[p.key];
+      const errors = r.queries.map(q => q.chError || q.error).filter(Boolean);
+      const rows = r.queries.reduce((n, q) => n + (q.ch || []).length, 0);
+      const want = ES ? FORMES.attendu(p.title, major) : undefined;
+      check(
+        rows > 0 && !errors.length && r.state === want,
+        `${p.title} : ${ES ? E.BOARD_STATES[r.state] : 'SQL joué'}, ${rows} ligne(s)`,
+        `${want ? `attendu ${want} ; ` : ''}${r.reason || ''} ${(r.diffs || []).join(' ; ')} ${errors.join(' ; ')}`
+      );
+    }
 
     // Contre-épreuves
     const wrong = await run({ search, sql: s => sql(s.replace('>= 500', '> 500')) }, 'Taux d’erreur');
