@@ -418,6 +418,8 @@ export const ECS_ARRAYS = new Set([
   'user.roles',
   'file.attributes'
 ]);
+// Nom de colonne sans point (event.category → event__category), distinct de l’alias event_category d’un regroupement
+export const flatName = name => String(name).replace(/\W+/g, '__');
 export const hasSchema = cfg => isObj(cfg.clickhouse.columns) && Object.keys(cfg.clickhouse.columns).length > 0;
 
 // Profondeur d’imbrication d’une valeur JSON, mesurée sans récursion

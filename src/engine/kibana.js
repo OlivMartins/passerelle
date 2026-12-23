@@ -375,7 +375,7 @@ function searchBody(env, parts) {
   for (const q of parts.queries || []) if (q) filter.push(q);
   for (const f of parts.filters || [])
     if (f) {
-      if (isObj(f.bool) && f.bool.must_not && Object.keys(f.bool).length === 1) mustNot.push(f.bool.must_not);
+      if (isObj(f.bool) && f.bool.must_not && Object.keys(f.bool).length === 1) mustNot.push(...[].concat(f.bool.must_not));
       else filter.push(f);
     }
   if (env.timeField && !parts.noTime) filter.unshift(timeRange(env.timeField));
@@ -2459,8 +2459,8 @@ function esqlVars(controls) {
   for (const c of controls) {
     if (c.type !== 'esqlControl' || !c.variable) continue;
     const picked = [].concat(c.selectedOptions || []);
-    const one = picked.length ? picked[0] : (c.options || [])[0];
-    out[c.variable] = c.single === false ? (picked.length ? picked : [one].filter(x => x !== undefined)) : one;
+    // Sans sélection : une chaîne vide, ou une liste vide quand le contrôle accepte plusieurs valeurs
+    out[c.variable] = c.single === false ? picked : (picked[0] ?? '');
   }
   return out;
 }

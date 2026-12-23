@@ -1,0 +1,50 @@
+name: essai elastic
+on:
+  push:
+    branches: ['essai/elastic*']
+permissions:
+  contents: read
+jobs:
+  avant-apres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Elasticsearch
+        run: ES_VERSION=9.5.4 sh tests/differential/es.sh up
+      - name: ClickHouse
+        run: |
+          sh tests/differential/clickhouse.sh 26.9 ./clickhouse
+          mkdir -p "$RUNNER_TEMP/ch" && cd "$RUNNER_TEMP/ch"
+          nohup "$GITHUB_WORKSPACE/clickhouse" server -- --http_port=8123 --tcp_port=0 --mysql_port=0 --postgresql_port=0 --path="$RUNNER_TEMP/ch/" > server.log 2>&1 &
+          for i in $(seq 30); do curl -s http://127.0.0.1:8123/ping && break; sleep 1; done
+      - name: Tableaux d’Elastic
+        run: |
+          git init -q "$RUNNER_TEMP/integrations" && cd "$RUNNER_TEMP/integrations"
+          git remote add origin https://github.com/elastic/integrations
+          git sparse-checkout set --no-cone '/packages/*/kibana/' '/packages/**/fields/' '/packages/*/manifest.yml'
+          git fetch -q --depth 1 --filter=blob:none origin ec998de916b70ef0ad702606a2813ce2965f296b && git checkout -q FETCH_HEAD
+          git init -q "$RUNNER_TEMP/ecs" && cd "$RUNNER_TEMP/ecs"
+          git remote add origin https://github.com/elastic/ecs
+          git sparse-checkout set --no-cone '/generated/csv/'
+          git fetch -q --depth 1 --filter=blob:none origin 6d26a0bd05cef01a4e820d0c630ea388a40c013d && git checkout -q FETCH_HEAD
+          du -sh "$RUNNER_TEMP/integrations" "$RUNNER_TEMP/ecs"
+      - name: Avant / après
+        env:
+          ELASTIC_INTEGRATIONS: ${{ runner.temp }}/integrations
+          ELASTIC_ECS: ${{ runner.temp }}/ecs
+          CLICKHOUSE_URL: http://127.0.0.1:8123
+          ES_URL: http://127.0.0.1:9200
+        run: node tests/elastic/run.mjs --part=${{ matrix.part }}/4 --garde="$RUNNER_TEMP/garde" --bilan="$RUNNER_TEMP/bilan.json" || true
+      - name: Réponses d’Elasticsearch
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP" && cp bilan.json garde/ 2>/dev/null || true
+          tar cf - garde | xz -9 | base64 -w 6000 | sed 's/^/@@/'

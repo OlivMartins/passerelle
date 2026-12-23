@@ -21,7 +21,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import * as E from '../../src/engine/index.js';
 import { boardRun } from '../../src/node/boards.js';
 import { declared, ecsFields, objects, packages } from './corpus.mjs';
-import { Maker, Usage, esqlOf, mappingOf, seedOf, useDSL, useESQL } from './donnees.mjs';
+import { Maker, Usage, choose, esqlOf, mappingOf, seedOf, useDSL, useESQL } from './donnees.mjs';
 
 const opt = n => (process.argv.find(a => a.startsWith(`--${n}=`)) || '').slice(n.length + 3);
 const flag = n => process.argv.includes(`--${n}`);
@@ -97,20 +97,31 @@ export function prepare(pkg, now) {
   const seconds = WINDOWS[seedOf(pkg) % WINDOWS.length];
   const win = { from: now - seconds * 1000, to: now + 1, now };
   const dashes = list.filter(o => o.type === 'dashboard').map(o => `dashboard:${o.id}`);
-  const read = cfg => dashes.map(key => E.kibanaBoard([text], cfg, { key, seconds })).filter(Boolean);
+  const read = cfg => {
+    const boards = dashes.map(key => E.kibanaBoard([text], cfg, { key, seconds })).filter(Boolean);
+    for (const b of boards) {
+      const qs = b.groups.flatMap(g => g.panels).flatMap(p => p.queries).filter(q => q.esql !== undefined);
+      const asts = qs.map(q => esqlOf(q.esql)).filter(Boolean);
+      const vars = choose(asts, Object.assign({}, ...qs.map(q => q.vars)));
+      for (const q of qs) q.vars = vars;
+    }
+    return boards;
+  };
   const first = read(E.DEFAULT_CONFIG);
   const known = declared(SRC, pkg, ecs);
   const hints = lensHints(list);
   const sources = new Map();
   for (const b of first)
     for (const q of b.groups.flatMap(g => g.panels).flatMap(p => p.queries)) {
-      if (!q.pattern) continue;
+      // Sans index : la vue de données par défaut de Kibana. ROW, lui, ne lit rien
+      if (!q.pattern && q.esql !== undefined) continue;
       if (!sources.has(q.pattern)) sources.set(q.pattern, { pattern: q.pattern, u: new Usage(), queries: [], ts: false });
       const s = sources.get(q.pattern);
       const dsl = E.eqBindTime(q.dsl, win.from, win.to);
       const ast = q.esql !== undefined ? esqlOf(q.esql) : null;
       s.queries.push({ dsl, ast, vars: q.vars || {} });
       useDSL(s.u, dsl);
+      if (/"_index"/.test(JSON.stringify(dsl))) ['data_stream.type', 'data_stream.dataset'].forEach(f => s.u.want(f, 'str'));
       if (ast) {
         useESQL(s.u, ast, q.vars || {});
         if (ast.commands[0].cmd === 'ts') s.ts = true;
@@ -145,7 +156,8 @@ export function prepare(pkg, now) {
     const t = (r.tables || [])[0];
     if (!t || t.error) throw new Error(`${s.pattern} : ${r.error || (t && t.error)}`);
     s.ddl = t.sql;
-    conf.index_mapping[s.pattern] = s.table;
+    if (s.pattern) conf.index_mapping[s.pattern] = s.table;
+    else conf.default_table = s.table;
     conf.tables[s.table] = t.profile;
     s.profile = t.profile;
   }
@@ -238,6 +250,7 @@ function rowOf(doc, s) {
   const p = s.profile;
   const out = {};
   for (const [f, v] of Object.entries(doc)) {
+    if (f === '__index') continue;
     const col = (p.field_mapping || {})[f] || f;
     const t = p.columns[col];
     if (t === undefined) continue;
@@ -276,17 +289,21 @@ async function runPackage(pkg, now, kept) {
     }
     if (!ES) continue;
     await es('DELETE', `/${s.index}`);
-    const c = await es('PUT', `/${s.index}`, s.body);
-    if (c.status !== 200) throw new Error(`${pkg} ${s.pattern} : index refusé : ${JSON.stringify(c.body.error).slice(0, 500)}`);
+    s.others = [...new Set(s.docs.map(d => d.__index).filter(Boolean))];
+    for (const name of [s.index, ...s.others]) {
+      if (name !== s.index) await es('DELETE', `/${name}`);
+      const c = await es('PUT', `/${name}`, s.body);
+      if (c.status !== 200) throw new Error(`${pkg} ${s.pattern} : index refusé : ${JSON.stringify(c.body.error).slice(0, 500)}`);
+    }
     for (let i = 0; i < s.docs.length; i += 1000) {
-      const lines = s.docs.slice(i, i + 1000).map(d => `{"create":{}}\n${JSON.stringify(d)}\n`);
+      const lines = s.docs.slice(i, i + 1000).map(d => `{"create":{"_index":"${d.__index || s.index}"}}\n${JSON.stringify(Object.assign({}, d, { __index: undefined }))}\n`);
       const r = await es('POST', `/${s.index}/_bulk`, lines.join(''), 'application/x-ndjson');
       if (r.body.errors !== false) {
         const bad = (r.body.items || []).map(x => x.create).filter(x => x.error);
         throw new Error(`${pkg} ${s.pattern} : ${bad.length} documents refusés, ex. ${JSON.stringify(bad[0] || r.body).slice(0, 500)}`);
       }
     }
-    await es('POST', `/${s.index}/_refresh`);
+    await es('POST', `/${[s.index, ...s.others].join(',')}/_refresh`);
   }
   const at = new Map(p.sources.map(s => [s.pattern, s]));
   const ask = async (key, call) => {
@@ -304,7 +321,7 @@ async function runPackage(pkg, now, kept) {
       : (pattern, dsl) => {
           const s = at.get(pattern);
           const body = Object.assign({ track_total_hits: true }, E.eqPinNow(dsl, now).dsl);
-          return ask(id([s.index, body]), () => es('POST', `/${s.index}/_search?allow_partial_search_results=false`, body));
+          return ask(id([s.index, body]), () => es('POST', `/${[s.index, ...(s.others || [])].join(',')}/_search?allow_partial_search_results=false`, body));
         },
     esql: body => {
       const query = body.query.replace(HEAD, (_, a, b) => `${a}${b.split(',').map(x => (at.get(x.trim().replace(/"/g, '')) || at.get(b.replace(/["\s]/g, '')) || { index: x }).index).join(',')}`).replace(/\bNOW\(\)/gi, `TO_DATETIME("${iso}")`);
@@ -322,7 +339,7 @@ async function runPackage(pkg, now, kept) {
     }
   });
   for (const s of p.sources) {
-    if (ES) await es('DELETE', `/${s.index}`);
+    if (ES) await es('DELETE', `/${[s.index, ...(s.others || [])].join(',')}`);
     if (!flag('laisse')) await ch(`DROP TABLE IF EXISTS ${s.table}`);
   }
   if (GARDE) {

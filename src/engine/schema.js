@@ -6,6 +6,7 @@ import {
   chStr,
   clone,
   ECS_ARRAYS,
+  flatName,
   isObj,
   makeNotes,
   OTEL_RESOURCE,
@@ -585,7 +586,7 @@ function mappingColumns(mapping, opts) {
     families.set(prefix, (families.get(prefix) || []).concat(c));
   }
   const apart = [...families.values()].filter(l => l.length > 1).flatMap(l => l.filter(c => !c.nested));
-  for (const c of apart) rename(c, free(c.name.replace(/\W/g, '_')));
+  for (const c of apart) rename(c, free(flatName(c.name)));
   if (apart.length)
     note(
       'info',

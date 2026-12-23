@@ -162,7 +162,8 @@ const E = (sql, p, nul, win) => ({ sql, p: p || P.atom, nul: !!nul, win: !!win }
 const wrap = (e, p) => (e.p < p ? `(${e.sql})` : e.sql);
 const ms = x => `toUnixTimestamp64Milli(toDateTime64(${x}, 3))`;
 // Une date entre dans un calcul en millisecondes, comme dans la réponse d’Elasticsearch
-const number = e => (e.date ? E(ms(e.sql), P.atom, e.nul, e.win) : e);
+const number = e =>
+  e.date ? E(ms(e.sql), P.atom, e.nul, e.win) : e.decimal ? E(`toFloat64(${e.sql})`, P.atom, e.nul, e.win) : e;
 // Fonctions qui citent deux fois leurs arguments : NULL se teste à part
 const TWICE = new Set(['sqrt', 'log', 'log10', 'max', 'min', 'pick_max', 'pick_min', 'ifelse', 'defaults']);
 function mathSQL(n, cols) {
@@ -280,7 +281,7 @@ export function tableSQL(table, env, wanted) {
       if (/^\w+$/.test(e.sql) || !e.made) continue;
       const n = env.name(id);
       layers[layers.length - 1].push(`${e.sql} AS ${n}`);
-      cols.set(id, Object.assign(E(n, P.atom, e.nul), e.date && { date: true }));
+      cols.set(id, Object.assign(E(n, P.atom, e.nul), e.date && { date: true }, e.decimal && { decimal: true }));
     }
   };
   // Un calcul long que le suivant cite plusieurs fois reçoit un nom dans la couche d’avant
@@ -314,7 +315,7 @@ export function tableSQL(table, env, wanted) {
     switch (c.op) {
       case 'path': {
         const v = env.read(c.path);
-        put(c.id, c.empty ? E(`nullIf(${v.sql}, 0)`, P.atom, true) : Object.assign(E(v.sql, P.atom, v.nul), v.date && { date: true }));
+        put(c.id, c.empty ? E(`nullIf(${v.sql}, 0)`, P.atom, true) : Object.assign(E(v.sql, P.atom, v.nul), v.date && { date: true }, v.decimal && { decimal: true }));
         break;
       }
       case 'const':

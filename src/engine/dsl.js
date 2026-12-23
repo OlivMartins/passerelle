@@ -11,6 +11,7 @@ import {
   chVal,
   columnType,
   ECS_ARRAYS,
+  flatName,
   escRe,
   guessType,
   hasSchema,
@@ -317,9 +318,9 @@ export function makeDslCtx(cfg) {
  *   presence  le document a le champ (mapContains, chemin non NULL, liste des clés) ; null si on ne peut le savoir
  */
 export const ATTR_REF = /^([A-Za-z_][A-Za-z0-9_]*)\[\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\]$/;
-// labels.* rangé dans « labels », a.labels.* dans « a_labels » (voir mappingColumns) : la colonne tient l’objet entier
+// labels.* rangé dans « labels », a.labels.* dans « a__labels » (voir mappingColumns) : la colonne tient l’objet entier
 const ownKeys = (column, p) =>
-  p.endsWith('.*') && (p.slice(0, -2) === column || p.slice(0, -2).replace(/\W/g, '_') === column);
+  p.endsWith('.*') && (p.slice(0, -2) === column || flatName(p.slice(0, -2)) === column);
 function fieldTarget(ctx, field) {
   const name = String(field).replace(/\.keyword$/, '');
   if (!ctx.targets) ctx.targets = new Map();
@@ -1569,10 +1570,48 @@ function maskable(ctx, q) {
   ctx.holes.list[ctx.holes.list.length - 1].expected = expected;
   return marker;
 }
+/*
+ * _index dans une requête : l’index d’où vient le document. Une table n’en garde pas la trace, mais le nom d’un flux de
+ * données dit son type, son jeu de données et son espace de noms, qui sont aussi dans le document (data_stream.*).
+ */
+const INDEX_CLAUSES = new Set(['term', 'terms', 'match', 'match_phrase', 'wildcard', 'prefix']);
+function indexCond(ctx, type, raw) {
+  const v = isObj(raw) ? (raw.value ?? raw.query ?? raw.wildcard) : raw;
+  const list = (Array.isArray(v) ? v : [v]).map(x => String(x) + (type === 'prefix' ? '*' : ''));
+  const known = f => !ctx.schema || !!fieldType(ctx, f);
+  const conds = list.map(name => {
+    const m = /^(?:\.ds-)?(logs|metrics|traces|synthetics|profiling)-([^-]+)(?:-(.+))?$/.exec(name);
+    if (!m || !known('data_stream.dataset')) return null;
+    const parts = [['data_stream.type', m[1]], ['data_stream.dataset', m[2]], ...(m[3] && !name.startsWith('.ds-') ? [['data_stream.namespace', m[3]]] : [])];
+    return {
+      bool: {
+        filter: parts
+          .filter(([f, x]) => x !== '*' && known(f))
+          .map(([f, x]) => (/\*/.test(x) ? { wildcard: { [f]: { value: x } } } : { term: { [f]: { value: x } } }))
+      }
+    };
+  });
+  if (conds.includes(null))
+    return todo(
+      ctx,
+      fr`filtre sur _index`,
+      fr`« ${list.join(', ')} » désigne un index : la table ne garde pas l’index d’origine de ses lignes. Ajoutez une colonne qui le porte, ou filtrez sur un champ qui distingue ces documents.`,
+      { kind: '_index' }
+    );
+  ctx.notes.add(
+    'warn',
+    fr`_index lu dans data_stream.*`,
+    fr`La table ne garde pas l’index d’origine de ses lignes : le filtre sur ${list.join(', ')} porte sur les champs data_stream.* du document. Il est juste pour un flux de données ; un index de destination (transform, _latest) peut porter un autre nom que son jeu de données.`
+  );
+  ctx.stats.approx++;
+  return tq(ctx, conds.length === 1 ? conds[0] : { bool: { should: conds, minimum_should_match: 1 } });
+}
 function clauseSQL(ctx, q) {
   if (!isObj(q) || !Object.keys(q).length) return null;
   const type = Object.keys(q)[0];
   const body = q[type];
+  if (INDEX_CLAUSES.has(type) && isObj(body) && body._index !== undefined && !fieldType(ctx, '_index'))
+    return indexCond(ctx, type, body._index);
   switch (type) {
     case 'match_all':
       ctx.stats.ok++;
@@ -2765,7 +2804,8 @@ function buildLevel(ctx, name, def) {
     typeof body.field === 'string' &&
     !body.script &&
     body.missing === undefined &&
-    /^(terms|significant_terms|rare_terms|significant_text)$/.test(type)
+    /^(terms|significant_terms|rare_terms|significant_text)$/.test(type) &&
+    !isArrayField(ctx, body.field)
       ? mapField(ctx, body.field)
       : null;
   const other = (ctx.view && ctx.view.other && ctx.view.other[name]) || null;
@@ -3770,7 +3810,8 @@ function valueTraits(ctx, L, path) {
     type === 'max' || type === 'min'
       ? typeof b.field === 'string' && isDateField(ctx, b.field)
       : type === 'top_metrics' && [].concat(b.metrics || []).some(m => m && isDateField(ctx, m.field));
-  return { nul: true, ...(date && { date }) };
+  const t = !date && typeof b.field === 'string' && !b.script ? fieldType(ctx, b.field) : null;
+  return { nul: true, ...(date && { date }), ...(t && t.decimal && { decimal: true }) };
 }
 /*
  * Colonnes calculées par Kibana, posées sur la requête du regroupement : « lignes » est ce qu’Elasticsearch rend, les

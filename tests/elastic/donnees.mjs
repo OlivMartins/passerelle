@@ -19,6 +19,7 @@ export const seedOf = text => [...text].reduce((h, c) => (Math.imul(h, 31) + c.c
 
 /* ---------- Champs cités par une requête, et ce qu’elle en attend ---------- */
 const NUMERIC = new Set(['avg', 'sum', 'percentiles', 'percentile_ranks', 'stats', 'extended_stats', 'median_absolute_deviation', 'histogram', 'boxplot', 'variable_width_histogram']);
+const META = new Set(['_index', '_id', '_source', '_score', '_type', '_ignored', '_exists_', '_count', '_key', '_doc']);
 const bare = f => String(f).replace(/\.keyword$/, '');
 export class Usage {
   constructor() {
@@ -27,9 +28,10 @@ export class Usage {
     this.dims = new Set();
     this.counters = new Set();
     this.gauges = new Set();
+    this.runtime = new Set(); // champs calculés par la requête : ils n’ont pas à être dans l’index
   }
   want(f, kind) {
-    if (typeof f !== 'string' || !f || f.startsWith('_')) return;
+    if (typeof f !== 'string' || !f || META.has(f)) return;
     const n = bare(f);
     if (/[*?]/.test(n)) return;
     if (!this.fields.has(n)) this.fields.set(n, new Map());
@@ -37,7 +39,7 @@ export class Usage {
   }
   value(f, v) {
     const n = bare(f);
-    if (v === null || v === undefined || typeof v === 'object') return;
+    if (v === null || v === undefined || typeof v === 'object' || META.has(n)) return;
     if (!this.values.has(n)) this.values.set(n, new Set());
     this.values.get(n).add(v);
     this.want(n, typeof v === 'number' ? 'num' : typeof v === 'boolean' ? 'bool' : /^\d{4}-\d\d-\d\d/.test(v) || /^now/.test(v) ? 'date' : 'str');
@@ -104,6 +106,9 @@ export function useDSL(u, dsl) {
   };
   query(dsl.query);
   aggs(dsl.aggs || dsl.aggregations);
+  Object.keys(dsl.runtime_mappings || {}).forEach(f => u.runtime.add(f));
+  for (const r of Object.values(dsl.runtime_mappings || {}))
+    for (const m of String((r.script && r.script.source) || '').matchAll(/doc\[['"]([^'"]+)['"]\]/g)) u.want(m[1]);
   [].concat(dsl._source || []).forEach(f => typeof f === 'string' && u.want(f));
   [].concat(dsl.sort || []).forEach(s => isObj(s) && Object.keys(s).forEach(f => u.want(f)));
 }
@@ -213,6 +218,7 @@ export function useESQL(u, ast, vars) {
         if (n === 'max' || n === 'min') return expr(a[0], want === 'date' ? 'date' : want || 'most', scope);
         if (n === 'top' || n === 'first' || n === 'last') return a.forEach((x, i) => expr(x, i ? null : want, scope));
         if (/^to_(double|long|integer|float|unsigned_long)$/.test(n)) return expr(a[0], null, scope);
+        if (/^mv_(contains|intersects)$/.test(n)) return a.forEach(x => expr(x, 'str', scope));
         return a.forEach(x => expr(x, /^(mv_|values|sample|round_to)/.test(n) ? want : null, scope));
       }
     }
@@ -281,8 +287,12 @@ export function useESQL(u, ast, vars) {
           c.fields.forEach(i => add(i.as || i.text, null));
           break;
         case 'uri_parts':
-        case 'user_agent':
+        case 'registered_domain':
+        case 'user_agent': {
           expr(c.e, 'str', s);
+          const of = { uri_parts: ['domain', 'fragment', 'path', 'extension', 'port', 'query', 'scheme', 'username', 'password', 'original'], user_agent: ['name', 'version', 'os.name', 'os.version', 'os.full', 'device.name'], registered_domain: ['domain', 'registered_domain', 'top_level_domain', 'subdomain'] };
+          for (const x of of[c.cmd]) add(`${c.prefix}.${x}`, null);
+        }
       }
     return s;
   };
@@ -300,7 +310,7 @@ export function mappingOf(u, known, ecs, hints, series) {
   const globs = [...known.values()].filter(x => x.name.includes('*')).map(x => [new RegExp(`^${x.name.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`), x]);
   const lookup = f => known.get(f) || (globs.find(([re]) => re.test(f)) || [])[1];
   for (const [f, wants] of u.fields) {
-    if (f === '@timestamp' || f.startsWith('@timestamp.')) continue;
+    if (f === '@timestamp' || f.startsWith('@timestamp.') || (u.runtime.has(f) && !known.has(f))) continue;
     let d = lookup(f);
     if (d && d.type === 'alias' && d.path) d = lookup(d.path);
     // Sous-champ (url.path.text) : il suit son parent
@@ -313,7 +323,8 @@ export function mappingOf(u, known, ecs, hints, series) {
     const best = [...wants].sort((a, b) => b[1] - a[1]).map(([k]) => k);
     const hint = hints.get(f);
     if (!type || type === 'object' || type === 'nested' || type === 'alias') {
-      const w = best.find(k => k !== 'most');
+      // Une dimension comparée à du texte en est un, même si un calcul la cite ailleurs
+      const w = u.dims.has(f) && wants.has('str') ? 'str' : best.find(k => k !== 'most');
       type =
         w === 'num'
           ? 'double'
@@ -364,6 +375,34 @@ export function mappingOf(u, known, ecs, hints, series) {
 
 /* ---------- Valeurs ---------- */
 const LETTERS = 'abcdefgh';
+const AGENTS = [
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15'
+];
+/*
+ * Contrôle à plusieurs valeurs sans sélection enregistrée : le tableau reste vide tant que personne ne choisit. Le banc
+ * choisit deux valeurs que les documents portent.
+ */
+export function choose(asts, vars) {
+  const out = Object.assign({}, vars);
+  for (const [name, v] of Object.entries(vars)) {
+    if (!Array.isArray(v) || v.length) continue;
+    let found = null;
+    const walk = e => {
+      if (!e || typeof e !== 'object' || found) return;
+      if (Array.isArray(e)) return e.forEach(walk);
+      const args = e.t === 'call' ? e.args : e.t === 'bin' ? [e.a, e.b] : e.t === 'in' ? [e.a, ...e.list] : [];
+      if (args.some(x => x.t === 'param' && x.v === name)) found = (args.find(x => x.t === 'field') || {}).v || null;
+      for (const x of Object.values(e)) if (x && typeof x === 'object') walk(x);
+    };
+    asts.forEach(a => walk(a.commands));
+    if (!found) continue;
+    const leaf = found.split('.').pop().slice(0, 14);
+    out[name] = /\.os\.name$/.test(found) ? ['Windows', 'Linux'] : /agent\.name$/i.test(found) ? ['Chrome', 'Firefox'] : [`${leaf}-a`, `${leaf}-b`];
+  }
+  return out;
+}
 export class Maker {
   constructor(seed, mapping, u, win, multi) {
     this.r = prng(seed);
@@ -431,6 +470,7 @@ export class Maker {
       default: {
         const text = known.map(String);
         if (text.length && this.r() < 0.55) return this.pick(text);
+        if (/user_agent\.original$/.test(f)) return this.pick(AGENTS);
         const leaf = f.split('.').pop().slice(0, 14);
         return `${leaf}-${LETTERS[this.skew(8)]}`;
       }
@@ -460,6 +500,14 @@ export class Maker {
     else if (p.type === 'ip') x = /\//.test(String(v)) ? this.cidr(String(v)) : String(v);
     else x = String(v);
     doc[n] = this.multi.has(n) && /keyword|ip/.test(p.type) ? [x] : x;
+  }
+  // Filtre sur _index : le document part dans un index de ce nom, et porte le flux de données correspondant
+  place(doc, name) {
+    const m = /^(?:\.ds-)?(logs|metrics)-([^-]+)/.exec(String(name));
+    if (!m) return;
+    doc.__index = String(name).replace(/\*/g, 'x').toLowerCase();
+    this.set(doc, 'data_stream.type', m[1]);
+    this.set(doc, 'data_stream.dataset', this.glob(m[2]));
   }
   cidr(net) {
     const [a, bits] = net.split('/');
@@ -508,6 +556,7 @@ export class Maker {
         case 'match_phrase':
         case 'match_phrase_prefix':
         case 'fuzzy':
+          if (b._index !== undefined && yes) this.place(doc, isObj(b._index) ? (b._index.value ?? b._index.query) : b._index);
           for (const [f, v] of Object.entries(b)) {
             const x = isObj(v) ? (v.value ?? v.query) : v;
             if (yes) this.set(doc, f, x);
