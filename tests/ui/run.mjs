@@ -626,6 +626,55 @@ await p.waitForTimeout(600);
   );
   await p2.close();
 }
+// Téléphone, 390 px : rien de coupé, les actions sous la main, une section s’ouvre en haut
+{
+  const pt = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  pt.on('pageerror', e => errs.push(`pageerror ${e.message}`));
+  await pt.goto(`file://${page_}`);
+  const cut = [];
+  for (const v of ['dsl', 'kibana', 'logs', 'ingest', 'tools', 'config']) {
+    await pt.click(`.nav-item[data-view="${v}"]`);
+    await pt.waitForTimeout(300);
+    const r = await pt.evaluate(() => {
+      const view = [...document.querySelectorAll('.view')].find(x => !x.hidden);
+      const scrolls = e => /auto|scroll/.test(getComputedStyle(e).overflowX);
+      // Un élément dépasse s’il sort de l’écran sans qu’un de ses parents défile
+      const out = [...view.querySelectorAll('input, select, button, p, h2, small, td')].filter(e => {
+        if (!e.offsetParent || e.getBoundingClientRect().right <= innerWidth + 1) return false;
+        for (let x = e.parentElement; x && x !== view; x = x.parentElement) if (scrolls(x)) return false;
+        return true;
+      });
+      return { top: scrollY, out: out.length };
+    });
+    if (r.top || r.out) cut.push(`${v} défilement:${r.top} coupés:${r.out}`);
+    await pt.evaluate(() => scrollTo(0, 700));
+    await pt.waitForTimeout(80);
+    const copy = await pt.evaluate(() => {
+      const f = [...document.querySelectorAll('.out-foot')].find(e => e.offsetParent);
+      return !f || f.getBoundingClientRect().bottom <= document.querySelector('.nav').getBoundingClientRect().top + 1;
+    });
+    if (!copy) cut.push(`${v} : Copier hors de l’écran`);
+  }
+  check(!cut.length, 'téléphone : sections ouvertes en haut, rien de coupé, Copier toujours visible', cut.join(' ; '));
+  const gaps = await pt.evaluate(() => {
+    const boxes = [...document.querySelectorAll('.nav:not(.nav-foot) .nav-item b')].map(e => {
+      const r = document.createRange();
+      r.selectNodeContents(e);
+      return r.getBoundingClientRect();
+    });
+    return boxes.slice(1).map((b, i) => Math.round(b.left - boxes[i].right));
+  });
+  check(gaps.length === 5 && Math.min(...gaps) >= 8, 'téléphone : les mots du menu ne se touchent pas', gaps.join(' '));
+  await pt.click('.nav-item[data-view="kibana"]');
+  await pt.waitForTimeout(300);
+  const why = await pt.locator('#kb .why li').first();
+  check(
+    (await why.getAttribute('class')) === 'err' && (await why.locator('small').count()) === 1,
+    'tableau Kibana « À reprendre » : la première raison est ce qui est à reprendre, avec son panneau',
+    await why.innerText()
+  );
+  await pt.close();
+}
 // L’essai en ligne (GitHub Pages) : la même page, servie en https sans service derrière. Elle ne demande rien à personne
 {
   const po = await browser.newPage({ viewport: { width: 1400, height: 900 } });

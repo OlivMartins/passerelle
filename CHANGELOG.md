@@ -2,6 +2,32 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.12.2] - 2026-12-23
+
+**La page sur téléphone, et des raisons qui disent quoi faire.**
+
+### Page, sur téléphone
+
+- **Réglages** : la carte dépassait de l’écran, et la colonne des tables était presque entièrement cachée.
+- **Copier et Télécharger restent visibles** en bas de l’écran. Dans Ingestion, il fallait faire défiler 16 000 pixels de configuration pour les atteindre.
+- **Une section s’ouvre en haut**, et non là où la précédente en était.
+- **Menu** : six sections en bas ; réglages, docs et thème passent en haut à droite. Les mots ne se touchent plus.
+
+### Page, partout
+
+- **Chaque raison du verdict est expliquée** en une phrase, sous son titre.
+- **Kibana** : la première raison affichée est ce qui est à reprendre, avec le panneau concerné. Un tableau « À reprendre » n’affichait parfois qu’un « À vérifier ».
+- **Rendu Kibana** : les titres des petites tuiles tiennent sur deux lignes au lieu d’être coupés.
+- **Lot** : seuls les comptes non nuls sont affichés. **Réglages** : « Ajouter une colonne » pour les types de colonnes.
+
+### Traduction
+
+- **Tri décroissant sur une mesure filtrée** (issue 29) : la remarque « Groupes sans valeur en tête du tri » (`EMPTY_GROUPS_FIRST`) dit quand Elasticsearch classe autrement. Au-delà de `shard_size`, chaque shard écarte les groupes sans valeur avant le tri ; la version 7 les met toujours en dernier. Ces requêtes passent de « prêtes » à « à vérifier ».
+
+### Bancs
+
+- Deux cas de plus au banc différentiel (462), qui montrent cet écart. Un test parcourt la page sur un écran de 390 pixels.
+
 ## [1.12.1] - 2026-12-23
 
 **Des requêtes annoncées « prêtes » donnaient un autre résultat qu’Elasticsearch.** Deux familles, trouvées en rejouant les issues ouvertes : les agrégations imbriquées, et les pipelines qui choisissent des groupes. Le banc ne les voyait pas, parce que ses cas demandaient plus de groupes qu’il n’en existe, ou triaient dans l’ordre des clés.
@@ -855,6 +881,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.12.2]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...v1.12.2
 [1.12.1]: https://github.com/OlivMartins/passerelle/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/OlivMartins/passerelle/compare/v1.11.2...v1.12.0
 [1.11.2]: https://github.com/OlivMartins/passerelle/compare/v1.11.1...v1.11.2

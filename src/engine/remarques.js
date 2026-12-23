@@ -59,6 +59,7 @@ const CODES = [
   ['NESTED_OBJECTS', /^Requête nested|^Agrégation (?:reverse_)?nested|champ nested|sous-champ nested/],
   ['COMPOSITE_PAGINATION', /^composite/],
   ['TOP_N_FIRST', /^Top N, puis pipeline/],
+  ['EMPTY_GROUPS_FIRST', /^Groupes sans valeur en tête du tri/],
   [
     'SINGLE_PASS',
     /^Filtre « .* » fusionné|^Groupes « |^bucket_selector|^top_hits|^collapse|^Top N imbriqués|^Filtre sur « /

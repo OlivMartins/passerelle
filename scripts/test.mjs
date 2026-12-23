@@ -2164,10 +2164,13 @@ const kbVOrdered = kbVOne(
   ])
 );
 check(
-  kbVOrdered.verdict === 'ready' &&
-    kbVLabels(kbVOrdered).length === 0 &&
+  kbVOrdered.verdict === 'review' &&
+    kbVOrdered.queries[0].notes
+      .filter(n => n.level === 'warn')
+      .map(n => n.id)
+      .join() === 'EMPTY_GROUPS_FIRST' &&
     /ORDER BY filtre_avg_event_duration DESC NULLS FIRST, service_name ASC/.test(kbVSql(kbVOrdered)),
-  'visualisation : tri sur une mesure filtrée → sur la colonne de la mesure, sans remarque'
+  'visualisation : tri sur une mesure filtrée → sur la colonne de la mesure, et la remarque sur les groupes sans valeur'
 );
 const kbVOrderedCount = kbVOne(
   kbVis('Tri sur un comptage filtré', 'table', [
@@ -2214,7 +2217,7 @@ const kbVOrderedParent = kbVOne(
   ])
 );
 check(
-  kbVOrderedParent.verdict === 'ready' &&
+  kbVOrderedParent.verdict === 'review' &&
     /ORDER BY filtre_avg_event_duration DESC NULLS FIRST, service_name ASC/.test(kbVSql(kbVOrderedParent)) &&
     /ORDER BY avgIfOrNull\(event\.duration, http\.response\.status_code >= 500\) DESC NULLS FIRST, service_name ASC\n\s+LIMIT 3/.test(
       kbVSql(kbVOrderedParent)
