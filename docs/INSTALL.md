@@ -47,6 +47,17 @@ Le script vérifie l’architecture, la glibc et l’intégrité des fichiers. I
 
 Relancer `install.sh` depuis une archive plus récente met à jour le binaire et l’unité, conserve la configuration et redémarre le service.
 
+### En conteneur
+
+```bash
+export PASSERELLE_TOKEN="$(openssl rand -hex 32)"
+docker build -t passerelle .
+docker run --rm -p 127.0.0.1:8080:8080 --read-only --tmpfs /tmp -e PASSERELLE_TOKEN \
+  -v "$PWD/passerelle.yaml:/etc/passerelle/passerelle.yaml:ro" passerelle
+```
+
+L’image se construit depuis le dépôt. Elle tourne sous un utilisateur sans privilège et accepte un système de fichiers en lecture seule. Elle ne contient pas Vector : `/v1/validate/vector` y répond `503`. Avec AI help, Docker Compose ou Kubernetes : [Déploiement](AI-HELP.md#déploiement).
+
 ## Configuration
 
 `/etc/passerelle/passerelle.yaml` décrit les endpoints ClickHouse et Kafka, les correspondances index → table et champs, les topics, le groupe de consommateurs et les options Vector. C’est le même format que celui exporté par la page Réglages de l’interface : versionnez-le dans Git.
@@ -114,7 +125,7 @@ Sans `sink_user` ni `sink_password`, le puits reprend `clickhouse.user` et la tr
 
 ## Équivalence sur vos données
 
-`passerelle verify` compare, sur vos données, une requête jouée par Elasticsearch et sa traduction jouée par ClickHouse (voir le [README](../README.md#prouver-léquivalence-sur-vos-données)). Il se lance depuis un poste ou un serveur qui atteint les deux moteurs ; le service `passerelle` n’en a pas besoin.
+`passerelle verify` compare, sur vos données, une requête jouée par Elasticsearch et sa traduction jouée par ClickHouse (voir le [guide de traduction](GUIDE.md#prouver-léquivalence-sur-vos-données)). Il se lance depuis un poste ou un serveur qui atteint les deux moteurs ; le service `passerelle` n’en a pas besoin.
 
 ```yaml
 elasticsearch:
@@ -145,7 +156,7 @@ Pour un pipeline, `--sample` est un export du topic Kafka d’entrée, un évén
 
 ## Aide aux cas à reprendre
 
-`passerelle assist` prépare, compile et rejoue une proposition pour les filtres `ruby` de Logstash et les scripts Painless que la traduction laisse « à reprendre » (voir le [README](../README.md#aide-aux-cas-à-reprendre)). Il se lance depuis un poste ou un serveur qui a Vector (`--vector-bin` ou `PASSERELLE_VECTOR_BIN`) ; le service `passerelle` n’en a pas besoin.
+`passerelle assist` prépare, compile et rejoue une proposition pour les filtres `ruby` de Logstash et les scripts Painless que la traduction laisse « à reprendre » (voir le [guide de traduction](GUIDE.md#aide-aux-cas-à-reprendre)). Il se lance depuis un poste ou un serveur qui a Vector (`--vector-bin` ou `PASSERELLE_VECTOR_BIN`) ; le service `passerelle` n’en a pas besoin.
 
 ```bash
 # Filtres ruby : l’échantillon est rejoué dans le Logstash du client, ou comparé à des événements déjà produits

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * GIF d’AI help pour le README (docs/assets/ai-help-light.gif et ai-help-dark.gif), rejouable à chaque version.
+ * GIF d’AI help pour docs/AI-HELP.md (docs/assets/ai-help-light.gif et ai-help-dark.gif), sans numéro de version.
  *
  * Le service (passerelle serve) sert la page ; le modèle est scripté (tests/aihelp/fake-model.mjs, sur la boucle
  * locale), pour que la démonstration soit reproductible et ne dépende d’aucun service tiers. Une requête avec
@@ -128,6 +128,7 @@ async function record(theme, url) {
     localStorage.setItem('passerelle:theme', JSON.stringify(t));
   }, theme);
   await page.goto(url);
+  await page.addStyleTag({ content: '.version { visibility: hidden }' });
   await page.evaluate(CURSOR);
   const frames = [];
   let at = { x: 900, y: 140 };

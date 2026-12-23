@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
- * Ce que Passerelle traduit, et ce que ses bancs vérifient : les chiffres de la section « Ce que Passerelle sait
- * traduire » du README. Ils ne s'écrivent pas à la main.
+ * Ce que Passerelle traduit, et ce que ses bancs vérifient : les chiffres de docs/COUVERTURE.md, et la phrase du README
+ * qui les résume. Ils ne s'écrivent pas à la main.
  *
  *   traduit   les tables du moteur : types de requêtes (QUERY_SPECS) et agrégations (AGG_SPECS) de src/engine/dsl-strict.js,
  *             filtres Logstash (méthodes f_* de la classe VrlGen), processeurs d'ingestion (INGEST_OPTIONS)
@@ -15,8 +15,8 @@
  *             compile leur VRL ; la CI rejoue les tests de pipeline des intégrations Elastic) : ils ne sont pas comptés.
  *
  *   node scripts/couverture.mjs             le bilan, avec les noms que les bancs ne rejouent pas
- *   node scripts/couverture.mjs --ecrire    réécrit le bloc du README
- *   node scripts/couverture.mjs --verifier  code 1 si le README ne dit plus ce que le moteur et les bancs montrent
+ *   node scripts/couverture.mjs --ecrire    réécrit le bloc de docs/COUVERTURE.md et la phrase du README
+ *   node scripts/couverture.mjs --verifier  code 1 si l’un des deux ne dit plus ce que le moteur et les bancs montrent
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -27,6 +27,7 @@ import { AGG_SPECS, INGEST_OPTIONS, LOGSTASH_FILTERS, QUERY_SPECS } from '../src
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const README = join(ROOT, 'README.md');
+const GUIDE = join(ROOT, 'docs', 'COUVERTURE.md');
 const BEGIN = '<!-- couverture:début (généré par scripts/couverture.mjs --ecrire : ne pas modifier à la main) -->';
 const END = '<!-- couverture:fin -->';
 
@@ -148,13 +149,13 @@ export function couverture() {
   };
 }
 
-/* ---------- Le README ---------- */
+/* ---------- Le guide et le README ---------- */
 
 const code = names => names.map(n => `\`${n}\``).join(', ');
 const fr = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
 // Le bloc généré : une phrase de chiffres, puis ce que les bancs ne rejouent pas
-export function blocReadme(c = couverture()) {
+export function blocGuide(c = couverture()) {
   const t = c.translated;
   const v = c.verified;
   const u = c.unverified;
@@ -171,6 +172,11 @@ export function blocReadme(c = couverture()) {
   return `${BEGIN}\n${lines.join('\n')}\n${END}`;
 }
 
+// La phrase du README, et sa forme quels que soient les chiffres
+const phrase = ({ translated: t }) =>
+  `${t.queries.size} types de requêtes, ${t.aggs.size} agrégations, ${t.filters.size} filtres Logstash et ${t.processors.size} processeurs d’ingestion`;
+const PHRASE = /\d+ types de requêtes, \d+ agrégations, \d+ filtres Logstash et \d+ processeurs d’ingestion/;
+
 // Le tableau « Couverture détaillée » doit lister exactement ce que le moteur traduit
 const ROWS = {
   queries: ['Requêtes'],
@@ -179,9 +185,9 @@ const ROWS = {
   processors: ['Pipelines d’ingestion Elasticsearch']
 };
 
-export function tableNames(readme) {
+export function tableNames(guide) {
   const rows = {};
-  for (const l of readme.split('\n')) {
+  for (const l of guide.split('\n')) {
     const cells = l.split('|');
     if (l.startsWith('| ') && cells.length > 3)
       rows[cells[1].trim()] = [...cells[2].matchAll(/`([a-z_0-9]+)`/g)].map(m => m[1]);
@@ -189,18 +195,20 @@ export function tableNames(readme) {
   return Object.fromEntries(Object.entries(ROWS).map(([k, labels]) => [k, labels.flatMap(label => rows[label] || [])]));
 }
 
-// Les écarts entre le README et ce que le moteur et les bancs montrent ; vide si tout est à jour
-export function drift(readme = readFileSync(README, 'utf8'), c = couverture()) {
+// Les écarts entre ces deux textes et ce que le moteur et les bancs montrent ; vide si tout est à jour
+export function drift(c = couverture()) {
+  const guide = readFileSync(GUIDE, 'utf8');
   const problems = [];
-  const b = readme.indexOf(BEGIN);
-  const e = readme.indexOf(END);
-  if (b < 0 || e < b) problems.push('le README n’a plus le bloc « couverture:début … couverture:fin »');
-  else if (readme.slice(b, e + END.length) !== blocReadme(c)) {
+  if (!readFileSync(README, 'utf8').includes(phrase(c))) problems.push(`le README n’annonce pas « ${phrase(c)} »`);
+  const b = guide.indexOf(BEGIN);
+  const e = guide.indexOf(END);
+  if (b < 0 || e < b) problems.push('docs/COUVERTURE.md n’a plus le bloc « couverture:début … couverture:fin »');
+  else if (guide.slice(b, e + END.length) !== blocGuide(c)) {
     problems.push(
-      'le bloc de chiffres du README n’est plus celui que le moteur et les bancs donnent : node scripts/couverture.mjs --ecrire'
+      'le bloc de chiffres de docs/COUVERTURE.md n’est plus celui que le moteur et les bancs donnent : node scripts/couverture.mjs --ecrire'
     );
   }
-  const listed = tableNames(readme);
+  const listed = tableNames(guide);
   const labels = {
     queries: 'requêtes',
     aggs: 'agrégations',
@@ -212,9 +220,13 @@ export function drift(readme = readFileSync(README, 'utf8'), c = couverture()) {
     const missing = minus(c.translated[k], inTable);
     const extra = minus(inTable, c.translated[k]);
     if (missing.length)
-      problems.push(`le tableau du README omet ces ${labels[k]} que le moteur traduit : ${missing.join(', ')}`);
+      problems.push(
+        `le tableau de docs/COUVERTURE.md omet ces ${labels[k]} que le moteur traduit : ${missing.join(', ')}`
+      );
     if (extra.length)
-      problems.push(`le tableau du README liste ces ${labels[k]} que le moteur ne traduit pas : ${extra.join(', ')}`);
+      problems.push(
+        `le tableau de docs/COUVERTURE.md liste ces ${labels[k]} que le moteur ne traduit pas : ${extra.join(', ')}`
+      );
   }
   return problems;
 }
@@ -226,19 +238,23 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const c = couverture();
   if (mode === '--ecrire') {
     const readme = readFileSync(README, 'utf8');
-    const b = readme.indexOf(BEGIN);
-    const e = readme.indexOf(END);
-    if (b < 0 || e < b) {
-      console.error('README.md : le bloc « couverture:début … couverture:fin » est introuvable');
+    const guide = readFileSync(GUIDE, 'utf8');
+    const b = guide.indexOf(BEGIN);
+    const e = guide.indexOf(END);
+    if (b < 0 || e < b || !PHRASE.test(readme)) {
+      console.error(
+        'le bloc « couverture:début … couverture:fin » de docs/COUVERTURE.md, ou la phrase du README, est introuvable'
+      );
       process.exit(1);
     }
-    writeFileSync(README, readme.slice(0, b) + blocReadme(c) + readme.slice(e + END.length));
-    console.log('README.md : bloc de couverture réécrit');
+    writeFileSync(GUIDE, guide.slice(0, b) + blocGuide(c) + guide.slice(e + END.length));
+    writeFileSync(README, readme.replace(PHRASE, phrase(c)));
+    console.log('docs/COUVERTURE.md et README.md : chiffres réécrits');
   } else if (mode === '--verifier') {
-    const problems = drift(undefined, c);
+    const problems = drift(c);
     for (const p of problems) console.error(`✗ ${p}`);
     if (problems.length) process.exit(1);
-    console.log('✓ le README dit ce que le moteur traduit et ce que les bancs vérifient');
+    console.log('✓ le README et docs/COUVERTURE.md disent ce que le moteur traduit et ce que les bancs vérifient');
   } else {
     const t = c.translated;
     const v = c.verified;
@@ -252,7 +268,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     row('processeurs d’ingestion', 'processors');
     for (const [k, names] of Object.entries(c.unverified))
       console.log(`\nnon rejoués (${k}) : ${names.join(' ') || '—'}`);
-    const problems = drift(undefined, c);
-    if (problems.length) console.log(`\nREADME en écart :\n${problems.map(p => `  - ${p}`).join('\n')}`);
+    const problems = drift(c);
+    if (problems.length) console.log(`\nDocumentation en écart :\n${problems.map(p => `  - ${p}`).join('\n')}`);
   }
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /*
- * Images du README, rejouables à chaque version, en thème clair et sombre :
+ * Images du README et de docs/GUIDE.md, rejouables à volonté, en thème clair et sombre. Le numéro de version de la page
+ * y est masqué : elles ne vieillissent pas à chaque release.
  *   - le GIF de démonstration (docs/assets/demo-*.gif) : un lot déposé sur l’accueil, puis Requêtes, Log vers Vector,
  *     Ingestion et Autres sources ;
  *   - les images fixes (--only stills) : l’accueil (accueil-*.png), un lot de fichiers (lot-*.png), les onglets Lecture et
@@ -82,6 +83,8 @@ const CURSOR = `(() => {
   document.body.appendChild(c);
 })()`;
 
+const SANS_VERSION = '.version { visibility: hidden }';
+
 async function record(theme) {
   const browser = await chromium.launch(
     process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN, args: ['--no-sandbox'] } : {}
@@ -92,6 +95,7 @@ async function record(theme) {
     localStorage.setItem('passerelle:theme', JSON.stringify(t));
   }, theme);
   await page.goto(`file://${PAGE}`);
+  await page.addStyleTag({ content: SANS_VERSION });
   await page.evaluate(CURSOR);
   const frames = [];
   let at = { x: 900, y: 120 };
@@ -273,14 +277,14 @@ const LOT_FILES = [
   ['migration/mappings.txt', rd('examples/schema/logs_app.txt')]
 ];
 
-// La requête d’« Avant, après » du README : celle des images Lecture et Remarques
+// La requête d’« Avant, après » du guide : celle des images Lecture et Remarques
 const BEFORE = (() => {
-  const m = /\*\*Ce que vous déposez :\*\*\s*```json\n([\s\S]*?)```/.exec(rd('README.md'));
-  if (!m) throw new Error('README.md : bloc « Ce que vous déposez » introuvable');
+  const m = /\*\*Ce que vous déposez :\*\*\s*```json\n([\s\S]*?)```/.exec(rd('docs/GUIDE.md'));
+  if (!m) throw new Error('docs/GUIDE.md : bloc « Ce que vous déposez » introuvable');
   return m[1];
 })();
 
-// Images fixes du README, 1280 × 800 comme le GIF ; Lecture et Remarques : le panneau du résultat seul
+// Images fixes, 1280 × 800 comme le GIF ; Lecture et Remarques : le panneau du résultat seul
 async function stills(theme) {
   const browser = await chromium.launch(
     process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN, args: ['--no-sandbox'] } : {}
@@ -291,6 +295,7 @@ async function stills(theme) {
     localStorage.setItem('passerelle:theme', JSON.stringify(t));
   }, theme);
   await page.goto(`file://${PAGE}`);
+  await page.addStyleTag({ content: SANS_VERSION });
   // Pas de message passager sur une image fixe
   const quiet = () =>
     page.evaluate(() => {
