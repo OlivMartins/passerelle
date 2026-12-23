@@ -2,16 +2,25 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
-## Non publié
+## [1.12.0] - 2026-12-23
 
-**« Prête » veut dire « même résultat », même sans schéma.** Sur les 350 requêtes du banc, 24 étaient annoncées « prêtes » alors que leur SQL changeait une fois les colonnes connues.
+**« Prête » veut dire « même résultat », même sans schéma.** Sur les 350 requêtes du banc d’alors, 24 étaient annoncées « prêtes » alors que leur SQL changeait une fois les colonnes connues. Le banc en compte maintenant 430, toutes rejouées aussi sans schéma contre Elasticsearch 7.17, 8.19 et 9.5. Avec ça : les gros exports ne bloquent plus le service ni la page, le verdict donne sa raison, et chaque remarque a un code stable.
 
-### Modifié
+### À savoir avant de mettre à jour
 
-- **Sans schéma, une colonne est supposée pouvoir être `NULL`** : un regroupement écarte les lignes sans le champ, un `must_not` les garde, comme Elasticsearch. Le SQL est juste que la colonne soit `Nullable` ou non ; il s’allège quand le schéma arrive. 260 requêtes du banc sont prêtes sans schéma, avec le même résultat qu’avec lui.
+- **Le SQL généré sans schéma change** : il porte des conditions `IS NOT NULL` en plus, et certaines requêtes annoncées « prêtes » ne le sont plus. Retraduisez vos requêtes, en commençant par les formes citées sous « Traduction : corrigé ». Donner le mapping allège le SQL.
+- **Des requêtes jusqu’ici acceptées sont refusées** : celles qu’Elasticsearch refuse aussi.
+- **Service** : un gros export est calculé par un second processus. Le plafond livré (1 Go, unité systemd et chart Helm) suffit au réglage par défaut ; un plafond plus bas demande de réduire `PASSERELLE_CALCUL_MEMORY_MB`. De nouvelles réponses sont possibles : `413`, `429` et `503`.
+- **Reverse proxy qui impose sa propre politique de sécurité (CSP)** : ajoutez `worker-src blob:`, sinon un gros export est calculé dans la page, qui se fige pendant ce temps.
+- **Codes des remarques** : à partir de cette version, ils ne sont plus renommés. Si un script filtre sur un titre, passez au code (`id`).
+
+### Traduction : modifié
+
+- **Sans schéma, une colonne est supposée pouvoir être `NULL`** : un regroupement écarte les lignes sans le champ, un `must_not` les garde, comme Elasticsearch. Le SQL est juste que la colonne soit `Nullable` ou non ; il s’allège quand le schéma arrive. 331 des 430 requêtes du banc sont prêtes sans schéma, 357 avec.
 - **« À vérifier » dit ce qui dépend vraiment du schéma** : la présence d’un champ (`exists`, `missing`, `value_count`), et les champs que la convention ECS déclare multivalués (`tags`, `host.ip`…). Une exclusion n’y suffit plus.
+- **Lot : les mappings déposés servent aussitôt de schéma** aux autres fichiers. La vue le dit, et un bouton permet de ne pas les appliquer.
 
-### Corrigé
+### Traduction : corrigé
 
 - **Agrégations sur les groupes d’une autre** (`avg_bucket`, `sum_bucket`, `min_bucket`, `max_bucket`, `stats_bucket`, `extended_stats_bucket`, `percentiles_bucket`), annoncées « prêtes » sans avoir jamais été comparées à Elasticsearch :
   - `svc>latence.95` prenait la liste entière des centiles et rendait un faux maximum ; `svc>stats.avg` donnait un SQL refusé ;
@@ -26,14 +35,13 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 - **`combined_fields`** exigeait tous les mots, même avec l’opérateur par défaut `or` ; `minimum_should_match` était ignoré.
 - `boxplot` : une remarque dit que les moustaches `lower` et `upper` ne sont pas rendues.
 
-### Modifié (gros exports)
+### Gros exports
 
 Un export Kibana de 30 Mo bloquait le service 18 secondes, montait à 1,7 Go de mémoire pour un plafond de 1 Go, et figeait la page 20 secondes.
 
 - **Service : un gros corps est calculé par un processus à part.** `/healthz` répond en moins de 100 ms pendant le calcul, et la mémoire reste sous 850 Mio. Un export trop gros reçoit `413`, un calcul trop long `503`, une file pleine `429` : le service continue. Si le client part, le calcul s’arrête. Réglages : `PASSERELLE_CALCUL_PROCESSES`, `PASSERELLE_CALCUL_MEMORY_MB`, `PASSERELLE_CALCUL_TIMEOUT_S`.
 - **Page : un gros export est calculé à part**, avec un bouton pour arrêter. Le plus long blocage passe de 20 s à moins d’une seconde. Dans un lot, les autres fichiers ont leur verdict tout de suite.
 - Au-delà de 400 objets, la liste Kibana ne déplie que le tableau de bord choisi ; la recherche par titre trouve les autres.
-- La page servie autorise `worker-src blob:` dans sa politique de sécurité (CSP), pour ce calcul.
 
 ### Page
 
@@ -42,28 +50,31 @@ Un export Kibana de 30 Mo bloquait le service 18 secondes, montait à 1,7 Go de 
 - **Lot : par où commencer.** Les causes d’abord, de la plus grave à la moins grave, avec leurs fichiers ; `RAPPORT.md` les reprend avec leur code.
 - **Kibana a son entrée dans le menu** (`#kibana`).
 - **Réglages** : la table, les colonnes et le fuseau en tête, le reste replié.
+- La page affiche sa version, et demande confirmation avant de quitter un lot dont l’archive n’est pas téléchargée.
+- Page Docs réécrite : elle décrivait des technologies que le projet n’utilise pas (React, Fastify, OpenAPI). Un test vérifie que chaque route citée existe.
 
 ### Accessibilité
 
 - Textes secondaires et commentaires de code : contraste d’au moins 4,5, en clair et en sombre (3,3 et 3,8 avant).
 - Au clavier : la croix d’un fichier se prend et se presse, les zones qui défilent aussi, Début et Fin parcourent les onglets. Chaque onglet est relié à son panneau.
-- axe-core passe sur 76 écrans dans la CI, sans violation admise.
+- axe-core passe sur 86 écrans dans la CI, sans violation admise.
 
-### Ajouté
+### API et ligne de commande
 
 - **Chaque remarque a un code stable** (`id` : `SCHEMA_MISSING`, `IP_ASSUMED`…), dans l’API, les inventaires JSON, l’outil MCP `passerelle_holes` et la ligne de commande. Les titres peuvent être réécrits, pas les codes. Les points propres aux objets Kibana, Grafana et Watcher (`issues`) n’en ont pas encore.
-- La page affiche sa version, et demande confirmation avant de quitter un lot dont l’archive n’est pas téléchargée.
-- Page Docs réécrite : elle décrivait des technologies que le projet n’utilise pas (React, Fastify, OpenAPI). Un test vérifie que chaque route citée existe.
-- Fuzz : 2 000 entrées abîmées à chaque `npm test`, 150 000 la nuit.
-- Banc différentiel : changement d’heure de New York, et requêtes qu’Elasticsearch refuse.
-- Banc de charge (`npm run test:charge`), joué par la CI.
-- Banc différentiel : les formes « prêtes » que rien ne comparait à Elasticsearch, un champ `ip`, des valeurs que l’échappement abîme et des mesures négatives. `npm test` refuse maintenant qu’une forme sorte « prête » sans y être comparée.
-- **Lot : les mappings déposés servent aussitôt de schéma** aux autres fichiers. La vue le dit, et un bouton permet de ne pas les appliquer.
-- Banc différentiel : variante **S**, chaque cas rejoué sans schéma contre Elasticsearch. Une réponse fausse annoncée « prête » est un échec.
+
+### Bancs
+
+- **Variante sans schéma** : chaque cas du banc différentiel est rejoué sans connaître les colonnes. Une réponse fausse annoncée « prête » est un échec.
+- Le banc passe à 430 cas : les formes « prêtes » que rien ne comparait à Elasticsearch, un champ `ip`, des valeurs que l’échappement abîme, des mesures négatives, le changement d’heure de New York et des requêtes qu’Elasticsearch refuse. `npm test` refuse maintenant qu’une forme sorte « prête » sans y être comparée.
+- **Fuzz** : 2 000 entrées abîmées à chaque `npm test`, 150 000 la nuit.
+- **Banc de charge** (`npm run test:charge`), joué par la CI.
 
 ### À savoir
 
 - Un champ multivalué hors convention ECS ne se devine pas. ClickHouse refuse en général la requête ; un tri sur une telle colonne, lui, passe et diffère. Déclarez la colonne `Array(…)`.
+- Un `top_metrics` trié sur un champ texte, qu’Elasticsearch refuse, n’est refusé que si le schéma est connu.
+- Poids de la page : +42 Ko (budget porté à 1 554 000 octets).
 
 ## [1.11.2] - 2026-12-22
 
@@ -806,6 +817,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.12.0]: https://github.com/OlivMartins/passerelle/compare/v1.11.2...v1.12.0
 [1.11.2]: https://github.com/OlivMartins/passerelle/compare/v1.11.1...v1.11.2
 [1.11.1]: https://github.com/OlivMartins/passerelle/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/OlivMartins/passerelle/compare/v1.10.0...v1.11.0
