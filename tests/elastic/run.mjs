@@ -92,7 +92,8 @@ function lensHints(list) {
 const WINDOWS = [900, 3600, 86400, 604800];
 const HEAD = /^((?:\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|SET[^;]*;))*\s*(?:FROM|TS)\s+)((?:"[^"]*"|[^\s|,])+(?:\s*,\s*[^\s|,]+)*)/i;
 
-export function prepare(pkg, now) {
+// naming(motif) : nom de l’index qui reçoit les documents du motif (kibana.mjs veut des noms que ses vues retrouvent)
+export function prepare(pkg, now, naming) {
   const list = objects(SRC, pkg);
   const text = list.map(o => JSON.stringify(o)).join('\n');
   const seconds = WINDOWS[seedOf(pkg) % WINDOWS.length];
@@ -146,7 +147,7 @@ export function prepare(pkg, now) {
   let n = 0;
   for (const s of sources.values()) {
     const id = `${pkg.replace(/\W/g, '_')}_${n++}`;
-    s.index = `pub-${id.toLowerCase()}`;
+    s.index = (naming && naming(s.pattern)) || `pub-${id.toLowerCase()}`;
     s.table = `${DB}.${id}`;
     s.mapping = mappingOf(s.u, known, ecs, hints, s.ts);
     if (s.ts) s.mapping.properties['passerelle.serie'] = { type: 'keyword', time_series_dimension: true };
@@ -347,8 +348,8 @@ function show(x, r, p) {
     for (const k of ['es', 'ch']) console.log(k, (out[k] || []).length, out[`${k}_error`] || '', '\n' + (out[k] || []).slice(0, +(process.env.LIGNES || 8)).map(l => JSON.stringify(l)).join('\n'));
   });
 }
-async function runPackage(pkg, now, kept) {
-  const p = prepare(pkg, now);
+export async function runPackage(pkg, now, kept, hooks = {}) {
+  const p = prepare(pkg, now, hooks.naming);
   const iso = new Date(now).toISOString();
   const tape = kept || {};
   for (const s of p.sources) {
@@ -417,15 +418,17 @@ async function runPackage(pkg, now, kept) {
     }
   };
   const lines = [];
+  if (hooks.ready) await hooks.ready(p);
   const one = opt('panneau');
   if (one) {
     for (const b of p.boards) for (const g of b.groups) g.panels = g.panels.filter(x => x.key.includes(one) || x.title === one);
     p.boards = p.boards.filter(b => b.groups.some(g => g.panels.length));
   }
-  await pool(p.boards, ES ? 6 : 4, async b => {
+  await pool(p.boards, hooks.board ? 1 : ES ? 6 : 4, async b => {
     const res = await boardRun(b, p.cfg, p.win, io);
     b.results = res;
     if (opt('rapport')) report(pkg, b, p);
+    if (hooks.board) await hooks.board(b, p);
     for (const x of b.groups.flatMap(g => g.panels)) {
       const r = res[x.key];
       if (one) show(x, r, p);

@@ -1,0 +1,1 @@
+auditd arista_ngfw apache_tomcat nginx okta panw system cisco_asa fortinet_fortigate zeek

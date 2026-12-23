@@ -1,0 +1,55 @@
+name: essai kibana
+on:
+  push:
+    branches: ['essai/kibana*']
+permissions:
+  contents: read
+jobs:
+  kibana:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Elasticsearch et Kibana
+        run: |
+          docker pull -q docker.elastic.co/kibana/kibana:9.5.4 &
+          ES_VERSION=9.5.4 sh tests/differential/es.sh up
+          wait
+          docker run -d --name kibana --network host -e ELASTICSEARCH_HOSTS=http://127.0.0.1:9200 -e SERVER_HOST=127.0.0.1 -e TELEMETRY_ENABLED=false -e NODE_OPTIONS=--max-old-space-size=2048 docker.elastic.co/kibana/kibana:9.5.4
+      - name: ClickHouse
+        run: |
+          sh tests/differential/clickhouse.sh 26.9 ./clickhouse
+          mkdir -p "$RUNNER_TEMP/ch" && cd "$RUNNER_TEMP/ch"
+          nohup "$GITHUB_WORKSPACE/clickhouse" server -- --http_port=8123 --tcp_port=0 --mysql_port=0 --postgresql_port=0 --path="$RUNNER_TEMP/ch/" > server.log 2>&1 &
+          for i in $(seq 30); do curl -s http://127.0.0.1:8123/ping && break; sleep 1; done
+      - name: Navigateur
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw" && npm init -y >/dev/null && npm i --silent playwright@1.63.0 && npx playwright install --with-deps chromium > pw.log 2>&1 || tail -5 pw.log
+      - name: Tableaux d’Elastic
+        run: |
+          git init -q "$RUNNER_TEMP/integrations" && cd "$RUNNER_TEMP/integrations"
+          git remote add origin https://github.com/elastic/integrations
+          git sparse-checkout set --no-cone '/packages/*/kibana/' '/packages/**/fields/' '/packages/*/manifest.yml'
+          git fetch -q --depth 1 --filter=blob:none origin ec998de916b70ef0ad702606a2813ce2965f296b && git checkout -q FETCH_HEAD
+          git init -q "$RUNNER_TEMP/ecs" && cd "$RUNNER_TEMP/ecs"
+          git remote add origin https://github.com/elastic/ecs
+          git sparse-checkout set --no-cone '/generated/csv/'
+          git fetch -q --depth 1 --filter=blob:none origin 6d26a0bd05cef01a4e820d0c630ea388a40c013d && git checkout -q FETCH_HEAD
+          for i in $(seq 120); do curl -s http://127.0.0.1:5601/api/status | grep -q '"level":"available"' && echo kibana prêt && break; sleep 2; done
+      - name: Avant, dans Kibana
+        env:
+          ELASTIC_INTEGRATIONS: ${{ runner.temp }}/integrations
+          ELASTIC_ECS: ${{ runner.temp }}/ecs
+          CLICKHOUSE_URL: http://127.0.0.1:8123
+          ES_URL: http://127.0.0.1:9200
+          KIBANA_URL: http://127.0.0.1:5601
+          PLAYWRIGHT_FROM: ${{ runner.temp }}/pw/
+        run: node tests/elastic/kibana.mjs --sortie="$RUNNER_TEMP/sortie" --rapport="$RUNNER_TEMP/sortie" --ecarts --images=12 $(cat tests/elastic/kibana.txt) || true
+      - name: Sortie
+        if: always()
+        run: |
+          docker logs --tail 5 kibana 2>&1 | cut -c1-300
+          cd "$RUNNER_TEMP" && tar cf - sortie | xz -9 | base64 -w 6000 | sed 's/^/@@/'
