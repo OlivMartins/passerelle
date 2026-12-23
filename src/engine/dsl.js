@@ -150,21 +150,102 @@ function cursorValueSQL(key, v) {
     ? `toDate(${epochMillisSQL(v)}${key.date.zone ? `, ${chStr(key.date.zone)}` : ''})`
     : epochMillisSQL(v);
 }
-function humanSince(dm) {
-  if (!dm || !dm.now || dm.ops.length !== 1 || dm.ops[0].sign !== '-') return null;
-  const { n, unit } = dm.ops[0];
+/* ---------- La période, en une phrase ---------- */
+// Unités de la plus petite à la plus grande ; H et h désignent toutes deux l’heure
+const UNIT_RANK = { s: 0, m: 1, h: 2, H: 2, d: 3, w: 4, M: 5, y: 6 };
+const START_OF = lazy(() => ({
+  y: fr`début de l’année`,
+  M: fr`début du mois`,
+  w: fr`début de la semaine`,
+  d: fr`début du jour`,
+  h: fr`début de l’heure`,
+  m: fr`début de la minute`,
+  s: fr`début de la seconde`
+}));
+const END_OF = lazy(() => ({
+  y: fr`fin de l’année`,
+  M: fr`fin du mois`,
+  w: fr`fin de la semaine`,
+  d: fr`fin du jour`,
+  h: fr`fin de l’heure`,
+  m: fr`fin de la minute`,
+  s: fr`fin de la seconde`
+}));
+const CURRENT_UNIT = lazy(() => ({
+  y: fr`l’année en cours`,
+  M: fr`le mois en cours`,
+  w: fr`la semaine en cours`,
+  d: fr`la journée en cours`,
+  h: fr`l’heure en cours`,
+  m: fr`la minute en cours`,
+  s: fr`la seconde en cours`
+}));
+const PREVIOUS_UNIT = lazy(() => ({
+  y: fr`l’année précédente`,
+  M: fr`le mois précédent`,
+  w: fr`la semaine précédente`,
+  d: fr`la journée précédente`,
+  h: fr`l’heure précédente`,
+  m: fr`la minute précédente`,
+  s: fr`la seconde précédente`
+}));
+const unitKey = u => (u === 'H' ? 'h' : u);
+/*
+ * « now », suivi au plus d’un décalage puis d’un arrondi : { op, round }. Toute autre suite (now/d-6h, now-1M+2d) et une
+ * date écrite en clair rendent null : la phrase cite alors l’expression telle quelle.
+ */
+function simpleNow(dm) {
+  if (!dm || !dm.now || dm.steps.length > 2) return null;
+  const [first, second] = dm.steps;
+  if (second && (first.round || !second.round)) return null;
+  return {
+    op: first && !first.round ? first : null,
+    round: second ? unitKey(second.round) : first && first.round ? unitKey(first.round) : null
+  };
+}
+// Une borne qui tombe sur un début d’unité, comptée depuis l’unité en cours : { unit, at } ; now-2d/d (gte) → { d, -2 }.
+// gt et lte vont jusqu’à la fin de l’unité arrondie, donc au début de la suivante.
+function unitEdge({ op, dm }) {
+  const p = simpleNow(dm);
+  if (!p || !p.round || (p.op && unitKey(p.op.unit) !== p.round)) return null;
+  const shift = p.op ? (p.op.sign === '-' ? -p.op.n : p.op.n) : 0;
+  return { unit: p.round, at: shift + (op === 'gt' || op === 'lte' ? 1 : 0) };
+}
+// La période nommée (« les 7 derniers jours », « la semaine en cours »), ou null si aucune ne dit juste ce que lisent les bornes
+function humanPeriod(lower, upper) {
+  const from = simpleNow(lower.dm);
+  if (!from) return null;
+  const start = unitEdge(lower);
+  const end = upper && unitEdge(upper);
+  // Rien après maintenant n’est écarté : pas de borne haute, now, ou la fin de l’unité en cours
+  const open = !upper || (upper.dm.now && !upper.dm.steps.length) || (end && end.at === 1);
+  if (start && start.at === 0 && open) return CURRENT_UNIT[start.unit];
+  if (start && end && start.unit === end.unit && end.at === 0 && start.at < 0) {
+    if (start.at === -1) return PREVIOUS_UNIT[start.unit];
+    const [, pl, g] = FR_UNIT[start.unit];
+    return g === 'f' ? fr`les ${-start.at} dernières ${pl} complètes` : fr`les ${-start.at} derniers ${pl} complets`;
+  }
+  // « les 7 derniers jours » admet un arrondi au jour (now-7d/d), pas à la semaine ; « le dernier jour » n’en admet pas
+  if (!open || !from.op || from.op.sign !== '-') return null;
+  const { n, unit } = from.op;
+  if (from.round && (lower.op !== 'gte' || n === 1 || UNIT_RANK[from.round] > UNIT_RANK[unit])) return null;
   const [sg, pl, g] = FR_UNIT[unit];
   if (n === 1) return g === 'f' ? fr`la dernière ${sg}` : fr`le dernier ${sg}`;
   return g === 'f' ? fr`les ${n} dernières ${pl}` : fr`les ${n} derniers ${pl}`;
 }
-function humanDate(v) {
-  const dm = parseDateMath(v);
-  if (dm && dm.now && !dm.ops.length) return fr`maintenant`;
-  if (dm && dm.now) {
-    const o = dm.ops[0];
-    return fr`il y a ${o.n} ${o.n > 1 ? FR_UNIT[o.unit][1] : FR_UNIT[o.unit][0]}`;
+// Une borne seule : « il y a 2 jours », « début du jour », « fin du mois (il y a 1 mois) »
+function humanDate(v, op) {
+  const p = simpleNow(parseDateMath(v));
+  if (!p) return String(v);
+  let ago = '';
+  if (p.op) {
+    const { n, unit, sign } = p.op;
+    const name = FR_UNIT[unit][n > 1 ? 1 : 0];
+    ago = sign === '-' ? fr`il y a ${n} ${name}` : fr`dans ${n} ${name}`;
   }
-  return String(v);
+  if (!p.round) return ago || fr`maintenant`;
+  const edge = (op === 'gt' || op === 'lte' ? END_OF : START_OF)[p.round];
+  return ago ? fr`${edge} (${ago})` : edge;
 }
 
 export function makeDslCtx(cfg) {
@@ -1195,8 +1276,8 @@ function rangeClause(ctx, field, spec0) {
       if (upper2 && dayOnly) sql += ' + INTERVAL 1 DAY';
       if (upper2 && (dm.round || dayOnly)) s = op === 'gt' ? '>=' : '<';
       date = true;
-      if (op[0] === 'g') lower = { dm, v };
-      else upper = { dm, v };
+      if (op[0] === 'g') lower = { op, dm };
+      else upper = { op, dm };
     } else if (dateField && isParamMark(v) && ctx.opts && ctx.opts.grafana && grafanaTime(paramSource(ctx, v))) {
       // Tableau de bord Grafana : début ou fin de la période, macro du plugin ClickHouse
       consumeParam(ctx, v);
@@ -1231,12 +1312,13 @@ function rangeClause(ctx, field, spec0) {
     const timeKey = ctx.cfg.clickhouse.time_key;
     if (date && timeKey && !multi && fieldColumn(ctx, field) === ctx.cfg.clickhouse.time_field)
       parts.push(`${chIdent(timeKey)} ${s[0] === '>' ? '>=' : '<='} toDateTime(${sql})`);
-    hum.push(`${hs} ${date ? humanDate(v) : v}`);
+    hum.push(`${hs} ${date ? humanDate(v, op) : v}`);
   }
   if (isDate) {
     ctx.dateFields.add(f);
-    const since = lower && humanSince(lower.dm);
-    if (since && (!upper || (upper.dm.now && !upper.dm.ops.length))) H(ctx, 'period', since);
+    // Une borne haute que rien n’a su lire (paramètre, epoch) : la phrase cite les deux bornes
+    const plain = lower && (upper || bounds.length === 1) && humanPeriod(lower, upper);
+    if (plain) H(ctx, 'period', plain);
     else H(ctx, 'period', `${field} ${hum.join(fr` et `)}`);
   } else H(ctx, 'filters', `${field} ${hum.join(fr` et `)}`);
   ctx.stats.ok++;

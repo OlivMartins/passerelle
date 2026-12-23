@@ -1,4 +1,4 @@
-# Passerelle 1.13.0 — Linux x86_64
+# Passerelle 1.13.1 — Linux x86_64
 
 [English version](INSTALL.en.md)
 
@@ -40,13 +40,13 @@ SHA256SUMS                     sommes de contrôle
 ## Installation
 
 ```bash
-sha256sum -c passerelle-1.13.0-linux-x86_64.tar.gz.sha256
-tar xzf passerelle-1.13.0-linux-x86_64.tar.gz
-cd passerelle-1.13.0-linux-x86_64
+sha256sum -c passerelle-1.13.1-linux-x86_64.tar.gz.sha256
+tar xzf passerelle-1.13.1-linux-x86_64.tar.gz
+cd passerelle-1.13.1-linux-x86_64
 sudo ./install.sh
 ```
 
-La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.13.0-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
+La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.13.1-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
 
 Le script vérifie l’architecture, la glibc et l’intégrité des fichiers. Il crée ensuite l’utilisateur système `passerelle` et installe `/usr/local/bin/passerelle`, `/etc/passerelle/` et l’unité systemd. Un jeton d’API aléatoire est écrit dans `/etc/passerelle/passerelle.env`, puis le service est démarré.
 

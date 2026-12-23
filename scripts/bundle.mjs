@@ -13,7 +13,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { build } from 'esbuild';
+import { build, transformSync } from 'esbuild';
 import { textHash } from '../src/i18n/index.js';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -77,6 +77,10 @@ const examplesPlugin = {
   }
 };
 
+// Un texte livré dans la page, sans ses espaces ni ses commentaires (un cinquième de son poids). Les noms restent : une
+// erreur signalée par un utilisateur dit encore la fonction en cause
+export const slimCSS = css => transformSync(css, { loader: 'css', minifyWhitespace: true, charset: 'utf8' }).code;
+
 // Les modules ES sont toujours en mode strict ; esbuild n'écrit pas la directive dans un IIFE ou un fichier CommonJS
 const STRICT = "'use strict';";
 
@@ -87,6 +91,7 @@ export function bundleUI() {
     platform: 'browser',
     target: 'esnext',
     banner: { js: STRICT },
+    minifyWhitespace: true,
     plugins: [examplesPlugin]
   });
 }
@@ -102,6 +107,7 @@ export function bundleAihUI() {
     platform: 'browser',
     target: 'esnext',
     banner: { js: STRICT },
+    minifyWhitespace: true,
     loader: { '.css': 'text' }
   });
 }

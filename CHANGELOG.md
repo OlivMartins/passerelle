@@ -4,6 +4,20 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.13.1] - 2026-12-23
+
+**Une page plus légère, et un résumé qui dit la bonne période.**
+
+### Corrigé
+
+- **Résumé d’une requête** : la phrase ignorait les arrondis. `now/d` se lisait « maintenant », et `now-24h/d` « les 24 dernières heures » alors que la requête remonte au début de la veille. Elle dit maintenant « début du jour », « la journée en cours », « la semaine précédente » ou « les 7 derniers jours complets ».
+- **Borne haute oubliée** : quand elle était un paramètre ou un nombre (`epoch_millis`), le résumé n’en parlait pas. Un décalage vers le futur (`now+1d`) se lisait « il y a 1 jour ».
+- Le SQL était juste dans tous ces cas : rien n’est à retraduire.
+
+### Page
+
+- **1,4 Mo au lieu de 1,8** (454 Ko compressés au lieu de 504) : les espaces et les commentaires du script et des styles ne sont plus livrés. Le nom des fonctions reste, pour qu’une erreur signalée soit lisible.
+
 ## [1.13.0] - 2026-12-23
 
 **Passerelle en français ou en anglais, partout.** La page, les remarques, les verdicts, les commentaires du SQL et du VRL, les rapports, la ligne de commande, l’API, l’installeur et les guides.
@@ -916,6 +930,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.13.1]: https://github.com/OlivMartins/passerelle/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...v1.13.0
 [1.12.2]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...23db44e37128c63a10050aab813f50f53ba85bfb
 [1.12.1]: https://github.com/OlivMartins/passerelle/compare/v1.12.0...v1.12.1

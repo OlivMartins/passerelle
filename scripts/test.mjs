@@ -985,6 +985,42 @@ check(
     /toStartOfDay\(now\('UTC'\) - INTERVAL 7 DAY\)/.test(tr(dated).sql),
   'fuseau : explicite par défaut, omis avec timezone: UTC'
 );
+// La phrase de la période dit ce que lisent les bornes : un arrondi, un décalage vers le futur ou une borne haute comptent
+{
+  const said = (range, l = 'fr') =>
+    E.withLang(l, () => tr({ query: { range: { '@timestamp': range } } })).human.period.replace(/^@timestamp /, '');
+  const wrong = [
+    [{ gte: 'now-7d' }, 'les 7 derniers jours'],
+    [{ gte: 'now-7d/d', lte: 'now' }, 'les 7 derniers jours'],
+    [{ gte: 'now-7d/d', lte: 'now/d' }, 'les 7 derniers jours'],
+    [{ gte: 'now-7d/d', lt: 'now/d' }, 'les 7 derniers jours complets'],
+    [{ gte: 'now-3h/h', lte: 'now-1h/h' }, 'les 3 dernières heures complètes'],
+    [{ gte: 'now/d' }, 'la journée en cours'],
+    [{ gte: 'now/w', lte: 'now/w' }, 'la semaine en cours'],
+    [{ gt: 'now-1d/d' }, 'la journée en cours'],
+    [{ gte: 'now-1d/d', lt: 'now/d' }, 'la journée précédente'],
+    [{ gte: 'now-1M/M', lte: 'now-1M/M' }, 'le mois précédent'],
+    [{ gte: 'now-1d/d' }, '≥ début du jour (il y a 1 jour)'],
+    [{ gte: 'now-24h/d' }, '≥ début du jour (il y a 24 heures)'],
+    [{ gt: 'now-7d/d' }, '> fin du jour (il y a 7 jours)'],
+    [{ lt: 'now/d' }, '< début du jour'],
+    [{ lte: 'now/d' }, '≤ fin du jour'],
+    [{ gte: 'now', lt: 'now+2d' }, '≥ maintenant et < dans 2 jours'],
+    [{ gte: 'now/d-6h' }, '≥ now/d-6h'],
+    [{ gte: 'now-1M+2d' }, '≥ now-1M+2d'],
+    [{ gte: 'now-7d', lte: 1767225600000 }, '≥ il y a 7 jours et ≤ 1767225600000']
+  ].filter(([range, text]) => said(range) !== text);
+  check(
+    !wrong.length,
+    'résumé : la période dit ce que lisent les bornes',
+    wrong.map(([r]) => `${JSON.stringify(r)} → ${said(r)}`).join(' ; ')
+  );
+  check(
+    said({ gte: 'now-7d/d', lt: 'now/d' }, 'en') === 'the last 7 full days' &&
+      said({ gte: 'now-1d/d' }, 'en') === '≥ start of the day (1 day ago)',
+    'résumé : la même période en anglais'
+  );
+}
 // Le README et le guide montrent la sortie réelle du moteur : le SQL suit la requête du premier exemple
 for (const file of ['README.md', 'README.en.md', 'docs/GUIDE.md', 'docs/GUIDE.en.md']) {
   const text = rd(file);
