@@ -6,7 +6,14 @@ Quand une traduction bloque, AI help demande à un modèle de langage ce que le 
 
 Une proposition acceptée s’écrit dans le dossier `ai-help/` du dépôt et se rejoue ensuite **sans modèle** : la génération dépend du modèle, l’application jamais.
 
-Sommaire : [Configuration](#configuration) · [Propositions](#propositions--ce-qui-part-les-épreuves-lapi) · [Dans l’interface](#dans-linterface) · [Acceptations versionnées](#acceptations-versionnées--le-dossier-ai-help) · [Évaluation](#évaluation) · [Déploiement](#déploiement) · [Options](#options--es-ql-et-eql-log-vers-vector-mcp) · [Les trous](#les-trous)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/ai-help-dark.gif">
+  <img src="assets/ai-help-light.gif" width="100%" alt="Démonstration d’AI help : une requête avec more_like_this bloque ; le bouton « ✦ AI help · 1 » ouvre le panneau, qui montre d’abord ce qui partirait vers le modèle, masqué ; la proposition passe la garde, la valeur cherchée est remise après contrôle, et une fois acceptée la ligne passe au vert, le verdict restant « à vérifier »">
+</picture>
+
+<sub>La démonstration emploie un modèle scripté.</sub>
+
+Sommaire : [Configuration](#configuration) · [Propositions](#propositions--ce-qui-part-les-épreuves-lapi) · [Dans l’interface](#dans-linterface) · [Acceptations versionnées](#acceptations-versionnées--le-dossier-ai-help) · [Évaluation](#évaluation) · [Déploiement](#déploiement) · [Options](#options--esql-et-eql-log-vers-vector-mcp) · [Les trous](#les-trous)
 
 ## Configuration
 

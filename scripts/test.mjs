@@ -985,13 +985,41 @@ check(
     /toStartOfDay\(now\('UTC'\) - INTERVAL 7 DAY\)/.test(tr(dated).sql),
   'fuseau : explicite par défaut, omis avec timezone: UTC'
 );
-// Le README montre la sortie réelle du moteur pour son exemple « Avant, après »
-const readme = rd('README.md');
-const readmeOut = E.translateDSL(readme.match(/```json\n([\s\S]*?)```/)[1], E.DEFAULT_CONFIG, { index: 'logs-*' });
-check(
-  readmeOut.sql.replace(/^-- .*\n/, '').trim() === readme.match(/```sql\n([\s\S]*?)```/)[1].trim(),
-  'README : le SQL de l’exemple est celui que produit le moteur'
-);
+// Le README et le guide montrent la sortie réelle du moteur : le SQL suit la requête du premier exemple
+for (const file of ['README.md', 'docs/GUIDE.md']) {
+  const text = rd(file);
+  const out = E.translateDSL(text.match(/```json\n([\s\S]*?)```/)[1], E.DEFAULT_CONFIG, { index: 'logs-*' });
+  check(
+    out.sql.replace(/^-- .*\n/, '').trim() === text.match(/```sql\n([\s\S]*?)```/)[1].trim(),
+    `${file} : le SQL de l’exemple est celui que produit le moteur`
+  );
+}
+// Un lien de la documentation vers un fichier du dépôt, ou vers une section, mène quelque part
+{
+  const pages = ['README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'tests/README.md'].concat(
+    readdirSync(join(ROOT, 'docs'))
+      .filter(f => f.endsWith('.md'))
+      .map(f => `docs/${f}`)
+  );
+  // Comme GitHub : minuscules, sans ponctuation, espaces en tirets
+  const slug = t =>
+    t
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\- _]/gu, '')
+      .replace(/ /g, '-');
+  const prose = p => rd(p).replace(/^```[\s\S]*?^```/gm, '');
+  const anchors = p => new Set([...prose(p).matchAll(/^#+ (.+)$/gm)].map(m => slug(m[1])));
+  const broken = [];
+  for (const page of pages)
+    for (const [, url] of prose(page).matchAll(/(?:\]\(|(?:href|src|srcset)=")([^)"\s]+)/g)) {
+      if (/^[a-z]+:/.test(url)) continue;
+      const [path, hash] = url.split('#');
+      const file = path ? join(dirname(page), path) : page;
+      if (!existsSync(join(ROOT, file)) || (hash && !anchors(file).has(decodeURIComponent(hash))))
+        broken.push(`${page} → ${url}`);
+    }
+  check(!broken.length, 'documentation : chaque lien interne mène à un fichier et à une section', broken.join(', '));
+}
 // Sans schéma des colonnes, une colonne peut être NULL : le SQL est juste dans les deux cas. Seule la présence d’un champ
 // dépend encore du type, et la remarque le dit
 const noSchema = E.mergeConfig(benchConfig, { clickhouse: { columns: {} } });
@@ -2815,10 +2843,14 @@ check(
     check(E.remarkCode(title) === id, `remarques : « ${title} » → ${id}`, E.remarkCode(title));
 }
 
-// Les chiffres du README (« traduit » et « vérifié par le banc ») sont ceux que le moteur et les bancs donnent
+// Les chiffres du README et de docs/COUVERTURE.md (« traduit » et « vérifié par le banc ») sont ceux que le moteur et les bancs donnent
 {
   const problems = drift();
-  check(!problems.length, 'README : les chiffres de couverture sont ceux du moteur et des bancs', problems.join(' ; '));
+  check(
+    !problems.length,
+    'README et docs/COUVERTURE.md : les chiffres sont ceux du moteur et des bancs',
+    problems.join(' ; ')
+  );
 
   // « Prête » veut dire « comparée à Elasticsearch » : une forme que le banc différentiel ne rejoue pas ne peut pas
   // sortir prête. Chacune a ici son exemple ; une forme nouvelle, sans cas ni exemple, fait échouer le test.

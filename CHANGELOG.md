@@ -2,6 +2,14 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## Non publié
+
+### Documentation
+
+- **README réduit à l’essentiel** : démarrer, un exemple, les fonctionnalités, les verdicts. Le détail est dans le [guide de traduction](docs/GUIDE.md), les listes de ce qui est traduit dans [COUVERTURE.md](docs/COUVERTURE.md), la construction depuis les sources dans [CONTRIBUTING.md](CONTRIBUTING.md).
+- Les captures n’affichent plus le numéro de version. Le GIF d’AI help montre la page actuelle.
+- `npm test` vérifie que chaque lien interne de la documentation mène à un fichier et à une section.
+
 ## [1.12.0] - 2026-12-23
 
 **« Prête » veut dire « même résultat », même sans schéma.** Sur les 350 requêtes du banc d’alors, 24 étaient annoncées « prêtes » alors que leur SQL changeait une fois les colonnes connues. Le banc en compte maintenant 430, toutes rejouées aussi sans schéma contre Elasticsearch 7.17, 8.19 et 9.5. Avec ça : les gros exports ne bloquent plus le service ni la page, le verdict donne sa raison, et chaque remarque a un code stable.
