@@ -3264,6 +3264,8 @@ function selectAs(k) {
 }
 // Pipelines qui choisissent ou rangent les groupes : Elasticsearch les applique après le top N du regroupement
 const STAGE_PIPES = new Set(['bucket_selector', 'bucket_sort']);
+// Pipelines dont les premières tranches n’ont pas de valeur
+const LAGGED = new Set(['derivative', 'serial_diff', 'moving_fn', 'moving_avg']);
 // Script d’un bucket_script ou d’un bucket_selector, ses variables lues par « read »
 function pipeScript(ctx, p, read) {
   const { script: sc, buckets_path: bp } = p.body;
@@ -3628,7 +3630,19 @@ function aggQuery(ctx, env, path) {
       if (STAGE_PIPES.has(p.type)) {
         if (stage) ctx.stats.ok++;
       } else if (p.type === 'bucket_script') {
-        select.push(`${pipeScript(ctx, p, res)} AS ${aliasOf(p.name)}`);
+        let sql = pipeScript(ctx, p, res);
+        // gap_policy skip, le défaut : un groupe dont une des valeurs manque n’a pas de résultat. Une opération rend déjà
+        // NULL sur NULL ; une condition, elle, prendrait la branche « sinon »
+        if (/\b(if|multiIf|ifNull)\(/.test(sql) && String(b.gap_policy || 'skip').toLowerCase() === 'skip') {
+          const gaps = Object.values(isObj(b.buckets_path) ? b.buckets_path : {})
+            .map(String)
+            .filter(
+              x =>
+                x[0] !== '_' && (L.pipes.some(q => q.name === x && LAGGED.has(q.type)) || pathTarget(ctx, L, x).empty)
+            );
+          if (gaps.length) sql = `if(${[...new Set(gaps)].map(x => `isNull(${res(x)})`).join(' OR ')}, NULL, ${sql})`;
+        }
+        select.push(`${sql} AS ${aliasOf(p.name)}`);
         ctx.stats.ok++;
       } else if (['cumulative_sum', 'derivative', 'serial_diff', 'moving_fn', 'moving_avg'].includes(p.type)) {
         if (!ownKey) throw new Error(fr`pipeline sans clé d’ordre`);

@@ -1043,6 +1043,14 @@ export const CASES = [
       mv: { moving_fn: { buckets_path: 's', window: 2, script: 'MovingFunctions.sum(values)' } }
     })
   },
+  {
+    id: 'pipeline_bucket_script_premiere_tranche',
+    dsl: perDay({
+      m: { max: { field: 'bytes' } },
+      dv: { derivative: { buckets_path: 'm' } },
+      hausse: { bucket_script: { buckets_path: { d: 'dv', m: 'm' }, script: 'params.d >= 0 ? params.d : params.m' } }
+    })
+  },
   { id: 'pipeline_derivative_compte', dsl: perDay({ dv: { derivative: { buckets_path: '_count' } } }) },
   {
     id: 'pipeline_avec_tranches_vides',

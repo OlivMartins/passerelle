@@ -5,7 +5,7 @@
 <!-- couverture:début (généré par scripts/couverture.mjs --ecrire : ne pas modifier à la main) -->
 **28** query types, **52** aggregations, **25** Logstash filters, **35** ingest processors, with the languages that go with them: Painless, Lucene syntax and grok. Approximate cases are reported as “to review”, untranslated ones as “to rework”; none goes unnoticed.
 
-“Translated” does not mean “verified”. The differential bench (462 cases, described just below) replays **27** of these query types and **42** of these aggregations on Elasticsearch and on ClickHouse, with the same result. The Logstash / Vector equivalence bench (280 cases) replays **23** of these filters. The others are translated and covered by the snapshots of `tests/snapshots`, but not compared with the original engine:
+“Translated” does not mean “verified”. The differential bench (463 cases, described just below) replays **27** of these query types and **42** of these aggregations on Elasticsearch and on ClickHouse, with the same result. The Logstash / Vector equivalence bench (280 cases) replays **23** of these filters. The others are translated and covered by the snapshots of `tests/snapshots`, but not compared with the original engine:
 
 - queries: `nested`;
 - aggregations: `auto_date_histogram`, `diversified_sampler`, `geohash_grid`, `geotile_grid`, `moving_avg`, `nested`, `reverse_nested`, `sampler`, `significant_terms`, `significant_text`;

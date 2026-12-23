@@ -104,6 +104,14 @@ export const PANNEAUX = [
   }),
   courbe('Lens : somme cumulée', { r: SOMME, m: mesure('cumulative_sum', null, { references: ['r'] }) }),
   courbe('Lens : différences', { r: SOMME, m: mesure('differences', null, { references: ['r'] }) }),
+  courbe('Lens : débit d’un compteur', {
+    r: mesure('max', 'http.response.bytes'),
+    m: mesure('counter_rate', null, { references: ['r'], timeScale: 's' })
+  }),
+  courbe('Lens : valeur fixe', { m: nombre(), v: mesure('static_value', null, { params: { value: '100' } }) }, [
+    'm',
+    'v'
+  ]),
   courbe('Lens : par seconde', { m: nombre({ timeScale: 's' }) }),
   courbe('Lens : filtre propre à la mesure', {
     m: mesure('average', F, { filter: { language: 'kuery', query: 'http.response.status_code >= 500' } })

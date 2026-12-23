@@ -46,7 +46,7 @@ Il ne prouve pas la traduction : ce sont les bancs, qui demandent Docker, et `pa
 
 `npm test` lance aussi `tests/injection/run.mjs`, le banc d’injection. Chaque chaîne et chaque clé des cas DSL, des pipelines et des exemples est remplacée par des charges qui cherchent à sortir d’une chaîne, d’un identifiant ou d’un commentaire. `lexeurs.mjs` relit la sortie sans rien reprendre du moteur : le témoin de la charge ne doit jamais se trouver dans du code SQL ou VRL. `npm test` regroupe les positions de même forme ; la CI les joue toutes (`npm run test:injection -- --tout`, quelques minutes).
 
-`npm test` lance aussi `tests/boards/run.mjs`, le banc des tableaux de bord : lecture d’un tableau Kibana, tracé de chaque type de graphique, puis comparaison de chaque panneau avant (Elasticsearch) et après (ClickHouse). À l’exemple public s’ajoutent vingt-huit formes (`formes.mjs`) : opérations de Lens et types de visualisation. Sans `ES_URL`, une doublure (`doublure.mjs`) tient la place d’Elasticsearch : elle éprouve le banc et le rendu, **pas la traduction**. La CI le joue contre les trois versions d’Elasticsearch :
+`npm test` lance aussi `tests/boards/run.mjs`, le banc des tableaux de bord : lecture d’un tableau Kibana, tracé de chaque type de graphique, puis comparaison de chaque panneau avant (Elasticsearch) et après (ClickHouse). À l’exemple public s’ajoutent trente formes (`formes.mjs`) : opérations de Lens et types de visualisation. Sans `ES_URL`, une doublure (`doublure.mjs`) tient la place d’Elasticsearch : elle éprouve le banc et le rendu, **pas la traduction**. La CI le joue contre les trois versions d’Elasticsearch :
 
 ```bash
 sh tests/differential/es.sh up

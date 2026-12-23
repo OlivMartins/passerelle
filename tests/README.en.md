@@ -58,7 +58,7 @@ Each string and each key of the DSL cases, the pipelines and the examples is rep
 
 ### Dashboards: `tests/boards/run.mjs`
 
-Reads a Kibana dashboard, draws each type of chart, then compares each panel before (Elasticsearch) and after (ClickHouse). Twenty-eight shapes (`formes.mjs`) come on top of the public example: Lens operations and visualization types. Without `ES_URL`, a stand-in (`doublure.mjs`) takes the place of Elasticsearch: it tests the bench and the rendering, **not the translation**. The CI plays it against the three versions of Elasticsearch:
+Reads a Kibana dashboard, draws each type of chart, then compares each panel before (Elasticsearch) and after (ClickHouse). Thirty shapes (`formes.mjs`) come on top of the public example: Lens operations and visualization types. Without `ES_URL`, a stand-in (`doublure.mjs`) takes the place of Elasticsearch: it tests the bench and the rendering, **not the translation**. The CI plays it against the three versions of Elasticsearch:
 
 ```bash
 sh tests/differential/es.sh up

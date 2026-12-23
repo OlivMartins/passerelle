@@ -1505,6 +1505,9 @@ export default catalogue({
   'décalage temporel (time shift)': 'time shift',
   '« {0} » compare à la période décalée de {1} : une seconde requête sur cette période est nécessaire.':
     '“{0}” compares with the time range shifted by {1}: a second query over that range is needed.',
+  'valeur fixe': 'fixed value',
+  '« {0} » vaut toujours {1} et n’est pas dans le SQL : posez-la dans le panneau, comme ligne de seuil.':
+    '“{0}” is always {1} and is not in the SQL: set it in the panel, as a threshold line.',
   'plage de temps réduite': 'reduced time range',
   '« {0} » ne lit que les dernières {1} de la période : à reprendre.':
     '“{0}” only reads the last {1} of the time range: to rework.',
