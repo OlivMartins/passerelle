@@ -30,6 +30,8 @@ const perDay = aggs => ({ size: 0, aggs: { d: { date_histogram: { field: TS, cal
 const EPOCH = k => Date.parse(dataset()[k]['@timestamp']); // horodatage exact du document k
 // Tri des groupes sur un chemin vers une sous-agrégation
 const LATENCE = { avg: { field: 'latency_ms' } };
+// Garde les groupes dont la latence moyenne (lat) dépasse 1500 ms
+const PLUS_LENT = { buckets_path: { v: 'lat' }, script: 'params.v > 1500' };
 const ERREURS = { range: { status: { gte: 500 } } };
 // Filtre vide pour un seul service (api) : sa place dans le tri ne dépend pas d’un départage
 const SAUF_API = { bool: { must_not: [{ term: { service: 'api' } }] } };
@@ -2706,6 +2708,127 @@ export const CASES = [
               { key: 'jour', from: '2026-03-08||/d', to: '2026-03-09||/d' },
               { key: 'apres', from: '2026-03-09||/d' }
             ]
+          }
+        }
+      }
+    }
+  },
+
+  /*
+   * Une requête enfant ne porte que les groupes que son parent garde, dans l’ordre du parent. Chaque tri est choisi pour ne
+   * pas coïncider avec l’ordre des clés : c’est ce qui cachait le défaut (issue 28).
+   */
+  ...[
+    ['mesure_asc', { terms: { field: 'service', size: 3, order: { lat: 'asc' } } }],
+    ['mesure_desc', { terms: { field: 'service', size: 4, order: { lat: 'desc' } } }],
+    ['deux_criteres', { terms: { field: 'service', size: 5, order: [{ lat: 'desc' }, { _key: 'asc' }] } }],
+    ['valeur_absente', { terms: { field: 'env', missing: 'aucun', size: 5, order: { lat: 'desc' } } }],
+    [
+      'multi_terms',
+      { multi_terms: { terms: [{ field: 'service' }, { field: 'level' }], size: 5, order: { lat: 'desc' } } }
+    ],
+    ['jour_par_mesure', { date_histogram: { field: TS, calendar_interval: 'day', order: { lat: 'desc' } } }],
+    ['jour_par_nombre', { date_histogram: { field: TS, calendar_interval: 'day', order: { _count: 'desc' } } }]
+  ].map(([id, parent]) => ({
+    id: `parent_ordre_${id}`,
+    dsl: { size: 0, aggs: { p: { ...parent, aggs: { lat: LATENCE, h: { terms: { field: 'host', size: 2 } } } } } }
+  })),
+  // Par nombre de documents, l’ordre par défaut : les lignes que l’enfant écarte ou répète ne comptent pas
+  ...[
+    ['champ_absent', { u: { terms: { field: 'user', size: 2 } } }],
+    ['multivalue', { t: { terms: { field: 'tags', size: 2 } } }],
+    [
+      'sous_filtre',
+      { f: { filter: { range: { status: { gte: 500 } } }, aggs: { s: { terms: { field: 'service' } } } } }
+    ],
+    [
+      'trois_niveaux',
+      { s: { terms: { field: 'service', size: 1 }, aggs: { c: { terms: { field: 'status', size: 2 } } } } }
+    ],
+    ['filtres', { f: { filters: { filters: { bon: { term: { status: 200 } }, erreur: { term: { status: 500 } } } } } }],
+    ['jours', { j: { date_histogram: { field: TS, calendar_interval: 'day' } } }]
+  ].map(([id, aggs]) => ({
+    id: `parent_nombre_${id}`,
+    dsl: { size: 0, aggs: { p: { terms: { field: 'host', size: 10 }, aggs } } }
+  })),
+  {
+    id: 'parent_ordre_trois_niveaux',
+    dsl: {
+      size: 0,
+      aggs: {
+        p: {
+          terms: { field: 'host', size: 10, order: { lat: 'desc' } },
+          aggs: {
+            lat: LATENCE,
+            s: {
+              terms: { field: 'service', size: 2, order: { lat: 'asc' } },
+              aggs: { lat: LATENCE, c: { terms: { field: 'status', size: 2 } } }
+            }
+          }
+        }
+      }
+    }
+  },
+  // Groupes que le parent écarte : leurs sous-groupes n’existent pas non plus
+  ...[
+    ['rare_terms', { rare_terms: { field: 'service', max_doc_count: 100 } }],
+    ['min_doc_count', { terms: { field: 'host', size: 20, min_doc_count: 300 } }],
+    ['histogramme_min_doc_count', { date_histogram: { field: TS, fixed_interval: '7h', min_doc_count: 215 } }],
+    ['composite', { composite: { size: 3, sources: [{ h: { terms: { field: 'host' } } }] } }],
+    [
+      'composite_cle_nulle',
+      { composite: { size: 3, sources: [{ e: { terms: { field: 'env', missing_bucket: true } } }] } }
+    ],
+    ['selector', { terms: { field: 'host', size: 4 } }, { g: { bucket_selector: PLUS_LENT } }],
+    ['sort', { terms: { field: 'host', size: 4 } }, { g: { bucket_sort: { sort: [{ lat: 'desc' }], size: 2 } } }],
+    ['sort_seul', { terms: { field: 'host', size: 6 } }, { g: { bucket_sort: { from: 1, size: 3 } } }]
+  ].map(([id, parent, pipe]) => ({
+    id: `parent_retenu_${id}`,
+    dsl: {
+      size: 0,
+      aggs: {
+        p: { ...parent, aggs: { ...(pipe && { lat: LATENCE, ...pipe }), s: { terms: { field: 'service', size: 2 } } } }
+      }
+    }
+  })),
+  /*
+   * bucket_selector et bucket_sort passent après le top N du regroupement : ils choisissent parmi les groupes retenus,
+   * pas parmi tous. Les cas d’avant demandaient plus de groupes qu’il n’en existe.
+   */
+  ...[
+    ['selector', { g: { bucket_selector: PLUS_LENT } }],
+    ['sort', { g: { bucket_sort: { sort: [{ lat: { order: 'desc' } }] } } }],
+    ['sort_taille', { g: { bucket_sort: { sort: [{ lat: { order: 'desc' } }], size: 2 } } }],
+    ['sort_depart', { g: { bucket_sort: { sort: [{ lat: { order: 'asc' } }], from: 1, size: 5 } } }],
+    ['taille_seule', { g: { bucket_sort: { from: 2, size: 5 } } }],
+    [
+      'selector_puis_sort',
+      { a: { bucket_selector: PLUS_LENT }, b: { bucket_sort: { sort: [{ lat: 'asc' }], size: 1 } } }
+    ],
+    [
+      'sort_script',
+      {
+        d: { bucket_script: { buckets_path: { l: 'lat', n: '_count' }, script: 'params.l * params.n' } },
+        g: { bucket_sort: { sort: [{ d: { order: 'desc' } }], size: 2 } }
+      }
+    ]
+  ].map(([id, pipes]) => ({
+    id: `top_puis_${id}`,
+    dsl: { size: 0, aggs: { h: { terms: { field: 'host', size: 4 }, aggs: { lat: LATENCE, ...pipes } } } }
+  })),
+  {
+    id: 'top_puis_sort_sous_un_parent',
+    dsl: {
+      size: 0,
+      aggs: {
+        svc: {
+          terms: { field: 'service', size: 3, order: { lat: 'desc' } },
+          aggs: {
+            lat: LATENCE,
+            h: {
+              terms: { field: 'host', size: 3 },
+              aggs: { lat: LATENCE, g: { bucket_sort: { sort: [{ lat: { order: 'desc' } }], size: 2 } } }
+            }
           }
         }
       }

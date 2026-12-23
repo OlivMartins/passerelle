@@ -36,16 +36,16 @@ WITH
         GROUP BY par_service
         ORDER BY count() DESC, par_service ASC
         LIMIT 10
-    )
+    ),
+    (SELECT groupArray(par_service) FROM top_par_service) AS ordre_par_service
 SELECT
     service.name AS par_service,
     toStartOfInterval(timestamp, INTERVAL 1 HOUR, 'Europe/Paris') AS par_heure,
     count() AS doc_count,
     arrayMap(v -> if(isNaN(v), NULL, v), quantilesTDigest(0.95)(latency_ms)) AS latence_p95,
-    avgOrNull(latency_ms) AS latence_moy,
-    sum(count()) OVER (PARTITION BY par_service) AS par_service_doc_count
+    avgOrNull(latency_ms) AS latence_moy
 FROM base
 WHERE isNotNull(service.name)
-  AND service.name IN (SELECT par_service FROM top_par_service)
+  AND service.name IN (SELECT arrayJoin(ordre_par_service))
 GROUP BY par_service, par_heure
-ORDER BY par_service_doc_count DESC, par_service, par_heure ASC WITH FILL STEP INTERVAL 1 HOUR;
+ORDER BY indexOf(ordre_par_service, par_service), par_service, par_heure ASC WITH FILL STEP INTERVAL 1 HOUR;

@@ -9,13 +9,13 @@ WITH
         GROUP BY svc
         ORDER BY count() DESC, svc ASC
         LIMIT 10
-    )
+    ),
+    (SELECT groupArray(svc) FROM top_svc) AS ordre_svc
 SELECT
     service AS svc,
     toStartOfInterval(timestamp, INTERVAL 1 HOUR, 'UTC') AS d,
-    count() AS doc_count,
-    sum(count()) OVER (PARTITION BY svc) AS svc_doc_count
+    count() AS doc_count
 FROM logs.events
-WHERE service IN (SELECT svc FROM top_svc)
+WHERE service IN (SELECT arrayJoin(ordre_svc))
 GROUP BY svc, d
-ORDER BY svc_doc_count DESC, svc, d ASC WITH FILL STEP INTERVAL 1 HOUR;
+ORDER BY indexOf(ordre_svc, svc), svc, d ASC WITH FILL STEP INTERVAL 1 HOUR;

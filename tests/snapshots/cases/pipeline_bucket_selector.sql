@@ -2,11 +2,16 @@
 
 -- Agrégation h
 SELECT
-    host AS h,
-    count() AS doc_count,
-    avg(latency_ms) AS lat
-FROM logs.events
-GROUP BY h
-HAVING lat > 1500
-ORDER BY doc_count DESC, h ASC
-LIMIT 20;
+    *
+FROM (
+    SELECT
+        host AS h,
+        count() AS doc_count,
+        avg(latency_ms) AS lat
+    FROM logs.events
+    GROUP BY h
+    ORDER BY doc_count DESC, h ASC
+    LIMIT 20
+)
+WHERE lat > 1500
+ORDER BY doc_count DESC, h ASC;

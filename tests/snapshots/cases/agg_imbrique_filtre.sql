@@ -16,17 +16,17 @@ WITH
         GROUP BY svc
         ORDER BY count() DESC, svc ASC
         LIMIT 3
-    )
+    ),
+    (SELECT groupArray(svc) FROM top_svc) AS ordre_svc
 SELECT
     service AS svc,
     host AS h,
     count() AS doc_count,
-    avg(latency_ms) AS lat,
-    sum(count()) OVER (PARTITION BY svc) AS svc_doc_count
+    avg(latency_ms) AS lat
 FROM base
-WHERE service IN (SELECT svc FROM top_svc)
+WHERE service IN (SELECT arrayJoin(ordre_svc))
 GROUP BY svc, h
-ORDER BY svc_doc_count DESC, svc, doc_count DESC, h ASC
+ORDER BY indexOf(ordre_svc, svc), svc, doc_count DESC, h ASC
 LIMIT 2 BY svc;
 
 -- Agrégation svc › h › m
@@ -46,25 +46,25 @@ WITH
         ORDER BY count() DESC, svc ASC
         LIMIT 3
     ),
+    (SELECT groupArray(svc) FROM top_svc) AS ordre_svc,
     top_h AS (
         SELECT
             service AS svc,
             host AS h
         FROM base
-        WHERE service IN (SELECT svc FROM top_svc)
+        WHERE service IN (SELECT arrayJoin(ordre_svc))
         GROUP BY svc, h
         ORDER BY count() DESC, h ASC
         LIMIT 2 BY svc
-    )
+    ),
+    (SELECT groupArray((svc, h)) FROM top_h) AS ordre_h
 SELECT
     service AS svc,
     host AS h,
     http.method AS m,
-    count() AS doc_count,
-    sum(count()) OVER (PARTITION BY svc) AS svc_doc_count,
-    sum(count()) OVER (PARTITION BY svc, h) AS h_doc_count
+    count() AS doc_count
 FROM base
-WHERE (service, host) IN (SELECT svc, h FROM top_h)
+WHERE (service, host) IN (SELECT arrayJoin(ordre_h))
 GROUP BY svc, h, m
-ORDER BY svc_doc_count DESC, svc, h_doc_count DESC, h, doc_count DESC, m ASC
+ORDER BY indexOf(ordre_svc, svc), svc, indexOf(ordre_h, (svc, h)), h, doc_count DESC, m ASC
 LIMIT 2 BY svc, h;
