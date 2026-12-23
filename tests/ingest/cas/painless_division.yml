@@ -1,0 +1,31 @@
+description: division de Java (entière entre entiers, tronquée vers zéro), formats de date nommés, domaine absent
+processors:
+  - script:
+      lang: painless
+      source: |
+        long t = (long) ctx.ns;
+        ctx.ms = t / (long)(1e6);
+        ctx.secondes = t / 1000000000L;
+        ctx.moitie = ctx.n / 2;
+        ctx.negatif = ctx.m / 2;
+        ctx.decimale = ctx.n / 2.0;
+        ctx.melange = ctx.f / 2;
+        ctx.milieu = ctx.liste.size() / 2;
+        ctx.quotient = ctx.n / ctx.d;
+        ctx.taux = 100 * ctx.n / ctx.d;
+        ctx.quart = 1 / 4;
+  - date:
+      field: s
+      target_field: quand_s
+      formats: [epoch_second]
+  - date:
+      field: s_ms
+      target_field: quand_ms
+      formats: [epoch_millis]
+  - date:
+      field: iso
+      target_field: quand_iso
+      formats: [strict_date_optional_time_nanos]
+  - registered_domain:
+      field: source.domain
+      target_field: source

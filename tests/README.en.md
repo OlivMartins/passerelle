@@ -58,7 +58,7 @@ Each string and each key of the DSL cases, the pipelines and the examples is rep
 
 ### Dashboards: `tests/boards/run.mjs`
 
-Reads a Kibana dashboard, draws each type of chart, then compares each panel before (Elasticsearch) and after (ClickHouse). Without `ES_URL`, a stand-in (`doublure.mjs`) takes the place of Elasticsearch: it tests the bench and the rendering, **not the translation**. The CI plays it against the three versions of Elasticsearch:
+Reads a Kibana dashboard, draws each type of chart, then compares each panel before (Elasticsearch) and after (ClickHouse). Twenty-eight shapes (`formes.mjs`) come on top of the public example: Lens operations and visualization types. Without `ES_URL`, a stand-in (`doublure.mjs`) takes the place of Elasticsearch: it tests the bench and the rendering, **not the translation**. The CI plays it against the three versions of Elasticsearch:
 
 ```bash
 sh tests/differential/es.sh up
@@ -315,7 +315,7 @@ Playwright is not a dependency of the project: `npm run build:ui`, then `npm ins
 Without Elasticsearch, with the `clickhouse local` binary (`CLICKHOUSE_LOCAL`, extracted by `tests/differential/clickhouse.sh`).
 
 - `test:attributes`: OpenTelemetry attributes (`Map`, `JSON`) give the result of the flat table.
-- `test:clickhouse`: what Passerelle generates for its examples (schema, Kibana inventory, watches) runs with the expected values, and the decision of each watch is computed again by hand on the same documents; `tests/clickhouse/analyseurs.mjs` replays the chain of the analyzers (table created from a mapping, rows inserted, plan applied, searches checked), and `tests/clickhouse/grafana.mjs` the queries of the Grafana dashboards.
+- `test:clickhouse`: what Passerelle generates for its examples (schema, Kibana inventory, watches) runs with the expected values, and the decision of each watch is computed again by hand on the same documents. It also measures what each form of aggregation reads from the table, in rows and in bytes; `tests/clickhouse/analyseurs.mjs` replays the chain of the analyzers (table created from a mapping, rows inserted, plan applied, searches checked), and `tests/clickhouse/grafana.mjs` the queries of the Grafana dashboards.
 
 ## AI help: `npm run test:ai-help` and `npm run test:ai-help:local`
 

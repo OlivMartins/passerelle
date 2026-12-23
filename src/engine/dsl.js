@@ -2326,7 +2326,8 @@ function metricDef(ctx, name, type, body, parent) {
             : aggCall(arr ? `${fn}Array` : fn, fn === 'sum' ? sumArg : x, c, e)
       }));
       // Sans document, Elasticsearch renvoie 0 pour sum mais null pour sum_of_squares
-      const square = arr ? `arrayMap(v -> v * v, ${x})` : `${pArg(x)} * ${pArg(x)}`;
+      // pow rend un Float64, comme Elasticsearch : le carré d’un entier de 64 bits (durée en nanosecondes) déborderait
+      const square = arr ? `arrayMap(v -> pow(v, 2), ${x})` : `pow(${x}, 2)`;
       if (type === 'extended_stats')
         out.push({
           alias: aliasOf(`${name}_sum_of_squares`),
@@ -3821,18 +3822,53 @@ function topHitsQuery(ctx, env, path, th) {
   const scope = nestedScope(ctx, env, path, path.length - 1, false);
   const where = pathWhere(env, path, path.length - 1, scope);
   const r = restriction(ctx, env, path, path.length - 1, scope);
-  if (r) where.push(r);
   const cols = selectList(ctx, b);
   const order = sortList(ctx, b.sort);
   ctx.stats.ok++;
+  const n = chInt(b.size || 3, 'top_hits.size');
+  /*
+   * Lecture légère d’abord : les clés de regroupement et de tri disent quelles lignes garder, puis les autres colonnes ne
+   * sont lues que pour elles. Trier d’emblée des lignes entières les lirait toutes. Une ligne à égalité avec la dernière
+   * retenue passe aussi le filtre : le tri et LIMIT BY, refaits à la fin, tranchent comme avant. IN ne trouve pas une
+   * valeur nulle : sans certitude sur les clés, la forme simple reste.
+   */
+  const sortKeys = (order.keys || []).map(k => k.expr);
+  const light =
+    keys.length > 0 &&
+    sortKeys.length > 0 &&
+    sortKeys.length === order.length &&
+    !order.some(o => /NULLS/.test(o)) &&
+    keys.every(k => !k.nullable && !/arrayJoin/.test(k.sql)) &&
+    !sortKeys.some(e => mayBeNull(ctx, e));
+  const ctes = scope.ctes.slice();
+  if (light) {
+    const id = [...new Set([...keys.map(k => k.sql), ...sortKeys])];
+    const pad = '        ';
+    let name = `lignes_${aliasOf(th.name).replace(/`/g, '')}`;
+    while (scope.names.has(name)) name += '_2';
+    ctes.push(
+      `${name} AS (\n${sqlSelect(
+        {
+          select: keys.map(selectAs).concat(id.filter(x => !keys.some(k => k.sql === x))),
+          from: scope.from,
+          where: r ? where.concat(r) : where,
+          orderBy: keys.map(k => k.alias).concat(order),
+          limitBy: { n, by: keys.map(k => k.alias) }
+        },
+        pad
+      )}\n    )`
+    );
+    where.push(`${groupKey(id)} IN (SELECT * FROM ${name})`);
+  } else if (r) where.push(r);
   ctx.notes.add(
     'opt',
     fr`top_hits « ${th.name} » → LIMIT n BY`,
-    fr`LIMIT n BY renvoie les n meilleurs documents de chaque groupe. Les groupes sortent par clé : leur classement est celui de la requête du regroupement.`
+    light
+      ? fr`LIMIT n BY renvoie les n meilleurs documents de chaque groupe. Une première lecture, limitée aux colonnes de regroupement et de tri, choisit les lignes ; les autres colonnes ne sont lues que pour elles. Les groupes sortent par clé : leur classement est celui de la requête du regroupement.`
+      : fr`LIMIT n BY renvoie les n meilleurs documents de chaque groupe. Les groupes sortent par clé : leur classement est celui de la requête du regroupement.`
   );
-  const n = chInt(b.size || 3, 'top_hits.size');
   return sqlSelect({
-    with: scope.ctes,
+    with: ctes,
     select: keys.map(selectAs).concat(cols),
     from: scope.from,
     where,
@@ -4529,7 +4565,7 @@ function translateRequest(input, cfg, opts, columns) {
     ctx.notes.add(
       'info',
       fr`Top N imbriqués`,
-      fr`Les terms imbriqués d’Elasticsearch (top N par parent) sont reproduits en deux temps : une CTE top_<nom> retient les N premiers groupes du parent, puis la requête principale s’y limite, avec des comptes exacts là où Elasticsearch les estime par shard. Le filtre commun est nommé une fois (CTE base). ordre_<nom> garde le rang des groupes du parent quand il ne se lit pas dans la ligne. ClickHouse recopie une CTE à chaque emploi : la table est lue une fois par CTE top_ et une fois par la requête principale.`
+      fr`Les terms imbriqués d’Elasticsearch (top N par parent) sont reproduits en deux temps : une CTE top_<nom> retient les N premiers groupes du parent, puis la requête principale s’y limite, avec des comptes exacts là où Elasticsearch les estime par shard. Le filtre commun est nommé une fois (CTE base). ordre_<nom> garde le rang des groupes du parent quand il ne se lit pas dans la ligne. ClickHouse recopie une CTE à chaque emploi : la table est lue une fois par CTE top_ et une fois par la requête principale. Une lecture unique demanderait d’agréger d’emblée tous les groupes : plus lent, et bien plus gourmand en mémoire dès qu’ils sont nombreux.`
     );
   // Modèles : marqueurs des littéraux → {nom:String} ; un marqueur hors littéral redevient lisible
   const grafana = !!opts.grafana;
