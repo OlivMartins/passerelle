@@ -235,14 +235,23 @@ function documents(s, win, seed) {
   };
   const span = win.now - win.from;
   if (!s.ts) {
+    const shifts = new Map();
     const per = Math.max(4, Math.min(14, Math.floor(2400 / Math.max(1, s.queries.length))));
     s.queries.forEach((q, i) => {
-      for (let k = 0; k < per; k++) out.push(scenario(q, usage[i]));
+      // Période décalée (« la veille ») : ses documents tombent dans la fenêtre décalée
+      const back = /"gte":"[^"|]+\|\|-(\d+)([smhdw])"/.exec(JSON.stringify(q.dsl.query || {}));
+      const by = back ? Number(back[1]) * { s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5 }[back[2]] : 0;
+      for (let k = 0; k < per; k++) {
+        const d = scenario(q, usage[i]);
+        shifts.set(d, by);
+        out.push(d);
+      }
     });
     // Instants tous différents, plus denses vers la fin ; un document sur trente tombe avant la fenêtre
     out.forEach(d => {
       const old = m.r() < 1 / 30;
       d['@timestamp'] = old ? win.from - 1 - Math.floor(m.r() * span) : win.now - 1 - Math.floor(m.r() ** 1.3 * (span - 2));
+      d['@timestamp'] -= shifts.get(d);
     });
     const used = new Set();
     for (const d of out) {

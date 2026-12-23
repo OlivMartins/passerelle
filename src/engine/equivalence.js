@@ -19,11 +19,18 @@ const THROWN = /Passerelle ?: .* (?:à traduire|to translate)/;
 
 /* ---------- Résultats de requêtes ---------- */
 const eqIsDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(v);
-export const eqNormKey = v => (v === undefined ? null : eqIsDate(v) ? Date.parse(v) : v);
+export const eqNormKey = v => {
+  if (v === undefined) return null;
+  if (eqIsDate(v)) return Date.parse(v);
+  const p = typeof v === 'string' && EQ_POINT.exec(v);
+  return p ? `${Number(p[1]).toFixed(4)}, ${Number(p[2]).toFixed(4)}` : v;
+};
 export function eqSame(a, b, tol) {
   // Un champ à une seule valeur : ClickHouse le garde en tableau, Elasticsearch le rend nu ; un booléen, en texte
   if (Array.isArray(b) && b.length === 1 && !Array.isArray(a)) b = b[0];
   if (typeof b === 'boolean' && typeof a === 'string') b = String(b);
+  // Positions : Elasticsearch les range sur 32 bits, à un dix-millionième de degré près
+  if (isObj(a) && Array.isArray(a.geo)) return eqSamePoints(a.geo, b);
   if (a === undefined) a = null;
   if (b === undefined) b = null;
   if (eqIsDate(b)) b = Date.parse(b);
@@ -34,6 +41,12 @@ export function eqSame(a, b, tol) {
     return Math.abs(a - b) <= (tol || 1e-9) * Math.max(1, Math.abs(a), Math.abs(b));
   return a === b;
 }
+const eqSamePoints = (a, b) =>
+  Array.isArray(a) && Array.isArray(b)
+    ? a.length === b.length && a.every((x, i) => eqSamePoints(x, b[i]))
+    : Math.abs(Number(a) - Number(b)) <= 1e-5;
+// Texte « latitude, longitude » d’un point, clé d’une carte de flux : même marge que les positions
+const EQ_POINT = /^(-?\d+(?:\.\d+)?(?:E-?\d+)?), ?(-?\d+(?:\.\d+)?(?:E-?\d+)?)$/;
 const EQ_BUCKET_FIELDS = new Set([
   'key',
   'key_as_string',
@@ -80,6 +93,10 @@ export function eqMetricColumns(name, a, type) {
     if (Array.isArray(a.keys)) o[`${name}_key`] = a.keys[0];
     return o;
   }
+  // geo_centroid et geo_line : des paires (longitude, latitude)
+  if (type === 'geo_centroid' || (isObj(a.location) && 'lat' in a.location))
+    return { [name]: isObj(a.location) ? { geo: [a.location.lon, a.location.lat] } : null };
+  if (isObj(a.geometry) && Array.isArray(a.geometry.coordinates)) return { [name]: { geo: a.geometry.coordinates } };
   // boxplot : les cinq valeurs dans l’ordre ; les moustaches (lower, upper) ne sont pas traduites, une remarque le dit
   if ('q1' in a && 'q3' in a) return { [name]: [a.min, a.q1, a.q2, a.q3, a.max] };
   // top_metrics avec une seule mesure : la valeur, ou la liste des valeurs quand size > 1

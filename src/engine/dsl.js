@@ -261,6 +261,8 @@ export function makeDslCtx(cfg) {
     cap: [],
     humanOff: 0,
     dateFields: new Set(),
+    // Champs lus par une agrégation géographique de la requête
+    points: new Set(),
     textCols: new Set(),
     groupCols: new Set(),
     leadingWildcard: false,
@@ -1758,6 +1760,10 @@ function clauseSQL(ctx, q) {
         ctx.stats.ok++;
         return `${f} != ''`;
       }
+      if (isPoint(ctx, body.field)) {
+        ctx.stats.ok++;
+        return located(ctx, body.field);
+      }
       if (type && !type.nullable) {
         ctx.stats.approx++;
         ctx.notes.add(
@@ -2123,6 +2129,38 @@ function luceneSQL(ctx, n, defFields, leaf) {
   const fields = n.field ? [n.field] : defFields;
   return orJoin(fields.map(f => leaf(ctx, f, n.tok)));
 }
+/*
+ * Champ geo_point : une colonne Point, rangée (longitude, latitude). Sans schéma, le nom fait foi, comme dans ECS
+ * (source.geo.location, client.geo.location…), ou l’agrégation géographique de la même requête qui le lit.
+ */
+const GEO_NAME = /(^|[._])(geo[._]?(location|point)|location[._]geo|geoip[._]location|coordinates)$/i;
+export function isPoint(ctx, field) {
+  const t = fieldType(ctx, field);
+  if (t) return !!t.point;
+  return ctx.points.has(String(field)) || GEO_NAME.test(String(field));
+}
+// Un document sans position y prend la valeur par défaut de la colonne, (0, 0), sauf si elle accepte NULL
+function located(ctx, field) {
+  const f = mapField(ctx, field);
+  const t = fieldType(ctx, field);
+  if (t && t.nullable) return `isNotNull(${f})`;
+  ctx.notes.add(
+    'info',
+    fr`position absente : (0, 0)`,
+    fr`Une colonne Point ne garde pas l’absence : un document sans position y prend la valeur par défaut, (0, 0), que le SQL écarte. Un vrai point à la longitude 0 et à la latitude 0 le serait aussi ; une colonne Nullable(Point) lève l’ambiguïté.`
+  );
+  return `${f} != (0, 0)`;
+}
+/*
+ * Tuile « zoom/x/y » de geotile_grid (projection Web Mercator), calculée comme Elasticsearch (GeoTileUtils) : au-delà
+ * des bords, la dernière tuile.
+ */
+function geotile(f, zoom) {
+  const n = 2 ** zoom;
+  const clamp = x => `toUInt32(greatest(0, least(${n - 1}, floor(${x} * ${n}))))`;
+  const sin = `sin(radians(${f}.2))`;
+  return `concat('${zoom}/', toString(${clamp(`(${f}.1 + 180) / 360`)}), '/', toString(${clamp(`(0.5 - log((1 + ${sin}) / (1 - ${sin})) / (4 * pi()))`)}))`;
+}
 // Distance de geo_distance en mètres, lue comme Elasticsearch (DistanceUnit) : nombre, suffixe d’unité facultatif
 // (mètres par défaut) ; une unité inconnue fait refuser la requête, comme Elasticsearch la refuse
 const GEO_UNITS = [
@@ -2245,6 +2283,7 @@ const METRIC_TYPES = new Set([
   'median_absolute_deviation',
   'geo_bounds',
   'geo_centroid',
+  'geo_line',
   'scripted_metric',
   'string_stats',
   'boxplot',
@@ -2515,6 +2554,47 @@ function metricDef(ctx, name, type, body, parent) {
       const w = valueExpr(ctx, body.weight || {}, 'num');
       return [
         { alias: A, ...emptySort('avg', `${v}, ${w}`), render: (c, e) => aggCall('avgWeighted', `${v}, ${w}`, c, e) }
+      ];
+    }
+    case 'geo_centroid': {
+      ctx.stats.ok++;
+      const f = mapField(ctx, body.field);
+      const has = located(ctx, body.field);
+      ctx.notes.add(
+        'info',
+        'geo_centroid → avg()',
+        fr`Moyenne des longitudes et moyenne des latitudes, comme Elasticsearch pour des points. Le résultat est une paire (longitude, latitude).`
+      );
+      return [
+        {
+          alias: A,
+          render: c => {
+            // La grille qui regroupe a déjà écarté les documents sans position
+            const kept = [...(ctx.baseWhere || []), ...((parent && parent.where) || [])].some(w => w.includes(has));
+            const w = [c, kept ? null : has].filter(Boolean).join(' AND ');
+            return w ? `(avgIf(${f}.1, ${w}), avgIf(${f}.2, ${w}))` : `(avg(${f}.1), avg(${f}.2))`;
+          }
+        }
+      ];
+    }
+    case 'geo_line': {
+      ctx.stats.ok++;
+      const f = mapField(ctx, body.point && body.point.field);
+      const has = located(ctx, body.point && body.point.field);
+      const by = mapField(ctx, body.sort && body.sort.field);
+      const n = chInt(body.size || 10000, 'geo_line.size');
+      const desc = String(body.sort_order || 'asc').toLowerCase() === 'desc';
+      ctx.notes.add(
+        'info',
+        'geo_line → groupArray()',
+        fr`Les positions de l’entité, triées : le tracé est un tableau de paires (longitude, latitude).`
+      );
+      return [
+        {
+          alias: A,
+          render: c =>
+            `arrayMap(x -> x.2, arraySlice(${desc ? 'arrayReverseSort' : 'arraySort'}(x -> x.1, groupArrayIf((${by}, ${f}), ${c ? `${c} AND ${has}` : has})), 1, ${n}))`
+        }
       ];
     }
     case 'top_metrics': {
@@ -2923,7 +3003,11 @@ function buildLevel(ctx, name, def) {
     case 'significant_terms':
     case 'rare_terms':
     case 'significant_text': {
-      let k = body.script
+      // Destination d’une carte de flux : Kibana regroupe sur le texte « latitude, longitude » du point
+      const point = body.script && /^doc\[(['"])([^'"]+)\1\]\.value\.toString\(\)$/.exec(String(body.script.source || body.script).trim());
+      let k = point && isPoint(ctx, point[2])
+        ? (p => `concat(toString(${p}.2), ', ', toString(${p}.1))`)(mapField(ctx, point[2]))
+        : body.script
         ? painlessToSQL(ctx, body.script.source || body.script, {
             mode: 'expr',
             params: (body.script && body.script.params) || {}
@@ -2952,7 +3036,8 @@ function buildLevel(ctx, name, def) {
       if (body.missing === undefined && !body.missing_bucket) {
         // Un champ runtime qui émet toujours une valeur n’a pas besoin de ce filtre
         const rtField = body.script ? null : ctx.runtime[String(body.field || '').replace(/\.keyword$/, '')];
-        if (body.script || (rtField ? rtField.nullable !== false : fieldMayBeNull(ctx, body.field)))
+        if (point && isPoint(ctx, point[2])) L.where.push(located(ctx, point[2]));
+        else if (body.script || (rtField ? rtField.nullable !== false : fieldMayBeNull(ctx, body.field)))
           L.where.push(`isNotNull(${k})`);
         else if (attrAbsent) L.where.push(colType.presence);
         else if (absent) L.where.push(`${k} != ''`);
@@ -3362,17 +3447,30 @@ function buildLevel(ctx, name, def) {
       break;
     }
     case 'geohash_grid':
+    case 'geohex_grid':
     case 'geotile_grid': {
       const f = mapField(ctx, body.field);
-      L.keys.push({ sql: `geohashEncode(${f}.1, ${f}.2, ${chInt(body.precision || 5, 'precision')})`, alias: A });
+      const p = body.precision;
+      const key =
+        type === 'geotile_grid'
+          ? geotile(f, chInt(p === undefined ? 7 : p, 'precision'))
+          : type === 'geohash_grid'
+            ? `geohashEncode(${f}.1, ${f}.2, ${chInt(p === undefined ? 5 : p, 'precision')})`
+            : `h3ToString(geoToH3(${f}.2, ${f}.1, ${chInt(p === undefined ? 6 : p, 'precision')}))`;
+      if (type === 'geohex_grid')
+        ctx.notes.add(
+          'info',
+          'geohex_grid → geoToH3()',
+          fr`Même grille hexagonale H3 qu’Elasticsearch. Les arguments de geoToH3 sont (latitude, longitude, précision) depuis ClickHouse 25.5 ; avant, la longitude vient en premier.`
+        );
+      L.keys.push({ sql: key, alias: A, text: true });
+      L.where.push(located(ctx, body.field));
       L.size = chInt(body.size || 10000, 'size');
+      L.shard = shardSize(L.size, body);
       L.limitable = true;
-      ctx.stats.approx++;
-      ctx.notes.add(
-        'warn',
-        type,
-        fr`Traduit en geohashEncode sur une colonne Point (lon, lat) ; les tuiles geotile diffèrent des geohash.`
-      );
+      L.order = withKeyTiebreak(L.order);
+      ctx.stats.ok++;
+      H(ctx, 'groups', fr`par zone de ${body.field}`);
       break;
     }
     default:
@@ -4955,6 +5053,8 @@ function translateRequest(input, cfg, opts, columns) {
   // Au-delà, la traduction récursive épuiserait la pile ; Elasticsearch limite lui aussi l’imbrication
   if (jsonDepth(dsl) > MAX_DSL_DEPTH)
     return { error: fr`Requête refusée : imbriquée sur plus de ${MAX_DSL_DEPTH} niveaux.` };
+  for (const [, f] of JSON.stringify(dsl.aggs || dsl.aggregations || {}).matchAll(/"(?:geo(?:tile|hash|hex)_grid|geo_centroid|geo_bounds|point)":\{"field":"([^"]+)"/g))
+    ctx.points.add(f);
   const check = checkDSL(dsl);
   if (check.errors.length) {
     const more = check.errors.length - 1;

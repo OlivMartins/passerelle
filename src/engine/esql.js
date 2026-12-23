@@ -155,6 +155,9 @@ class Query {
       this.untyped = true;
       return V(sql, isTime ? 'date' : 'any', { nul: !isTime, col: true, name });
     }
+    // Position : le texte WKT que rend ES|QL, « POINT (longitude latitude) » ; (0, 0) y dit l’absence
+    if (type.point && !type.array)
+      return V(`if(${sql} != (0, 0), concat('POINT (', toString(${sql}.1), ' ', toString(${sql}.2), ')'), NULL)`, 'geo', { nul: true, point: sql, name });
     const t = type.histogram ? 'hist' : { int: 'int', float: 'float', string: 'string', date: 'date', bool: 'bool' }[type.kind] || 'any';
     let nul = !!type.nullable;
     let col = true;
@@ -244,6 +247,7 @@ class Query {
         const a = this.ex(n.a, layer, agg);
         if (a.arr) return V(`${n.neg ? 'notEmpty' : 'empty'}(${a.sql})`, 'bool', { win: a.win });
         if (a.t === 'hist') return V(`${n.neg ? 'notEmpty' : 'empty'}(tupleElement(${a.sql}, 1))`, 'bool', { win: a.win });
+        if (a.point) return V(`${a.point} ${n.neg ? '!=' : '='} (0, 0)`, 'bool', { p: P.cmp });
         return V(`${n.neg ? 'isNotNull' : 'isNull'}(${a.sql})`, 'bool', { win: a.win });
       }
       case 'in': {
@@ -1415,6 +1419,11 @@ function aggSQL(q, fn, args, v, agg, o) {
   return V(`${f}${params || ''}(${list.join(', ')})${agg.over ? ` ${agg.over}` : ''}`, o.t || (v ? v.t : 'int'), { nul, win: !!agg.over, arr: !!o.arr, dec: !!(v && v.dec) && /^(sum|min|max|any)/.test(name) });
 }
 const arg = (q, n, l) => q.ex(n, l);
+// Longitude (1) ou latitude (2) d’une position : la colonne Point quand elle est à portée, sinon son texte WKT
+const lonOf = (v, i) =>
+  v.point
+    ? `if(${v.point} != (0, 0), ${v.point}.${i}, NULL)`
+    : `toFloat64OrNull(extract(ifNull(${v.sql}, ''), '^POINT .${i === 1 ? '(\\\\S+) ' : '\\\\S+ ([^)]+)'}'))`;
 // Mesures d’un histogramme : chaque valeur compte autant que son poids
 const HIST = {
   count: (x, c) => [`arraySum(${c})`, 'sum'],
@@ -1473,6 +1482,13 @@ const AGG = {
   std_dev: simple('stddevPop', { t: 'float' }),
   variance: simple('varPop', { t: 'float' }),
   median: simple('quantileTDigest(0.5)', { t: 'float' }),
+  // Centre de positions : moyenne des longitudes et des latitudes, comme Elasticsearch
+  st_centroid_agg: (q, a, l, agg) => {
+    const v = arg(q, a[0], l);
+    if (v.t !== 'geo') unsupported(fr`ST_CENTROID_AGG sur un champ dont la colonne n’est pas un Point`);
+    const [x, y] = [lonOf(v, 1), lonOf(v, 2)].map(s => aggSQL(q, 'avg', [s], null, agg, { t: 'float' }).sql);
+    return V(`if(isFinite(${x}), concat('POINT (', toString(${x}), ' ', toString(${y}), ')'), NULL)`, 'geo', { nul: true });
+  },
   percentile: (q, a, l, agg) => simple(`quantileTDigest(${pct(q, a[1])})`, { t: 'float' })(q, a, l, agg),
   sample: (q, a, l, agg) => {
     const v = arg(q, a[0], l);
@@ -1704,6 +1720,8 @@ const FN = {
       return q.field(l, `${a[0].v}.${a[1].v}`);
     }
   },
+  st_x: (q, a) => V(lonOf(a[0], 1), 'float', { nul: true }),
+  st_y: (q, a) => V(lonOf(a[0], 2), 'float', { nul: true }),
   categorize: (q, a) => {
     q.ctx.stats.approx++;
     q.ctx.notes.add(

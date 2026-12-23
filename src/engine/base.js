@@ -389,6 +389,8 @@ export function parseColumnType(raw) {
     kind,
     ...(ip && { ip: Number(ip[1]) }),
     ...(/^Decimal/.test(t) && { decimal: true }),
+    // geo_point : (longitude, latitude)
+    ...(t === 'Point' && { point: true }),
     // Champ histogram d’Elasticsearch (voir schema.js) : des valeurs et leur poids
     ...(/^Tuple\(values Array\(Float64\), counts Array\(UInt64\)\)$/.test(t) && { histogram: true })
   };

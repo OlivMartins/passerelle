@@ -2,6 +2,7 @@
 import { isObj, VERDICTS } from './base.js';
 import { rawAlias } from './dsl.js';
 import { eqBucketRows, eqLeafMetrics } from './equivalence.js';
+import { WORLD } from './monde.js';
 import { fr, lang, lazy, locale } from '../i18n/index.js';
 
 /*
@@ -46,6 +47,8 @@ function valueOf(row, v) {
   let x = cell(row, columnOf(v.path));
   // Sans regroupement, le nombre de documents a sa propre requête (« Comptage », « Total »)
   if (x === undefined && v.path === '_count') x = row.count !== undefined ? row.count : row.total;
+  // Position ou tracé : la paire entière
+  if (v.geo) return isObj(x) && x.geo ? x.geo : (x ?? null);
   if (Array.isArray(x)) x = x[v.index || 0];
   // Valeurs non finies : ClickHouse les écrit entre guillemets
   return x === undefined || x === 'nan' || x === 'inf' || x === '-inf' ? null : x;
@@ -69,7 +72,8 @@ function keyOf(row, d) {
       .filter((x, i) => !i || x !== '')
       .join(' › ');
   const k = cell(row, d.name);
-  if (d.kind === 'time') return timeOf(k);
+  // Période décalée : sa tranche se pose sur celle qu’elle éclaire
+  if (d.kind === 'time') return timeOf(k) + (d.shift || 0);
   return k === null || k === undefined || k === '' ? fr`(vide)` : d.kind === 'number' ? Number(k) : String(k);
 }
 /*
@@ -82,7 +86,8 @@ export function boardStatement(q) {
   const by = t => st.find(s => s.title === t);
   if (sh.esql) return st[0] || null;
   if (sh.docs) return by('Documents') || null;
-  if ((sh.dims || []).length) return by(fr`Agrégation ${sh.dims.map(d => d.name).join(' › ')}`) || null;
+  const path = sh.path || (sh.dims || []).map(d => d.name);
+  if (path.length) return by(fr`Agrégation ${path.join(' › ')}`) || null;
   return by(fr`Mesures globales`) || st.find(s => s.title === fr`Comptage` || /^Total \(/.test(s.title)) || null;
 }
 // Réponse d’Elasticsearch → lignes portant les colonnes du SQL traduit
@@ -96,12 +101,12 @@ export function boardEsRows(q, body) {
   }
   const defs = q.dsl.aggs || {};
   const total = body.hits && isObj(body.hits.total) ? body.hits.total.value : 0;
-  if (!(sh.dims || []).length)
-    return [Object.assign({ doc_count: total }, eqLeafMetrics(body.aggregations || {}, defs))];
+  const path = sh.path || (sh.dims || []).map(d => d.name);
+  if (!path.length) return [Object.assign({ doc_count: total }, eqLeafMetrics(body.aggregations || {}, defs))];
   return eqBucketRows(
     body.aggregations || {},
     defs,
-    sh.dims.map(d => d.name)
+    path
   ).map(r => Object.assign({}, r.keys, { doc_count: r.doc_count }, r.m));
 }
 // Ligne d’un SELECT de documents → valeurs sous les noms de champs : la table peut nommer ses colonnes autrement
@@ -111,6 +116,24 @@ export function docRow(sh, row) {
   const values = Object.values(row);
   return Object.fromEntries(read.map((f, i) => [f, values[i]]));
 }
+/*
+ * Position (longitude, latitude) sous ses écritures : { lat, lon }, GeoJSON, « lat,lon », texte WKT d’ES|QL, ou la paire
+ * d’une colonne Point, où (0, 0) dit l’absence.
+ */
+export function pointOf(v) {
+  const x = Array.isArray(v) && v.length === 1 ? v[0] : v;
+  const pair = (lon, lat) => (Number.isFinite(+lon) && Number.isFinite(+lat) && lon !== null && lat !== null && (+lon || +lat) ? [+lon, +lat] : null);
+  if (Array.isArray(x)) return x.length === 2 && !Array.isArray(x[0]) ? pair(x[0], x[1]) : null;
+  if (isObj(x)) return Array.isArray(x.coordinates) ? pair(...x.coordinates) : pair(x.lon, x.lat);
+  const wkt = /^POINT\s*\((-?[\d.eE+-]+) (-?[\d.eE+-]+)\)$/.exec(String(x));
+  if (wkt) return pair(wkt[1], wkt[2]);
+  const text = /^(-?\d[\d.eE-]*), ?(-?\d[\d.eE-]*)$/.exec(String(x));
+  return text ? pair(text[2], text[1]) : null;
+}
+const pointText = v => {
+  const p = pointOf(v);
+  return p ? p.map(n => n.toFixed(4)).join(' ') : null;
+};
 /*
  * Documents comparés par les colonnes affichées (la table n’a pas l’identifiant d’Elasticsearch), sans tenir compte de
  * l’ordre des documents de même date. Rend la liste des écarts, au format de verify.
@@ -125,7 +148,8 @@ export function boardCompareDocs(q, es, ch) {
     if (typeof x === 'string' && /^\d{4}-\d\d-\d\d[T ]/.test(x)) return timeOf(x);
     return x === undefined || x === '' || (isObj(x) && !Object.keys(x).length) || (Array.isArray(x) && !x.length) ? null : x;
   };
-  const line = row => JSON.stringify(q.shape.docs.map(c => norm(row[c])));
+  const geo = new Set(q.shape.geo || []);
+  const line = row => JSON.stringify(q.shape.docs.map(c => (geo.has(c) ? pointText(row[c]) : norm(row[c]))));
   const seen = new Map();
   for (const r of ch.map(r => docRow(q.shape, r))) seen.set(line(r), (seen.get(line(r)) || 0) + 1);
   const missing = es.map(line).filter(k => !seen.get(k) || !seen.set(k, seen.get(k) - 1));
@@ -235,6 +259,7 @@ export function boardCompareEsql(columns, es, ch, ordered, tol) {
     const x = Array.isArray(v) && v.length === 1 ? v[0] : v;
     if (x === undefined || x === null || (Array.isArray(x) && !x.length)) return null;
     if (typeof x === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:/.test(x)) return timeOf(x);
+    if (typeof x === 'string' && x.startsWith('POINT')) return pointText(x);
     if (Array.isArray(x)) return x.map(plain).map(String).sort();
     return typeof x === 'string' && x !== '' && !Number.isNaN(Number(x)) ? Number(x) : typeof x === 'boolean' ? String(x) : x;
   };
@@ -306,8 +331,9 @@ const visible = dims => (dims || []).filter(d => !d.hidden);
  *   { type: 'heat', x, y, cells, format }
  *   { type: 'table', head, num, rows }
  */
-function pictureOf(panel, q, rows) {
+function pictureOf(panel, q, rows, asTable) {
   const sh = q.shape || {};
+  if (panel.chart === 'map' && !asTable && sh.map) return { type: 'layer', kind: sh.map.kind, look: sh.map, marks: layerMarks(sh, rows) };
   if (sh.docs) {
     const head = sh.docs.length ? sh.docs : Object.keys(rows[0] || {}).slice(0, 6);
     return { type: 'table', head, num: [], rows: rows.map(r => (sh.docs.length ? docRow(sh, r) : r)).map(r => head.map(h => r[h])) };
@@ -329,7 +355,7 @@ function pictureOf(panel, q, rows) {
       dims.splice(dims.indexOf(t), 1);
     }
   }
-  if (panel.chart === 'table')
+  if (panel.chart === 'table' || panel.chart === 'map')
     return {
       type: 'table',
       head: dims.map(d => d.label).concat(vals.map(v => v.label)),
@@ -389,6 +415,47 @@ function pictureOf(panel, q, rows) {
       })
     )
   };
+}
+
+/*
+ * Marques d’une couche de carte, en longitude et latitude :
+ *   { at: [lon, lat], value, name }          zone d’une grille, document
+ *   { from, to, value, name }                flux
+ *   { line: [[lon, lat]…], name }            tracé
+ *   { zone: 'FR', value, name }              pays
+ */
+function layerMarks(sh, rows) {
+  const m = sh.map;
+  const vals = (sh.values || []).filter(v => !v.geo);
+  const of = r => {
+    const v = vals.length ? Number(valueOf(r, vals[0])) : NaN;
+    return Number.isFinite(v) ? v : null;
+  };
+  const tip = r => vals.map(v => [v.label, boardNumber(valueOf(r, v), v.format)]);
+  const at = r => pointOf(valueOf(r, { path: m.at, geo: true }));
+  if (sh.docs || sh.esql)
+    return rows
+      .map(r => (sh.docs ? docRow(sh, r) : r))
+      .map(r => ({
+        at: pointOf(r[m.at]),
+        value: null,
+        name: m.label,
+        tip: Object.entries(r)
+          .filter(([k, v]) => k !== m.at && v !== null && v !== '')
+          .slice(0, 4)
+          .map(([k, v]) => [k, clip(String(v), 40)])
+      }))
+      .filter(x => x.at);
+  if (m.kind === 'path')
+    return rows
+      .map(r => ({ line: [].concat(valueOf(r, { path: m.at, geo: true }) || []).map(pointOf).filter(Boolean), name: String(keyOf(r, sh.dims[0])), value: of(r), tip: tip(r) }))
+      .filter(x => x.line.length);
+  if (m.kind === 'flow')
+    return rows
+      .map(r => ({ from: at(r), to: pointOf(cell(r, m.to)), value: of(r), name: fr`vers ${keyOf(r, sh.dims[0])}`, tip: tip(r) }))
+      .filter(x => x.from && x.to);
+  if (m.kind === 'area') return rows.map(r => ({ zone: String(keyOf(r, sh.dims[0])), by: m.by, value: of(r), name: String(keyOf(r, sh.dims[0])), tip: tip(r) }));
+  return rows.map(r => ({ at: at(r), value: of(r), name: m.label, tip: tip(r) })).filter(x => x.at);
 }
 
 /* ---------- Écriture des nombres et des dates ---------- */
@@ -627,6 +694,93 @@ function drawHeat(pic, o) {
     );
   return svg(w, h, out, fr`carte de chaleur, ${pic.y.length} lignes, maximum ${boardNumber(max, pic.format)}`);
 }
+// Contours des pays, lus une fois : [{ iso2, iso3, name, rings: [[lon, lat]…] }]
+const COUNTRIES = lazy(() =>
+  WORLD.trim()
+    .split('\n')
+    .map(line => {
+      const [iso2, iso3, name, rings] = line.split('|');
+      return {
+        iso2,
+        iso3,
+        name,
+        rings: rings.split(';').map(r => {
+          let x = 0;
+          let y = 0;
+          return r.split(' ').map(p => {
+            const [dx, dy] = p.split(',').map(n => parseInt(n, 36));
+            return [(x += dx) / 2, (y += dy) / 2];
+          });
+        })
+      };
+    })
+);
+const mercator = lat => {
+  const a = (Math.max(-84, Math.min(84, lat)) * Math.PI) / 180;
+  return (Math.log(Math.tan(Math.PI / 4 + a / 2)) * 180) / Math.PI;
+};
+/*
+ * Une carte : les couches d’un panneau, sur les contours des pays, dans la projection de Kibana (Web Mercator). La vue est
+ * celle qui contient toutes les marques, la même des deux côtés d’une comparaison (o.bounds).
+ */
+export function mapBounds(layers) {
+  const pts = layers.flatMap(l => (l.kind === 'area' ? [] : l.marks.flatMap(m => m.line || [m.at, m.from, m.to].filter(Boolean))));
+  if (!pts.length) return { x0: -170, x1: 190, y0: mercator(-56), y1: mercator(74) };
+  const xs = pts.map(p => p[0]);
+  const ys = pts.map(p => mercator(p[1]));
+  const [a, b, c, d] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const w = Math.max(70, (b - a) * 1.15);
+  const h = Math.max(40, (d - c) * 1.2);
+  return { x0: (a + b - w) / 2, x1: (a + b + w) / 2, y0: (c + d - h) / 2, y1: (c + d + h) / 2 };
+}
+function drawMap(layers, o) {
+  const { w, h } = o;
+  const b = o.bounds || mapBounds(layers);
+  const k = Math.min(w / (b.x1 - b.x0), h / (b.y1 - b.y0));
+  const [cx, cy] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+  const X = lon => f1(w / 2 + (lon - cx) * k);
+  const Y = lat => f1(h / 2 - (mercator(lat) - cy) * k);
+  const inView = p => p[0] > -60 && p[0] < w + 60 && p[1] > -60 && p[1] < h + 60;
+  const areas = layers.filter(l => l.kind === 'area');
+  const top = Math.max(0, ...areas.flatMap(l => l.marks.map(m => m.value || 0)));
+  const byZone = new Map(areas.flatMap(l => l.marks.map(m => [m.zone.toLowerCase(), m])));
+  const land = COUNTRIES()
+    .map(c => {
+      const m = byZone.get(c.iso2.toLowerCase()) || byZone.get(c.iso3.toLowerCase()) || byZone.get(c.name.toLowerCase());
+      const d = c.rings
+        .map(r => r.map(([x, y]) => [X(x), Y(y)]))
+        .filter(r => r.some(inView))
+        .map(r => `M${r.map(p => p.join(' ')).join('L')}z`)
+        .join('');
+      if (!d) return '';
+      const q = m && m.value ? Math.max(1, Math.ceil((m.value / top) * 6)) : 0;
+      return q ? `<path class="bd-land bd-q${q}" ${tipAttr(c.name, m.tip)} d="${d}"/>` : `<path class="bd-land" d="${d}"/>`;
+    })
+    .join('');
+  const marks = layers.map((l, i) => {
+    if (l.kind === 'area') return '';
+    const max = Math.max(0, ...l.marks.map(m => m.value || 0));
+    const share = m => (max ? Math.sqrt((m.value || 0) / max) : 0.3);
+    // Au-delà, les points se recouvrent sans rien ajouter à l’image ; le tableau les garde
+    const list = l.marks.slice(0, 1500);
+    if (l.kind === 'path')
+      return list.map(m => `<path class="bd-l${i % 8}" ${tipAttr(m.name, m.tip)} d="M${m.line.map(p => `${X(p[0])} ${Y(p[1])}`).join('L')}"/>`).join('');
+    if (l.kind === 'flow')
+      return list
+        .map(m => {
+          const [x1, y1, x2, y2] = [X(m.from[0]), Y(m.from[1]), X(m.to[0]), Y(m.to[1])];
+          const up = Math.min(60, Math.hypot(x2 - x1, y2 - y1) * 0.25);
+          return `<path class="bd-flow${i % 8}" style="stroke-width:${f1(0.8 + share(m) * 3)}" ${tipAttr(m.name, m.tip)} d="M${x1} ${y1}Q${f1((x1 + x2) / 2)} ${f1((y1 + y2) / 2 - up)} ${x2} ${y2}"/><circle class="bd-s${i % 8}" cx="${x2}" cy="${y2}" r="2.5"/>`;
+        })
+        .join('');
+    const r = m => (l.kind === 'heat' ? 6 + share(m) * 14 : m.value === null ? 4 : 3.5 + share(m) * 9);
+    return list
+      .map(m => `<circle class="${l.kind === 'heat' ? 'bd-warm' : `bd-dot bd-s${i % 8}`}" ${tipAttr(m.name, m.tip)} cx="${X(m.at[0])}" cy="${Y(m.at[1])}" r="${f1(r(m))}"/>`)
+      .join('');
+  });
+  const n = layers.reduce((t, l) => t + l.marks.length, 0);
+  return svg(w, h, [land, ...marks], fr`Carte, ${n} marques`).replace('bd-svg', 'bd-svg bd-map');
+}
 function drawTable(pic, tz, limit) {
   const isNum = pic.head.map((_, j) => !!pic.num[j] && pic.rows.some(r => typeof r[j] === 'number'));
   const text = (v, j) =>
@@ -719,6 +873,88 @@ function drawPicture(panel, pic, colors, o) {
       .join('')}</div>`;
   return drawBars(items, o);
 }
+// Nom de variable qu’un texte TSVB donne à un libellé (snakeCase de lodash)
+const snake = t =>
+  String(t || '')
+    .replace(/([a-z\d])([A-Z])/g, '$1_$2')
+    .replace(/([A-Za-z])(\d)/g, '$1_$2')
+    .replace(/(\d)([A-Za-z])/g, '$1_$2')
+    .replace(/[^A-Za-z\d]+/g, '_')
+    .replace(/^_|_$/g, '')
+    .toLowerCase();
+/*
+ * Variables d’un texte TSVB : la dernière valeur de chaque série, sous « libellé.nom.last ». _all les réunit, par libellé.
+ */
+function textVars(panel, data, side) {
+  const all = {};
+  panel.queries.forEach((q, i) => {
+    const rows = ((data.queries || [])[i] || {})[side];
+    const sh = q.shape || {};
+    if (!Array.isArray(rows) || !(sh.values || []).length) return;
+    const dims = visible(sh.dims);
+    const t = dims.find(d => d.kind === 'time');
+    const by = dims.filter(d => d !== t);
+    const groups = new Map();
+    for (const r of rows) {
+      const v = valueOf(r, sh.values[0]);
+      if (v === null || v === undefined || (sh.last && cell(r, 'doc_count') === 0)) continue;
+      const name = by.length ? by.map(d => keyOf(r, d)).join(' › ') : sh.label;
+      const at = t ? keyOf(r, t) : 0;
+      if (!groups.has(name) || groups.get(name).at <= at) groups.set(name, { at, v });
+    }
+    for (const [name, { v }] of groups) {
+      const last = { raw: v, formatted: boardNumber(v, sh.values[0].format) };
+      const own = (all[snake(name)] = Object.assign(all[snake(name)] || {}, { label: name }));
+      if (sh.variable) own[snake(sh.variable)] = { last };
+      else own.last = last;
+    }
+  });
+  return Object.assign({ _all: all }, all);
+}
+// Le sous-ensemble de Handlebars que Kibana documente pour ces textes : {{ chemin }}, #each, #with, #if, ../
+export function fillText(text, vars) {
+  const parts = String(text || '').split(/(\{\{\{?[^{}]*\}?\}\})/);
+  let i = 0;
+  const find = (path, stack) => {
+    let up = 0;
+    let p = path.trim().replace(/^this\.?/, '');
+    while (p.startsWith('../')) {
+      up++;
+      p = p.slice(3);
+    }
+    const from = stack[stack.length - 1 - up];
+    return p ? p.split('.').reduce((x, k) => (isObj(x) || Array.isArray(x) ? x[k] : undefined), from) : from;
+  };
+  const block = (stack, live) => {
+    let out = '';
+    while (i < parts.length) {
+      const m = /^\{\{\{?\s*([#/]?)\s*([^{}]*?)\s*\}?\}\}$/.exec(parts[i]);
+      if (!m) {
+        if (live) out += parts[i];
+        i++;
+        continue;
+      }
+      i++;
+      if (m[1] === '/') return out;
+      if (m[1] === '#') {
+        const [, op, path] = /^(\w+)\s*(.*)$/.exec(m[2]) || [null, '', ''];
+        const v = live ? find(path, stack) : undefined;
+        const start = i;
+        const list = op === 'each' ? Object.values(v || {}) : v ? [op === 'with' ? v : null] : [];
+        if (!list.length) block(stack, false);
+        for (const x of list) {
+          i = start;
+          out += block(x === null ? stack : stack.concat([x]), live);
+        }
+        continue;
+      }
+      const v = live ? find(m[2], stack) : null;
+      if (live) out += v === undefined || v === null ? '' : isObj(v) ? '' : String(v);
+    }
+    return out;
+  };
+  return block([vars], true);
+}
 // Texte d’un panneau Markdown : paragraphes, titres, gras et listes ; le reste est rendu tel quel, échappé
 function boardText(md) {
   return `<div class="bd-text">${String(md || '')
@@ -727,6 +963,12 @@ function boardText(md) {
       const t = escHTML(p.trim())
         .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
         .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+      // Liste à puces : une ligne par lien ou par point
+      if (/^[-*] /.test(t) && t.split('\n').every(l => /^\s*[-*] /.test(l)))
+        return `<ul>${t
+          .split('\n')
+          .map(l => `<li>${l.replace(/^\s*[-*] /, '')}</li>`)
+          .join('')}</ul>`;
       return /^#{1,6}\s/.test(t) ? `<h4>${t.replace(/^#+\s*/, '')}</h4>` : `<p>${t.replace(/\n/g, '<br>')}</p>`;
     })
     .join('')}</div>`;
@@ -744,6 +986,12 @@ export const BOARD_STATES = lazy(() => ({
  *   o     { w, h, tz, table: les valeurs plutôt que le graphique, side: 'ch' | 'es' | 'both' }
  */
 export function boardPanel(panel, data, o) {
+  if (panel.chart === 'text' && panel.template) {
+    const sides = o.side === 'both' ? ['es', 'ch'] : [o.side || 'ch'];
+    const col = s =>
+      `<div class="bd-side">${sides.length > 1 ? `<p class="bd-h">${s === 'es' ? 'Elasticsearch' : 'ClickHouse'}</p>` : ''}${boardText(fillText(panel.text, textVars(panel, data, s)))}</div>`;
+    return `<div class="bd-sides">${sides.map(col).join('')}</div>`;
+  }
   if (panel.chart === 'text') return boardText(panel.text);
   const none = text => `<p class="bd-none">${escHTML(text)}</p>`;
   const todo = (panel.issues || []).find(i => i.kind === 'todo');
@@ -751,11 +999,12 @@ export function boardPanel(panel, data, o) {
   if (!drawn.length || panel.chart === 'none')
     return none(todo ? fr`${todo.label} : ${todo.detail}` : fr`Ce panneau n’a pas de rendu.`);
   const sides = o.side === 'both' ? ['es', 'ch'] : [o.side || 'ch'];
+  if (panel.chart === 'map' && !o.table) return mapPanel(panel, drawn, sides, o, none);
   // Plusieurs requêtes : un graphique chacune, à sa propre échelle, plutôt que deux échelles sur un même axe
   const n = drawn.length;
   const w = Math.max(120, Math.floor((o.w - (sides.length - 1) * 16) / sides.length));
   const parts = drawn.map(({ q, d }) => {
-    const pics = Object.fromEntries(sides.filter(s => Array.isArray(d[s])).map(s => [s, pictureOf(panel, q, d[s])]));
+    const pics = Object.fromEntries(sides.filter(s => Array.isArray(d[s])).map(s => [s, pictureOf(panel, q, d[s], !!o.table)]));
     const list = Object.values(pics);
     const colors = colorsOf(list);
     const legend =
@@ -782,7 +1031,34 @@ export function boardPanel(panel, data, o) {
   return parts.join('');
 }
 
+// Une carte réunit les couches de ses requêtes sur un même fond
+function mapPanel(panel, drawn, sides, o, none) {
+  const w = Math.max(120, Math.floor((o.w - (sides.length - 1) * 16) / sides.length));
+  const layers = Object.fromEntries(
+    sides.map(s => [s, drawn.filter(x => Array.isArray(x.d[s]) && x.q.shape.map && !x.q.shape.map.hidden).map(x => pictureOf(panel, x.q, x.d[s]))])
+  );
+  const all = sides.flatMap(s => layers[s]);
+  const bounds = mapBounds(all);
+  const names = [...new Set(drawn.filter(x => x.q.shape.map && !x.q.shape.map.hidden).map(x => x.q.shape.map.label))];
+  const legend = names.length > 1 ? `<ul class="bd-legend">${names.map((n, i) => `<li><i class="bd-k${i % 8}"></i>${escHTML(n)}</li>`).join('')}</ul>` : '';
+  const h = Math.max(60, Math.floor(o.h) - (legend ? 22 : 0) - (sides.length > 1 ? 21 : 0));
+  const col = s => {
+    const head = sides.length > 1 ? `<p class="bd-h">${s === 'es' ? 'Elasticsearch' : 'ClickHouse'}</p>` : '';
+    const errors = drawn.map(x => x.d[`${s}_error`]).filter(Boolean);
+    const body = layers[s].length
+      ? layers[s].some(l => l.marks.length)
+        ? drawMap(layers[s], { w, h, bounds })
+        : none(fr`Aucune donnée sur la période.`)
+      : none(errors[0] || fr`Pas de résultat.`);
+    return `<div class="bd-side">${head}${body}</div>`;
+  };
+  return `<div class="bd-part">${legend}<div class="bd-sides">${sides.map(col).join('')}</div></div>`;
+}
+
 /* ---------- Données fictives ---------- */
+// Villes d’exemple d’une carte, (longitude, latitude), et pays
+const SAMPLE_PLACES = [[2.35, 48.86], [-74, 40.71], [-46.63, -23.55], [139.69, 35.69], [151.21, -33.87], [28.04, -26.2], [8.68, 50.11], [103.82, 1.35], [-0.13, 51.51], [72.88, 19.08], [-122.42, 37.77], [31.24, 30.04]];
+const SAMPLE_COUNTRIES = { iso2: ['US', 'FR', 'BR', 'DE', 'IN', 'AU'], iso3: ['USA', 'FRA', 'BRA', 'DEU', 'IND', 'AUS'], name: ['United States of America', 'France', 'Brazil', 'Germany', 'India', 'Australia'] };
 const SAMPLE_NAMES = lazy(() => [
   [/method/i, ['GET', 'POST', 'PUT', 'DELETE']],
   [/status|code/i, ['200', '404', '500', '301', '503']],
@@ -813,7 +1089,9 @@ export function boardSample(board, panel, end) {
       if (sh.docs) {
         const cols = sh.docs.length ? sh.docs : ['@timestamp', 'message'];
         const value = (f, i) =>
-          /time|date/i.test(f)
+          (sh.geo || []).includes(f)
+            ? SAMPLE_PLACES[i % SAMPLE_PLACES.length]
+            : /time|date/i.test(f)
             ? new Date(end - i * 61000).toISOString()
             : ((SAMPLE_NAMES.find(([re]) => re.test(f)) || [])[1] || [fr`exemple`])[Math.floor(rnd() * 3) % 3] ||
               fr`exemple`;
@@ -822,6 +1100,9 @@ export function boardSample(board, panel, end) {
       const keysOf = d => {
         const body = Object.values(aggOf(q.dsl.aggs, sh.dims, d) || {})[0] || {};
         if (d.hidden) return [fr`tout`];
+        if (d.point) return SAMPLE_PLACES.slice(0, 3).map(([lon, lat]) => `${lat}, ${lon}`);
+        if (sh.map && sh.map.by) return SAMPLE_COUNTRIES[sh.map.by];
+        if (sh.map && sh.map.kind !== 'area') return SAMPLE_PLACES.map((_, i) => `3/${i}/0`);
         if (d.kind === 'time') return Array.from({ length: 48 }, (_, i) => end - span + (i * span) / 48);
         if (d.kind === 'number') return Array.from({ length: 12 }, (_, i) => i * (Number(body.interval) || 1));
         if (isObj(body.filters)) return Object.keys(body.filters);
@@ -860,6 +1141,12 @@ export function boardSample(board, panel, end) {
                 ? 0.02 + 0.04 * wave * rnd()
                 : 420 * k * wave;
             if (c === 'doc_count') return;
+            if (v.geo) {
+              const n = Number(String(Object.values(row).pop()).split('/')[1]) || 0;
+              const near = j => SAMPLE_PLACES[(n + j) % SAMPLE_PLACES.length];
+              out[c] = sh.map.kind === 'path' ? [near(0), near(3), near(6)] : near(0);
+              return;
+            }
             const last = /^(Derni|Last )/.test(v.label)
               ? fr`/exemple`
               : /distinct/i.test(v.label)
@@ -1060,10 +1347,12 @@ button.bd-title{cursor:pointer}button.bd-title:hover{text-decoration:underline;t
 .bd-nums{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:center;height:100%}.bd-nums b{display:block;font-size:var(--n);line-height:1.1;letter-spacing:-.02em}.bd-nums span{font-size:13px;color:var(--ink-2)}
 .bd-tw{overflow:auto;min-height:0;font-size:12.5px}.bd-tw table{width:100%;border-collapse:collapse}.bd-tw th,.bd-tw td{padding:4px 9px 4px 0;text-align:left;border-top:1px solid var(--line-2);white-space:nowrap;max-width:38ch;overflow:hidden;text-overflow:ellipsis}.bd-tw th{border-top:0;position:sticky;top:0;background:var(--panel);color:var(--ink-2);font-weight:600}.bd-tw .n{text-align:right;font-variant-numeric:tabular-nums}.bd-tw p{margin:6px 0 0;color:var(--ink-2)}
 .bd-text{font-size:14px;overflow:auto}.bd-text p{margin:0 0 6px}.bd-none{margin:auto 0;color:var(--ink-2);font-size:13px}.bd-why{margin:6px 0 0;font-size:12.5px;color:var(--ink-2);overflow-wrap:anywhere}
+.bd-map{overflow:hidden;border-radius:6px;background:color-mix(in srgb,var(--line-2) 35%,var(--panel))}.bd-land{fill:var(--line);stroke:var(--panel);stroke-width:.6}.bd-dot{opacity:.78;stroke:var(--panel);stroke-width:1}.bd-dot:hover,.bd-warm:hover{opacity:1}.bd-warm{fill:var(--bq5);opacity:.3}.bd-map path[data-tip]:hover{filter:brightness(1.1)}
+.bd-text ul{margin:0;padding-left:18px}
 .bd-sec{margin:18px 4px 6px;font-size:15px}
 .bd-state{flex:none;padding:0 7px;border:1px solid currentColor;border-radius:999px;font-size:11.5px;font-weight:600;line-height:17px;color:var(--ink-2)}.bd-identical{color:color-mix(in srgb,var(--ok) 78%,var(--ink))}.bd-different,.bd-error{color:var(--err)}.bd-inconclusive{color:color-mix(in srgb,var(--warn) 72%,var(--ink))}
 .bd-tip{position:fixed;z-index:60;pointer-events:none;max-width:320px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font-size:12.5px;box-shadow:0 6px 20px rgb(0 0 0/.16)}.bd-tip[hidden]{display:none}.bd-tip strong{display:block;margin-bottom:3px;font-weight:600}.bd-tip div{display:flex;align-items:center;gap:7px}.bd-tip i{width:12px;height:3px;border-radius:2px;flex:none}.bd-tip span{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-${HUES.map((_, i) => `.bd-s${i}{fill:var(--bd${i})}.bd-l${i}{stroke:var(--bd${i});stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}.bd-a${i}{fill:var(--bd${i});opacity:.16}.bd-k${i}{background:var(--bd${i})}`).join('')}${HEAT.map((_, i) => `.bd-q${i}{fill:var(--bq${i})}`).join('')}
+${HUES.map((_, i) => `.bd-s${i}{fill:var(--bd${i})}.bd-flow${i}{stroke:var(--bd${i});fill:none;opacity:.6}.bd-l${i}{stroke:var(--bd${i});stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}.bd-a${i}{fill:var(--bd${i});opacity:.16}.bd-k${i}{background:var(--bd${i})}`).join('')}${HEAT.map((_, i) => `.bd-q${i}{fill:var(--bq${i})}`).join('')}
 `;
 
 /* ---------- Rapport HTML autonome ---------- */

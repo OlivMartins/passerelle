@@ -94,6 +94,14 @@ export function useDSL(u, dsl) {
         else if (k === 'filter') query(b);
         else if (k === 'filters') query(Object.values(b.filters || {}));
         else if (k === 'multi_terms') b.terms.forEach(t => u.want(t.field));
+        else if (k === 'composite') (b.sources || []).forEach(x => aggs(x));
+        else if (k === 'geo_line') {
+          u.want(b.point.field, 'geo');
+          u.want(b.sort.field, 'date');
+        } else if (k === 'terms' && b.script) {
+          const m = /doc\[['"]([^'"]+)['"]\]\.value\.toString/.exec(b.script.source || '');
+          if (m) u.want(m[1], 'geo');
+        }
         else if (k === 'top_metrics') {
           [].concat(b.metrics || []).forEach(m => u.want(m.field));
           u.want(Object.keys([].concat(b.sort || {})[0] || {})[0], 'date');
@@ -112,10 +120,30 @@ export function useDSL(u, dsl) {
   for (const r of Object.values(dsl.runtime_mappings || {}))
     for (const m of String((r.script && r.script.source) || '').matchAll(/doc\[['"]([^'"]+)['"]\]/g)) u.want(m[1], /long|double/.test(r.type) && !/\.(length|contains|equals)\(|== *['"]/.test(r.script.source) ? 'num' : null);
   [].concat(dsl._source || []).forEach(f => typeof f === 'string' && u.want(f));
+  [].concat(dsl.fields || []).forEach(f => u.want(typeof f === 'string' ? f : f.field, /geo\.location$/.test(typeof f === 'string' ? f : f.field) ? 'geo' : null));
+  if (dsl.collapse) u.want(dsl.collapse.field);
   [].concat(dsl.sort || []).forEach(s => isObj(s) && Object.keys(s).forEach(f => u.want(f)));
 }
 
 /* ---------- ES|QL ---------- */
+const PLACES = [[2.35, 48.86], [-74.01, 40.71], [-46.63, -23.55], [139.69, 35.69], [151.21, -33.87], [28.04, -26.2], [8.68, 50.11], [103.82, 1.35], [-0.13, 51.51], [72.88, 19.08], [-122.42, 37.77], [31.24, 30.04], [37.62, 55.75], [-99.13, 19.43]];
+// Valeurs plausibles, pour des graphiques lisibles
+const LEXICON = [
+  [/country(_iso_code|[._]code|_iso|_code2)$/i, ['US', 'FR', 'DE', 'BR', 'IN', 'GB', 'JP', 'AU', 'ZA', 'CA']],
+  [/country(_name|\.name)?$/i, ['United States', 'France', 'Germany', 'Brazil', 'India', 'United Kingdom', 'Japan', 'Australia']],
+  [/city(_name|\.name)?$/i, ['New York', 'Paris', 'Frankfurt', 'Sao Paulo', 'Mumbai', 'London', 'Tokyo', 'Sydney']],
+  [/(request\.method|http_method|\.verb)$/i, ['GET', 'POST', 'PUT', 'DELETE', 'HEAD', 'PATCH']],
+  [/(^|\.)(log\.level|severity|severity_name|priority)$/i, ['informational', 'low', 'medium', 'high', 'critical']],
+  [/(^|[._])(transport|protocol|proto)$/i, ['tcp', 'udp', 'icmp', 'tls', 'dns', 'http']],
+  [/os\.(name|platform|family|type)$/i, ['linux', 'windows', 'macos', 'debian', 'ubuntu', 'android']],
+  [/user_agent\.(name|browser)$/i, ['Chrome', 'Firefox', 'Safari', 'Edge', 'curl', 'Go-http-client']],
+  [/(host|hostname|node|computer_name|observer|agent)(\.name|\.hostname)?$/i, ['web-01', 'web-02', 'db-01', 'api-01', 'api-02', 'cache-01', 'worker-01', 'edge-01']],
+  [/user(\.name|name|\.email|_name)?$/i, ['alice', 'bob', 'carol', 'david', 'erin', 'frank', 'grace', 'heidi']],
+  [/(service|application|app)(\.name|_name)?$/i, ['checkout', 'catalog', 'auth', 'payments', 'search', 'gateway', 'billing', 'mailer']],
+  [/region(\.name|_name|_code)?$/i, ['eu-west-1', 'us-east-1', 'us-west-2', 'ap-south-1', 'eu-central-1', 'sa-east-1']],
+  [/domain$/i, ['example.com', 'example.org', 'example.net', 'test.example', 'cdn.example.com', 'api.example.com']],
+  [/(url\.path|uri_path|\.uri|url\.original)$/i, ['/', '/login', '/cart', '/search', '/api/v1/items', '/health', '/admin', '/logout']]
+];
 const NUM_FN = /^(avg|sum|median|percentile|std_dev|variance|median_absolute_deviation|round|ceil|floor|abs|sqrt|pow|exp|log|log10|sin|cos|mv_avg|mv_sum|mv_median|scalb|signum|hypot)$/;
 const STR_FN = /^(concat|length|substring|left|right|trim|ltrim|rtrim|to_lower|to_upper|split|replace|starts_with|ends_with|contains|locate|repeat|reverse|space|mv_concat|json_extract|url_decode|url_encode|match_phrase)$/;
 const OVER = /^(\w+_over_time|idelta|delta|deriv)$/;
@@ -437,7 +465,12 @@ export class Maker {
       case 'ip':
         return this.pick(['10.0.0.', '192.168.1.', '203.0.113.', '198.51.100.']) + this.int(1, 6);
       case 'geo_point':
-        return { lat: +(this.r() * 120 - 60).toFixed(4), lon: +(this.r() * 340 - 170).toFixed(4) };
+      {
+        // Des villes, et leurs environs : les points se regroupent, comme dans de vraies données
+        const [lon, lat] = this.pick(PLACES);
+        const near = this.r() < 0.6 ? 0 : 4;
+        return { lat: +(lat + (this.r() - 0.5) * near).toFixed(4), lon: +(lon + (this.r() - 0.5) * near).toFixed(4) };
+      }
       case 'long':
       case 'unsigned_long': {
         const nums = known.map(Number).filter(Number.isFinite);
@@ -486,6 +519,8 @@ export class Maker {
         const text = known.map(String);
         if (text.length && this.r() < 0.55) return this.pick(text);
         if (/user_agent\.original$/.test(f)) return this.pick(AGENTS);
+        const words = LEXICON.find(([re]) => re.test(f));
+        if (words) return words[1][this.skew(words[1].length)];
         const leaf = f.split('.').pop().slice(0, 14);
         return `${leaf}-${LETTERS[this.skew(8)]}`;
       }

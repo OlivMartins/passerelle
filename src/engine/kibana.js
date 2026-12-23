@@ -11,6 +11,7 @@ import {
   resolveTable,
   translateDSL
 } from './dsl.js';
+import { analyzeCustom, analyzeLogRate, analyzeMap, analyzePatterns, analyzeSwimlane, analyzeVega, imageText, linksText } from './kibana-panels.js';
 import { knownMath } from './kibana-table.js';
 import { esqlSource, translateESQL } from './esql.js';
 import { frDuration } from './schema.js';
@@ -1178,7 +1179,7 @@ function tsvbMetrics(series, env, used) {
 function tsvbQueries(params, base, obj, prefix, views, extra) {
   const out = [];
   const type = params.type || 'timeseries';
-  if (type === 'markdown')
+  if (type === 'markdown' && (params.series || []).some(x => !x.hidden) && /\{\{/.test(params.markdown || ''))
     base.issues.push({
       kind: 'review',
       label: 'TSVB Markdown',
@@ -1349,7 +1350,12 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
       title: s.label || fr`Série ${out.length + 1}`,
       pattern: senv.pattern,
       dsl: body,
-      shape: Object.assign(shape, { mark: s.chart_type === 'bar' ? 'bar' : 'line', last: lastValue })
+      shape: Object.assign(
+        shape,
+        { mark: s.chart_type === 'bar' ? 'bar' : 'line', last: lastValue },
+        // Nom de la série dans un texte TSVB : {{ libelle.var_name.last.formatted }}
+        type === 'markdown' && { variable: s.var_name || '', label: s.label || (lastMetric ? metricLabel(lastMetric.type, lastMetric.field) : '') }
+      )
     });
   }
   return out;
@@ -1416,8 +1422,35 @@ function lensLooks(attrs) {
               ? 'x'
               : undefined,
       values: order =>
-        order.filter(id => !cols[id].isBucketed && !cols[id].timeShift && (shown.size ? shown.has(id) : !inner.has(id)))
+        order.filter(id => !cols[id].isBucketed && (shown.size ? shown.has(id) : !inner.has(id)))
     };
+  };
+}
+/*
+ * Colonnes décalées dans le temps (« la veille ») : Kibana les demande sur la période décalée et les pose sur les mêmes
+ * tranches. Chaque décalage donne ici sa requête, avec les mêmes regroupements. Une formule qui mêle deux périodes garde
+ * sa remarque.
+ */
+function lensPeriods(layer) {
+  const cols = Object.entries(layer.columns);
+  const cited = new Set(cols.flatMap(([, c]) => (isObj(c) && c.references) || []));
+  const shifts = [...new Set(cols.filter(([id, c]) => isObj(c) && c.timeShift && !cited.has(id)).map(([, c]) => c.timeShift))];
+  if (!shifts.length) return [[layer, null]];
+  const only = keep => {
+    const columns = Object.fromEntries(cols.filter(([, c]) => c.isBucketed || keep(c)));
+    return Object.assign({}, layer, { columns, columnOrder: (layer.columnOrder || []).filter(id => columns[id]) });
+  };
+  const out = cols.some(([, c]) => !c.isBucketed && !c.timeShift) ? [[only(c => !c.timeShift), null]] : [];
+  return out.concat(shifts.map(x => [only(c => c.timeShift === x), x]));
+}
+const SHIFT_MS = { s: 1000, m: 60000, h: 3600000, d: 86400000, w: 604800000, M: 2592000000, y: 31536000000 };
+// Requête sur la période décalée : ses deux bornes, partout où elles servent
+function shiftQuery(dsl, shift, seconds) {
+  const m = /^(\d+)([smhdwMy])$/.exec(String(shift).trim());
+  const by = m ? `${m[1]}${m[2]}` : `${Math.round(seconds)}s`;
+  return {
+    ms: m ? Number(m[1]) * SHIFT_MS[m[2]] : Math.round(seconds) * 1000,
+    dsl: JSON.parse(JSON.stringify(dsl).replace(/\{\{time_(from|to)\}\}(\|\|)?/g, (x, w) => `{{time_${w}}}||-${by}`))
   };
 }
 function lensLayers(attrs, obj, prefix, views, base, extra) {
@@ -1459,8 +1492,10 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     return out;
   }
   const adHoc = st.adHocDataViews || {};
-  for (const [layerId, layer] of Object.entries(formBased.layers)) {
-    if (!isObj(layer) || !isObj(layer.columns) || !Object.keys(layer.columns).length) continue;
+  const parts = Object.entries(formBased.layers)
+    .filter(([, l]) => isObj(l) && isObj(l.columns) && Object.keys(l.columns).length)
+    .flatMap(([id, l]) => lensPeriods(l).map(([x, shift]) => [id, x, shift]));
+  for (const [layerId, layer, shift] of parts) {
     const ref =
       refOf(obj, `indexpattern-datasource-layer-${layerId}`, prefix) ||
       refOf(obj, 'indexpattern-datasource-current-indexpattern', prefix);
@@ -1564,7 +1599,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
           return;
       }
       const { def, path, name } = lensMetric(c, nameOf(id, c), env);
-      if (c.timeShift)
+      if (c.timeShift && !shift)
         env.issues.push({
           kind: 'todo',
           label: fr`décalage temporel (time shift)`,
@@ -1739,10 +1774,13 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       filters: (st.filters || []).map(f => filterDSL(f, env.issues)).concat(extra.filters || []),
       extra: Object.assign({ size: 0 }, Object.keys(aggs).length ? { aggs } : {})
     });
+    const moved = shift ? shiftQuery(body, shift, base.defaultRange) : null;
+    if (moved) for (const d of shape.dims) if (d.kind === 'time') d.shift = moved.ms;
+    const title = Object.keys(formBased.layers).length > 1 ? fr`Couche ${out.length + 1}` : fr`Requête`;
     out.push({
-      title: Object.keys(formBased.layers).length > 1 ? fr`Couche ${out.length + 1}` : fr`Requête`,
+      title: shift ? fr`${title}, période décalée de ${shift}` : title,
       pattern: env.pattern,
-      dsl: body,
+      dsl: moved ? moved.dsl : body,
       shape,
       view: env.added
     });
@@ -2405,7 +2443,7 @@ function searchSourceOf(o, a, prefix, views, issues) {
   return { view, viewId, query: ss.query, filters: ss.filter || [], ss };
 }
 // Liste de valeurs d’un contrôle (liste d’options, curseur) : la requête d’une variable de tableau de bord
-function controlQueries(entry, controls, o, base, views, cfg) {
+function controlQueries(entry, controls, o, base, views, cfg, board) {
   const vars = esqlVars(controls);
   for (const c of controls) {
     const field = c.fieldName;
@@ -2423,8 +2461,17 @@ function controlQueries(entry, controls, o, base, views, cfg) {
       if (c.esqlQuery)
         addQuery(
           entry,
-          { title: fr`Contrôle « ${title} »`, esql: c.esqlQuery, pattern: esqlSource(c.esqlQuery), filter: null, vars },
-          cfg
+          {
+            title: fr`Contrôle « ${title} »`,
+            esql: c.esqlQuery,
+            pattern: esqlSource(c.esqlQuery),
+            filter: null,
+            vars,
+            shape: { esql: true, dims: [], values: [], all: true }
+          },
+          cfg,
+          null,
+          board
         );
       continue;
     }
@@ -2459,9 +2506,14 @@ function controlQueries(entry, controls, o, base, views, cfg) {
       {
         title: fr`Contrôle « ${title} »`,
         pattern: env.pattern,
-        dsl: searchBody(env, { queries: [], filters: [], extra: { size: 0, aggs } })
+        dsl: searchBody(env, { queries: [], filters: [], extra: { size: 0, aggs } }),
+        shape: range
+          ? { dims: [], values: [{ path: 'minimum', label: fr`Minimum` }, { path: 'maximum', label: fr`Maximum` }] }
+          : { dims: [{ name: 'valeurs', kind: 'category', label: title }], values: [{ path: '_count', label: fr`Documents` }] }
       },
-      cfg
+      cfg,
+      null,
+      board
     );
     if ((c.selectedOptions || []).length || (Array.isArray(c.value) && c.value.some(v => v !== '' && v !== null)))
       entry.issues.push({
@@ -2633,12 +2685,7 @@ function analyzeVisualization(o, ctx, opts) {
   const extra = { queries: opts.queries || [], filters: opts.filters || [] };
   if (type === 'markdown') return [e];
   if (type === 'vega') {
-    e.issues.push({
-      kind: 'todo',
-      label: fr`visualisation Vega`,
-      detail: fr`Une spécification Vega embarque ses propres requêtes Elasticsearch : le graphique se recrée dans l’outil cible et ses requêtes se réécrivent en SQL.`
-    });
-    return [e];
+    return analyzeVega(o, ctx, Object.assign({}, opts, { title: e.title }), kit, params.spec !== undefined ? params.spec : a.spec);
   }
   if (type === 'timelion') {
     e.issues.push({
@@ -2658,7 +2705,7 @@ function analyzeVisualization(o, ctx, opts) {
       ref: c.indexPatternRefName,
       dataViewId: c.indexPattern
     }));
-    controlQueries(e, controls, o, base, ctx.views, ctx.cfg);
+    controlQueries(e, controls, o, base, ctx.views, ctx.cfg, ctx.board);
     return [e];
   }
   if (type === 'metrics') {
@@ -2991,7 +3038,9 @@ function readControls(o) {
   pairs = pairs.filter(([, c]) => isObj(c));
   // Kibana les affiche selon « order » ; le tri est stable, sans « order » l’ordre du fichier est gardé
   if (pairs.every(([, c]) => typeof c.order === 'number')) pairs.sort((p, q) => p[1].order - q[1].order);
-  return pairs.map(([id, c]) => {
+  return pairs.map(([id, c]) => readControl(o, id, c));
+}
+function readControl(o, id, c) {
     const x = Object.assign({}, isObj(c.explicitInput) ? c.explicitInput : {}, isObj(c.config) ? c.config : {}, c);
     const esqlQuery = pickKey(x, 'esqlQuery');
     const source = pickKey(x, 'valuesSource');
@@ -3012,7 +3061,6 @@ function readControls(o) {
       single: pickKey(x, 'singleSelect'),
       options: pickKey(x, 'availableOptions') || []
     };
-  });
 }
 function analyzeDashboard(o, ctx) {
   const a = o.attributes;
@@ -3086,22 +3134,28 @@ function analyzeDashboard(o, ctx) {
         ctx,
         Object.assign(opts, { title: ptitle || cfgP.attributes.title || fr`Panneau ${i + 1}` })
       );
-    else if (type === 'map') {
-      const m = makeEntry('map', key, ptitle || (cfgP.attributes && cfgP.attributes.title) || fr`Panneau ${i + 1}`, {
-        kind: 'Maps',
-        parent: e.key,
-        byValue: true
-      });
-      m.issues.push(mapIssue());
-      entries = [m];
-    } else if (type === 'links' || type === 'image' || type === 'DASHBOARD_MARKDOWN') {
-      e.issues.push({
-        kind: 'review',
-        label: fr`panneau ${p.type}`,
-        detail: fr`Contenu statique (texte, image, liens) à recréer.`
-      });
-      return;
-    } else if (PANEL_CONTENT.has(type)) {
+    else if (type === 'vega')
+      entries = analyzeVega(
+        synth('vega', cfgP),
+        ctx,
+        Object.assign(opts, { title: ptitle || fr`Panneau ${i + 1}` }),
+        kit,
+        isObj(cfgP.attributes) ? cfgP.attributes.spec : cfgP.spec
+      );
+    else if (OTHER_PANELS[type])
+      entries = OTHER_PANELS[type](
+        synth(type, isObj(cfgP.attributes) ? cfgP.attributes : cfgP, isObj(cfgP.attributes) ? cfgP.attributes.references : null),
+        ctx,
+        Object.assign(opts, {
+          title: ptitle || cfgP.panelTitle || (isObj(cfgP.attributes) && cfgP.attributes.title) || fr`Panneau ${i + 1}`
+        }),
+        kit
+      );
+    else if (CONTROL_PANELS.has(type))
+      entries = analyzeControlPanel(synth(type, cfgP), ctx, Object.assign(opts, { title: ptitle || cfgP.title || fr`Panneau ${i + 1}` }));
+    // Texte, liens, image : du contenu, sans donnée à traduire ; le rendu du tableau de bord les affiche
+    else if (type === 'links' || type === 'image' || type === 'DASHBOARD_MARKDOWN') return;
+    else if (PANEL_CONTENT.has(type)) {
       // Type connu, mais sans le contenu qu’un export d’objets sauvegardés y écrit : à reprendre, pas « non reconnu »
       const spec = PANEL_CONTENT.get(type);
       const m = makeEntry(type, key, ptitle || fr`Panneau ${i + 1}`, { kind: spec.kind, parent: e.key, byValue: true });
@@ -3165,11 +3219,42 @@ function analyzeDashboard(o, ctx) {
   e.panels = panels.length;
   return out;
 }
-const mapIssue = () => ({
-  kind: 'todo',
-  label: fr`carte (Maps)`,
-  detail: fr`Une carte de l’application Maps (couches, documents, grilles, jointures) se recrée dans l’outil cible (Geomap de Grafana) ; ses requêtes se réécrivent en SQL.`
-});
+
+// Outils que kibana-panels.js reçoit : la reconstruction des requêtes reste ici
+const kit = {
+  makeEntry,
+  addQuery: (...x) => addQuery(...x),
+  kbEnv,
+  envFor: (...x) => envFor(...x),
+  searchBody,
+  queryDSL,
+  filterDSL,
+  refOf: (...x) => refOf(...x),
+  missingView: (...x) => missingView(...x),
+  autoStep: seconds => autoInterval(seconds)
+};
+// Panneaux qui portent leurs requêtes hors de Visualize et de Lens, par type (forme enregistrée et forme de l’API)
+const OTHER_PANELS = {
+  map: analyzeMap,
+  custom_content: analyzeCustom,
+  ml_anomaly_swimlane: analyzeSwimlane,
+  aiopsPatternAnalysisEmbeddable: analyzePatterns,
+  aiops_pattern_analysis: analyzePatterns,
+  aiopsLogRateAnalysisEmbeddable: analyzeLogRate,
+  aiops_log_rate_analysis: analyzeLogRate
+};
+const STATIC_PANELS = new Set(['links', 'image']);
+// Contrôle posé comme un panneau : sa liste de valeurs
+const CONTROL_PANELS = new Set(['optionsListControl', 'rangeSliderControl', 'esqlControl', 'timeSlider', 'timeSliderControl', 'options_list_control', 'range_slider_control', 'esql_control', 'time_slider_control']);
+const camel = t => String(t || '').replace(/_(.)/g, (_, c) => c.toUpperCase());
+function analyzeControlPanel(o, ctx, opts) {
+  opts = opts || {};
+  const e = makeEntry('other', opts.key || o.id, opts.title || o.attributes.title, { kind: fr`contrôles`, parent: opts.parent || null, byValue: !!opts.parent });
+  const base = kbEnv(ctx, null, opts.defaultRange);
+  base.issues = e.issues;
+  controlQueries(e, [readControl(o, opts.prefix || '', Object.assign({}, o.attributes, { type: o.type }))], o, base, ctx.views, ctx.cfg, ctx.board);
+  return [e];
+}
 
 /* ---------- Inventaire du parc ---------- */
 // Lecture d’un ou plusieurs exports et contexte d’analyse : vues de données, fuseau, objets par clé
@@ -3244,7 +3329,7 @@ export function kibanaInventory(text, cfg, opts) {
       else if (t === 'visualization') list = analyzeVisualization(o, ctx, opt);
       else if (t === 'markdown' || t === 'vega') {
         // Visualisations enregistrées sous leur propre type (Kibana 9.x) : lues comme une visualisation de ce type
-        const attrs = { title: o.attributes.title || o.attributes.name, visState: { type: t } };
+        const attrs = { title: o.attributes.title || o.attributes.name, spec: o.attributes.spec, visState: { type: t, params: o.attributes.params } };
         list = analyzeVisualization(
           { type: 'visualization', id: o.id, attributes: attrs, references: o.references },
           ctx,
@@ -3257,9 +3342,7 @@ export function kibanaInventory(text, cfg, opts) {
       else if (t === 'alert' || t === 'rule') list = analyzeRule(o, ctx);
       else if (t === 'security-rule') list = analyzeSecurityRule(o, ctx);
       else if (t === 'map') {
-        const m = makeEntry('map', o.id, o.attributes.title, { kind: 'Maps' });
-        m.issues.push(mapIssue());
-        list = [m];
+        list = analyzeMap(o, ctx, opt, kit);
       } else if (t === 'canvas-workpad') {
         const m = makeEntry('canvas-workpad', o.id, o.attributes.name || o.attributes.title, {
           kind: `${(o.attributes.pages || []).length} page(s)`
@@ -3366,6 +3449,12 @@ export function kibanaBoard(text, cfg, opts) {
     notes: [],
     groups: []
   };
+  // Titre du tableau de bord que vise un lien sans libellé
+  const linkTitle = refs => l => {
+    const r = (refs || []).find(x => x.name === l.destinationRefName) || {};
+    const d = ctx.byKey.get(`dashboard:${r.id || l.destination}`);
+    return d ? d.attributes.title : '';
+  };
   // Un panneau, quel que soit l’objet : son analyse, puis son apparence
   const draw = (obj, extra) => {
     const run = {
@@ -3374,11 +3463,15 @@ export function kibanaBoard(text, cfg, opts) {
       vega: analyzeVisualization,
       lens: analyzeLens,
       search: analyzeSearch
-    }[obj.type];
+    }[obj.type] || (OTHER_PANELS[obj.type] && ((x, c, y) => OTHER_PANELS[obj.type](x, c, y, kit))) || (CONTROL_PANELS.has(obj.type) && analyzeControlPanel);
     const src =
       obj.type === 'markdown' || obj.type === 'vega'
         ? Object.assign({}, obj, {
-            attributes: { title: obj.attributes.title, visState: { type: obj.type, params: obj.attributes.params } }
+            attributes: {
+              title: obj.attributes.title,
+              spec: obj.attributes.spec,
+              visState: { type: obj.type, params: obj.attributes.params }
+            }
           })
         : obj;
     let e;
@@ -3390,12 +3483,10 @@ export function kibanaBoard(text, cfg, opts) {
     }
     if (!e) {
       e = makeEntry(obj.type, obj.id, obj.attributes.title);
-      e.issues.push(
-        obj.type === 'map' ? mapIssue() : { kind: 'todo', label: fr`panneau ${obj.type}`, detail: fr`Type à recréer.` }
-      );
+      if (!STATIC_PANELS.has(obj.type)) e.issues.push({ kind: 'todo', label: fr`panneau ${obj.type}`, detail: fr`Type à recréer.` });
     }
     scoreEntry(e);
-    const look = boardLook(src);
+    const look = boardLook(src, linkTitle);
     return {
       key: `${obj.type}:${obj.id}`,
       title: e.title,
@@ -3404,6 +3495,7 @@ export function kibanaBoard(text, cfg, opts) {
       chart: e.queries.length || look.chart === 'text' ? look.chart : 'none',
       stacked: look.stacked,
       text: look.text,
+      template: look.template || undefined,
       issues: e.issues,
       // Le tracé des visualisations agrégées vient de l’objet ; celui de Lens et de TSVB, de chaque couche
       queries: e.queries.map(q =>
@@ -3482,7 +3574,9 @@ export function kibanaBoard(text, cfg, opts) {
               }
             : isObj(cp.attributes)
               ? cp.attributes
-              : { title, params: { markdown: cp.content } }
+              : type === 'DASHBOARD_MARKDOWN' || type === 'markdown'
+                ? { title, params: { markdown: cp.content } }
+                : Object.assign({}, cp, { title: cp.title || cp.panelTitle })
         };
       }
       // Un texte sans titre n’en reçoit pas : Kibana l’affiche nu
@@ -3507,9 +3601,18 @@ export function kibanaBoard(text, cfg, opts) {
   return board;
 }
 // Apparence d’un objet : { chart, stacked, text }. chart : xy, hbar, pie, table, metric, heat, text, none
-function boardLook(o) {
+function boardLook(o, linkTitle) {
   const a = o.attributes;
   if (o.type === 'search') return { chart: 'table' };
+  if (o.type === 'map') return { chart: 'map' };
+  if (o.type === 'links') return { chart: 'text', text: linksText(a, linkTitle(o.references)) };
+  if (o.type === 'image') return { chart: 'text', text: imageText(a) };
+  if (/^aiops.?log/i.test(o.type) || o.type === 'ml_anomaly_swimlane') return { chart: 'xy' };
+  if (OTHER_PANELS[o.type] || CONTROL_PANELS.has(o.type)) {
+    const c = CONTROL_PANELS.has(o.type) ? readControl(o, '', Object.assign({}, a, { type: o.type })) : null;
+    // Contrôle dont les choix sont écrits dans l’objet : rien à demander à la base
+    return c && c.esqlQuery === null && c.options.length ? { chart: 'text', text: c.options.map(x => `- ${isObj(x) ? x.text || x.value || x.key : x}`).join('\n') } : { chart: 'table' };
+  }
   if (o.type === 'lens') {
     const t = a.visualizationType;
     return {
@@ -3536,6 +3639,7 @@ function boardLook(o) {
     case 'markdown':
       return { chart: 'text', text: String(p.markdown || '') };
     case 'metrics':
+      if (p.type === 'markdown') return { chart: 'text', text: String(p.markdown || ''), template: /\{\{/.test(p.markdown || '') };
       return {
         chart:
           { timeseries: 'xy', top_n: 'hbar', gauge: 'metric', metric: 'metric', table: 'table' }[
@@ -3560,6 +3664,8 @@ function boardLook(o) {
     case 'goal':
       return { chart: 'metric' };
     case 'table':
+    case 'vega':
+    case 'input_control_vis':
     case 'region_map':
     case 'tile_map':
       return { chart: 'table' };
