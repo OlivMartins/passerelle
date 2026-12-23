@@ -33,8 +33,16 @@ function columnOf(path) {
   return path.includes('>') || m[2] === '_count' ? `${m[1]}_${columnOf(m[2])}` : m[1];
 }
 // Valeur d’une colonne ; la traduction suffixe _agg une agrégation qui porte le nom d’une colonne de la table
-const cell = (row, name) => (name in row ? row[name] : row[`${name}_agg`]);
+const cell = (row, name) =>
+  name in row ? row[name] : `${name}_agg` in row ? row[`${name}_agg`] : row[`${name}_groupe`];
+// Valeur d’un chemin d’agrégation dans une ligne rendue par Elasticsearch
+export const boardColumn = (row, path) => {
+  const v = valueOf(row, { path });
+  return v === undefined ? null : v;
+};
 function valueOf(row, v) {
+  // Colonne nommée telle quelle (ES|QL)
+  if (v.column !== undefined) return row[v.column] ?? null;
   let x = cell(row, columnOf(v.path));
   // Sans regroupement, le nombre de documents a sa propre requête (« Comptage », « Total »)
   if (x === undefined && v.path === '_count') x = row.count !== undefined ? row.count : row.total;
@@ -48,10 +56,17 @@ const timeOf = v => {
   return Date.parse(/[zZ]$|[+-]\d\d:?\d\d$/.test(s) || s.length <= 10 ? s : `${s.replace(' ', 'T')}Z`);
 };
 function keyOf(row, d) {
+  if (d.column !== undefined) {
+    const k = row[d.column];
+    if (k === null || k === undefined || k === '') return d.kind === 'time' ? NaN : fr`(vide)`;
+    return d.kind === 'time' ? timeOf(k) : d.kind === 'number' ? Number(k) : Array.isArray(k) ? k.join(', ') : String(k);
+  }
   if (d.fields)
     return d.fields
       .map(f => cell(row, `${d.name}_${rawAlias(f)}`) ?? cell(row, `${d.name}_${f}`))
       .map(x => (x === null || x === undefined ? '—' : x))
+      // Groupe « Autre » : une seule étiquette pour tous les champs
+      .filter((x, i) => !i || x !== '')
       .join(' › ');
   const k = cell(row, d.name);
   if (d.kind === 'time') return timeOf(k);
@@ -65,6 +80,7 @@ export function boardStatement(q) {
   const st = q.statements || [];
   const sh = q.shape || {};
   const by = t => st.find(s => s.title === t);
+  if (sh.esql) return st[0] || null;
   if (sh.docs) return by('Documents') || null;
   if ((sh.dims || []).length) return by(fr`Agrégation ${sh.dims.map(d => d.name).join(' › ')}`) || null;
   return by(fr`Mesures globales`) || st.find(s => s.title === fr`Comptage` || /^Total \(/.test(s.title)) || null;
@@ -114,6 +130,57 @@ export function boardCompareDocs(q, es, ch) {
   return out;
 }
 
+/*
+ * Lignes d’un panneau comparées une à une, par leurs clés affichées, puis dans leur ordre. Une valeur absente et un zéro
+ * que Kibana masque (emptyAsNull) se valent. Rend la liste des écarts, au format de verify.
+ */
+export function boardCompareRows(q, es, ch, tol) {
+  const sh = q.shape || {};
+  const out = [];
+  const add = (text, safe) => out.push({ text, safe: safe || text });
+  if (es.length !== ch.length) add(fr`ES ${es.length} lignes / CH ${ch.length}`);
+  const values = sh.values || [];
+  const key = r => JSON.stringify((sh.dims || []).map(d => keyOf(r, d)));
+  const at = new Map();
+  ch.forEach(r => at.set(key(r), (at.get(key(r)) || []).concat(r)));
+  const missing = [];
+  let wrong = 0;
+  for (const r of es) {
+    const c = (at.get(key(r)) || []).shift();
+    if (!c) {
+      missing.push(key(r));
+      continue;
+    }
+    for (const v of values) {
+      const [a, b] = [valueOf(r, v), valueOf(c, v)].map(x => (Array.isArray(x) && x.length === 1 ? x[0] : x));
+      if (sameValue(a, b, v, v.approx ? Math.max(tol, 0.05) : tol)) continue;
+      if (++wrong <= 3) add(fr`${key(r)} ${v.label} : ES ${JSON.stringify(a)} / CH ${JSON.stringify(b)}`, fr`${v.label} : valeurs différentes`);
+    }
+  }
+  if (wrong > 3) add(fr`${wrong} valeurs différentes`);
+  if (missing.length) add(fr`${missing.length} absentes côté CH, ex. ${missing.slice(0, 3).join(' ')}`, fr`${missing.length} absentes côté CH`);
+  if (!out.length && !sh.loose && es.map(key).join() !== ch.map(key).join()) {
+    const i = es.findIndex((r, n) => key(r) !== key(ch[n]));
+    // Deux groupes que rien ne départage peuvent sortir dans un ordre ou dans l’autre
+    if (!values.some(v => v.approx)) add(fr`ordre différent à partir de la ligne ${i + 1} : ES ${key(es[i])} / CH ${key(ch[i])}`);
+  }
+  return out;
+}
+function sameValue(a, b, v, tol) {
+  const none = x => x === null || x === undefined || x === '' || (Array.isArray(x) && !x.length) || (v.empty && Number(x) === 0);
+  if (none(a) || none(b)) return none(a) && none(b);
+  if (Array.isArray(a) || Array.isArray(b)) {
+    const [x, y] = [[].concat(a), [].concat(b)].map(l => l.map(z => String(z)).sort());
+    return x.length === y.length && x.every((z, i) => z === y[i] || Math.abs(Number(z) - Number(y[i])) <= tol * Math.abs(Number(z)));
+  }
+  if (typeof a === 'boolean' || typeof b === 'boolean') return String(a) === String(b);
+  if (typeof a === 'string' && /^\d{4}-\d\d-\d\d[T ]/.test(a)) return timeOf(a) === timeOf(b);
+  if (typeof b === 'string' && /^\d{4}-\d\d-\d\d[T ]/.test(b)) return timeOf(a) === timeOf(b);
+  const [x, y] = [Number(a), Number(b)];
+  if (Number.isNaN(x) || Number.isNaN(y)) return String(a) === String(b);
+  return x === y || Math.abs(x - y) <= tol * Math.max(Math.abs(x), Math.abs(y)) || Math.abs(x - y) < 1e-12;
+}
+
 /* ---------- Des valeurs au graphique ---------- */
 const MAX_SERIES = 8;
 const visible = dims => (dims || []).filter(d => !d.hidden);
@@ -129,6 +196,10 @@ function pictureOf(panel, q, rows) {
   if (sh.docs) {
     const head = sh.docs.length ? sh.docs : Object.keys(rows[0] || {}).slice(0, 6);
     return { type: 'table', head, num: [], rows: rows.map(r => Object.values(r).slice(0, head.length)) };
+  }
+  if (sh.esql && sh.all) {
+    const head = Object.keys(rows[0] || {}).filter(k => !sh.only || !sh.only.length || sh.only.includes(k));
+    return { type: 'table', head, num: head.map(() => null), rows: rows.map(r => head.map(k => r[k])) };
   }
   const dims = visible(sh.dims);
   const vals = sh.values || [];

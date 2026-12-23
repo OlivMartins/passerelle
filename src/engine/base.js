@@ -670,7 +670,7 @@ function reSafeName(n) {
     .replace(/^(\d)/, '_$1');
 }
 /* target : nom de capture à extraire seule (ClickHouse extract) ; null : toutes les captures nommées */
-function grokRegex(pattern, target, custom, depth) {
+export function grokRegex(pattern, target, custom, depth) {
   custom = custom || {};
   depth = depth || 0;
   if (depth > 15) throw new Error(fr`motif grok trop imbriqué`);
