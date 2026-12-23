@@ -4,6 +4,41 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.15.0] - 2026-12-23
+
+**Kibana comparé panneau par panneau, et `top_hits` neuf fois plus rapide.**
+
+### À retraduire
+
+Quatre résultats étaient faux, traduction annoncée « prête » ou non :
+
+- **Écart type sur de grands nombres** (`extended_stats`, Lens « Écart type ») : la somme des carrés débordait sur un entier de 64 bits, une durée en nanosecondes par exemple, et devenait négative. L’écart type lui-même était juste.
+- **Débit d’un compteur** (Lens `counter_rate`) : après une remise à zéro, Kibana affiche la nouvelle valeur du compteur. La traduction affichait 0.
+- **`bucket_script` avec une condition** : à la première tranche, où une dérivée n’existe pas encore, il rend une valeur absente comme Elasticsearch, et non celle du « sinon ».
+- **`registered_domain`** (ingestion) : un champ absent n’est plus un échec, `ignore_missing` valant vrai par défaut.
+
+### Vitesse
+
+- **`top_hits`** : les colonnes de regroupement et de tri choisissent les lignes, et les autres ne sont lues que pour elles. Sur 5 millions de lignes : 0,13 s au lieu de 1,2 s, et vingt fois moins de données lues.
+- **`terms` imbriqués** : la forme à une seule lecture a été mesurée sur 20 millions de lignes. Elle est jusqu’à six fois plus lente, ou manque de mémoire, dès que les groupes sont nombreux. Les deux lectures restent donc.
+
+### Kibana
+
+- **Quarante panneaux** sont joués sur Elasticsearch 7.17, 8.19 et 9.5 et sur ClickHouse, contre dix : vingt et une opérations de Lens et dix-neuf types de visualisation, listés dans la page de couverture.
+- **Valeur fixe** de Lens : elle n’est pas dans le SQL, et c’est maintenant dit.
+
+### Pipelines d’ingestion
+
+- **Division** : entière entre deux entiers, comme en Java. C’était signalé « à vérifier ».
+- **Dates** : `epoch_second`, `epoch_millis`, `strict_date_optional_time` et leurs variantes sont lus. Le jour de la semaine n’est plus vérifié, comme dans Elasticsearch.
+- **`csv`** : une cellule entre guillemets peut être précédée d’espaces.
+- **`user_agent`** : la version a ses quatre nombres (`84.0.4147.89`).
+
+### Bancs
+
+- `npm run test:clickhouse` mesure ce que chaque forme d’agrégation lit de la table, en lignes et en octets.
+- Deux flux Elastic de plus en CI : treize en tout.
+
 ## [1.14.0] - 2026-12-23
 
 **« Prêt » veut dire : même résultat.** Un pipeline annoncé prêt et qui donne autre chose que Logstash ou Elasticsearch fait maintenant échouer les tests. Les écarts trouvés sont corrigés, ou signalés.
@@ -967,6 +1002,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.15.0]: https://github.com/OlivMartins/passerelle/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/OlivMartins/passerelle/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/OlivMartins/passerelle/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...v1.13.0
