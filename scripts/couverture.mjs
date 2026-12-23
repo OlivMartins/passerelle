@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { CASES as DSL_CASES } from '../tests/differential/cases.mjs';
 import { CASES as PIPELINE_CASES } from '../tests/pipelines/cases.mjs';
 import { ADMIS } from '../tests/admis.mjs';
+import { NDJSON as FORMES, PANNEAUX } from '../tests/boards/formes.mjs';
 import { AGG_SPECS, INGEST_OPTIONS, LOGSTASH_FILTERS, QUERY_SPECS } from '../src/engine/index.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -167,6 +168,32 @@ const integrations = () => {
   const sum = k => flux.reduce((n, m) => n + Number(m[k]), 0);
   return { n: flux.length, same: sum(2), total: sum(3), list: flux.map(m => `\`${m[1]}\` ${m[2]}/${m[3]}`).join(', ') };
 };
+// Panneaux Kibana comparés à Elasticsearch par le banc des tableaux de bord : opérations de Lens et types de visualisation
+const kibana = () => {
+  const ops = new Set();
+  const types = new Set();
+  const seen = v => {
+    if (typeof v === 'string' && /^[[{]/.test(v)) {
+      try {
+        return seen(JSON.parse(v));
+      } catch {
+        return;
+      }
+    }
+    if (!v || typeof v !== 'object') return;
+    // Une valeur fixe n’est pas dans le SQL : il n’y a rien à comparer
+    if (typeof v.operationType === 'string' && v.operationType !== 'static_value') ops.add(v.operationType);
+    if (typeof v.visualizationType === 'string') types.add(v.visualizationType);
+    const aggs = v.aggs || (v.data && v.data.aggs);
+    if (typeof v.type === 'string' && ((Array.isArray(aggs) && aggs.length) || (v.params && v.params.series)))
+      types.add(v.type === 'metrics' ? 'TSVB' : v.type);
+    Object.values(v).forEach(seen);
+  };
+  const example = readFileSync(join(ROOT, 'examples', 'kibana', 'supervision_web.ndjson'), 'utf8');
+  for (const l of `${example}\n${FORMES}`.split('\n').filter(Boolean)) seen(l);
+  // Dix panneaux comparés dans l’exemple public : onze, moins un texte
+  return { n: PANNEAUX.length + 10, ops: code([...ops].sort()), types: code([...types].sort()) };
+};
 const ecarts = (langue, sep, fin) => {
   const list = [...ADMIS.dsl, ...ADMIS.logstash, ...ADMIS.ingest].map(a => a[langue]);
   return list.map((x, i) => `- ${x}${i < list.length - 1 ? sep : fin}`);
@@ -176,6 +203,7 @@ export function blocGuide(c = couverture()) {
   const v = c.verified;
   const u = c.unverified;
   const i = integrations();
+  const k = kibana();
   const lines = [
     `**${t.queries.size}** types de requêtes, **${t.aggs.size}** agrégations, **${t.filters.size}** filtres Logstash, **${t.processors.size}** processeurs d’ingestion, avec les langages qui vont avec : Painless, syntaxe Lucene et grok. Les cas approchés sont signalés « à vérifier », les cas non traduits « à reprendre », sans jamais passer inaperçus.`,
     '',
@@ -184,7 +212,8 @@ export function blocGuide(c = couverture()) {
     `- requêtes : ${u.queries.length ? code(u.queries) : 'aucune'} ;`,
     `- agrégations : ${u.aggs.length ? code(u.aggs) : 'aucune'} ;`,
     `- filtres Logstash : ${u.filters.length ? code(u.filters) : 'aucun'} ;`,
-    `- processeurs d’ingestion : Vector compile le VRL de chacun (\`vector validate\`), et la CI rejoue les tests de pipeline de ${i.n} flux des intégrations Elastic. ${i.same} documents sur ${i.total} sortent identiques à ceux d’Elasticsearch (${i.list}). \`system/auth\` et \`auditd/log\` sont annoncés « à reprendre » : la traduction dit quels processeurs manquent.`,
+    `- processeurs d’ingestion : Vector compile le VRL de chacun (\`vector validate\`), et la CI rejoue les tests de pipeline de ${i.n} flux des intégrations Elastic. ${i.same} documents sur ${i.total} sortent identiques à ceux d’Elasticsearch (${i.list}). \`system/auth\` et \`auditd/log\` sont annoncés « à reprendre » : la traduction dit quels processeurs manquent ;`,
+    `- panneaux Kibana : ${k.n} sont rejoués sur Elasticsearch et sur ClickHouse. Opérations de Lens : ${k.ops}. Types de visualisation : ${k.types}.`,
     '',
     '« Prêt » promet le même résultat, et les bancs échouent sur un écart qui n’est pas signalé. Les seuls écarts connus d’une traduction annoncée « prête », gardés parce qu’ils sont rares ou tiennent à un réglage :',
     '',
@@ -197,6 +226,7 @@ export function blocGuideEn(c = couverture()) {
   const v = c.verified;
   const u = c.unverified;
   const i = integrations();
+  const k = kibana();
   const list = names => (names.length ? code(names) : 'none');
   const lines = [
     `**${t.queries.size}** query types, **${t.aggs.size}** aggregations, **${t.filters.size}** Logstash filters, **${t.processors.size}** ingest processors, with the languages that go with them: Painless, Lucene syntax and grok. Approximate cases are reported as “to review”, untranslated ones as “to rework”; none goes unnoticed.`,
@@ -206,7 +236,8 @@ export function blocGuideEn(c = couverture()) {
     `- queries: ${list(u.queries)};`,
     `- aggregations: ${list(u.aggs)};`,
     `- Logstash filters: ${list(u.filters)};`,
-    `- ingest processors: Vector compiles the VRL of each one (\`vector validate\`), and the CI replays the pipeline tests of ${i.n} data streams from the Elastic integrations. ${i.same} documents out of ${i.total} come out identical to those of Elasticsearch (${i.list}). \`system/auth\` and \`auditd/log\` are reported as “to rework”: the translation says which processors are missing.`,
+    `- ingest processors: Vector compiles the VRL of each one (\`vector validate\`), and the CI replays the pipeline tests of ${i.n} data streams from the Elastic integrations. ${i.same} documents out of ${i.total} come out identical to those of Elasticsearch (${i.list}). \`system/auth\` and \`auditd/log\` are reported as “to rework”: the translation says which processors are missing;`,
+    `- Kibana panels: ${k.n} are played on Elasticsearch and on ClickHouse. Lens operations: ${k.ops}. Visualization types: ${k.types}.`,
     '',
     '“Ready” promises the same result, and the benches fail on a difference that is not reported. The only known differences of a translation reported as “ready”, kept because they are rare or come from a setting:',
     '',
