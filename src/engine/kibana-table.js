@@ -154,7 +154,7 @@ export function tableRows(rows, table, env) {
             a = Math.max(a, r[table.date]);
             b = Math.min(b, r[table.date] + env.step(r[table.date]));
           } else if (c.last) a = Math.max(a, b - c.last * 1000);
-          v = x === null ? null : x / ((b - a) / 1000 / UNIT_SECONDS[c.unit]);
+          v = x === null || b === a ? null : x / ((b - a) / 1000 / UNIT_SECONDS[c.unit]);
           break;
         }
       }

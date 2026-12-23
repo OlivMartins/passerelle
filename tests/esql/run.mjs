@@ -83,7 +83,7 @@ const odd = new Set();
 const config = { index_mapping: {}, tables: {} };
 async function load() {
   await fetch(`${URL_}/`, { method: 'POST', body: 'CREATE DATABASE IF NOT EXISTS esql_oracle' });
-  const have = new Set((await ch('SHOW TABLES')).split('\n'));
+  const have = new Set((await ch("SELECT name FROM system.tables WHERE database = 'esql_oracle' AND total_rows > 0")).split('\n'));
   for (const f of readdirSync(join(RES, 'data')).filter(f => f.endsWith('.csv'))) {
     const name = f.slice(0, -4);
     const lines = readFileSync(join(RES, 'data', f), 'utf8').split('\n').filter(l => l.trim() && !l.startsWith('//'));
@@ -114,7 +114,7 @@ async function load() {
       dimensions.length ? { dimensions } : {}
     );
     if (have.has(table)) continue;
-    await ch(`CREATE TABLE ${table} (${Object.entries(columns).map(([c, t]) => `\`${c}\` ${t}`).join(', ')}) ENGINE = Memory`);
+    await ch(`CREATE OR REPLACE TABLE ${table} (${Object.entries(columns).map(([c, t]) => `\`${c}\` ${t}`).join(', ')}) ENGINE = Memory`);
     const json = rows
       .map(r =>
         JSON.stringify(

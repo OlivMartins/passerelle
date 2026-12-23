@@ -2381,7 +2381,7 @@ function metricDef(ctx, name, type, body, parent) {
   // Valeur de tri d’un groupe sans valeur : voir pathOrder. sum et les comptages valent 0 et ne sont jamais NULL
   const emptySort = (fn, x) =>
     EMPTY_SORT[fn]
-      ? { empty: EMPTY_SORT[fn], nan: fn !== 'min' && fn !== 'max', nullable: mayBeNull(ctx, x) }
+      ? { empty: EMPTY_SORT[fn], nan: fn !== 'min' && fn !== 'max', nullable: mayBeNull(ctx, x) || !!(colType && (colType.histogram || colType.array)) }
       : {};
   // Sur un champ multivalué, avg, sum, min et max portent sur toutes les valeurs : combinateur -Array
   const simple = (fn, x) => [
@@ -2476,7 +2476,7 @@ function metricDef(ctx, name, type, body, parent) {
       const pre = !!(colType && colType.histogram);
       const x = pre ? `${value}.values, ${value}.counts` : colType && colType.decimal && !colType.array ? `toFloat64(${value})` : value;
       const ps = (body.percents || [1, 5, 25, 50, 75, 95, 99]).map(percentFraction);
-      ctx.notes.add(
+      if (!pre) ctx.notes.add(
         'info',
         'percentiles → quantilesTDigest()',
         fr`Même algorithme (t-digest) qu’Elasticsearch : résultats comparables. Le résultat est un tableau dans l’ordre des percentiles demandés.`
@@ -3486,9 +3486,11 @@ const STAGE_PIPES = new Set(['bucket_selector', 'bucket_sort']);
 // Pipelines dont les premières tranches n’ont pas de valeur
 const LAGGED = new Set(['derivative', 'serial_diff', 'moving_fn', 'moving_avg']);
 // Script d’un bucket_script ou d’un bucket_selector, ses variables lues par « read »
-function pipeScript(ctx, p, read) {
+function pipeScript(ctx, L, p, read) {
   const { script: sc, buckets_path: bp } = p.body;
-  const map = isObj(bp) ? Object.fromEntries(Object.entries(bp).map(([v, path]) => [v, read(path)])) : {};
+  // Un Decimal divisé garde son nombre de décimales dans ClickHouse (1.00 / 3 = 0.33) : le calcul se fait en Float64
+  const value = path => (valueTraits(ctx, L, String(path)).decimal ? `toFloat64(${read(path)})` : read(path));
+  const map = isObj(bp) ? Object.fromEntries(Object.entries(bp).map(([v, path]) => [v, value(path)])) : {};
   return painlessToSQL(ctx, typeof sc === 'string' ? sc : sc.source, {
     mode: 'expr',
     paramSQL: map,
@@ -3510,7 +3512,7 @@ function bucketStage(ctx, L, apart) {
     if (path === '_count') return 'count()';
     if (path === '_key') return L.keys[L.keys.length - 1].alias;
     const script = L.pipes.find(p => p.type === 'bucket_script' && p.name === path);
-    return script ? pipeScript(ctx, script, x => inline(String(x))) : pathTarget(ctx, L, path).inline;
+    return script ? pipeScript(ctx, L, script, x => inline(String(x))) : pathTarget(ctx, L, path).inline;
   };
   const read = path => {
     const p = String(path);
@@ -3529,7 +3531,7 @@ function bucketStage(ctx, L, apart) {
     for (pipe of pipes) {
       const b = pipe.body;
       if (pipe.type === 'bucket_selector') {
-        out.where.push(pipeScript(ctx, pipe, read));
+        out.where.push(pipeScript(ctx, L, pipe, read));
         if (!apart)
           ctx.notes.add(
             'opt',
@@ -3758,14 +3760,15 @@ function withOther(ctx, env, path, scope) {
      * « Autre » réunit tout ce qui n’est pas dans le top, y compris les valeurs que include ou exclude écartent. Kibana ne
      * le demande que s’il reste au moins une valeur retenue hors du top.
      */
-    if (L.picked && !L.list) {
+    if (L.picked) {
       const more = chIdent(`reste_${rawAlias(L.name)}`);
       const q = sqlSelect(
         { select: ['count() > 0'], from: scope.from, where: [...pathWhere(env, path, i, scope), `NOT ${known(text)}`] },
         '        '
       );
       scope.ctes.push(`(\n${q}\n    ) AS ${more}`);
-      where = where.filter(w => !L.picked.includes(w)).concat(`(${L.picked.join(' AND ')} OR ${more})`);
+      const kept = L.list ? `arrayExists(x -> ${known([item])}, ${L.list})` : L.picked.join(' AND ');
+      where = where.filter(w => !L.picked.includes(w)).concat(`(${kept} OR ${more})`);
     }
     out[i] = Object.assign({}, L, {
       other: null,
@@ -3996,14 +3999,15 @@ function valueTraits(ctx, L, path) {
     if (!type) return { nul: true };
     aggs = aggChildren(def) || {};
   }
-  if (count || ['sum', 'value_count', 'cardinality'].includes(type)) return { nul: false };
+  if (count || ['value_count', 'cardinality'].includes(type)) return { nul: false };
   const b = def[type];
   const date =
     type === 'max' || type === 'min'
       ? typeof b.field === 'string' && isDateField(ctx, b.field)
       : type === 'top_metrics' && [].concat(b.metrics || []).some(m => m && isDateField(ctx, m.field));
-  const t = !date && typeof b.field === 'string' && !b.script ? fieldType(ctx, b.field) : null;
-  return { nul: true, ...(date && { date }), ...(t && t.decimal && { decimal: true }) };
+  const read = type === 'top_metrics' ? ([].concat(b.metrics || [])[0] || {}).field : b.field;
+  const t = !date && typeof read === 'string' && !b.script ? fieldType(ctx, read) : null;
+  return { nul: type !== 'sum', ...(date && { date }), ...(t && t.decimal && { decimal: true }) };
 }
 /*
  * Colonnes calculées par Kibana, posées sur la requête du regroupement : « lignes » est ce qu’Elasticsearch rend, les
@@ -4121,7 +4125,7 @@ function aggQuery(ctx, env, path) {
       if (STAGE_PIPES.has(p.type)) {
         if (stage) ctx.stats.ok++;
       } else if (p.type === 'bucket_script') {
-        let sql = pipeScript(ctx, p, res);
+        let sql = pipeScript(ctx, L, p, res);
         // gap_policy skip, le défaut : un groupe dont une des valeurs manque n’a pas de résultat. Une opération rend déjà
         // NULL sur NULL ; une condition, elle, prendrait la branche « sinon »
         if (/\b(if|multiIf|ifNull)\(/.test(sql) && String(b.gap_policy || 'skip').toLowerCase() === 'skip') {

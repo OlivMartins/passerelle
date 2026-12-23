@@ -90,7 +90,7 @@ function lensHints(list) {
   return out;
 }
 const WINDOWS = [900, 3600, 86400, 604800];
-const HEAD = /^((?:\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|SET[^;]*;))*\s*(?:FROM|TS)\s+)((?:"[^"]*"|[^\s|])+(?:\s*,\s*[^\s|]+)*)/i;
+const HEAD = /^((?:\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|SET[^;]*;))*\s*(?:FROM|TS)\s+)((?:"[^"]*"|[^\s|,])+(?:\s*,\s*[^\s|,]+)*)/i;
 
 export function prepare(pkg, now) {
   const list = objects(SRC, pkg);
@@ -128,6 +128,21 @@ export function prepare(pkg, now) {
         if (ast.commands[0].cmd === 'ts') s.ts = true;
       }
     }
+  // Un tableau lit logs-* en filtrant sur _index, un autre lit cet index directement : ce sont les mêmes documents
+  const inside = new Map();
+  for (const s of [...sources.values()])
+    for (const name of new Set(s.queries.flatMap(q => [...JSON.stringify(q.dsl || {}).matchAll(/"_index":"([^"]+)"/g)].map(m => m[1])))) {
+      const own = sources.get(name);
+      if (!own || own === s) continue;
+      for (const q of own.queries) {
+        s.queries.push({ ...q, dsl: { ...q.dsl, query: { bool: { filter: [(q.dsl && q.dsl.query) || { match_all: {} }, { match_phrase: { _index: name } }] } } } });
+        useDSL(s.u, q.dsl);
+        if (q.ast) useESQL(s.u, q.ast, q.vars);
+      }
+      sources.delete(name);
+      inside.set(name, s);
+    }
+  const indexName = pattern => pattern.replace(/\*/g, 'x').toLowerCase();
   let n = 0;
   for (const s of sources.values()) {
     const id = `${pkg.replace(/\W/g, '_')}_${n++}`;
@@ -181,16 +196,16 @@ export function prepare(pkg, now) {
     conf.tables[s.table] = t.profile;
     s.profile = t.profile;
     // Index de destination d’un transform : sa propre table, avec les seuls documents qu’il reçoit
-    s.apart = [...new Set(s.docs.map(d => d.__index).filter(n => /_latest/.test(n || '')))].map((name, i) => {
+    s.apart = [...new Set(s.docs.map(d => d.__index).filter(n => /_latest/.test(n || '') || [...inside.keys()].some(k => indexName(k) === n)))].map((name, i) => {
       const table = `${s.table}_apart${i}`;
-      const pattern = s.queries.flatMap(q => [...JSON.stringify(q.dsl).matchAll(/"_index":"([^"]+)"/g)].map(m => m[1])).find(p => p.replace(/\*/g, 'x').toLowerCase() === name);
+      const pattern = s.queries.flatMap(q => [...JSON.stringify(q.dsl).matchAll(/"_index":"([^"]+)"/g)].map(m => m[1])).find(p => indexName(p) === name);
       conf.index_mapping[pattern] = table;
       conf.tables[table] = t.profile;
       return { name, table };
     });
   }
   const cfg = E.mergeConfig(E.DEFAULT_CONFIG, { clickhouse: conf });
-  return { pkg, seconds, win, sources: [...sources.values()], cfg, boards: read(cfg) };
+  return { pkg, seconds, win, sources: [...sources.values()], inside: [...inside.keys()].map(k => [k, { index: indexName(k) }]), cfg, boards: read(cfg) };
 }
 
 /* ---------- Documents ---------- */
@@ -358,7 +373,7 @@ async function runPackage(pkg, now, kept) {
     }
     await es('POST', `/${[s.index, ...s.others].join(',')}/_refresh`);
   }
-  const at = new Map(p.sources.map(s => [s.pattern, s]));
+  const at = new Map([...p.sources.map(s => [s.pattern, s]), ...p.inside]);
   const ask = async (key, call) => {
     if (tape[key]) return tape[key];
     if (!ES) return { status: 0, body: { error: { type: 'rejeu', reason: 'requête absente de l’enregistrement' } } };
@@ -377,7 +392,10 @@ async function runPackage(pkg, now, kept) {
           return ask(id([s.index, body]), () => es('POST', `/${[s.index, ...(s.others || [])].join(',')}/_search?allow_partial_search_results=false`, body));
         },
     esql: async body => {
-      const query = body.query.replace(HEAD, (_, a, b) => `${a}${b.split(',').map(x => (at.get(x.trim().replace(/"/g, '')) || at.get(b.replace(/["\s]/g, '')) || { index: x }).index).join(',')}`).replace(/\bNOW\(\)/gi, `TO_DATETIME("${iso}")`);
+      const query = body.query.replace(HEAD, (_, a, b) => {
+        const whole = at.get(b.replace(/["\s]/g, ''));
+        return a + (whole ? whole.index : b.split(',').map(x => (at.get(x.trim().replace(/"/g, '')) || { index: x }).index).join(','));
+      }).replace(/\bNOW\(\)/gi, `TO_DATETIME("${iso}")`);
       const run = async q => {
         const full = Object.assign({}, body, { query: q });
         return ask(id(['esql', full]), () => es('POST', '/_query?allow_partial_results=false', full));

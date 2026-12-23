@@ -106,7 +106,7 @@ export function boardEsRows(q, body) {
 }
 // Ligne d’un SELECT de documents → valeurs sous les noms de champs : la table peut nommer ses colonnes autrement
 export function docRow(sh, row) {
-  const read = sh.read || sh.docs;
+  const read = [...new Set(sh.read || sh.docs)];
   if (read.every(f => f in row)) return row;
   const values = Object.values(row);
   return Object.fromEntries(read.map((f, i) => [f, values[i]]));
@@ -144,9 +144,22 @@ export function boardCompareDocs(q, es, ch) {
 // Aucun document : ClickHouse comble quand même les tranches de la période, sans nom de groupe et sans valeur
 export const boardBlank = (q, rows) =>
   rows.every(r => (q.shape.dims || []).every(d => d.kind === 'time' || [null, undefined, '', 0].includes(cell(r, d.name))) && boardBlankRow(q, r));
-const boardBlankRow = (q, r) =>
-  !Number(cell(r, 'doc_count') || 0) && (q.shape.values || []).every(v => [].concat(valueOf(r, v)).every(x => !Number(x)));
+// counted : la ligne dit combien de documents elle réunit ; un tableau à calculs, lui, n’a que ses valeurs
+const boardBlankRow = (q, r, counted = true) =>
+  (!counted || !Number(cell(r, 'doc_count') || 0)) && (q.shape.values || []).every(v => [].concat(valueOf(r, v)).every(x => !Number(x)));
+/*
+ * Tranches vides (ni document, ni valeur) qui ne disent rien de juste ou de faux : sans filtre de période, Elasticsearch
+ * comble chaque groupe entre ses propres dates, et ClickHouse entre celles de toute la table ; deux dates imbriquées se
+ * comblent l’une dans l’autre dans Elasticsearch, et pas dans ClickHouse.
+ */
+const looseBlanks = q =>
+  !/time_from/.test(JSON.stringify((q.dsl && q.dsl.query) || '')) || (q.shape.dims || []).filter(d => d.kind === 'time').length > 1;
 export function boardCompareRows(q, es, ch, tol) {
+  const counted = !ch.length || 'doc_count' in ch[0];
+  if (looseBlanks(q)) {
+    es = es.filter(r => !boardBlankRow(q, r, counted));
+    ch = ch.filter(r => !boardBlankRow(q, r, counted));
+  }
   const sh = q.shape || {};
   const out = [];
   const add = (text, safe) => out.push({ text, safe: safe || text });
@@ -174,7 +187,7 @@ export function boardCompareRows(q, es, ch, tol) {
   const group = r => JSON.stringify((sh.dims || []).filter(d => d.kind !== 'time').map(d => keyOf(r, d)));
   // et ne compte pas dans l’ordre des groupes
   const blank = new Set(es.map(group));
-  for (const r of es) if (!boardBlankRow(q, r)) blank.delete(group(r));
+  for (const r of es) if (!boardBlankRow(q, r, counted)) blank.delete(group(r));
   for (const r of ch) blank.delete(group(r));
   missing = missing.filter(r => !blank.has(group(r))).map(key);
   const listed = es.filter(r => !blank.has(group(r)));

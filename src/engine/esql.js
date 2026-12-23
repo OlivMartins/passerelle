@@ -124,18 +124,18 @@ class Query {
   }
   define(layer, name, v, o) {
     // Une colonne lue telle quelle n’a pas besoin d’un second nom
-    if (v.col && !(o && o.force)) return { ref: v.sql, t: v.t, nul: v.nul, arr: v.arr, win: v.win, spec: v.spec };
+    if (v.col && !(o && o.force)) return { ref: v.sql, t: v.t, nul: v.nul, arr: v.arr, win: v.win, spec: v.spec, dec: v.dec };
     const a = this.alias(name, layer);
     layer.defs.set(a, v.sql);
     if (v.win) layer.win = true;
-    return { ref: a, t: v.t, nul: v.nul, arr: v.arr, win: v.win, spec: v.spec };
+    return { ref: a, t: v.t, nul: v.nul, arr: v.arr, win: v.win, spec: v.spec, dec: v.dec };
   }
 
   /* -- Lecture d’un champ -- */
   field(layer, name) {
     if (layer.cols.has(name)) {
       const c = layer.cols.get(name);
-      return V(c.ref, c.t, { nul: c.nul, arr: c.arr, win: c.win, col: true, made: true, spec: c.spec, name });
+      return V(c.ref, c.t, { nul: c.nul, arr: c.arr, win: c.win, col: true, made: true, spec: c.spec, dec: c.dec, name });
     }
     if (!layer.open || layer.dropped.has(name)) {
       if (this.nullify) return NULL();
@@ -163,7 +163,7 @@ class Query {
       nul = true;
       col = false;
     }
-    return V(sql, t, { nul: nul || !!type.absence, arr: !!type.array, col, name });
+    return V(sql, t, { nul: nul || !!type.absence, arr: !!type.array, col, dec: !!type.decimal && !type.array, name });
   }
   // Champ multivalué lu comme une valeur : ES|QL rend NULL dès qu’il y en a plusieurs
   scalar(v) {
@@ -243,6 +243,7 @@ class Query {
       case 'isnull': {
         const a = this.ex(n.a, layer, agg);
         if (a.arr) return V(`${n.neg ? 'notEmpty' : 'empty'}(${a.sql})`, 'bool', { win: a.win });
+        if (a.t === 'hist') return V(`${n.neg ? 'notEmpty' : 'empty'}(tupleElement(${a.sql}, 1))`, 'bool', { win: a.win });
         return V(`${n.neg ? 'isNotNull' : 'isNull'}(${a.sql})`, 'bool', { win: a.win });
       }
       case 'in': {
@@ -325,6 +326,9 @@ class Query {
       const t = a.t === 'span' ? 'date' : a.t;
       return V(`${wrap(a, P.add)} ${n.op} ${wrap(b, P.mul)}`, t, { nul, p: P.add, win });
     }
+    // Un Decimal garde son nombre de décimales dans une division (1.00 / 3 = 0.33) : le calcul se fait en Float64
+    if (a.dec) a = Object.assign({}, a, { sql: `toFloat64(${a.sql})`, dec: false, p: P.atom });
+    if (b.dec) b = Object.assign({}, b, { sql: `toFloat64(${b.sql})`, dec: false, p: P.atom });
     const int = a.t === 'int' && b.t === 'int';
     const t = int ? 'int' : a.t === 'float' || b.t === 'float' ? 'float' : 'any';
     if (n.op === '+' || n.op === '-')
@@ -604,7 +608,7 @@ class Query {
       case 'inline':
         return this.inline(l, c);
       case 'sort': {
-        if (l.limit !== null) l = this.flush(l);
+        if (l.limit !== null || l.limitBy) l = this.flush(l);
         // Trier par une constante ne range rien
         l.order = c.items.filter(o => !this.ex(o.e, l).konst).map(o => this.sortKey(l, o));
         return l;
@@ -867,7 +871,16 @@ class Query {
       for (const x of [n.a, n.b, ...(n.args || []), ...(n.list || []), ...(n.items || [])]) cited(x);
     };
     // Une mesure que la suite n’emploie pas n’est pas calculée, et ne retient donc aucun document
-    for (const it of c.items) if (usedLater(it.as || it.text, this.rest)) cited(it.e);
+    // et le filtre d’une mesure compte autant qu’elle
+    const measured = n => {
+      if (isObj(n) && n.t === 'field') cited({ t: 'call', name: 'max', args: [n] });
+      else if (isObj(n)) for (const x of [n.a, n.b, ...(n.args || []), ...(n.list || []), ...(n.items || [])]) measured(x);
+    };
+    for (const it of c.items)
+      if (usedLater(it.as || it.text, this.rest)) {
+        cited(it.e);
+        measured(it.where);
+      }
     if (metrics.size) {
       const all = [...metrics].filter(m => !l.where.includes(m));
       if (all.length === metrics.size) l.where.push(all.length > 1 ? `(${all.join(' OR ')})` : all[0]);
@@ -1378,7 +1391,7 @@ function usedLater(name, rest) {
   return true;
 }
 // Un entier qui rejoint un nombre d’un autre type dans la même colonne ; un littéral, lui, se convertit seul
-const numeric = (x, to) => (x.t === 'int' && !/^-?\d+$/.test(x.sql) ? `${to}(${x.sql})` : x.sql);
+const numeric = (x, to) => (x.dec || (x.t === 'int' && !/^-?\d+$/.test(x.sql)) ? `${to}(${x.sql})` : x.sql);
 const hasAgg = n =>
   isObj(n) && ((n.t === 'call' && (!!AGG[n.name] || !!n.fn)) || ['a', 'b'].some(k => hasAgg(n[k])) || (n.args || []).some(hasAgg) || (n.list || []).some(hasAgg));
 /*
@@ -1399,7 +1412,7 @@ function aggSQL(q, fn, args, v, agg, o) {
   const empty = !o.zero && (agg.cond || (!agg.grouped && !(v && v.nul && !v.arr)) || (v && v.arr));
   if (empty && !(v && v.arr)) f += 'OrNull';
   const nul = !o.zero && (!!empty || !!(v && v.nul));
-  return V(`${f}${params || ''}(${list.join(', ')})${agg.over ? ` ${agg.over}` : ''}`, o.t || (v ? v.t : 'int'), { nul, win: !!agg.over, arr: !!o.arr });
+  return V(`${f}${params || ''}(${list.join(', ')})${agg.over ? ` ${agg.over}` : ''}`, o.t || (v ? v.t : 'int'), { nul, win: !!agg.over, arr: !!o.arr, dec: !!(v && v.dec) && /^(sum|min|max|any)/.test(name) });
 }
 const arg = (q, n, l) => q.ex(n, l);
 // Mesures d’un histogramme : chaque valeur compte autant que son poids
@@ -1698,7 +1711,8 @@ const FN = {
       fr`CATEGORIZE : regroupement approché`,
       fr`Elasticsearch réunit les messages dont les mots se ressemblent à 70 %. Le SQL réunit ceux qui ont les mêmes mots, dans le même ordre, une fois ôtés ceux qui portent un chiffre : des catégories plus fines, sous la même forme de motif.`
     );
-    return V(`concat('.*?', arrayStringConcat(arrayFilter(x -> NOT match(x, '\\\\d'), extractAll(${a[0].nul ? `ifNull(${a[0].sql}, '')` : a[0].sql}, '[\\\\w][\\\\w.-]*')), '.+?'), '.*?')`, 'string');
+    const motif = `concat('.*?', arrayStringConcat(arrayFilter(x -> NOT match(x, '\\\\d'), extractAll(${a[0].nul ? `ifNull(${a[0].sql}, '')` : a[0].sql}, '[\\\\w][\\\\w.-]*')), '.+?'), '.*?')`;
+    return V(a[0].nul ? `if(isNull(${a[0].sql}), NULL, ${motif})` : motif, 'string', { nul: a[0].nul });
   },
   date_trunc: (q, a) => {
     // La durée s’écrit aussi en texte : DATE_TRUNC("5 minutes", champ)
@@ -1734,7 +1748,18 @@ const FN = {
   date_format: (q, a) => {
     const [f, d] = a.length > 1 ? [a[0].text, a[1]] : ["yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", a[0]];
     if (f === undefined) unsupported(fr`DATE_FORMAT avec un format calculé`);
-    return V(`formatDateTimeInJodaSyntax(${q.like({ t: 'date' }, d).sql}, ${chStr(joda(f))}, ${chStr(q.zone || 'UTC')})`, 'string', { nul: d.nul, win: d.win });
+    const x = q.like({ t: 'date' }, d).sql;
+    const zone = chStr(q.zone || 'UTC');
+    // « e » : le jour de la semaine compté depuis dimanche, que ClickHouse compte depuis lundi
+    const parts = String(f)
+      .split(/('[^']*')|(e+)/)
+      .filter(Boolean)
+      .map(p => (/^e+$/.test(p) ? `toString(toDayOfWeek(${x}, 3, ${zone}))` : `formatDateTimeInJodaSyntax(${x}, ${chStr(joda(p))}, ${zone})`));
+    const split = /(^|[^e'])e|^e/.test(String(f).replace(/'[^']*'/g, '')) && parts.length;
+    return V(!split ? `formatDateTimeInJodaSyntax(${x}, ${chStr(joda(f))}, ${zone})` : parts.length === 1 ? parts[0] : `concat(${parts.join(', ')})`, 'string', {
+      nul: d.nul,
+      win: d.win
+    });
   },
   date_parse: (q, a) => V(`parseDateTime64InJodaSyntaxOrNull(${a[1].sql}, ${chStr(joda(a[0].text || ''))}, 'UTC')`, 'date', { nul: true }),
   date_extract: (q, a) => {
@@ -1991,6 +2016,9 @@ export function translateESQL(text, cfg, opts) {
     columns: q.columns,
     order: q.last.order.length > 0,
     limit: q.kept,
+    // VALUES rend un ensemble : ce que MV_FIRST ou MV_LAST en tire dépend du moteur
+    random: /"name":"(sample|categorize)"/.test(JSON.stringify(ast)),
+    unordered: /"name":"values"/.test(JSON.stringify(ast)) && /"name":"mv_(first|last|slice)"/.test(JSON.stringify(ast)),
     // Un LIMIT sans SORT avant une autre étape : les lignes gardées dépendent du moteur
     loose: ast.commands.some((c, i) => c.cmd === 'limit' && ast.commands.slice(i + 1).some(x => !ROWWISE.has(x.cmd)) && !sortedBefore(ast.commands, i))
   };

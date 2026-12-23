@@ -121,6 +121,8 @@ async function esqlRun(q, cfg, win, io, out) {
     const all = wide.statements && (await io.sql(wide.statements[0].sql));
     if (all && all.rows && boardPeers(r.body.columns, out.es, all.rows, t.limit, t.order, approx ? APPROX : 1e-6)) diffs = [];
   }
+  if (diffs.length && t.random) return { state: 'inconclusive', reason: fr`SAMPLE tire au hasard, et CATEGORIZE est approché : deux résultats ne se comparent pas ligne à ligne` };
+  if (diffs.length && t.unordered) return { state: 'inconclusive', reason: fr`VALUES n’a pas d’ordre : MV_FIRST et MV_LAST rendent l’une ou l’autre de ses valeurs` };
   if (diffs.length && t.loose) return { state: 'inconclusive', reason: fr`LIMIT sans SORT : chaque moteur garde d’autres documents` };
   return { state: diffs.length ? 'different' : 'identical', reason: '', diffs, approx };
 }

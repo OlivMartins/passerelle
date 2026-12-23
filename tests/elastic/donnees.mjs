@@ -473,7 +473,11 @@ export class Maker {
         // Échelle 5 : des tranches de 2 % de large ; quelques-unes, contiguës
         const from = this.int(20, 200);
         const indices = Array.from({ length: this.int(4, 12) }, (_, i) => from + i * 3);
-        return { scale: 5, positive: { indices, counts: indices.map(() => this.int(1, 9)) } };
+        const counts = indices.map(() => this.int(1, 9));
+        // Milieu de chaque tranche, comme Elasticsearch : min, max et somme en découlent
+        const base = 2 ** (2 ** -5);
+        const mid = indices.map(i => (base ** i * 2 * base) / (1 + base));
+        return { scale: 5, sum: mid.reduce((a, v, i) => a + v * counts[i], 0), min: mid[0], max: mid.at(-1), positive: { indices, counts } };
       }
       case 'nested':
       case 'ip_range':
