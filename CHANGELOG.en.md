@@ -4,6 +4,20 @@
 
 The notable changes of Passerelle. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [semantic versioning](https://semver.org/). English notes start with 1.13.0; the earlier versions are described in French in [CHANGELOG.md](CHANGELOG.md).
 
+## [1.13.1] - 2026-12-23
+
+**A lighter page, and a summary that states the right period.**
+
+### Fixed
+
+- **Summary of a query**: the sentence ignored rounding. `now/d` read “now”, and `now-24h/d` read “the last 24 hours” although the query goes back to the start of the previous day. It now says “start of the day”, “the current day”, “the previous week” or “the last 7 full days”.
+- **Forgotten upper bound**: when it was a parameter or a number (`epoch_millis`), the summary did not mention it. A shift to the future (`now+1d`) read “1 day ago”.
+- The SQL was right in all these cases: nothing has to be translated again.
+
+### Page
+
+- **1.4 MB instead of 1.8** (454 KB compressed instead of 504): the spaces and comments of the script and the styles are no longer delivered. Function names stay, so that a reported error can be read.
+
 ## [1.13.0] - 2026-12-23
 
 **Passerelle in English or in French, everywhere.** The page, the notes, the verdicts, the comments in the SQL and the VRL, the reports, the command line, the API, the installer and the guides.
@@ -39,4 +53,5 @@ The notable changes of Passerelle. The format follows [Keep a Changelog](https:/
 - One more development dependency, for these checks: `acorn`. The delivered program still has no dependency.
 - The page weighs 1.8 MB instead of 1.6 (504 KB compressed instead of 420).
 
+[1.13.1]: https://github.com/OlivMartins/passerelle/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...v1.13.0

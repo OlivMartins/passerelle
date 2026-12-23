@@ -24,7 +24,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bundleServer, bundleUI } from './bundle.mjs';
+import { bundleServer, bundleUI, slimCSS } from './bundle.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist');
@@ -38,7 +38,7 @@ const step = msg => process.stdout.write(`• ${msg}\n`);
 async function buildUI() {
   const script = await bundleUI();
   const html = rd('src/ui/index.html')
-    .replace('/* @@STYLES@@ */', () => rd('src/ui/styles.css').trimEnd())
+    .replace('/* @@STYLES@@ */', () => slimCSS(rd('src/ui/styles.css')).trimEnd())
     .replace('@@VERSION@@', VERSION)
     .replace('/* @@SCRIPT@@ */', () => script.replace(/<\/script/gi, '<\\/script').trimEnd());
   writeFileSync(join(DIST, 'passerelle.html'), html);

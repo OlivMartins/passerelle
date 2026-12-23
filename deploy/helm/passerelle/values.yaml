@@ -1,4 +1,4 @@
-# Passerelle sous Kubernetes. Construisez l'image (docker build -t passerelle:1.13.0 ., ou --target ai-help pour la
+# Passerelle sous Kubernetes. Construisez l'image (docker build -t passerelle:1.13.1 ., ou --target ai-help pour la
 # variante AI help) et poussez-la dans votre registre : le dépôt ne publie pas d'image.
 # Passerelle on Kubernetes. Build the image (command above) and push it to your registry: the repository publishes none.
 image:
