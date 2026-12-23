@@ -4,6 +4,43 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.14.0] - 2026-12-23
+
+**« Prêt » veut dire : même résultat.** Un pipeline annoncé prêt et qui donne autre chose que Logstash ou Elasticsearch fait maintenant échouer les tests. Les écarts trouvés sont corrigés, ou signalés.
+
+### À retraduire
+
+Ces constructions étaient annoncées « prêtes » et donnaient un autre résultat. **Si vos pipelines en contiennent, retraduisez-les :**
+
+- **Dates sans heure, sans jour ou sans mois** (`yyyy-MM-dd`, `MMM yyyy`) : elles étaient toujours refusées (`_dateparsefailure`).
+- **Dates qui finissent par `Z`**, avec un format à décalage (`yyyy-MM-dd'T'HH:mm:ss.SSSZ`) : refusées aussi. Un fuseau écrit GMT, UTC, EST ou PDT est maintenant lu.
+- **`grok`** : avec plusieurs champs, Logstash s’arrête au premier qui correspond ; `break_on_match => false` était ignoré. Une capture facultative absente (`(?:%{NUMBER:octets:int}|-)`) donnait 0 ; une capture vide restait dans l’événement ; un nombre n’était pas lu comme du texte.
+- **`mutate`** : `join` sur un tableau de nombres, `merge` avec des valeurs vides ou plusieurs champs.
+- **`csv`** : une ligne mal formée reçoit `_csvparsefailure` au lieu d’être découpée au hasard.
+- **`dissect`** : un motif qui finit par un délimiteur ignore la suite de la ligne ; une valeur peut contenir un saut de ligne.
+- **`%{champ}`** sur un nombre à virgule rond : `1.0`, et non `1`.
+- **Pipelines d’ingestion** : entre plusieurs motifs `grok`, celui qui correspond au début du texte passe d’abord ; `uri_parts` lit une adresse mal formée comme Java ; ISO8601 refuse une espace à la place du `T`.
+
+### Signalé
+
+- **Option ignorée** : toute option d’une entrée, d’un filtre ou d’une sortie Kafka que la traduction ne lit pas est dite « à vérifier ». Elle disparaissait sans un mot.
+- **Codec** : `avro`, `multiline`, `cef`… sont « à reprendre » (`INPUT_CODEC`). Les données passaient telles quelles, pipeline annoncé prêt.
+- **Écarts gardés** : la page de couverture liste les seuls écarts connus d’une traduction « prête », tous rares ou liés à un réglage.
+
+### Vitesse
+
+- **Démarrage de Vector** : un long script Painless pouvait demander six minutes de compilation (`auditd` d’Elastic) ; il en faut une seconde.
+
+### Comparaison (`verify`)
+
+- Un regroupement par booléen était dit différent : Elasticsearch rend 1 et 0, ClickHouse `true` et `false`.
+
+### Bancs
+
+- **Chaîne complète** (`npm run test:chaine`) : Logstash écrit dans Elasticsearch, Vector dans ClickHouse, avec la table, le pipeline et les requêtes traduits, et les réponses sont comparées. Joué avec les versions 7.17, 8.19 et 9.5.
+- **Intégrations Elastic** : la CI rejoue les tests de onze flux. La page de couverture disait à tort qu’elle le faisait déjà. Les 132 flux « prêts » du dépôt d’Elastic qui ont des tests ont été joués : 127 sont identiques, 3 dépendent de règles écrites ailleurs, 2 portent un écart décrit.
+- **Évaluation d’AI help** : elle ne se lance plus chaque semaine, seulement à la main.
+
 ## [1.13.1] - 2026-12-23
 
 **Une page plus légère, et un résumé qui dit la bonne période.**
@@ -930,6 +967,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.14.0]: https://github.com/OlivMartins/passerelle/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/OlivMartins/passerelle/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...v1.13.0
 [1.12.2]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...23db44e37128c63a10050aab813f50f53ba85bfb
