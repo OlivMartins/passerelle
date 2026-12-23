@@ -4,6 +4,43 @@
 
 The notable changes of Passerelle. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [semantic versioning](https://semver.org/). English notes start with 1.13.0; the earlier versions are described in French in [CHANGELOG.md](CHANGELOG.md).
 
+## [1.14.0] - 2026-12-23
+
+**“Ready” means: same result.** A pipeline reported as ready that gives something else than Logstash or Elasticsearch now makes the tests fail. The differences found are fixed, or reported.
+
+### To translate again
+
+These constructs were reported as “ready” and gave another result. **If your pipelines contain them, translate them again:**
+
+- **Dates without a time, a day or a month** (`yyyy-MM-dd`, `MMM yyyy`): they were always refused (`_dateparsefailure`).
+- **Dates ending with `Z`**, with an offset format (`yyyy-MM-dd'T'HH:mm:ss.SSSZ`): refused too. A time zone written GMT, UTC, EST or PDT is now read.
+- **`grok`**: with several fields, Logstash stops at the first one that matches; `break_on_match => false` was ignored. An optional capture that is absent (`(?:%{NUMBER:bytes:int}|-)`) gave 0; an empty capture stayed in the event; a number was not read as text.
+- **`mutate`**: `join` on an array of numbers, `merge` with empty values or several fields.
+- **`csv`**: a malformed line gets `_csvparsefailure` instead of being split at random.
+- **`dissect`**: a pattern that ends with a delimiter ignores the rest of the line; a value can contain a line break.
+- **`%{field}`** on a round decimal number: `1.0`, not `1`.
+- **Ingest pipelines**: among several `grok` patterns, the one that matches at the start of the text goes first; `uri_parts` reads a malformed address like Java; ISO8601 refuses a space in place of the `T`.
+
+### Reported
+
+- **Ignored option**: any option of an input, a filter or a Kafka output that the translation does not read is reported as “to review”. It used to disappear without a word.
+- **Codec**: `avro`, `multiline`, `cef`… are “to rework” (`INPUT_CODEC`). The data went through as is, with the pipeline reported as ready.
+- **Differences kept**: the coverage page lists the only known differences of a “ready” translation, all rare or tied to a setting.
+
+### Speed
+
+- **Vector start**: a long Painless script could take six minutes to compile (Elastic’s `auditd`); it takes one second.
+
+### Comparison (`verify`)
+
+- A grouping by boolean was reported as different: Elasticsearch returns 1 and 0, ClickHouse `true` and `false`.
+
+### Benches
+
+- **Full chain** (`npm run test:chaine`): Logstash writes to Elasticsearch, Vector to ClickHouse, with the table, the pipeline and the queries translated, and the answers are compared. Played with versions 7.17, 8.19 and 9.5.
+- **Elastic integrations**: the CI plays the tests of eleven data streams. The coverage page wrongly said that it already did. The 132 “ready” data streams of Elastic’s repository that have tests were played: 127 are identical, 3 depend on rules written elsewhere, 2 carry a described difference.
+- **AI help evaluation**: it no longer runs every week, only by hand.
+
 ## [1.13.1] - 2026-12-23
 
 **A lighter page, and a summary that states the right period.**
@@ -53,5 +90,6 @@ The notable changes of Passerelle. The format follows [Keep a Changelog](https:/
 - One more development dependency, for these checks: `acorn`. The delivered program still has no dependency.
 - The page weighs 1.8 MB instead of 1.6 (504 KB compressed instead of 420).
 
+[1.14.0]: https://github.com/OlivMartins/passerelle/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/OlivMartins/passerelle/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/OlivMartins/passerelle/compare/v1.12.1...v1.13.0

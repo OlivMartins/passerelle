@@ -39,8 +39,8 @@ The same page can be [downloaded](https://github.com/OlivMartins/passerelle/rele
 **On a Linux x86_64 server**, for the API, the command line and a shared interface:
 
 ```bash
-curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.13.1/passerelle-1.13.1-linux-x86_64.tar.gz
-tar xzf passerelle-1.13.1-linux-x86_64.tar.gz && cd passerelle-1.13.1-linux-x86_64
+curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.14.0/passerelle-1.14.0-linux-x86_64.tar.gz
+tar xzf passerelle-1.14.0-linux-x86_64.tar.gz && cd passerelle-1.14.0-linux-x86_64
 sudo ./install.sh --lang en
 ```
 

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fr } from '../i18n/index.js';
 
-export const VERSION = '1.13.1';
+export const VERSION = '1.14.0';
 export function log(level, msg, extra) {
   const line = Object.assign({ ts: new Date().toISOString(), level, msg }, extra || {});
   (level === 'error' || level === 'warn' ? process.stderr : process.stdout).write(JSON.stringify(line) + '\n');
