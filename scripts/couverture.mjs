@@ -19,7 +19,7 @@
  *   node scripts/couverture.mjs --verifier  code 1 si l’un des deux ne dit plus ce que le moteur et les bancs montrent
  */
 import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CASES as DSL_CASES } from '../tests/differential/cases.mjs';
 import { CASES as PIPELINE_CASES } from '../tests/pipelines/cases.mjs';
@@ -27,6 +27,7 @@ import { AGG_SPECS, INGEST_OPTIONS, LOGSTASH_FILTERS, QUERY_SPECS } from '../src
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const README = join(ROOT, 'README.md');
+const README_EN = join(ROOT, 'README.en.md');
 const GUIDE = join(ROOT, 'docs', 'COUVERTURE.md');
 const BEGIN = '<!-- couverture:début (généré par scripts/couverture.mjs --ecrire : ne pas modifier à la main) -->';
 const END = '<!-- couverture:fin -->';
@@ -172,10 +173,21 @@ export function blocGuide(c = couverture()) {
   return `${BEGIN}\n${lines.join('\n')}\n${END}`;
 }
 
-// La phrase du README, et sa forme quels que soient les chiffres
-const phrase = ({ translated: t }) =>
-  `${t.queries.size} types de requêtes, ${t.aggs.size} agrégations, ${t.filters.size} filtres Logstash et ${t.processors.size} processeurs d’ingestion`;
-const PHRASE = /\d+ types de requêtes, \d+ agrégations, \d+ filtres Logstash et \d+ processeurs d’ingestion/;
+// La phrase de chaque README, et sa forme quels que soient les chiffres
+const PHRASES = [
+  [
+    README,
+    t =>
+      `${t.queries.size} types de requêtes, ${t.aggs.size} agrégations, ${t.filters.size} filtres Logstash et ${t.processors.size} processeurs d’ingestion`,
+    /\d+ types de requêtes, \d+ agrégations, \d+ filtres Logstash et \d+ processeurs d’ingestion/
+  ],
+  [
+    README_EN,
+    t =>
+      `${t.queries.size} query types, ${t.aggs.size} aggregations, ${t.filters.size} Logstash filters and ${t.processors.size} ingest processors`,
+    /\d+ query types, \d+ aggregations, \d+ Logstash filters and \d+ ingest processors/
+  ]
+];
 
 // Le tableau « Couverture détaillée » doit lister exactement ce que le moteur traduit
 const ROWS = {
@@ -199,7 +211,9 @@ export function tableNames(guide) {
 export function drift(c = couverture()) {
   const guide = readFileSync(GUIDE, 'utf8');
   const problems = [];
-  if (!readFileSync(README, 'utf8').includes(phrase(c))) problems.push(`le README n’annonce pas « ${phrase(c)} »`);
+  for (const [file, phrase] of PHRASES)
+    if (!readFileSync(file, 'utf8').includes(phrase(c.translated)))
+      problems.push(`${basename(file)} n’annonce pas « ${phrase(c.translated)} »`);
   const b = guide.indexOf(BEGIN);
   const e = guide.indexOf(END);
   if (b < 0 || e < b) problems.push('docs/COUVERTURE.md n’a plus le bloc « couverture:début … couverture:fin »');
@@ -237,19 +251,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const mode = process.argv[2];
   const c = couverture();
   if (mode === '--ecrire') {
-    const readme = readFileSync(README, 'utf8');
     const guide = readFileSync(GUIDE, 'utf8');
     const b = guide.indexOf(BEGIN);
     const e = guide.indexOf(END);
-    if (b < 0 || e < b || !PHRASE.test(readme)) {
+    if (b < 0 || e < b || PHRASES.some(([file, , re]) => !re.test(readFileSync(file, 'utf8')))) {
       console.error(
-        'le bloc « couverture:début … couverture:fin » de docs/COUVERTURE.md, ou la phrase du README, est introuvable'
+        'le bloc « couverture:début … couverture:fin » de docs/COUVERTURE.md, ou la phrase d’un README, est introuvable'
       );
       process.exit(1);
     }
     writeFileSync(GUIDE, guide.slice(0, b) + blocGuide(c) + guide.slice(e + END.length));
-    writeFileSync(README, readme.replace(PHRASE, phrase(c)));
-    console.log('docs/COUVERTURE.md et README.md : chiffres réécrits');
+    for (const [file, phrase, re] of PHRASES)
+      writeFileSync(file, readFileSync(file, 'utf8').replace(re, phrase(c.translated)));
+    console.log('docs/COUVERTURE.md, README.md et README.en.md : chiffres réécrits');
   } else if (mode === '--verifier') {
     const problems = drift(c);
     for (const p of problems) console.error(`✗ ${p}`);

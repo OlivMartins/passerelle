@@ -20,13 +20,19 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 - **Histogrammes triés par nombre ou par mesure** : les égalités sont départagées par la clé, comme dans Elasticsearch.
 - `top_hits` : la remarque dit que les groupes sortent par clé.
 
+### Essayer
+
+- **La page est en ligne** : [olivmartins.github.io/passerelle](https://olivmartins.github.io/passerelle/). C’est le fichier de la dernière release, sa provenance vérifiée avant chaque mise en ligne. Vos fichiers restent dans le navigateur : la page n’envoie aucune requête, et un test le vérifie.
+- **« Voir un exemple »**, sur l’accueil : un lot de cinq fichiers traduits, pour qui n’a rien à déposer.
+- **README en anglais** : [README.en.md](README.en.md). L’interface et les guides restent en français.
+
 ### Bancs
 
 - 30 cas de plus au banc différentiel (460), choisis pour que l’ordre des parents ne soit jamais celui des clés et que le top N écarte des groupes.
 
 ### À savoir
 
-- Poids de la page : +5 Ko (budget porté à 1 561 000 octets).
+- Poids de la page : +6 Ko (budget porté à 1 561 000 octets).
 
 ### Documentation
 

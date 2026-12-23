@@ -3466,6 +3466,16 @@ function setupHome() {
       if (items.length) await bringFiles(items, folder);
     });
   }
+  // Pas de fichier sous la main : un petit lot, prêt à parcourir. Sans mapping, dont le schéma resterait ensuite pour les
+  // vrais fichiers ; et sans question à la fermeture, il n’y a rien à perdre
+  $('[data-act="home-example"]').addEventListener('click', () => {
+    const files = [EXAMPLES.dsl[0], EXAMPLES.dsl[2], EXAMPLES.kibana[0], EXAMPLES.ls[1], EXAMPLES.logs[0]];
+    openLot(
+      files.map(f => ({ name: `exemple/${f.file}`, text: f.text })),
+      []
+    );
+    LOT.saved = true;
+  });
   // Ctrl+K (ou Cmd+K), ou « / » hors d’un champ : retour à l’accueil, la barre prête
   document.addEventListener('keydown', e => {
     const field = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;

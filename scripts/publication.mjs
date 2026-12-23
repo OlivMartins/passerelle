@@ -4,7 +4,8 @@
  * README huit jours avant d’être publiée : la commande d’installation répondait 404, et la version téléchargeable
  * gardait une faille corrigée.
  *
- *   node scripts/publication.mjs                contrôle les liens de téléchargement du dépôt, et l’archive de la version
+ *   node scripts/publication.mjs                contrôle les liens de téléchargement du dépôt, l’archive de la version et
+ *                                               la page en ligne
  *   node scripts/publication.mjs --tag v1.2.3   contrôle que l’étiquette porte la version de package.json (release.yml)
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -37,16 +38,19 @@ if (at >= 0) {
   else fail(`étiquette ${tag}, mais package.json dit ${version} : l’archive porterait un autre nom que sa release`);
 } else {
   const BASE = 'https://github.com/OlivMartins/passerelle/releases';
+  const ONLINE = 'https://olivmartins.github.io/passerelle/';
   const files = [
     'README.md',
+    'README.en.md',
     ...readdirSync(join(ROOT, 'docs'))
       .filter(f => f.endsWith('.md'))
       .map(f => `docs/${f}`)
   ];
   const links = new Map();
+  let missing = false;
   for (const f of files)
     for (const [url] of rd(f).matchAll(
-      /https:\/\/github\.com\/OlivMartins\/passerelle\/releases\/[\w./-]*download\/[\w./-]+/g
+      /https:\/\/(?:github\.com\/OlivMartins\/passerelle\/releases\/[\w./-]*download\/[\w./-]+|olivmartins\.github\.io\/passerelle\/)/g
     ))
       links.set(url, (links.get(url) || new Set()).add(f));
   const archive = `${BASE}/download/v${version}/passerelle-${version}-linux-x86_64.tar.gz`;
@@ -55,14 +59,23 @@ if (at >= 0) {
     let status;
     try {
       status = await reach(url);
+      // Après une release, la page en ligne se déploie en même temps que ce contrôle : trois minutes lui sont laissées
+      for (let n = 0; status !== 200 && url === ONLINE && n < 6; n++) {
+        await new Promise(res => setTimeout(res, 30000));
+        status = await reach(url);
+      }
     } catch (e) {
       status = e.cause ? e.cause.code || e.cause.message : e.message;
     }
-    const where = `${url.slice(BASE.length + 1)} (${[...from].join(', ')})`;
+    const where = `${url.replace(`${BASE}/`, '')} (${[...from].join(', ')})`;
     if (status === 200) console.log(`✓ ${where}`);
-    else fail(`${where} : ${status}`);
+    else if (url === ONLINE) fail(`${where} : ${status}. Voir .github/workflows/pages.yml`);
+    else {
+      fail(`${where} : ${status}`);
+      missing = true;
+    }
   }
-  if (process.exitCode)
+  if (missing)
     console.error(
       `\nLa version ${version} est annoncée mais ne se télécharge pas : publiez sa release (étiquette v${version}).`
     );
