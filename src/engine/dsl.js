@@ -2543,16 +2543,11 @@ function resolveBucketsPath(ctx, L, path) {
  * Sens d’un tri sur un chemin. Elasticsearch 8 et suivants classent les groupes par Double.compare : un groupe sans valeur
  * vaut NaN ou +∞ (avg, min, centile : high), en tête d’un tri décroissant, ou −∞ (max : low), en tête d’un tri croissant.
  * ClickHouse place NULL et NaN en dernier, sauf avec NULLS FIRST. Elasticsearch 7.17 mettait NaN en dernier dans les deux sens.
- * bucket_sort lit ces valeurs comme des trous : voir bucketSortKeeps.
+ * bucket_sort lit ces valeurs comme des trous : voir bucketStage.
  */
-function pathOrder(L, target, dir, sql) {
-  const first = !L.sorted && ((target.empty === 'high' && dir === 'desc') || (target.empty === 'low' && dir === 'asc'));
+function pathOrder(target, dir, sql) {
+  const first = (target.empty === 'high' && dir === 'desc') || (target.empty === 'low' && dir === 'asc');
   return `${sql} ${dir.toUpperCase()}${first ? ' NULLS FIRST' : ''}`;
-}
-// bucket_sort avec gap_policy skip, le défaut : le groupe qui n’a aucune de ses valeurs de tri est écarté
-function bucketSortKeeps(ctx, L) {
-  const targets = L.order.map(o => (o.raw || o.by === '_key' || o.by === '_count' ? null : pathTarget(ctx, L, o.by)));
-  return targets.length && targets.every(t => t && t.empty) ? orJoin(targets.map(t => `isNotNull(${t.sql})`)) : null;
 }
 // Accepte les trois écritures d’Elasticsearch : "champ", { champ: "desc" } et { champ: { order: "desc" } }
 function parseOrder(order, def) {
@@ -2570,7 +2565,7 @@ function parseOrder(order, def) {
     return { by: k === '_term' ? '_key' : k, dir };
   });
 }
-// terms et multi_terms : Elasticsearch départage toujours les égalités par clé croissante, même avec un order explicite
+// terms, multi_terms et histogrammes : Elasticsearch départage toujours les égalités par clé croissante, même avec un order explicite
 const withKeyTiebreak = order => (order.some(o => o.by === '_key') ? order : [...order, { by: '_key', dir: 'asc' }]);
 // Elasticsearch écrit les bornes d’une plage comme des doubles Java : 100 devient « 100.0 »
 export function javaDouble(v) {
@@ -2619,8 +2614,7 @@ function buildLevel(ctx, name, def) {
     global: false,
     metrics: [],
     pipes: [],
-    windows: [],
-    sorted: false
+    windows: []
   };
   // Un regroupement qui porte le nom de son propre champ (service: terms service) ne masque rien : pas de suffixe
   const ownColumn =
@@ -2818,7 +2812,7 @@ function buildLevel(ctx, name, def) {
         }
       });
       Object.assign(L.rateInfo, { key: A, step });
-      L.order = parseOrder(body.order, [{ by: '_key', dir: 'asc' }]);
+      L.order = withKeyTiebreak(parseOrder(body.order, [{ by: '_key', dir: 'asc' }]));
       if ((body.min_doc_count || 0) === 0) {
         L.fill = step;
         // extended_bounds étend la série de tranches au-delà des données (Kibana y met la période affichée)
@@ -2838,7 +2832,7 @@ function buildLevel(ctx, name, def) {
       const ft = typeof body.field === 'string' && !body.script ? fieldType(ctx, body.field) : null;
       const key = ft && ft.array ? `arrayJoin(arrayDistinct(arrayMap(v -> ${bucket('v')}, ${f})))` : bucket(f);
       L.keys.push({ sql: key, alias: A });
-      L.order = parseOrder(body.order, [{ by: '_key', dir: 'asc' }]);
+      L.order = withKeyTiebreak(parseOrder(body.order, [{ by: '_key', dir: 'asc' }]));
       if ((body.min_doc_count || 0) === 0) {
         L.fill = String(iv);
         const eb = body.extended_bounds || {};
@@ -3138,7 +3132,7 @@ function levelOrder(ctx, L) {
       if (o.by === '_count') return `doc_count ${o.dir.toUpperCase()}`;
       if (o.by === '_key') return L.keys.map(k => `${k.alias} ${o.dir.toUpperCase()}`).join(', ');
       const t = pathTarget(ctx, L, o.by);
-      return pathOrder(L, t, o.dir, t.sql);
+      return pathOrder(t, o.dir, t.sql);
     })
     .filter(Boolean);
 }
@@ -3149,7 +3143,7 @@ function orderInSub(ctx, L) {
     if (o.by === '_count') return `count() ${o.dir.toUpperCase()}`;
     if (o.by === '_key') return L.keys.map(k => `${k.alias} ${o.dir.toUpperCase()}`).join(', ');
     const t = pathTarget(ctx, L, o.by);
-    return pathOrder(L, t, o.dir, t.inline);
+    return pathOrder(t, o.dir, t.inline);
   });
 }
 function keyLevels(path) {
@@ -3158,6 +3152,99 @@ function keyLevels(path) {
 // « x AS x » est inutile, et ClickHouse le refuse quand x est déjà un champ runtime défini par WITH (alias déclaré deux fois)
 function selectAs(k) {
   return k.sql === k.alias ? k.sql : `${k.sql} AS ${k.alias}`;
+}
+// Pipelines qui choisissent ou rangent les groupes : Elasticsearch les applique après le top N du regroupement
+const STAGE_PIPES = new Set(['bucket_selector', 'bucket_sort']);
+// Script d’un bucket_script ou d’un bucket_selector, ses variables lues par « read »
+function pipeScript(ctx, p, read) {
+  const { script: sc, buckets_path: bp } = p.body;
+  const map = isObj(bp) ? Object.fromEntries(Object.entries(bp).map(([v, path]) => [v, read(path)])) : {};
+  return painlessToSQL(ctx, typeof sc === 'string' ? sc : sc.source, {
+    mode: 'expr',
+    paramSQL: map,
+    params: (isObj(sc) && sc.params) || {}
+  }).sql;
+}
+/*
+ * bucket_selector et bucket_sort d’un niveau, réunis : { where, order, n, offset, columns, names }, ou null.
+ *   apart    pour la CTE d’un parent, qui ne porte que ses clés : chaque valeur lue devient une colonne de « columns ».
+ *            Sinon, la requête du niveau a déjà les siennes, et seules les valeurs sans colonne s’ajoutent.
+ */
+function bucketStage(ctx, L, apart) {
+  const pipes = L.pipes.filter(p => STAGE_PIPES.has(p.type));
+  if (!pipes.length) return null;
+  // Un top N passe par une sous-requête : une valeur sans colonne y est calculée. Ailleurs, elle s’écrit sur place
+  const nested = apart || ((L.limitable || L.composite) && L.size !== null);
+  const found = new Map();
+  const inline = path => {
+    if (path === '_count') return 'count()';
+    if (path === '_key') return L.keys[L.keys.length - 1].alias;
+    const script = L.pipes.find(p => p.type === 'bucket_script' && p.name === path);
+    return script ? pipeScript(ctx, script, x => inline(String(x))) : pathTarget(ctx, L, path).inline;
+  };
+  const read = path => {
+    const p = String(path);
+    if (p === '_count') return 'doc_count';
+    if (p === '_key') return L.keys.length ? L.keys[L.keys.length - 1].alias : 'NULL';
+    const t = pathTarget(ctx, L, p);
+    if (!nested || !(apart || t.computed)) return t.sql;
+    if (!found.has(p)) found.set(p, { name: aliasOf(`valeur_${found.size + 1}`), sql: apart ? inline(p) : t.inline });
+    return found.get(p).name;
+  };
+  const out = { where: [], order: null, n: null, offset: 0 };
+  const stats = { ...ctx.stats };
+  let pipe = null;
+  ctx.humanOff++;
+  try {
+    for (pipe of pipes) {
+      const b = pipe.body;
+      if (pipe.type === 'bucket_selector') {
+        out.where.push(pipeScript(ctx, pipe, read));
+        if (!apart)
+          ctx.notes.add(
+            'opt',
+            `bucket_selector « ${pipe.name} » → ${nested ? 'WHERE' : 'HAVING'}`,
+            'Le filtrage des groupes se fait côté serveur, sans transférer les groupes écartés.'
+          );
+        continue;
+      }
+      if (b.sort) {
+        const sort = parseOrder(b.sort);
+        const targets = sort.map(o => (o.by === '_key' || o.by === '_count' ? null : pathTarget(ctx, L, o.by)));
+        out.order = sort.map(o => `${read(o.by)} ${o.dir.toUpperCase()}`);
+        // gap_policy skip, le défaut : le groupe qui n’a aucune de ses valeurs de tri est écarté
+        const skip = String(b.gap_policy || 'skip').toLowerCase() === 'skip';
+        if (skip && targets.length && targets.every(t => t && t.empty))
+          out.where.push(orJoin(sort.map(o => `isNotNull(${read(o.by)})`)));
+      }
+      if (b.size !== undefined) out.n = chInt(b.size, 'bucket_sort.size');
+      out.offset = chInt(b.from || 0, 'bucket_sort.from');
+      // Un départ sans taille : tout ce qui suit
+      if (out.offset && out.n === null) out.n = L.size !== null && L.size !== undefined ? L.size : 65536;
+    }
+    pipe = pipes[0];
+    // Sans tri propre, l’ordre du niveau est gardé
+    if (!out.order)
+      out.order = L.order.map(o =>
+        o.raw
+          ? o.dir
+            ? `${o.by} ${o.dir.toUpperCase()}`
+            : o.by
+          : o.by === '_key'
+            ? L.keys.map(k => `${k.alias} ${o.dir.toUpperCase()}`).join(', ')
+            : o.by === '_count'
+              ? `doc_count ${o.dir.toUpperCase()}`
+              : pathOrder(pathTarget(ctx, L, o.by), o.dir, read(o.by))
+      );
+  } catch (e) {
+    e.pipe = pipe;
+    throw e;
+  } finally {
+    ctx.humanOff--;
+    Object.assign(ctx.stats, stats);
+  }
+  const extra = [...found.values()];
+  return { ...out, columns: extra.map(c => `${c.sql} AS ${c.name}`), names: extra.map(c => c.name) };
 }
 /*
  * Portée d’une requête d’agrégation imbriquée.
@@ -3169,10 +3256,19 @@ function selectAs(k) {
  * de la table reste le même que sans CTE.
  *
  * upto : niveau le plus profond dont le top N restreint la requête.
+ * ordered : la requête range ses lignes dans l’ordre des parents (top_hits les laisse par clé).
  */
-function nestedScope(ctx, env, path, upto) {
-  const scope = { from: env.table, filtered: false, ctes: [], names: new Set(['base']) };
-  if (!path.slice(0, upto + 1).some(l => l.limitable && l.size !== null)) return scope;
+function nestedScope(ctx, env, path, upto, ordered = true) {
+  const scope = {
+    ordered,
+    from: env.table,
+    filtered: false,
+    ctes: [],
+    names: new Set(['base']),
+    groups: new Map(),
+    ranks: new Map()
+  };
+  if (!path.slice(0, upto + 1).some((l, i) => restricts(l) || (ordered && ranked(path, i)))) return scope;
   // Une agrégation global ignore le filtre de la requête pour une partie du chemin : il reste alors dans chaque requête
   scope.filtered = env.baseWhere.length > 0 && !path.some(l => l.global);
   // Les champs runtime deviennent des colonnes de « base » : définis une fois, là où la table est lue, chaque CTE les lit comme des colonnes ordinaires
@@ -3197,66 +3293,106 @@ function pathWhere(env, path, upto, scope) {
   }
   return base;
 }
-function restriction(ctx, env, path, upto, scope) {
-  // Cherche le parent « limitable » le plus profond (index < upto+1)
-  let j = -1;
-  for (let i = upto; i >= 0; i--)
-    if (path[i].limitable && path[i].size !== null) {
-      j = i;
-      break;
-    }
-  if (j < 0) return null;
-  const lv = path.slice(0, j + 1);
-  const kl = keyLevels(lv);
-  const keys = kl.flatMap(l => l.keys);
+// Un niveau dont Elasticsearch ne garde pas tous les groupes : les sous-groupes des autres n’existent pas non plus
+const restricts = L =>
+  L.keys.length > 0 &&
+  (((L.limitable || L.composite) && L.size !== null) ||
+    L.having.length > 0 ||
+    L.pipes.some(p => STAGE_PIPES.has(p.type)));
+// Ordre dit par la clé, ou par la déclaration des plages et des filtres : il se lit dans chaque ligne
+const ordersByKey = L => !L.pipes.some(p => p.type === 'bucket_sort') && L.order.every(o => o.raw || o.by === '_key');
+// Un parent rangé par nombre de documents ou par mesure : la requête de l’enfant n’a pas toutes ses lignes (champ absent,
+// filtre, champ multivalué, niveau limité), elle ne peut pas recalculer cet ordre. Il se lit dans la liste de ses groupes
+const ranked = (path, i) => i < path.length - 1 && path[i].keys.length > 0 && !ordersByKey(path[i]);
+/*
+ * CTE des groupes d’un niveau, dans leur ordre : « top_<nom> » pour un top N, « groupes_<nom> » sinon.
+ * bucket_selector et bucket_sort s’appliquent ensuite aux groupes retenus, comme dans Elasticsearch.
+ */
+function groupsCte(ctx, env, path, j, scope) {
+  if (scope.groups.has(j)) return scope.groups.get(j);
+  const L = path[j];
+  const keys = keyLevels(path.slice(0, j + 1)).flatMap(l => l.keys);
   const parentKeys = keyLevels(path.slice(0, j)).flatMap(l => l.keys);
   const where = pathWhere(env, path, j, scope);
   const inner = restriction(ctx, env, path, j - 1, scope);
   if (inner) where.push(inner);
-  const sub = sqlSelect(
+  const names = keys.map(k => k.alias);
+  const by = parentKeys.map(k => k.alias);
+  const cut = (n, offset) =>
+    n === null ? {} : by.length ? { limitBy: { n, offset, by } } : { limit: n, offset: offset || undefined };
+  const stage = bucketStage(ctx, L, true);
+  const pad = '        ';
+  let sub = sqlSelect(
     {
-      select: keys.map(selectAs),
+      select: keys.map(selectAs).concat(stage ? ['count() AS doc_count', ...stage.columns] : []),
       from: scope.from,
       where,
-      groupBy: keys.map(k => k.alias),
-      having: path[j].having.map(h => h.replace(/\bdoc_count\b/g, 'count()')),
-      orderBy: orderInSub(ctx, path[j]),
-      limitBy: parentKeys.length ? { n: path[j].size, by: parentKeys.map(k => k.alias) } : null,
-      limit: parentKeys.length ? null : path[j].size
+      groupBy: names,
+      having: L.having.map(h => h.replace(/\bdoc_count\b/g, 'count()')),
+      orderBy: orderInSub(ctx, L),
+      ...cut(L.size)
     },
-    '        '
+    stage ? `${pad}    ` : pad
   );
-  // Une CTE par top N, nommée d’après le regroupement qu’elle limite
-  let name = `top_${keys[keys.length - 1].alias.replace(/`/g, '')}`;
-  for (let n = 2; scope.names.has(name); n++) name = `top_${keys[keys.length - 1].alias.replace(/`/g, '')}_${n}`;
+  if (stage)
+    sub = sqlSelect(
+      {
+        select: names,
+        from: `(\n${sub}\n${pad})`,
+        where: stage.where,
+        orderBy: stage.order,
+        ...cut(stage.n, stage.offset)
+      },
+      pad
+    );
+  const bare = `${L.limitable ? 'top' : 'groupes'}_${names[names.length - 1].replace(/`/g, '')}`;
+  let name = bare;
+  for (let n = 2; scope.names.has(name); n++) name = `${bare}_${n}`;
   scope.names.add(name);
   scope.ctes.push(`${name} AS (\n${sub}\n    )`);
-  const lhs = keys.length === 1 ? keys[0].sql : `(${keys.map(k => k.sql).join(', ')})`;
-  return `${lhs} IN (SELECT ${keys.map(k => k.alias).join(', ')} FROM ${name})`;
+  scope.groups.set(j, name);
+  return name;
 }
-// Ordre des regroupements parents d’une requête imbriquée : par effectif (colonne de fenêtre à ajouter au SELECT) ou par clé
-function parentOrdering(parentKL) {
-  const columns = [];
+/*
+ * Rang des groupes d’un parent : la liste de sa CTE, dans son ordre, calculée une fois. Elle sert à la fois à restreindre
+ * la requête de l’enfant et à la ranger, sans relire la table pour l’ordre.
+ */
+const groupKey = names => (names.length > 1 ? `(${names.join(', ')})` : names[0]);
+function rankOf(ctx, env, path, j, scope) {
+  if (scope.ranks.has(j)) return scope.ranks.get(j);
+  const names = keyLevels(path.slice(0, j + 1)).flatMap(l => l.keys.map(k => k.alias));
+  const from = groupsCte(ctx, env, path, j, scope);
+  const rank = `ordre_${from.replace(/^(top|groupes)_/, '')}`;
+  scope.ctes.push(`(SELECT groupArray(${groupKey(names)}) FROM ${from}) AS ${rank}`);
+  scope.ranks.set(j, rank);
+  return rank;
+}
+function restriction(ctx, env, path, upto, scope) {
+  // Le parent le plus profond qui ne garde pas tous ses groupes
+  let j = upto;
+  while (j >= 0 && !restricts(path[j])) j--;
+  if (j < 0) return null;
+  const keys = keyLevels(path.slice(0, j + 1)).flatMap(l => l.keys);
+  if (scope.ordered && ranked(path, j))
+    return `${groupKey(keys.map(k => k.sql))} IN (SELECT arrayJoin(${rankOf(ctx, env, path, j, scope)}))`;
+  const name = groupsCte(ctx, env, path, j, scope);
+  // Clé null d’un composite (missing_bucket) : IN ne la trouverait pas
+  const test = (k, sql) => (k.nullable ? `ifNull(toString(${sql}), '\\0')` : sql);
+  const lhs = groupKey(keys.map(k => test(k, k.sql)));
+  return `${lhs} IN (SELECT ${keys.map(k => test(k, k.alias)).join(', ')} FROM ${name})`;
+}
+// Ordre des regroupements parents dans la requête d’un enfant : par clé, ou par le rang du groupe (rankOf)
+function parentOrdering(ctx, env, path, scope) {
   const order = [];
-  parentKL.forEach((pl, i) => {
-    const pkeys = parentKL
-      .slice(0, i + 1)
-      .flatMap(l => l.keys)
-      .map(x => x.alias);
-    if (pl.limitable && pl.order[0] && pl.order[0].by === '_count') {
-      const a = aliasOf(`${pl.name}_doc_count`);
-      columns.push(`sum(count()) OVER (PARTITION BY ${pkeys.join(', ')}) AS ${a}`);
-      order.push(`${a} ${pl.order[0].dir.toUpperCase()}`, ...pl.keys.map(x => x.alias));
-    } else if (pl.order[0] && pl.order[0].raw)
-      order.push(pl.order[0].by); // plages et filtres : dans l’ordre de leur déclaration
-    else
-      order.push(
-        ...pl.keys.map(
-          x => `${x.alias} ${pl.order[0] && pl.order[0].by === '_key' ? pl.order[0].dir.toUpperCase() : 'ASC'}`
-        )
-      );
+  path.slice(0, -1).forEach((pl, i) => {
+    const own = pl.keys.map(x => x.alias);
+    if (ranked(path, i)) {
+      const group = groupKey(keyLevels(path.slice(0, i + 1)).flatMap(l => l.keys.map(x => x.alias)));
+      order.push(`indexOf(${rankOf(ctx, env, path, i, scope)}, ${group})`, ...own);
+    } else if (pl.order.some(o => o.raw)) order.push(...pl.order.map(o => o.by));
+    else order.push(...own.map(x => `${x} ${pl.order[0] ? pl.order[0].dir.toUpperCase() : 'ASC'}`));
   });
-  return { columns, order };
+  return order;
 }
 /*
  * Requête d’un niveau à conditions (range, filters) par agrégation conditionnelle :
@@ -3287,15 +3423,14 @@ function bucketsQuery(ctx, env, path) {
   const columns = [{ alias: 'doc_count', values: L.buckets.map(b => `countIf(${b.cond})`) }].concat(
     L.metrics.map(m => ({ alias: m.alias, values: L.buckets.map(b => m.render(b.cond, true)) }))
   );
-  const parents = parentOrdering(parentKL);
+  const parents = parentOrdering(ctx, env, path, scope);
   const inner = sqlSelect(
     {
       select: parentKeys
         .map(selectAs)
         .concat(
           columns.map(c => `[\n            ${c.values.join(',\n            ')}\n        ] AS ${bare(c.alias)}_values`)
-        )
-        .concat(parents.columns),
+        ),
       from: scope.from,
       where,
       groupBy: parentKeys.map(x => x.alias)
@@ -3323,7 +3458,7 @@ function bucketsQuery(ctx, env, path) {
       .join(',\n')
   );
   // Sans regroupement parent, les groupes sortent dans l’ordre du tableau
-  if (parentKeys.length) lines.push(`ORDER BY ${parents.order.concat(levelOrder(ctx, L)).join(', ')}`);
+  if (parentKeys.length) lines.push(`ORDER BY ${parents.concat(levelOrder(ctx, L)).join(', ')}`);
   ctx.notes.add(
     'opt',
     `Groupes « ${L.name} » par agrégation conditionnelle`,
@@ -3356,12 +3491,22 @@ function aggQuery(ctx, env, path) {
     .concat(['count() AS doc_count'])
     .concat(L.metrics.map(m => `${m.render(null, mayBeEmpty)} AS ${m.alias}`));
   const parentKL = keyLevels(path.slice(0, k));
-  const parents = parentOrdering(parentKL);
-  select.push(...parents.columns);
-  const order = parents.order.slice();
+  const parents = parentOrdering(ctx, env, path, scope);
+  const order = parents.slice();
   // Pipelines
   const having = L.having.slice();
-  let limitOverride = null;
+  let stage = null;
+  try {
+    stage = bucketStage(ctx, L, false);
+  } catch (e) {
+    const p = e.pipe;
+    todo(ctx, `pipeline ${p.name}`, e.message, {
+      invalid: e.esRefusal,
+      emit: 'statement',
+      kind: p.type,
+      source: { [p.name]: { [p.type]: p.body } }
+    });
+  }
   const partKeys = parentKL.flatMap(l => l.keys).map(x => x.alias);
   const ownKey = L.keys.length ? L.keys[L.keys.length - 1].alias : null;
   const win = rows =>
@@ -3371,32 +3516,10 @@ function aggQuery(ctx, env, path) {
     const bp = b.buckets_path;
     const res = x => resolveBucketsPath(ctx, L, x);
     try {
-      if (p.type === 'bucket_selector' || p.type === 'bucket_script') {
-        const map = {};
-        if (isObj(bp)) for (const [v, path] of Object.entries(bp)) map[v] = res(path);
-        const sc = b.script;
-        const src = typeof sc === 'string' ? sc : sc.source;
-        const e = painlessToSQL(ctx, src, { mode: 'expr', paramSQL: map, params: (isObj(sc) && sc.params) || {} }).sql;
-        if (p.type === 'bucket_selector') {
-          having.push(e);
-          ctx.notes.add(
-            'opt',
-            `bucket_selector « ${p.name} » → HAVING`,
-            'Le filtrage des groupes se fait côté serveur, sans transférer les groupes écartés.'
-          );
-        } else select.push(`${e} AS ${aliasOf(p.name)}`);
-        ctx.stats.ok++;
-      } else if (p.type === 'bucket_sort') {
-        if (b.sort) {
-          L.order = parseOrder(b.sort, L.order);
-          L.sorted = true;
-          const keeps = String(b.gap_policy || 'skip').toLowerCase() === 'skip' ? bucketSortKeeps(ctx, L) : null;
-          if (keeps) having.push(keeps);
-        }
-        limitOverride = {
-          n: b.size === undefined ? undefined : chInt(b.size, 'bucket_sort.size'),
-          offset: chInt(b.from || 0, 'bucket_sort.from')
-        };
+      if (STAGE_PIPES.has(p.type)) {
+        if (stage) ctx.stats.ok++;
+      } else if (p.type === 'bucket_script') {
+        select.push(`${pipeScript(ctx, p, res)} AS ${aliasOf(p.name)}`);
         ctx.stats.ok++;
       } else if (['cumulative_sum', 'derivative', 'serial_diff', 'moving_fn', 'moving_avg'].includes(p.type)) {
         if (!ownKey) throw new Error('pipeline sans clé d’ordre');
@@ -3448,7 +3571,10 @@ function aggQuery(ctx, env, path) {
       });
     }
   }
-  order.push(...levelOrder(ctx, L));
+  // Un top N se choisit d’abord ; bucket_selector et bucket_sort passent ensuite, sur les seuls groupes retenus
+  const twoSteps = stage && (L.limitable || L.composite) && L.size !== null;
+  if (stage && !twoSteps) having.push(...stage.where);
+  order.push(...(stage && !twoSteps ? stage.order : levelOrder(ctx, L)));
   const orderBy = order.filter(Boolean);
   if (fills) {
     // WITH FILL porte sur la dernière colonne de tri. Les colonnes qui la précèdent (regroupements parents)
@@ -3468,25 +3594,47 @@ function aggQuery(ctx, env, path) {
       'Avec un pipeline d’agrégation, les tranches sans document ne sont pas ajoutées : le calcul porte sur les tranches présentes, alors qu’Elasticsearch compte aussi les tranches vides.'
     );
   }
-  let limit = null,
-    limitBy = null;
-  const size = limitOverride && limitOverride.n !== undefined ? limitOverride.n : L.size;
-  const offset = limitOverride ? limitOverride.offset : 0;
-  if (L.limitable || L.composite || limitOverride) {
-    if (partKeys.length && size !== null && size !== undefined) limitBy = { n: size, offset, by: partKeys };
-    else if (size !== null && size !== undefined) limit = size;
-  }
+  const cut = (n, offset) =>
+    n === null || n === undefined
+      ? {}
+      : partKeys.length
+        ? { limitBy: { n, offset, by: partKeys } }
+        : { limit: n, offset };
+  if (!twoSteps)
+    return sqlSelect({
+      with: scope.ctes,
+      select,
+      from: scope.from,
+      where,
+      groupBy: keys.map(x => x.alias),
+      having,
+      orderBy,
+      ...(stage ? cut(stage.n, stage.offset) : L.limitable || L.composite ? cut(L.size, 0) : {})
+    });
+  const top = sqlSelect(
+    {
+      select: select.concat(stage.columns),
+      from: scope.from,
+      where,
+      groupBy: keys.map(x => x.alias),
+      having,
+      orderBy: levelOrder(ctx, L),
+      ...cut(L.size, 0)
+    },
+    '    '
+  );
+  ctx.notes.add(
+    'info',
+    `Top N, puis pipeline (${L.name})`,
+    `Elasticsearch retient d’abord les ${L.size} premiers groupes, et n’applique bucket_selector et bucket_sort qu’à eux. D’où la sous-requête.`
+  );
   return sqlSelect({
     with: scope.ctes,
-    select,
-    from: scope.from,
-    where,
-    groupBy: keys.map(x => x.alias),
-    having,
-    orderBy,
-    limitBy,
-    limit,
-    offset: limitBy ? 0 : offset
+    select: [stage.columns.length ? `* EXCEPT (${stage.names.join(', ')})` : '*'],
+    from: `(\n${top}\n)`,
+    where: stage.where,
+    orderBy: parents.concat(stage.order),
+    ...cut(stage.n, stage.offset)
   });
 }
 function walkAggs(ctx, env, aggs, parentPath, out) {
@@ -3561,7 +3709,7 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
 function topHitsQuery(ctx, env, path, th) {
   const b = th.body;
   const keys = keyLevels(path).flatMap(l => l.keys);
-  const scope = nestedScope(ctx, env, path, path.length - 1);
+  const scope = nestedScope(ctx, env, path, path.length - 1, false);
   const where = pathWhere(env, path, path.length - 1, scope);
   const r = restriction(ctx, env, path, path.length - 1, scope);
   if (r) where.push(r);
@@ -3571,7 +3719,7 @@ function topHitsQuery(ctx, env, path, th) {
   ctx.notes.add(
     'opt',
     `top_hits « ${th.name} » → LIMIT n BY`,
-    'LIMIT n BY renvoie les n meilleurs documents de chaque groupe en une seule passe triée.'
+    'LIMIT n BY renvoie les n meilleurs documents de chaque groupe. Les groupes sortent par clé : leur classement est celui de la requête du regroupement.'
   );
   const n = chInt(b.size || 3, 'top_hits.size');
   return sqlSelect({
@@ -4271,7 +4419,7 @@ function translateRequest(input, cfg, opts, columns) {
     ctx.notes.add(
       'info',
       'Top N imbriqués',
-      'Les terms imbriqués d’Elasticsearch (top N par parent) sont reproduits en deux temps : une CTE top_<nom> retient les N premiers groupes du parent, puis la requête principale s’y limite, avec des comptes exacts là où Elasticsearch les estime par shard. Le filtre commun est nommé une fois (CTE base). ClickHouse recopie une CTE à chaque emploi : la table est lue une fois par CTE top_ et une fois par la requête principale.'
+      'Les terms imbriqués d’Elasticsearch (top N par parent) sont reproduits en deux temps : une CTE top_<nom> retient les N premiers groupes du parent, puis la requête principale s’y limite, avec des comptes exacts là où Elasticsearch les estime par shard. Le filtre commun est nommé une fois (CTE base). ordre_<nom> garde le rang des groupes du parent quand il ne se lit pas dans la ligne. ClickHouse recopie une CTE à chaque emploi : la table est lue une fois par CTE top_ et une fois par la requête principale.'
     );
   // Modèles : marqueurs des littéraux → {nom:String} ; un marqueur hors littéral redevient lisible
   const grafana = !!opts.grafana;

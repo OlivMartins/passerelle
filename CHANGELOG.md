@@ -2,7 +2,31 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
-## Non publié
+## [1.12.1] - 2026-12-23
+
+**Des requêtes annoncées « prêtes » donnaient un autre résultat qu’Elasticsearch.** Deux familles, trouvées en rejouant les issues ouvertes : les agrégations imbriquées, et les pipelines qui choisissent des groupes. Le banc ne les voyait pas, parce que ses cas demandaient plus de groupes qu’il n’en existe, ou triaient dans l’ordre des clés.
+
+### À savoir avant de mettre à jour
+
+- **Retraduisez** les requêtes qui emploient `bucket_sort` ou `bucket_selector`, une agrégation imbriquée sous un `composite`, un `rare_terms` ou un `min_doc_count`, et les panneaux Kibana qui prennent le maximum, le minimum, la moyenne ou la somme (`max_bucket`…) d’une mesure filtrée : leurs **valeurs** ou leurs **groupes** pouvaient être faux.
+- Les autres agrégations imbriquées avaient les bonnes valeurs, dans un **ordre** qui pouvait être faux.
+
+### Corrigé
+
+- **Kibana : pipeline sur une mesure filtrée ou une médiane** (issue 27). Le « maximum d’une moyenne filtrée » prenait le maximum du nombre de documents. En 1.11.2, ClickHouse refusait ce SQL ; en 1.12.0, il répondait faux.
+- **`bucket_sort` et `bucket_selector`** choisissaient parmi tous les groupes. Elasticsearch retient d’abord les `size` premiers du regroupement, puis trie ou filtre ceux-là.
+- **Sous-groupes d’un parent écarté** : la requête d’un sous-regroupement gardait les parents que `bucket_selector`, `bucket_sort`, `min_doc_count`, `rare_terms` ou la page d’un `composite` écartent.
+- **Ordre des parents dans la requête d’un sous-regroupement** (issue 28) : par clé quand le tri porte sur une mesure ; et, par nombre de documents, l’ordre par défaut, compté sur les seules lignes de l’enfant (champ absent, filtre, champ multivalué, troisième niveau). C’est maintenant le rang du parent (`ordre_<nom>`), sans lecture de plus : 22 millions de lignes lues avant comme après sur une table de 20 millions. La colonne d’appoint `<nom>_doc_count`, qui servait à ce tri, disparaît du résultat.
+- **Histogrammes triés par nombre ou par mesure** : les égalités sont départagées par la clé, comme dans Elasticsearch.
+- `top_hits` : la remarque dit que les groupes sortent par clé.
+
+### Bancs
+
+- 30 cas de plus au banc différentiel (460), choisis pour que l’ordre des parents ne soit jamais celui des clés et que le top N écarte des groupes.
+
+### À savoir
+
+- Poids de la page : +5 Ko (budget porté à 1 561 000 octets).
 
 ### Documentation
 
@@ -825,6 +849,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.12.1]: https://github.com/OlivMartins/passerelle/compare/v1.12.0...v1.12.1
 [1.12.0]: https://github.com/OlivMartins/passerelle/compare/v1.11.2...v1.12.0
 [1.11.2]: https://github.com/OlivMartins/passerelle/compare/v1.11.1...v1.11.2
 [1.11.1]: https://github.com/OlivMartins/passerelle/compare/v1.11.0...v1.11.1

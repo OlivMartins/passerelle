@@ -29,8 +29,8 @@
 **Sur un serveur Linux x86_64**, pour l’API, la ligne de commande et l’interface partagée :
 
 ```bash
-curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.12.0/passerelle-1.12.0-linux-x86_64.tar.gz
-tar xzf passerelle-1.12.0-linux-x86_64.tar.gz && cd passerelle-1.12.0-linux-x86_64
+curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.12.1/passerelle-1.12.1-linux-x86_64.tar.gz
+tar xzf passerelle-1.12.1-linux-x86_64.tar.gz && cd passerelle-1.12.1-linux-x86_64
 sudo ./install.sh
 ```
 

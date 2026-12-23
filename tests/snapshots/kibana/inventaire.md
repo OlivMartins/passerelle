@@ -207,16 +207,17 @@ WITH
         GROUP BY host_name
         ORDER BY sum(http.response.bytes) DESC, host_name ASC
         LIMIT 5
-    )
+    ),
+    (SELECT groupArray(host_name) FROM top_host_name) AS ordre_host_name
 SELECT
     host.name AS host_name,
     toStartOfInterval(timestamp, INTERVAL 30 MINUTE, 'Europe/Paris') AS periode,
     count() AS doc_count,
     sum(http.response.bytes) AS sum
 FROM base
-WHERE host.name IN (SELECT host_name FROM top_host_name)
+WHERE host.name IN (SELECT arrayJoin(ordre_host_name))
 GROUP BY host_name, periode
-ORDER BY host_name ASC, periode ASC WITH FILL
+ORDER BY indexOf(ordre_host_name, host_name), host_name, periode ASC WITH FILL
     FROM toStartOfInterval(parseDateTime64BestEffort({time_from:String}, 3, 'Europe/Paris'), INTERVAL 30 MINUTE, 'Europe/Paris')
     TO toStartOfInterval(parseDateTime64BestEffort({time_to:String}, 3, 'Europe/Paris'), INTERVAL 30 MINUTE, 'Europe/Paris') + INTERVAL 30 MINUTE
     STEP INTERVAL 30 MINUTE;

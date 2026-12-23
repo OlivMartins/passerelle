@@ -15,15 +15,15 @@ WITH
         GROUP BY svc
         ORDER BY count() DESC, svc ASC
         LIMIT 3
-    )
+    ),
+    (SELECT groupArray(svc) FROM top_svc) AS ordre_svc
 SELECT
     service AS svc,
     toStartOfDay(timestamp, 'UTC') AS d,
     host AS h,
-    count() AS doc_count,
-    sum(count()) OVER (PARTITION BY svc) AS svc_doc_count
+    count() AS doc_count
 FROM base
-WHERE service IN (SELECT svc FROM top_svc)
+WHERE service IN (SELECT arrayJoin(ordre_svc))
 GROUP BY svc, d, h
-ORDER BY svc_doc_count DESC, svc, d ASC, doc_count DESC, h ASC
+ORDER BY indexOf(ordre_svc, svc), svc, d ASC, doc_count DESC, h ASC
 LIMIT 2 BY svc, d;

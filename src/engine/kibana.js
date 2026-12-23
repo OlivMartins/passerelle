@@ -642,6 +642,8 @@ function visMetric(a, env, used) {
 }
 // Tri d’un regroupement sur une mesure : Elasticsearch lit le nom de la mesure, ou le chemin qu’elle déclare
 const metricOrder = (m, dir) => ({ [m.order || m.name]: dir });
+// Valeur d’une mesure dans le chemin d’un pipeline : la mesure sous son filtre, le centile demandé
+const pipePath = m => (m.count ? '_count' : m.bucketsPath || m.order || m.name);
 function visBucket(a, env, used, metricsById) {
   const p = a.params || {};
   const field = p.field;
@@ -819,7 +821,7 @@ function visAggsDSL(aggs, env) {
           : null
         : metricsById.get(String(p.metricAgg));
     if (target && !target.count && p.metricAgg === 'custom') cur[target.name] = target.def;
-    const path = !target || target.count ? '_count' : target.bucketsPath || target.order || target.name;
+    const path = target ? pipePath(target) : '_count';
     const name = aggName(used, p.customLabel || pa.type);
     if (!last || (!last.date_histogram && !last.histogram)) {
       env.issues.push({
@@ -862,7 +864,7 @@ function visAggsDSL(aggs, env) {
     if (!metric.count) subs[metric.name] = metric.def;
     cur[bucket.name] = Object.assign({}, bucket.def, Object.keys(subs).length ? { aggs: subs } : {});
     cur[aggName(used, p.customLabel || sp.type)] = {
-      [sp.type]: { buckets_path: `${bucket.name}>${metric.count ? '_count' : metric.name}` }
+      [sp.type]: { buckets_path: `${bucket.name}>${pipePath(metric)}` }
     };
     if (cur !== root)
       env.issues.push({

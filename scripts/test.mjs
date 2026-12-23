@@ -2314,6 +2314,16 @@ check(
   ),
   'visualisation : avg_bucket, sum_bucket, min_bucket et max_bucket → SQL du pipeline sur les groupes, sans « à reprendre »'
 );
+// Issue 27 : le pipeline lit la mesure sous son filtre, pas le nombre de documents du filtre ; un centile, son élément
+const kbVSiblingOf = metric => kbVOne(kbVis('Maximum', 'metric', [kbVSibling('max_bucket', kbVByService, metric)]));
+for (const [name, metric, re] of [
+  ['moyenne filtrée', kbVFiltered('1-metric', 'a:b', kbVAvgDuration), /max\(filtre_avg_event_duration\) AS max_bucket/],
+  ['comptage filtré', kbVFiltered('1-metric', 'a:b', { type: 'count', params: {} }), /max\(filtre_doc_count\) AS max/],
+  ['médiane', { type: 'median', params: { field: 'event.duration' } }, /max\(median_event_duration\[1\]\) AS max/]
+]) {
+  const e = kbVSiblingOf(metric);
+  check(e.verdict !== 'todo' && re.test(kbVSql(e)), `visualisation : max_bucket, ${name}`, kbVSql(e));
+}
 const kbVNested = kbVOne(
   kbVis('Pipeline sous un regroupement', 'table', [
     kbVSibling('sum_bucket', kbVByHour, { type: 'count', params: {} }),
@@ -2525,14 +2535,14 @@ const chEcarte = (aggs, sort, extra) =>
   chemin(chTri({ _key: 'asc' }, { ...chFiltre(aggs), top: { bucket_sort: { sort, ...extra } } })).sql;
 const chSortDesc = [{ 'f>m': { order: 'desc' } }];
 check(
-  chEcarte({ m: { min: { field: 'bytes' } } }, chSortDesc).includes('HAVING isNotNull(f_m)\nORDER BY f_m DESC\n') &&
-    chEcarte({ m: chAvg }, chSortDesc).includes('HAVING isNotNull(f_m)') &&
-    !chEcarte({ m: { sum: { field: 'bytes' } } }, chSortDesc).includes('HAVING') &&
-    !chEcarte({ m: chAvg }, chSortDesc, { gap_policy: 'insert_zeros' }).includes('HAVING') &&
-    !chEcarte({ m: chAvg }, [...chSortDesc, { _key: { order: 'asc' } }]).includes('HAVING') &&
-    !chEcarte({ m: chAvg }, [...chSortDesc, { _count: { order: 'asc' } }]).includes('HAVING') &&
+  chEcarte({ m: { min: { field: 'bytes' } } }, chSortDesc).includes('\n)\nWHERE isNotNull(f_m)\nORDER BY f_m DESC;') &&
+    chEcarte({ m: chAvg }, chSortDesc).includes('\n)\nWHERE isNotNull(f_m)') &&
+    !chEcarte({ m: { sum: { field: 'bytes' } } }, chSortDesc).includes('\n)\nWHERE') &&
+    !chEcarte({ m: chAvg }, chSortDesc, { gap_policy: 'insert_zeros' }).includes('\n)\nWHERE') &&
+    !chEcarte({ m: chAvg }, [...chSortDesc, { _key: { order: 'asc' } }]).includes('\n)\nWHERE') &&
+    !chEcarte({ m: chAvg }, [...chSortDesc, { _count: { order: 'asc' } }]).includes('\n)\nWHERE') &&
     chEcarte({ m: chAvg, n: { min: { field: 'bytes' } } }, [...chSortDesc, { 'f>n': { order: 'asc' } }]).includes(
-      'HAVING (isNotNull(f_m) OR isNotNull(f_n))'
+      'WHERE (isNotNull(f_m) OR isNotNull(f_n))'
     ),
   'bucket_sort : gap_policy skip écarte le groupe qui n’a aucune de ses valeurs de tri ; sum, _key et _count en ont toujours une'
 );

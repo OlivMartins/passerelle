@@ -9,7 +9,8 @@ WITH
         GROUP BY svc
         ORDER BY count() DESC, svc ASC
         LIMIT 2
-    )
+    ),
+    (SELECT groupArray(svc) FROM top_svc) AS ordre_svc
 SELECT
     svc,
     f,
@@ -20,13 +21,12 @@ FROM (
         [
             countIf(status >= 500),
             countIf(isNull(env))
-        ] AS doc_count_values,
-        sum(count()) OVER (PARTITION BY svc) AS svc_doc_count
+        ] AS doc_count_values
     FROM logs.events
-    WHERE service IN (SELECT svc FROM top_svc)
+    WHERE service IN (SELECT arrayJoin(ordre_svc))
     GROUP BY svc
 )
 ARRAY JOIN
     ['err', 'sans_env'] AS f,
     doc_count_values AS doc_count
-ORDER BY svc_doc_count DESC, svc, indexOf(['err', 'sans_env'], f) ASC;
+ORDER BY indexOf(ordre_svc, svc), svc, indexOf(['err', 'sans_env'], f) ASC;

@@ -8,4 +8,4 @@ SELECT
     avgIfOrNull(latency_ms, status >= 500) AS f_m
 FROM logs.events
 GROUP BY d
-ORDER BY f_m ASC;
+ORDER BY f_m ASC, d ASC;

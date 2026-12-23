@@ -16,17 +16,17 @@ WITH
         GROUP BY svc
         ORDER BY count() DESC, svc ASC
         LIMIT 3
-    )
+    ),
+    (SELECT groupArray(svc) FROM top_svc) AS ordre_svc
 SELECT
     service AS svc,
     host AS h,
     count() AS doc_count,
-    sum(bytes) AS s,
-    sum(count()) OVER (PARTITION BY svc) AS svc_doc_count
+    sum(bytes) AS s
 FROM base
-WHERE service IN (SELECT svc FROM top_svc)
+WHERE service IN (SELECT arrayJoin(ordre_svc))
 GROUP BY svc, h
-ORDER BY svc_doc_count DESC, svc, doc_count DESC, h ASC
+ORDER BY indexOf(ordre_svc, svc), svc, doc_count DESC, h ASC
 LIMIT 3 BY svc;
 
 -- pipeline max_bucket : à reprendre (h1)

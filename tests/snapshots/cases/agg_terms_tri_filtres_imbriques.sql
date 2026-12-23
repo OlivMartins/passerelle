@@ -9,7 +9,8 @@ WITH
         GROUP BY svc
         ORDER BY avgIfOrNull(latency_ms, level = 'ERROR' AND status >= 500) ASC, svc ASC
         LIMIT 2
-    )
+    ),
+    (SELECT groupArray(svc) FROM top_svc) AS ordre_svc
 SELECT
     service AS svc,
     count() AS doc_count,
@@ -17,6 +18,6 @@ SELECT
     avgIfOrNull(latency_ms, status >= 500) AS f2_m
 FROM logs.events
 WHERE level = 'ERROR'
-  AND service IN (SELECT svc FROM top_svc)
+  AND service IN (SELECT arrayJoin(ordre_svc))
 GROUP BY svc
-ORDER BY svc ASC, doc_count DESC;
+ORDER BY indexOf(ordre_svc, svc), svc, doc_count DESC;

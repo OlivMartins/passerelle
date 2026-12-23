@@ -20,13 +20,14 @@ WITH
         GROUP BY svc
         ORDER BY avgIfOrNull(latency_ms, status >= 500) DESC NULLS FIRST, svc ASC
         LIMIT 2
-    )
+    ),
+    (SELECT groupArray(svc) FROM top_svc) AS ordre_svc
 SELECT
     service AS svc,
     host AS h,
     count() AS doc_count
 FROM logs.events
-WHERE service IN (SELECT svc FROM top_svc)
+WHERE service IN (SELECT arrayJoin(ordre_svc))
 GROUP BY svc, h
-ORDER BY svc ASC, doc_count DESC, h ASC
+ORDER BY indexOf(ordre_svc, svc), svc, doc_count DESC, h ASC
 LIMIT 2 BY svc;

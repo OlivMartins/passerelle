@@ -15,7 +15,8 @@ WITH
         GROUP BY svc
         ORDER BY count() DESC, svc ASC
         LIMIT 3
-    )
+    ),
+    (SELECT groupArray(svc) FROM top_svc) AS ordre_svc
 SELECT
     svc,
     r,
@@ -35,14 +36,13 @@ FROM (
             avgIfOrNull(bytes, latency_ms >= 500 AND latency_ms < 2000),
             avgIfOrNull(bytes, latency_ms >= 2000 AND latency_ms < 2500),
             avgIfOrNull(bytes, latency_ms >= 9000)
-        ] AS moy_values,
-        sum(count()) OVER (PARTITION BY svc) AS svc_doc_count
+        ] AS moy_values
     FROM base
-    WHERE service IN (SELECT svc FROM top_svc)
+    WHERE service IN (SELECT arrayJoin(ordre_svc))
     GROUP BY svc
 )
 ARRAY JOIN
     ['*-500.0', '500.0-2000.0', '2000.0-2500.0', '9000.0-*'] AS r,
     doc_count_values AS doc_count,
     moy_values AS moy
-ORDER BY svc_doc_count DESC, svc, indexOf(['*-500.0', '500.0-2000.0', '2000.0-2500.0', '9000.0-*'], r) ASC;
+ORDER BY indexOf(ordre_svc, svc), svc, indexOf(['*-500.0', '500.0-2000.0', '2000.0-2500.0', '9000.0-*'], r) ASC;

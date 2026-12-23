@@ -71,16 +71,16 @@ FROM
             GROUP BY service_name
             ORDER BY count() DESC, service_name ASC
             LIMIT 5
-        )
+        ),
+        (SELECT groupArray(service_name) FROM top_service_name) AS ordre_service_name
     SELECT
         service.name AS service_name,
         toStartOfInterval(timestamp, INTERVAL $__interval_s SECOND, 'UTC') AS time,
-        count() AS doc_count,
-        sum(count()) OVER (PARTITION BY service_name) AS service_name_doc_count
+        count() AS doc_count
     FROM base
-    WHERE service.name IN (SELECT service_name FROM top_service_name)
+    WHERE service.name IN (SELECT arrayJoin(ordre_service_name))
     GROUP BY service_name, time
-    ORDER BY service_name_doc_count DESC, service_name, time ASC WITH FILL
+    ORDER BY indexOf(ordre_service_name, service_name), service_name, time ASC WITH FILL
         FROM toStartOfInterval($__fromTime_ms, INTERVAL $__interval_s SECOND, 'UTC')
         TO toStartOfInterval($__toTime_ms, INTERVAL $__interval_s SECOND, 'UTC') + INTERVAL $__interval_s SECOND
         STEP INTERVAL $__interval_s SECOND
