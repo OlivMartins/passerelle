@@ -22,11 +22,11 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ### Traduction
 
-- **Tri décroissant sur une mesure filtrée** (issue 29) : la remarque « Groupes sans valeur en tête du tri » (`EMPTY_GROUPS_FIRST`) dit quand Elasticsearch classe autrement. Au-delà de `shard_size`, chaque shard écarte les groupes sans valeur avant le tri ; la version 7 les met toujours en dernier. Ces requêtes passent de « prêtes » à « à vérifier ».
+- **Tri décroissant sur une mesure qui peut rester vide** (issue 29) : une remarque dit qu’un groupe sans valeur sort en premier, comme dans Elasticsearch 8 et 9, alors que la version 7 le met en dernier (`EMPTY_GROUPS_FIRST`). Le SQL et le verdict ne changent pas.
 
 ### Bancs
 
-- Deux cas de plus au banc différentiel (462), qui montrent cet écart. Un test parcourt la page sur un écran de 390 pixels.
+- Deux cas de plus au banc différentiel (462). Ils infirment l’hypothèse de l’issue 29 : dans Elasticsearch 8 et 9, `shard_size` n’écarte pas le groupe sans valeur. Un test parcourt la page sur un écran de 390 pixels.
 
 ## [1.12.1] - 2026-12-23
 

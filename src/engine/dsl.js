@@ -2555,7 +2555,7 @@ function pathOrder(target, dir, sql) {
 }
 /*
  * Un groupe sans valeur (NaN) passe en tête d’un tri décroissant : c’est ce que fait Elasticsearch 8 et 9 quand il réunit
- * les groupes. Mais chaque shard a d’abord gardé ses shard_size meilleurs, NaN en dernier : au-delà, le groupe a disparu.
+ * les groupes, même au-delà de shard_size (vérifié au banc, sur un shard). Elasticsearch 7.17 les met en dernier.
  */
 function noteEmptyGroups(ctx, L) {
   if (!L.limitable || L.size === null) return;
@@ -2564,11 +2564,10 @@ function noteEmptyGroups(ctx, L) {
     return t && t.nan && t.empty === 'high';
   });
   if (!o) return;
-  // Sous un filtre, un groupe sans valeur est probable ; sinon, il faut un groupe dont aucun document n’a le champ
   ctx.notes.add(
-    o.by.includes('>') ? 'warn' : 'info',
+    'info',
     `Groupes sans valeur en tête du tri (${L.name})`,
-    `Un groupe sans aucune valeur pour ${o.by} sort en premier, comme dans Elasticsearch 8 et 9 quand il y a peu de groupes. S’il y en a plus que shard_size (size × 1,5 + 10 par défaut), Elasticsearch les écarte avant de trier ; la version 7 les met toujours en dernier. Pour les écarter aussi, filtrez les documents qui ont le champ.`
+    `Un groupe sans aucune valeur pour ${o.by} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Pour l’écarter, filtrez les documents qui ont le champ.`
   );
 }
 // Accepte les trois écritures d’Elasticsearch : "champ", { champ: "desc" } et { champ: { order: "desc" } }

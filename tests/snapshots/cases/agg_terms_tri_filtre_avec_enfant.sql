@@ -1,5 +1,4 @@
 -- Couverture : 5 directs, 0 à vérifier, 0 à reprendre
--- À vérifier : Groupes sans valeur en tête du tri (svc)
 
 -- Agrégation svc
 SELECT
