@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   BOARD_STATES,
+  boardBlank,
   boardCompareDocs,
   boardCompareEsql,
   boardCompareRows,
@@ -39,7 +40,14 @@ const APPROX = 0.05;
  * et suivants interpolent entre (n − 1) · q et son voisin, quantilesTDigest et Elasticsearch 7 autour de n · q − ½.
  * quantilesExactInclusive suit la première règle : s’il retrouve les valeurs d’Elasticsearch, seul l’estimateur diffère.
  */
-const exactQuantiles = sql => sql.replace(/\bquantilesTDigest/g, 'quantilesExactInclusive');
+const exactQuantiles = sql =>
+  sql
+    // Valeurs pondérées d’un histogramme : chacune répétée autant de fois que son poids
+    .replace(
+      /\bquantile(s?)TDigestWeightedArray(\([\d., ]+\))\(([^(),]+|tupleElement\([^()]+\)), ([^(),]+|tupleElement\([^()]+\))\)/g,
+      (_, s, p, v, n) => `quantile${s}ExactInclusiveArray${p}(arrayFlatten(arrayMap((x, k) -> arrayWithConstant(k, x), ${v}, ${n})))`
+    )
+    .replace(/\bquantile(s?)TDigest(?=\w*\()/g, 'quantile$1ExactInclusive');
 const estimator = () =>
   fr`centiles : même calcul, autre estimateur. Sur les tranches de peu de documents, quantilesTDigest s’écarte de plus de 5 % ; quantilesExactInclusive rend les valeurs d’Elasticsearch`;
 
@@ -71,7 +79,7 @@ async function viewRun(q, cfg, win, io, out) {
   }
   out.es = es.rows;
   if (got.error) return { state: 'error', reason: got.error };
-  if (!es.rows.length && !got.rows.length) return { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` };
+  if (!es.rows.length && boardBlank(q, got.rows)) return { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` };
   const approx = q.shape.values.some(v => v.approx);
   const diffs = boardCompareRows(q, es.rows, got.rows, 1e-9);
   if (diffs.length && exactQuantiles(main.sql) !== main.sql) {
@@ -106,7 +114,7 @@ async function esqlRun(q, cfg, win, io, out) {
   if (!out.es.length && !out.ch.length) return { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` };
   let diffs = boardCompareEsql(r.body.columns, out.es, out.ch, t.order, 1e-6);
   const sql = t.statements[0].sql;
-  const exact = sql.replace(/\bquantilesTDigest/g, 'quantilesExactInclusive').replace(/\bquantileTDigest(?=\w*\()/g, 'quantileExactInclusive');
+  const exact = exactQuantiles(sql);
   if (diffs.length && exact !== sql) {
     const again = await io.sql(exact);
     if (again.rows && !boardCompareEsql(r.body.columns, out.es, again.rows, t.order, 1e-6).length)
@@ -199,6 +207,8 @@ export async function boardRun(board, cfg, win, io, onPanel) {
         const c = await compare(sql);
         if (body) out.es = boardEsRows(bound, body);
         let st = eqStateOf(c);
+        if (st.state === 'different' && out.es && !out.es.length && out.ch && boardBlank(q, out.ch))
+          st = { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` };
         if (st.state === 'different' && main && exactQuantiles(main.sql) !== main.sql) {
           const again = eqStateOf(await compare(s => sql(exactQuantiles(s))));
           if (again.state === 'identical') st = { state: 'inconclusive', reason: estimator() };

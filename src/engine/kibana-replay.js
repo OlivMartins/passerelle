@@ -139,7 +139,18 @@ export async function kibanaReplay(q, bound, search, opts) {
   const raw = names.length
     ? eqBucketRows(body.aggregations || {}, dsl.aggs, names)
     : [{ keys: {}, doc_count: total, m: eqLeafMetrics(body.aggregations || {}, dsl.aggs || {}) }];
-  const rows = raw.map(r => Object.assign({}, r.keys, labels(r, defs, names), { doc_count: r.doc_count }, r.m));
+  // Un regroupement par plusieurs champs a une clé par champ : les calculs en veulent une seule, sous son nom
+  const joint = names.filter((n, i) => defs[i].multi_terms);
+  const rows = raw.map(r =>
+    Object.assign(
+      {},
+      r.keys,
+      labels(r, defs, names),
+      Object.fromEntries(joint.map(n => [n, Object.entries(r.keys).filter(([k]) => k.startsWith(`${n}_`)).map(([, v]) => v).join('\u0001')])),
+      { doc_count: r.doc_count },
+      r.m
+    )
+  );
   if (!view.table) return { rows };
   const t = view.table;
   const date = t.date ? defs[names.indexOf(t.date)] : null;

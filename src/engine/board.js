@@ -116,7 +116,7 @@ export function boardCompareDocs(q, es, ch) {
   const norm = v => {
     const x = Array.isArray(v) && v.length === 1 ? v[0] : v;
     if (typeof x === 'string' && /^\d{4}-\d\d-\d\d[T ]/.test(x)) return timeOf(x);
-    return x === undefined || x === '' ? null : x;
+    return x === undefined || x === '' || (Array.isArray(x) && !x.length) ? null : x;
   };
   const line = row => JSON.stringify(Object.values(row).map(norm));
   const seen = new Map();
@@ -134,6 +134,14 @@ export function boardCompareDocs(q, es, ch) {
  * Lignes d’un panneau comparées une à une, par leurs clés affichées, puis dans leur ordre. Une valeur absente et un zéro
  * que Kibana masque (emptyAsNull) se valent. Rend la liste des écarts, au format de verify.
  */
+// Aucun document : ClickHouse comble quand même les tranches de la période, sans nom de groupe et sans valeur
+export const boardBlank = (q, rows) =>
+  rows.every(
+    r =>
+      (q.shape.dims || []).every(d => d.kind === 'time' || [null, undefined, '', 0].includes(cell(r, d.name))) &&
+      !Number(cell(r, 'doc_count') || 0) &&
+      (q.shape.values || []).every(v => !Number(valueOf(r, v)))
+  );
 export function boardCompareRows(q, es, ch, tol) {
   const sh = q.shape || {};
   const out = [];

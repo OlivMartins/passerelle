@@ -152,7 +152,7 @@ class Query {
       this.untyped = true;
       return V(sql, isTime ? 'date' : 'any', { nul: !isTime, col: true, name });
     }
-    const t = { int: 'int', float: 'float', string: 'string', date: 'date', bool: 'bool' }[type.kind] || 'any';
+    const t = type.histogram ? 'hist' : { int: 'int', float: 'float', string: 'string', date: 'date', bool: 'bool' }[type.kind] || 'any';
     let nul = !!type.nullable;
     let col = true;
     if (t === 'string' && !nul && !type.array && !type.attr && ctx.cfg.clickhouse.empty_as_missing) {
@@ -383,6 +383,16 @@ class Query {
         return V(`parseDateTime64BestEffortOrNull(${one.sql}, 3${this.zone ? `, ${chStr(this.zone)}` : ", 'UTC'"})`, 'date', lax);
       case 'ip':
         return one;
+      // Des valeurs et leur poids : voir schema.js pour la colonne
+      case 'histogram':
+      case 'exponential_histogram':
+      case 'tdigest':
+        this.ctx.notes.add(
+          'info',
+          fr`Histogramme lu en valeurs et poids`,
+          fr`${v.sql} est attendu en Tuple(values Array(Float64), counts Array(UInt64)) : pour un histogramme exponentiel, une valeur par tranche non vide et son nombre d’observations. Les histogrammes d’une même tranche de temps s’additionnent (temporalité delta).`
+        );
+        return Object.assign({}, one, { t: 'hist', nul: false });
     }
     return unsupported(fr`la conversion vers ${type}`);
   }
@@ -409,7 +419,8 @@ class Query {
       const u = spec.span;
       return V(this.floor(v, u.n, u.unit), 'date', { nul: v.nul, spec: { n: u.n, unit: u.unit } });
     }
-    if (v.t === 'date' || v.t === 'any') {
+    const width = args.length === 1 && spec.konst && /^-?[\d.]+$/.test(spec.sql) && v.t !== 'date';
+    if (!width && (v.t === 'date' || v.t === 'any')) {
       const [from, to] = args.slice(1).map(x => this.expand(layer, x));
       if (!from || !to) return unsupported(fr`une tranche automatique sans début ni fin`);
       if (!spec.konst) return unsupported(fr`un nombre de tranches calculé`);
@@ -451,7 +462,12 @@ class Query {
       const start = `${one}(${v.sql}${tz || ", 'UTC'"})`;
       return unit === 'd' ? start : `toDateTime(${start}${tz || ", 'UTC'"})`;
     }
-    if (n > 1 && 'wMqy'.includes(unit)) unsupported(fr`une tranche de plusieurs semaines, mois ou années`);
+    // Elasticsearch compte plusieurs semaines en jours depuis 1970, plusieurs mois depuis janvier
+    if (n > 1 && unit === 'w') return this.floor(v, 7 * n, 'd');
+    if (n > 1 && unit === 'q') return this.floor(v, 3 * n, 'M');
+    if (n === 3 && unit === 'M') return this.floor(v, 1, 'q');
+    if (n > 1 && unit === 'M' && 12 % n === 0) return `toDateTime(toStartOfInterval(${v.sql}, toIntervalMonth(${n})${tz || ", 'UTC'"})${tz || ", 'UTC'"})`;
+    if (n > 1 && 'My'.includes(unit)) unsupported(fr`une tranche de plusieurs mois ou années`);
     // Une durée qui ne divise pas le jour se compte depuis 1970, comme dans Elasticsearch
     const sec = n * SECONDS[unit];
     if (unit !== 'd' && 86400 % sec) return `toStartOfInterval(${v.sql}, ${sec % 1 ? `toIntervalMillisecond(${sec * 1000})` : `toIntervalSecond(${sec})`}${tz || ", 'UTC'"})`;
@@ -831,6 +847,22 @@ class Query {
     if (l.limit !== null || l.limitBy || l.win) unsupported(fr`TS suivi d’une limite avant STATS`);
     l.order = [];
     const dims = this.dimensions();
+    // Elasticsearch ne lit que les documents qui portent au moins une des mesures citées : une série sans aucune valeur
+    // dans une tranche n’y a pas de ligne
+    const metrics = new Set();
+    const cited = n => {
+      if (!isObj(n)) return;
+      if (n.t === 'field' && !l.cols.has(n.v) && n.v !== (this.opts.timeField || '@timestamp')) {
+        const v = this.field(l, n.v);
+        if (['int', 'float', 'any', 'hist'].includes(v.t) && !v.arr && !dims.includes(v.sql)) metrics.add(v.t === 'hist' ? `notEmpty(tupleElement(${v.sql}, 1))` : `isNotNull(${v.sql})`);
+      }
+      for (const x of [n.a, n.b, ...(n.args || []), ...(n.list || []), ...(n.items || [])]) cited(x);
+    };
+    for (const it of c.items) cited(it.e), cited(it.where);
+    if (metrics.size) {
+      const all = [...metrics].filter(m => !l.where.includes(m));
+      if (all.length === metrics.size) l.where.push(all.length > 1 ? `(${all.join(' OR ')})` : all[0]);
+    }
     const inner = new Map();
     const pts = new Map();
     let rates = false;
@@ -892,6 +924,16 @@ class Query {
         return per(key, `${n.name}_${(n.args[0] && n.args[0].v ? n.args[0].v : 'x').split('.').pop()}`, () =>
           fn(this, n.args, l, { cond, grouped: true }, time)
         );
+      }
+      if (n.t === 'field' || (n.t === 'cast' && n.a.t === 'field')) {
+        const h = this.ex(n, l);
+        // Les histogrammes d’une série s’additionnent : leurs valeurs et leurs poids se suivent
+        if (h.t === 'hist')
+          return per(`hist|${n.s}|${w ? w.s : ''}`, `histo_${String(n.v || n.a.v).split('.').pop()}`, () => {
+            const cond = condOf(w);
+            const all = i => `groupArrayArray${cond ? 'If' : ''}(tupleElement(${h.sql}, ${i})${cond ? `, ${cond.sql}` : ''})`;
+            return V(`(${all(1)}, ${all(2)})`, 'hist');
+          });
       }
       if (n.t === 'field' || (n.t === 'cast' && n.a.t === 'field'))
         return per(`last|${n.s}|${w ? w.s : ''}`, `derniere_${String(n.v || n.a.v).split('.').pop()}`, () =>
@@ -1112,10 +1154,13 @@ class Query {
 
   /* -- Plusieurs branches, jointures -- */
   fork(l, c) {
-    const base = this.flush(l, 'commun');
+    // TS : chaque branche calcule ses séries depuis la table ; ailleurs, elles partent d’une étape commune
+    const series = l.ts && !l.group && l.limit === null && !l.limitBy && !l.win;
+    const base = series ? l : this.flush(l, 'commun');
     const parts = c.branches.map(steps => {
       let b = new Layer(this, base.from, new Map(base.cols), base.open);
       b.dropped = new Set(base.dropped);
+      if (series) Object.assign(b, { ts: true, source: true, where: [...base.where], defs: new Map(base.defs), names: new Set(base.names) });
       for (const s of steps) b = this.step(b, s);
       return b;
     });
@@ -1168,8 +1213,21 @@ class Query {
     const keys = c.on.map(e => e.v);
     // Sans schéma, les seuls champs connus de la table de référence sont ceux que la suite de la requête cite
     const later = columns ? Object.keys(columns).filter(n => !keys.includes(n)) : null;
-    if (!later) unsupported(fr`LOOKUP JOIN sans le schéma de la table de référence (clickhouse.tables.${table}.columns)`);
     const on = keys.map(k => `g.${this.field(base, k).sql} = d.${chIdent(k)}`);
+    if (!later) {
+      this.ctx.stats.approx++;
+      this.ctx.notes.add(
+        'warn',
+        fr`LOOKUP JOIN sans schéma`,
+        fr`Les colonnes de ${table}, chargée avec les documents de l’index ${c.index}, ne sont pas connues : toutes sont ajoutées. Un champ présent des deux côtés est ambigu ; déclarez clickhouse.tables.${table}.columns pour que celui de la table de référence l’emporte, comme dans ES|QL.`
+      );
+      if (!base.open) unsupported(fr`LOOKUP JOIN sans le schéma de la table de référence (clickhouse.tables.${table}.columns)`);
+      const all = sqlSelect({ select: ['g.*', `d.* EXCEPT (${keys.map(k => quoted(this.field(base, k).sql)).join(', ')})`], from: `${base.from} AS g\nLEFT JOIN ${table} AS d ON ${on.join(' AND ')}`, settings: ['join_use_nulls = 1'] });
+      const open = new Layer(this, this.cte('jointe', all), new Map(base.cols), true);
+      open.dropped = new Set(base.dropped);
+      open.inner = new Set(base.inner || []);
+      return open;
+    }
     const out = new Map();
     const select = [];
     if (base.open) {
@@ -1224,8 +1282,12 @@ class Query {
     if (l.open) {
       const redone = clash ? [...want].filter(([w, ref]) => w !== ref).map(([w]) => w) : [];
       const inner = [...(l.inner || [])].filter(r => ![...l.cols].some(([n, c]) => c.ref === r && label(n) === r));
-      const out = [...new Set([...redone, ...inner, ...[...l.dropped].map(n => this.known(n)).filter(Boolean)])];
+      // Un champ rangé sous un autre nom de colonne (@timestamp → timestamp) garde le sien dans le résultat
+      const known = last && l.source ? this.sourceFields() : null;
+      const moved = known ? known.filter(n => !l.cols.has(n) && !l.dropped.has(n) && this.known(n) !== n && this.known(n)) : [];
+      const out = [...new Set([...redone, ...inner, ...[...l.dropped].map(n => this.known(n)).filter(Boolean), ...moved.map(n => this.known(n))])];
       select.push(out.length ? `* EXCEPT (${out.map(quoted).join(', ')})` : '*');
+      for (const n of moved) select.push(`${chIdent(this.known(n))} AS ${label(n)}`);
     }
     const shown = new Set();
     for (const [n, c] of l.cols) {
@@ -1278,8 +1340,9 @@ function rateSQL(kind, a, start, end) {
   const last = `multiIf(isNotNull(${N1}), ${a.v2} + ${jump(a.v2, N2)} / (${N1} - ${a.t2}) * (${end} - ${a.t2}) + ${a.r}, ${a.n} = 1, ${a.v2} + ${a.r}, ${end} > ${a.t2}, ${a.v2} + ${a.r} + ${gap(`(${end} - ${a.t2})`)} * ${slope}, ${a.v2} + ${a.r})`;
   const from = `if(isNull(${P1}) AND ${a.n} = 1, ${a.t1}, ${start})`;
   const to = `if(isNull(${N1}) AND ${a.n} = 1, ${a.t2}, ${end})`;
-  if (over === '') return `if(${to} = ${from}, if(${a.n} = 1 AND isNotNull(${P1}), 0, NULL), ${last} - ${first})`;
-  return `if(${to} = ${from}, if(${a.n} = 1 AND isNotNull(${P1}), ${jump(V1, a.v1)} / (${a.t1} - ${P1}), NULL), (${last} - ${first}) / nullIf(${to} - ${from}, 0))`;
+  // Aucun point dans la tranche : pas de taux
+  if (over === '') return `multiIf(${a.n} = 0, NULL, ${to} = ${from}, if(${a.n} = 1 AND isNotNull(${P1}), 0, NULL), ${last} - ${first})`;
+  return `multiIf(${a.n} = 0, NULL, ${to} = ${from}, if(${a.n} = 1 AND isNotNull(${P1}), ${jump(V1, a.v1)} / (${a.t1} - ${P1}), NULL), (${last} - ${first}) / nullIf(${to} - ${from}, 0))`;
 }
 
 /* ---------- Mesures ---------- */
@@ -1306,9 +1369,35 @@ function aggSQL(q, fn, args, v, agg, o) {
   return V(`${f}${params || ''}(${list.join(', ')})${agg.over ? ` ${agg.over}` : ''}`, o.t || (v ? v.t : 'int'), { nul, win: !!agg.over, arr: !!o.arr });
 }
 const arg = (q, n, l) => q.ex(n, l);
+// Mesures d’un histogramme : chaque valeur compte autant que son poids
+const HIST = {
+  count: (x, c) => [`arraySum(${c})`, 'sum'],
+  sum: (x, c) => [`arraySum((v, n) -> v * n, ${x}, ${c})`, 'sum'],
+  min: x => [`arrayMin(${x})`, 'min'],
+  max: x => [`arrayMax(${x})`, 'max']
+};
+function histAgg(q, fn, v, agg) {
+  const [x, c] = [`tupleElement(${v.sql}, 1)`, `tupleElement(${v.sql}, 2)`];
+  const cond = Object.assign({}, agg, { cond: agg.cond || null });
+  if (/^quantileTDigest/.test(fn)) {
+    const p = /\(.*\)$/.exec(fn)[0];
+    const some = agg.cond ? 'If' : '';
+    const sql = `quantileTDigestWeightedArray${some}${p}(${x}, ${c}${agg.cond ? `, ${agg.cond.sql}` : ''})`;
+    return V(`nanToNull(${sql})`.replace(/^nanToNull\((.*)\)$/s, 'if(isNaN($1), NULL, $1)'), 'float', { nul: true });
+  }
+  if (fn === 'avg') {
+    const [n, d] = ['sum', 'count'].map(k => aggSQL(q, HIST[k](x, c)[1], [HIST[k](x, c)[0]], null, cond, { zero: true, t: 'float' }).sql);
+    return V(`${n} / nullIf(${d}, 0)`, 'float', { nul: true, p: P.mul });
+  }
+  const h = HIST[fn];
+  if (!h) return unsupported(fr`la mesure ${fn} d’un histogramme`);
+  const [e, f] = h(x, c);
+  return aggSQL(q, f, [e], V(e, fn === 'count' ? 'int' : 'float'), cond, { zero: fn === 'count' });
+}
 const simple = (fn, o) => (q, a, l, agg) => {
   const v = arg(q, a[0], l);
   if (v.t === 'null') return NULL();
+  if (v.t === 'hist') return histAgg(q, fn, v, agg);
   return aggSQL(q, fn, [v.sql], v, agg, typeof o === 'function' ? o(v) : o);
 };
 const pct = (q, n) => {
@@ -1322,6 +1411,7 @@ const AGG = {
       return aggSQL(q, 'count', [], null, agg, { zero: true });
     const v = arg(q, a[0], l);
     if (v.t === 'null') return V('0', 'int');
+    if (v.t === 'hist') return histAgg(q, 'count', v, agg);
     if (v.arr) return aggSQL(q, 'sum', [`length(${v.sql})`], null, agg, { zero: true });
     return aggSQL(q, 'count', v.nul ? [v.sql] : [], null, agg, { zero: true });
   },
@@ -1338,6 +1428,13 @@ const AGG = {
   variance: simple('varPop', { t: 'float' }),
   median: simple('quantileTDigest(0.5)', { t: 'float' }),
   percentile: (q, a, l, agg) => simple(`quantileTDigest(${pct(q, a[1])})`, { t: 'float' })(q, a, l, agg),
+  sample: (q, a, l, agg) => {
+    const v = arg(q, a[0], l);
+    if (v.t === 'null') return NULL();
+    const n = a[1] && a[1].t === 'num' ? Number(a[1].v) : 1;
+    if (n === 1) return aggSQL(q, 'any', [v.sql], v, agg);
+    return aggSQL(q, `groupArraySample(${n})`, [v.sql], v, agg, { zero: true, arr: true });
+  },
   values: (q, a, l, agg) => {
     const v = arg(q, a[0], l);
     if (v.t === 'null') return NULL();
@@ -1543,7 +1640,27 @@ const FN = {
   to_timeduration: spanOf,
   // Dates
   now: () => V('now64(3)', 'date', { konst: true }),
+  field_extract: {
+    raw: true,
+    // Clé d’un champ flattened : une entrée de sa colonne Map
+    fn: (q, a, l) => {
+      if (a[0].t !== 'field' || a[1].t !== 'str') return unsupported(fr`FIELD_EXTRACT avec une clé calculée`);
+      return q.field(l, `${a[0].v}.${a[1].v}`);
+    }
+  },
+  categorize: (q, a) => {
+    q.ctx.stats.approx++;
+    q.ctx.notes.add(
+      'warn',
+      fr`CATEGORIZE : regroupement approché`,
+      fr`Elasticsearch réunit les messages dont les mots se ressemblent à 70 %. Le SQL réunit ceux qui ont les mêmes mots, dans le même ordre, une fois ôtés ceux qui portent un chiffre : des catégories plus fines, sous la même forme de motif.`
+    );
+    return V(`concat('.*?', arrayStringConcat(arrayFilter(x -> NOT match(x, '\\\\d'), extractAll(${a[0].nul ? `ifNull(${a[0].sql}, '')` : a[0].sql}, '[\\\\w][\\\\w.-]*')), '.+?'), '.*?')`, 'string');
+  },
   date_trunc: (q, a) => {
+    // La durée s’écrit aussi en texte : DATE_TRUNC("5 minutes", champ)
+    const m = !a[0].span && /^\s*(\d+)?\s*([a-z]+)\s*$/i.exec(a[0].text || '');
+    if (m && esqlUnit(m[2])) a[0] = V('', 'span', { konst: true, span: { n: +(m[1] || 1), unit: esqlUnit(m[2]) } });
     if (!a[0].span) unsupported(fr`DATE_TRUNC avec une durée calculée`);
     const v = q.like({ t: 'date' }, a[1]);
     return V(q.floor(v, a[0].span.n, a[0].span.unit), 'date', { nul: v.nul, win: v.win, ...(v.name === (q.opts.timeField || '@timestamp') ? { spec: { n: a[0].span.n, unit: a[0].span.unit } } : {}) });

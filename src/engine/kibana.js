@@ -634,9 +634,12 @@ function visMetric(a, env, used) {
         }
       };
     }
-    case 'top_metrics':
+    case 'top_metrics': {
+      const name = aggName(used, label);
       return {
-        name: aggName(used, label),
+        name,
+        order: `${name}[${field}]`,
+        bucketsPath: `${name}[${field}]`,
         def: {
           top_metrics: {
             metrics: [{ field }],
@@ -645,6 +648,7 @@ function visMetric(a, env, used) {
           }
         }
       };
+    }
     case 'rate':
       return {
         name: aggName(used, label),
@@ -1637,14 +1641,14 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         let order;
         if (p.orderAgg && ob.type !== 'rare' && ob.type !== 'significant') {
           const m = lensMetric(p.orderAgg, aggName(used, `tri_${p.orderAgg.operationType}`), env);
-          order = { [m.path]: dir };
+          order = { [m.order || m.path]: dir };
           if (m.path !== '_count') sorts = { [m.name]: m.def };
         } else if (ob.type === 'alphabetical') order = { _key: dir };
         else if (ob.type === 'column') {
           const x = byId.get(ids.get(ob.columnId));
           const path = x && x.op === 'path' ? x.path : null;
           // Dans un tri, le nombre de documents d’un filtre s’écrit « filtre » (« filtre._count » est réservé aux pipelines)
-          order = { [path ? path.replace(/\._count$/, '') : '_key']: dir };
+          order = { [path ? sortPath(path, metrics) : '_key']: dir };
           const own = path && path !== '_count' ? path.split('>')[0].replace(/\._count$/, '') : null;
           const top = own && (metrics[own] ? own : Object.keys(metrics).find(k => own.startsWith(`${k}.`) || own.startsWith(`${k}[`)));
           if (top) sorts = { [top]: metrics[top] };
@@ -1802,10 +1806,22 @@ function lensMetric(c, name, env) {
     return {
       def: { top_metrics: { metrics: [{ field }], sort: { [p.sortField || env.timeField || '@timestamp']: 'desc' } } },
       path: name,
+      // Une agrégation à plusieurs mesures : le tri d’Elasticsearch veut le nom de celle qu’il lit
+      order: `${name}[${field}]`,
       name
     };
   if (t === 'extended_stats') return { def: { extended_stats: { field } }, path: `${name}.std_deviation`, name };
   return { def: { [t]: { field } }, path: name, name };
+}
+// Chemin d’une mesure dans un tri : top_metrics y veut le nom du champ lu, « filtre._count » s’écrit « filtre »
+function sortPath(path, metrics) {
+  let at = metrics;
+  let def = null;
+  for (const n of path.split('>')) {
+    def = at && at[n];
+    at = def && def.aggs;
+  }
+  return def && def.top_metrics ? `${path}[${def.top_metrics.metrics[0].field}]` : path.replace(/\._count$/, '');
 }
 // Le filtre d’une formule ou d’un calcul vaut pour les mesures qu’il cite et qui n’ont pas le leur
 function inheritFilters(cols) {
@@ -2353,7 +2369,7 @@ function addESQL(entry, src, cfg, board) {
     filter: src.filter || null,
     vars: src.vars || {},
     dsl: src.filter ? { query: src.filter } : {},
-    verdict: verdictOf(r),
+    verdict: why ? 'todo' : verdictOf(r),
     coverage: r.stats ? coverage(r.stats) : null,
     notes: r.notes || [],
     error: why || null,

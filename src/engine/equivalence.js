@@ -79,7 +79,8 @@ export function eqMetricColumns(name, a, type) {
   // top_metrics avec une seule mesure : la valeur, ou la liste des valeurs quand size > 1
   if (Array.isArray(a.top)) {
     const vals = a.top.map(t => Object.values(t.metrics)[0]);
-    return { [name]: vals.length === 1 ? vals[0] : vals };
+    // Aucun document ne porte la mesure : une liste vide
+    return { [name]: vals.length === 1 ? vals[0] : vals.length ? vals : null };
   }
   if ('hits' in a || 'doc_count' in a) return null;
   return {};
@@ -168,7 +169,12 @@ export function eqCompareRowsDetailed(esRows, chRows, tol, unordered) {
   const keyNames = [...new Set(esRows.flatMap(r => Object.keys(r.keys)))];
   const metricNames = [...new Set(esRows.flatMap(r => Object.keys(r.m)))];
   // Une agrégation qui porte le nom d’une colonne citée par la requête est suffixée _agg par la traduction
-  const col = (row, name) => (name in row || !(`${name}_agg` in row) ? row[name] : row[`${name}_agg`]);
+  const col = (row, name) => {
+    if (name in row) return row[name];
+    if (`${name}_agg` in row) return row[`${name}_agg`];
+    // Clé d’un multi_terms : le nom du champ y garde ses points, pas la colonne
+    return row[String(name).replace(/[^A-Za-z0-9_]/g, '_')];
+  };
   // Semaine, mois, année : ClickHouse renvoie une date sans heure. Elle se compare au jour écrit par
   // Elasticsearch dans key_as_string, qui est déjà exprimé dans le fuseau de l’agrégation.
   const byDay = new Set(

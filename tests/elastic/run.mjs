@@ -7,6 +7,7 @@
  *     node tests/elastic/run.mjs [paquet…] [--part=1/4] [--ecarts] [--bilan=FICHIER] [--garde=DOSSIER] [--rejeu=DOSSIER]
  *
  *   --garde   écrit les réponses d’Elasticsearch, pour rejouer la comparaison sans lui (--rejeu)
+ *   --panneau=CLÉ montre les requêtes et les lignes des deux côtés pour un seul panneau
  *   --sans-es exécute le SQL seul : dit ce que ClickHouse refuse, ne prouve rien de plus
  *
  * Les documents sont fabriqués (donnees.mjs) : ils passent les filtres des panneaux, ils n’imitent pas une vraie
@@ -160,6 +161,14 @@ export function prepare(pkg, now) {
     else conf.default_table = s.table;
     conf.tables[s.table] = t.profile;
     s.profile = t.profile;
+    // Index de destination d’un transform : sa propre table, avec les seuls documents qu’il reçoit
+    s.apart = [...new Set(s.docs.map(d => d.__index).filter(n => /_latest/.test(n || '')))].map((name, i) => {
+      const table = `${s.table}_apart${i}`;
+      const pattern = s.queries.flatMap(q => [...JSON.stringify(q.dsl).matchAll(/"_index":"([^"]+)"/g)].map(m => m[1])).find(p => p.replace(/\*/g, 'x').toLowerCase() === name);
+      conf.index_mapping[pattern] = table;
+      conf.tables[table] = t.profile;
+      return { name, table };
+    });
   }
   const cfg = E.mergeConfig(E.DEFAULT_CONFIG, { clickhouse: conf });
   return { pkg, seconds, win, sources: [...sources.values()], cfg, boards: read(cfg) };
@@ -186,6 +195,8 @@ function documents(s, win, seed) {
     if (q.dsl.aggs) m.branches(q.dsl.aggs, doc);
     if (q.ast) m.scenario(q.ast, q.vars, doc);
     if (q.dsl.query) m.dsl(q.dsl.query, doc, true);
+    delete doc['@timestamp'];
+    m.stream(doc);
     return doc;
   };
   const span = win.now - win.from;
@@ -275,6 +286,19 @@ async function pool(list, n, fn) {
     })
   );
 }
+function show(x, r, p) {
+  console.log(`## ${x.title} — ${x.kind}, ${x.verdict} : ${r.state} ${r.reason || ''}\n${(r.diffs || []).join('\n')}`);
+  x.queries.forEach((q, i) => {
+    console.log(q.esql !== undefined ? `${q.esql}\n${JSON.stringify(q.vars)}` : JSON.stringify(q.dsl), '\nvue', JSON.stringify(q.view), '\nforme', JSON.stringify(q.shape));
+    const time = { from: new Date(p.win.from).toISOString(), to: new Date(p.win.to - 1).toISOString() };
+    const t = q.esql !== undefined
+      ? E.translateESQL(q.esql, p.cfg, { index: q.pattern, filter: q.filter ? E.eqBindTime(q.filter, p.win.from, p.win.to) : null, vars: q.vars, bindVars: true, time })
+      : E.translateDSL(JSON.stringify(E.eqBindTime(q.dsl, p.win.from, p.win.to)), p.cfg, { index: q.pattern, view: q.view ? { ...q.view, time } : undefined });
+    console.log(t.sql || t.error || t.unsupported);
+    const out = r.queries[i] || {};
+    for (const k of ['es', 'ch']) console.log(k, (out[k] || []).length, out[`${k}_error`] || '', '\n' + (out[k] || []).slice(0, +(process.env.LIGNES || 8)).map(l => JSON.stringify(l)).join('\n'));
+  });
+}
 async function runPackage(pkg, now, kept) {
   const p = prepare(pkg, now);
   const iso = new Date(now).toISOString();
@@ -286,6 +310,11 @@ async function runPackage(pkg, now, kept) {
     if (s.docs.length) {
       const put = await ch(`INSERT INTO ${s.table} FORMAT JSONEachRow`, s.docs.map(d => rowOf(d, s)).join('\n'));
       if (put.error) throw new Error(`${pkg} ${s.pattern} : insertion refusée : ${put.error}`);
+    }
+    for (const x of s.apart) {
+      await ch(`DROP TABLE IF EXISTS ${x.table}`);
+      await ch(`CREATE TABLE ${x.table} AS ${s.table}`);
+      await ch(`INSERT INTO ${x.table} FORMAT JSONEachRow`, s.docs.filter(d => d.__index === x.name).map(d => rowOf(d, s)).join('\n'));
     }
     if (!ES) continue;
     await es('DELETE', `/${s.index}`);
@@ -330,17 +359,23 @@ async function runPackage(pkg, now, kept) {
     }
   };
   const lines = [];
+  const one = opt('panneau');
+  if (one) {
+    for (const b of p.boards) for (const g of b.groups) g.panels = g.panels.filter(x => x.key.includes(one) || x.title === one);
+    p.boards = p.boards.filter(b => b.groups.some(g => g.panels.length));
+  }
   await pool(p.boards, ES ? 6 : 4, async b => {
     const res = await boardRun(b, p.cfg, p.win, io);
     b.results = res;
     for (const x of b.groups.flatMap(g => g.panels)) {
       const r = res[x.key];
+      if (one) show(x, r, p);
       lines.push({ pkg, board: b.title, key: x.key, title: x.title, kind: x.kind, chart: x.chart, verdict: x.verdict, state: r.state || (x.chart === 'text' ? 'text' : 'not_compared'), reason: r.reason || '', diffs: (r.diffs || []).slice(0, 2), rows: r.queries.map(q => [q.es ? q.es.length : null, q.ch ? q.ch.length : null]), err: r.queries.map(q => q.ch_error).filter(Boolean)[0], issues: x.issues.filter(i => i.kind === 'todo').map(i => i.label) });
     }
   });
   for (const s of p.sources) {
     if (ES) await es('DELETE', `/${[s.index, ...(s.others || [])].join(',')}`);
-    if (!flag('laisse')) await ch(`DROP TABLE IF EXISTS ${s.table}`);
+    if (!flag('laisse')) for (const t of [s.table, ...s.apart.map(x => x.table)]) await ch(`DROP TABLE IF EXISTS ${t}`);
   }
   if (GARDE) {
     mkdirSync(GARDE, { recursive: true });

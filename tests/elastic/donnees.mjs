@@ -505,9 +505,15 @@ export class Maker {
   place(doc, name) {
     const m = /^(?:\.ds-)?(logs|metrics)-([^-]+)/.exec(String(name));
     if (!m) return;
+    // Un index de destination (_latest) garde le jeu de données de sa source
     doc.__index = String(name).replace(/\*/g, 'x').toLowerCase();
+  }
+  // Flux de données d’un document, d’après l’index qui le reçoit
+  stream(doc) {
+    const m = /^(?:\.ds-)?(logs|metrics)-([^-]+)/.exec(doc.__index || '');
+    if (!m || /_latest/.test(m[2])) return;
     this.set(doc, 'data_stream.type', m[1]);
-    this.set(doc, 'data_stream.dataset', this.glob(m[2]));
+    this.set(doc, 'data_stream.dataset', m[2]);
   }
   cidr(net) {
     const [a, bits] = net.split('/');

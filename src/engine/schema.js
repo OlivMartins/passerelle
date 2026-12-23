@@ -465,12 +465,12 @@ function mappingColumns(mapping, opts) {
         stats.ok++;
         continue;
       }
-      if (type === 'histogram') {
+      if (type === 'histogram' || type === 'exponential_histogram' || type === 'tdigest') {
         add(path, { type: 'Tuple(values Array(Float64), counts Array(UInt64))', esType: type });
         note(
           'warn',
           fr`${path} : histogram`,
-          fr`Rangé en Tuple(values, counts) ; les agrégations qui le lisent (percentiles pré-agrégés) se réécrivent à la main.`
+          fr`Rangé en Tuple(values, counts) : des valeurs et leur poids, que lisent les mesures traduites (centiles, moyenne, somme, comptage). Pour un histogramme exponentiel, écrivez une valeur par tranche non vide.`
         );
         continue;
       }

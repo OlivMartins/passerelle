@@ -57,7 +57,14 @@ export const knownMath = name => name in FN || name === 'defaults' || name === '
 /* ---------- Sur des lignes ---------- */
 function mathValue(n, row) {
   if (typeof n === 'number') return n;
-  if (n.ref !== undefined) return row[n.ref] ?? null;
+  if (n.ref !== undefined) {
+    const v = row[n.ref] ?? null;
+    // Kibana compte une date en millisecondes, et un booléen comme 0 ou 1
+    if (typeof v === 'boolean') return Number(v);
+    if (typeof v !== 'string') return v;
+    const t = Number(new Date(v));
+    return Number.isNaN(t) ? Number(v) : t;
+  }
   const a = n.args.map(x => mathValue(x, row));
   if (n.fn === 'defaults') return a[0] ?? a[1];
   if (n.fn === 'ifelse') return typeof a[0] !== 'boolean' || a[1] === null || a[2] === null ? null : a[0] ? a[1] : a[2];

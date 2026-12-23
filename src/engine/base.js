@@ -651,6 +651,7 @@ const GROK = {
   IPORHOST: '(?:%{IP}|%{HOSTNAME})',
   HOST: '%{HOSTNAME}',
   HOSTPORT: '%{IPORHOST}:%{POSINT}',
+  URIHOST: '%{IPORHOST}(?::%{POSINT})?',
   PATH: String.raw`(?:/[^\s]*)`,
   URIPROTO: String.raw`[A-Za-z][A-Za-z0-9+\-.]+`,
   URIPATH: String.raw`(?:/[A-Za-z0-9$.+!*'(){},~:;=@#%&_\-]*)+`,
