@@ -1,11 +1,14 @@
 # Data streams des intégrations Elastic dont le VRL traduit doit compiler dans Vector (tests/ingest/valider.mjs).
 # Chacun a déjà fait échouer la compilation : dot_expander sur tous les champs, concaténations Painless sur des types connus.
-admin_by_request_epm/auditlog
-apache/access
-auditd/log
+# Le nombre qui suit : documents identiques à ceux d’Elasticsearch, sur ceux que contiennent les tests de pipeline du flux
+# (tests/ingest/integration.mjs --tous échoue s’il baisse). Sans nombre : le flux n’a pas de tests. system/auth et
+# auditd/log sont annoncés « à reprendre » : la traduction dit elle-même que des processeurs manquent.
+admin_by_request_epm/auditlog 1/1
+apache/access 35/35
+auditd/log 1/90
 aws/billing
 aws/dynamodb
-aws/elb_logs
-nginx/access
-system/auth
-system/syslog
+aws/elb_logs 10/10
+nginx/access 21/21
+system/auth 232/247
+system/syslog 402/402

@@ -3300,20 +3300,34 @@ Object.assign(IngestGen.prototype, {
     }
     throw new Error(fr`stream().${name} non pris en charge`);
   },
+  // Une grande table de paramètres est rangée sans son type : VRL recopie le type exact de chaque variable à chaque if,
+  // et une table de correspondance de vingt kilo-octets rendait la compilation interminable
+  plParams(params) {
+    const v = this.valueSource(params);
+    return v.length > 1000 ? `object!(get!({ "v": ${v} }, ["v"]))` : v;
+  },
   plStmts(list, env) {
     for (const s of list) this.plStmt(s, env);
   },
-  // Après un return, un break ou un continue possibles, les instructions suivantes sont gardées par leur drapeau
+  /*
+   * Après un return, un break ou un continue possibles, les instructions suivantes sont gardées par leur drapeau. Une
+   * instruction déjà sous ce garde, sans return, break ni continue écrit depuis, n’est pas gardée une seconde fois :
+   * le temps de compilation de Vector double à chaque niveau d’imbrication (auditd : six minutes, contre une seconde).
+   */
   plStmt(s, env) {
     const g = [];
     if (env.retVar && env.retPossible) g.push(`!${env.retVar}`);
     const loop = env.loops && env.loops[env.loops.length - 1];
     if (loop && loop.brkPossible) g.push(`!${loop.brk}`);
     if (loop && loop.cntPossible) g.push(`!${loop.cnt}`);
+    const held = env.held;
+    if (held && held.stops === this.stops && g.every(x => held.g.includes(x))) return this.plStmtInner(s, env);
     if (g.length && s.k === 'let') this.emit(`p_${s.name} = null`);
     if (g.length && s.k !== 'nop') {
       this.open(`if ${g.join(' && ')}`);
+      env.held = { g, stops: this.stops };
       this.plStmtInner(s, env);
+      env.held = held;
       this.close();
       if (s.k === 'let') env.locals.set(s.name, 'any');
     } else this.plStmtInner(s, env);
@@ -3550,6 +3564,7 @@ Object.assign(IngestGen.prototype, {
         const msg = s.v.args.length ? this.plStr(this.plExpr(s.v.args[0], env)) : '""';
         this.emit(`fail = ${msg}`);
         this.emit(`${env.retVar} = true`);
+        this.stops = (this.stops || 0) + 1;
         env.retPossible = true;
         for (const loop of env.loops || []) {
           this.emit(`${loop.brk} = true`);
@@ -3571,6 +3586,7 @@ Object.assign(IngestGen.prototype, {
         const loop = env.loops && env.loops[env.loops.length - 1];
         if (!loop) throw new Error(fr`${s.k} hors d’une boucle`);
         this.emit(`${s.k === 'break' ? loop.brk : loop.cnt} = true`);
+        this.stops = (this.stops || 0) + 1;
         if (s.k === 'break') loop.brkPossible = true;
         else loop.cntPossible = true;
         return;
@@ -3581,6 +3597,7 @@ Object.assign(IngestGen.prototype, {
           this.emit(`${env.res || env.cond} = ${v.c}`);
         }
         this.emit(`${env.retVar} = true`);
+        this.stops = (this.stops || 0) + 1;
         env.retPossible = true;
         // Un return dans une boucle l’arrête, ainsi que les boucles qui l’entourent
         for (const loop of env.loops || []) {
@@ -4340,7 +4357,7 @@ Object.assign(IngestGen.prototype, {
         this.close();
         return;
       }
-      if (isObj(o.if) && isObj(o.if.params)) this.emit(`p_params = ${this.valueSource(o.if.params)}`);
+      if (isObj(o.if) && isObj(o.if.params)) this.emit(`p_params = ${this.plParams(o.if.params)}`);
       let c;
       const at = this.lines.length;
       try {
@@ -5215,8 +5232,14 @@ Object.assign(IngestGen.prototype, {
     this.ind++;
     this.emit('m = null');
     this.emit('gi = null');
-    compiled.forEach((x, k) => {
-      this.open(k ? 'if m == null' : 'if true');
+    // Elasticsearch réunit les motifs en une alternative : la correspondance la plus à gauche du texte l’emporte, puis l’ordre
+    // des motifs. Ceux qui correspondent dès le début du texte passent donc avant ceux qui correspondent plus loin.
+    const free = x => x !== '' && !/^(\^|\\A)/.test(x);
+    const several = compiled.length > 1 && compiled.some(free);
+    const tries = compiled.map((x, k) => [several && free(x) ? `\\A(?:${x})` : x, k]);
+    if (several) compiled.forEach((x, k) => free(x) && tries.push([x, k]));
+    tries.forEach(([x, k], n) => {
+      this.open(n ? 'if m == null' : 'if true');
       // Un motif vide correspond à tout texte, sans capture
       if (x === '') this.emit(`m = {}`), this.emit(`gi = ${vq(String(k))}`);
       else {
@@ -5256,7 +5279,7 @@ Object.assign(IngestGen.prototype, {
       this.note(
         'info',
         fr`grok : plusieurs motifs`,
-        fr`Elasticsearch réunit les motifs en une seule alternative et garde la correspondance la plus à gauche du texte ; la traduction essaie les motifs dans l’ordre. Les résultats ne diffèrent que si un motif suivant correspond plus tôt dans le texte.`
+        fr`Elasticsearch réunit les motifs en une seule alternative et garde la correspondance la plus à gauche du texte ; la traduction essaie d’abord chaque motif au début du texte, puis n’importe où, dans l’ordre. Les résultats ne diffèrent que si aucun ne correspond au début et qu’un motif suivant correspond plus tôt dans le texte.`
       );
     this.t.stats.ok++;
   },
@@ -5570,7 +5593,7 @@ Object.assign(IngestGen.prototype, {
     try {
       const prog = ingPainless(o.source);
       env.fns = prog.fns;
-      if (isObj(o.params)) this.emit(`p_params = ${this.valueSource(o.params)}`);
+      if (isObj(o.params)) this.emit(`p_params = ${this.plParams(o.params)}`);
       this.emit(`${env.retVar} = false`);
       this.plStmts(prog, env);
     } catch (e) {
@@ -5630,25 +5653,32 @@ Object.assign(IngestGen.prototype, {
     this.emit(
       `m = parse_regex(string!(v), r'^(?:(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*):)?(?://(?P<authority>[^/?#]*))?(?P<path>[^?#]*)(?:\\?(?P<query>[^#]*))?(?:#(?P<fragment>.*))?$') ?? null`
     );
-    this.open("if m == null || match(string!(v), r'\\s')");
+    // Elasticsearch lit l’adresse avec java.net.URI, puis, si elle contient un caractère interdit, avec java.net.URL :
+    // celle-ci ne connaît que quelques schémas et ne décode rien
+    this.emit(
+      "odd = match(string!(v), r'[\\s\"<>\\\\^`{|}]|%(?:[^0-9A-Fa-f]|[0-9A-Fa-f](?:[^0-9A-Fa-f]|\\z)|\\z)') || match(string(m.path) ?? \"\", r'[\\[\\]]')"
+    );
+    this.emit(
+      'a = parse_regex(string(m.authority) ?? "", r\'^(?:(?P<ui>[^@]*)@)?(?P<host>\\[[^\\]]*\\]|[^:]*)(?::(?P<port>\\d*))?$\') ?? null'
+    );
+    this.open("if m == null || (odd && (a == null || !match(string!(v), r'^(?i:https?|ftp|file|jar):')))");
     this.emit('fail = "unable to parse URI [" + string!(v) + "]"');
     this.close('} else {');
     this.ind++;
     this.emit('u = {}');
-    this.emit(
-      'a = parse_regex(string(m.authority) ?? "", r\'^(?:(?P<ui>[^@]*)@)?(?P<host>\\[[^\\]]*\\]|[^:]*)(?::(?P<port>\\d*))?$\') ?? {}'
-    );
+    this.emit('a = object(a) ?? {}');
+    const part = x => `if odd { ${x} } else { decode_percent(${x}) }`;
     this.emit('if a.host != null && a.host != "" { u.domain = a.host }');
-    this.emit('if m.fragment != null { u.fragment = decode_percent(string!(m.fragment)) }');
-    this.emit('p = decode_percent(string(m.path) ?? "")');
+    this.emit(`if m.fragment != null { u.fragment = ${part('string!(m.fragment)')} }`);
+    this.emit(`p = ${part('(string(m.path) ?? "")')}`);
     this.emit('if m.authority != null || p != "" { u.path = p }');
     this.emit('last = replace(p, r\'^.*/\', "")');
     this.emit('if contains(p, "/") && contains(last, ".") { u.extension = replace(last, r\'^.*\\.\', "") }');
     this.emit('if a.port != null && a.port != "" { u.port = to_int(a.port) ?? null }');
-    this.emit('if m.query != null { u.query = decode_percent(string!(m.query)) }');
+    this.emit(`if m.query != null { u.query = ${part('string!(m.query)')} }`);
     this.emit('if m.scheme != null { u.scheme = m.scheme }');
     this.open('if a.ui != null');
-    this.emit('ui = decode_percent(string!(a.ui))');
+    this.emit(`ui = ${part('string!(a.ui)')}`);
     this.emit('u.user_info = ui');
     this.emit(
       'if contains(ui, ":") { parts = split(ui, ":", limit: 2); u.username = parts[0]; u.password = parts[1] }'
@@ -5662,7 +5692,7 @@ Object.assign(IngestGen.prototype, {
     this.close();
     this.approx(
       'uri_parts',
-      fr`Le découpage suit la RFC 3986 et décode les parties comme java.net.URI ; une adresse que java.net.URI refuse mais que java.net.URL accepte peut donner un résultat différent.`
+      fr`Le découpage suit la RFC 3986, comme java.net.URI, et à défaut java.net.URL. Une adresse mal formée peut donner un résultat différent.`
     );
   },
   p_registered_domain(o, label) {

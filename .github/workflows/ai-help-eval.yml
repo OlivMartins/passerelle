@@ -1,15 +1,14 @@
 # Évaluation d'AI help contre le service de modèle de référence : trous réels et synthétiques, rapport par emplacement
 # (taux gardé, compilé, exécuté, confirmé ; essais ; latence ; jetons), joint en artefact.
 #
-# Sur main seulement, chaque semaine ou à la main, dans l'environnement protégé « ai-help-eval » (règles de
+# À la main seulement (Actions, « Run workflow »), sur main, dans l'environnement protégé « ai-help-eval » (règles de
 # protection : relecteurs, branche main) : le dépôt reçoit des contributions extérieures, qui n'ont jamais le jeton du
 # modèle. Le budget de jetons est borné (--max-tokens). Secrets de l'environnement : PASSERELLE_MODEL_ENDPOINT,
 # PASSERELLE_MODEL, PASSERELLE_MODEL_TOKEN ; variable facultative AI_HELP_MIN_RATE (seuil de régression).
 name: Évaluation AI help
 
+# Pas de planification : sans les secrets du modèle, l'évaluation échoue
 on:
-  schedule:
-    - cron: '17 4 * * 1'
   workflow_dispatch:
 
 permissions:

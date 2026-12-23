@@ -21,6 +21,7 @@
     "test:ai-help:local": "node tests/aihelp/local.mjs",
     "test:update": "node scripts/test.mjs --update",
     "test:diff": "node tests/differential/run.mjs",
+    "test:chaine": "node tests/chaine/run.mjs",
     "test:watcher": "node tests/differential/watcher.mjs",
     "test:assist": "node tests/assist/ruby.mjs --require",
     "test:pipelines": "node tests/pipelines/run.mjs",

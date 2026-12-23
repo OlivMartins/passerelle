@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { CASES } from '../tests/differential/cases.mjs';
 import { INDEX, configOverride } from '../tests/differential/dataset.mjs';
 import { CASES as PIPELINE_CASES } from '../tests/pipelines/cases.mjs';
+import { ADMIS, estAdmis } from '../tests/admis.mjs';
 import { CASES as LOG_CASES, fieldOf } from '../tests/logs/cases.mjs';
 import { translatedPipeline, translatedChain } from '../tests/pipelines/transport.mjs';
 import * as E from '../src/engine/index.js';
@@ -1443,6 +1444,93 @@ check(
   ) === 'review',
   'option de sortie non reprise : à vérifier'
 );
+// Une option qu’aucune ligne de la traduction ne lit est signalée, quel que soit le greffon ; un réglage d’exécution, non
+{
+  const verdict = (input, filter = '', output = 'null { }') => {
+    const r = E.translateLogstash(`input { ${input} }\nfilter { ${filter} }\noutput { ${output} }`, E.DEFAULT_CONFIG);
+    return `${E.verdictOf(r)} ${r.notes
+      .filter(n => n.level === 'warn' || n.level === 'err')
+      .map(n => n.id)
+      .join()}`;
+  };
+  const kafka = o => `kafka { bootstrap_servers => "k:9092" topics => ["a"] ${o} }`;
+  for (const [label, got, want] of [
+    ['entrée kafka simple', verdict(kafka('codec => json poll_timeout_ms => 100')), 'ready '],
+    [
+      'option d’entrée ignorée',
+      verdict(kafka('codec => json isolation_level => "read_committed"')),
+      'review OPTION_IGNORED'
+    ],
+    ['codec d’entrée inconnu', verdict(kafka('codec => avro { schema_uri => "/x" }')), 'todo INPUT_CODEC'],
+    ['option de codec', verdict(kafka('codec => json { target => "x" }')), 'review OPTION_IGNORED'],
+    ['option de filtre', verdict('stdin { }', 'csv { autodetect_column_names => true }'), 'review OPTION_IGNORED'],
+    [
+      'réglage de filtre sans effet',
+      verdict('stdin { }', 'grok { match => { "message" => "%{WORD:a}" } timeout_millis => 1 }'),
+      'ready '
+    ],
+    [
+      'format de sortie exact',
+      verdict('stdin { }', '', 'file { path => "/x" codec => line { format => "%{message}" } }'),
+      'ready '
+    ],
+    [
+      'format de sortie ignoré',
+      verdict('stdin { }', '', 'file { path => "/x" codec => line { format => "%{a}" } }'),
+      'review OPTION_IGNORED'
+    ]
+  ])
+    check(got === want, `options et codecs : ${label}`, got);
+}
+// « Prêt » promet le même résultat : un écart connu des bancs est signalé par la traduction, ou admis (tests/admis.mjs)
+{
+  const noted = r => r.stats.approx || r.stats.ko || r.notes.some(n => n.level === 'warn' || n.level === 'err');
+  const known = PIPELINE_CASES.filter(c => c.known && !c.chain);
+  const silent = known.filter(c => !noted(E.translateLogstash(translatedPipeline(c), E.DEFAULT_CONFIG))).map(c => c.id);
+  const allowed = ADMIS.logstash.flatMap(a => a.cas);
+  check(
+    silent.sort().join() === allowed.slice().sort().join(),
+    'chaque écart connu d’un pipeline est signalé, ou admis dans tests/admis.mjs',
+    `non signalés : ${silent.join(', ')} ; admis : ${allowed.join(', ')}`
+  );
+  const mute = [];
+  for (const variant of ['N', 'D']) {
+    const cfg = E.mergeConfig(E.DEFAULT_CONFIG, configOverride(variant));
+    for (const c of CASES) {
+      for (const key of typeof c.known === 'string' ? [variant] : Object.keys(c.known || {})) {
+        if (!key.startsWith(variant) && !key.startsWith('es')) continue;
+        const r = E.translateDSL(JSON.stringify(c.dsl), c.config ? E.mergeConfig(cfg, c.config) : cfg, {
+          index: INDEX
+        });
+        if (!noted(r) && !estAdmis('dsl', c.id, [key.slice(0, key.startsWith('es') ? 3 : 1)]))
+          mute.push(`${c.id} [${key}]`);
+      }
+    }
+  }
+  check(!mute.length, 'chaque écart connu d’une requête est signalé, ou admis dans tests/admis.mjs', mute.join(', '));
+  const ids = new Set(CASES.map(c => c.id));
+  const lost = ADMIS.dsl.flatMap(a => a.cas).filter(id => !ids.has(id));
+  check(!lost.length, 'chaque écart DSL admis correspond à un cas du banc', lost.join(', '));
+}
+// Le temps de compilation de Vector double à chaque niveau d’imbrication : un script Painless ne répète pas ses gardes
+{
+  const r = E.translateIngest(
+    [
+      {
+        name: 'p',
+        text: 'processors:\n  - script:\n      source: |\n        if (ctx.a == null) { return; }\n        if (ctx.b != null) { if (ctx.c != null) { if (ctx.d != null) { ctx.e = 1; } } }'
+      }
+    ],
+    E.DEFAULT_CONFIG
+  );
+  const vrl = Object.values(r.config.transforms)
+    .map(t => t.source || '')
+    .join('\n');
+  check(
+    (vrl.match(/if !ret_\d+ \{/g) || []).length === 1,
+    'Painless : un garde de return par instruction, pas par bloc'
+  );
+}
 check(
   /imbrication/.test(
     E.translateLogstash(

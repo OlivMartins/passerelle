@@ -87,23 +87,55 @@ transforms:
     inputs: [web_pipeline_in_init]
     source: |
       # grok
-      parsed, err = parse_grok(.message, s'%{IPORHOST:ls__source__address} - %{DATA:ls__user__name} \[%{HTTPDATE:horodatage}\] "%{WORD:ls__http__request__method} %{DATA:ls__url__original} HTTP/%{NUMBER:ls__http__version}" %{NUMBER:ls__http__response__status_code} %{NUMBER:ls__http__response__body__bytes}')
+      parsed, err = parse_grok(to_string(.message) ?? "", s'%{IPORHOST:ls__source__address} - %{DATA:ls__user__name} \[%{HTTPDATE:horodatage}\] "%{WORD:ls__http__request__method} %{DATA:ls__url__original} HTTP/%{NUMBER:ls__http__version}" %{NUMBER:ls__http__response__status_code} %{NUMBER:ls__http__response__body__bytes}')
       if err == null {
-        dup = {}
-        for_each(parsed) -> |k, val| {
-          old = get!(., [k])
-          if old != null { dup = set!(dup, [k], push(array(old) ?? [old], val)) }
+        caps = compact(parsed)
+        if caps.ls__http__response__status_code != null { caps.ls__http__response__status_code = to_int(caps.ls__http__response__status_code) ?? to_int(to_float(caps.ls__http__response__status_code) ?? 0) }
+        if caps.ls__http__response__body__bytes != null { caps.ls__http__response__body__bytes = to_int(caps.ls__http__response__body__bytes) ?? to_int(to_float(caps.ls__http__response__body__bytes) ?? 0) }
+        val = del(caps.ls__http__response__status_code)
+        if val != null {
+          old = .http.response.status_code
+          .http.response.status_code = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
         }
-        . = merge(object!(.), merge(parsed, dup))
-        .source.address = del(.ls__source__address)
-        .user.name = del(.ls__user__name)
-        .http.request.method = del(.ls__http__request__method)
-        .url.original = del(.ls__url__original)
-        .http.version = del(.ls__http__version)
-        .http.response.status_code = del(.ls__http__response__status_code)
-        .http.response.body.bytes = del(.ls__http__response__body__bytes)
-        .http.response.status_code = to_int(.http.response.status_code) ?? .http.response.status_code
-        .http.response.body.bytes = to_int(.http.response.body.bytes) ?? .http.response.body.bytes
+        val = del(caps.ls__http__response__body__bytes)
+        if val != null {
+          old = .http.response.body.bytes
+          .http.response.body.bytes = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__source__address)
+        if val != null {
+          old = .source.address
+          .source.address = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__user__name)
+        if val != null {
+          old = .user.name
+          .user.name = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__http__request__method)
+        if val != null {
+          old = .http.request.method
+          .http.request.method = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__url__original)
+        if val != null {
+          old = .url.original
+          .url.original = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__http__version)
+        if val != null {
+          old = .http.version
+          .http.version = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        dup = {}
+        for_each(caps) -> |k, val| {
+          old = get!(., [k])
+          if old != null {
+            both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+            dup = set!(dup, [k], both)
+          }
+        }
+        . = merge(object!(.), merge(caps, dup))
       } else {
         .tags = compact(flatten([.tags, "_grokparsefailure"]))
       }
@@ -172,19 +204,39 @@ transforms:
     inputs: [systeme_pipeline_in_init]
     source: |
       # grok
-      parsed, err = parse_grok(.message, s'<%{NONNEGINT:ls__log__syslog__priority}>%{SYSLOGTIMESTAMP:horodatage} %{SYSLOGHOST:ls__host__hostname} %{DATA:ls__process__name}(?:\[%{POSINT:ls__process__pid}\])?: %{GREEDYDATA:message}')
+      parsed, err = parse_grok(to_string(.message) ?? "", s'<%{NONNEGINT:ls__log__syslog__priority}>%{SYSLOGTIMESTAMP:horodatage} %{SYSLOGHOST:ls__host__hostname} %{DATA:ls__process__name}(?:\[%{POSINT:ls__process__pid}\])?: %{GREEDYDATA:message}')
       if err == null {
-        dup = {}
-        for_each(parsed) -> |k, val| {
-          old = get!(., [k])
-          if old != null && !includes(["message"], k) { dup = set!(dup, [k], push(array(old) ?? [old], val)) }
+        caps = compact(parsed)
+        if caps.ls__process__pid != null { caps.ls__process__pid = to_int(caps.ls__process__pid) ?? to_int(to_float(caps.ls__process__pid) ?? 0) }
+        val = del(caps.ls__process__pid)
+        if val != null {
+          old = .process.pid
+          .process.pid = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
         }
-        . = merge(object!(.), merge(parsed, dup))
-        .log.syslog.priority = del(.ls__log__syslog__priority)
-        .host.hostname = del(.ls__host__hostname)
-        .process.name = del(.ls__process__name)
-        .process.pid = del(.ls__process__pid)
-        .process.pid = to_int(.process.pid) ?? .process.pid
+        val = del(caps.ls__log__syslog__priority)
+        if val != null {
+          old = .log.syslog.priority
+          .log.syslog.priority = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__host__hostname)
+        if val != null {
+          old = .host.hostname
+          .host.hostname = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__process__name)
+        if val != null {
+          old = .process.name
+          .process.name = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        dup = {}
+        for_each(caps) -> |k, val| {
+          old = get!(., [k])
+          if old != null && !includes(["message"], k) {
+            both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+            dup = set!(dup, [k], both)
+          }
+        }
+        . = merge(object!(.), merge(caps, dup))
       } else {
         .tags = compact(flatten([.tags, "_grokparsefailure"]))
       }

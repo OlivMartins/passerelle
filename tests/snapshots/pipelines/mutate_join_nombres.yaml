@@ -6,4 +6,4 @@ transforms:
     inputs: [stdin_in_init]
     source: |
       # mutate
-      if is_array(.a) { .a = join(.a, "-") ?? .a }
+      if is_array(.a) { .a = join(map_values(flatten(array!(.a))) -> |item| { if item == null { "" } else { string(item) ?? encode_json(item) } }, "-") ?? .a }

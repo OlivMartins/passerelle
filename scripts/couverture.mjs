@@ -13,7 +13,7 @@
  *             (unsupported) ne prouve pas l'équivalence : il ne compte pas. Un écart limité à un schéma ou à un fuseau
  *             (known écrit en objet) laisse le cas égal dans les autres : il compte. Le banc Watcher, qui compare la
  *             décision d'une condition et non un résultat, n'est pas compté. Les processeurs d'ingestion n'ont pas de banc de ce genre en local (Vector
- *             compile leur VRL ; la CI rejoue les tests de pipeline des intégrations Elastic) : ils ne sont pas comptés.
+ *             compile leur VRL ; la CI rejoue ceux de quelques intégrations Elastic, tests/ingest/integrations.txt) : ils ne sont pas comptés.
  *
  *   node scripts/couverture.mjs             le bilan, avec les noms que les bancs ne rejouent pas
  *   node scripts/couverture.mjs --ecrire    réécrit le bloc de docs/COUVERTURE.md et la phrase du README
@@ -24,6 +24,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CASES as DSL_CASES } from '../tests/differential/cases.mjs';
 import { CASES as PIPELINE_CASES } from '../tests/pipelines/cases.mjs';
+import { ADMIS } from '../tests/admis.mjs';
 import { AGG_SPECS, INGEST_OPTIONS, LOGSTASH_FILTERS, QUERY_SPECS } from '../src/engine/index.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -158,10 +159,23 @@ const code = names => names.map(n => `\`${n}\``).join(', ');
 const fr = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
 // Le bloc généré : une phrase de chiffres, puis ce que les bancs ne rejouent pas
+// Documents des intégrations Elastic rejoués en CI : tests/ingest/integrations.txt donne le nombre attendu de chaque flux
+const integrations = () => {
+  const flux = [
+    ...readFileSync(join(ROOT, 'tests', 'ingest', 'integrations.txt'), 'utf8').matchAll(/^([a-z]\S*)\s+(\d+)\/(\d+)/gm)
+  ];
+  const sum = k => flux.reduce((n, m) => n + Number(m[k]), 0);
+  return { n: flux.length, same: sum(2), total: sum(3), list: flux.map(m => `\`${m[1]}\` ${m[2]}/${m[3]}`).join(', ') };
+};
+const ecarts = (langue, sep, fin) => {
+  const list = [...ADMIS.dsl, ...ADMIS.logstash].map(a => a[langue]);
+  return list.map((x, i) => `- ${x}${i < list.length - 1 ? sep : fin}`);
+};
 export function blocGuide(c = couverture()) {
   const t = c.translated;
   const v = c.verified;
   const u = c.unverified;
+  const i = integrations();
   const lines = [
     `**${t.queries.size}** types de requêtes, **${t.aggs.size}** agrégations, **${t.filters.size}** filtres Logstash, **${t.processors.size}** processeurs d’ingestion, avec les langages qui vont avec : Painless, syntaxe Lucene et grok. Les cas approchés sont signalés « à vérifier », les cas non traduits « à reprendre », sans jamais passer inaperçus.`,
     '',
@@ -170,7 +184,11 @@ export function blocGuide(c = couverture()) {
     `- requêtes : ${u.queries.length ? code(u.queries) : 'aucune'} ;`,
     `- agrégations : ${u.aggs.length ? code(u.aggs) : 'aucune'} ;`,
     `- filtres Logstash : ${u.filters.length ? code(u.filters) : 'aucun'} ;`,
-    '- processeurs d’ingestion : Vector compile le VRL de chacun (`vector validate`) et la CI rejoue les tests de pipeline des intégrations Elastic, sans que ce banc les compte.'
+    `- processeurs d’ingestion : Vector compile le VRL de chacun (\`vector validate\`), et la CI rejoue les tests de pipeline de ${i.n} flux des intégrations Elastic. ${i.same} documents sur ${i.total} sortent identiques à ceux d’Elasticsearch (${i.list}). \`system/auth\` et \`auditd/log\` sont annoncés « à reprendre » : la traduction dit quels processeurs manquent.`,
+    '',
+    '« Prêt » promet le même résultat, et les bancs échouent sur un écart qui n’est pas signalé. Les seuls écarts connus d’une traduction annoncée « prête », gardés parce qu’ils sont rares ou tiennent à un réglage :',
+    '',
+    ...ecarts('fr', ' ;', '.')
   ];
   return `${BEGIN}\n${lines.join('\n')}\n${END}`;
 }
@@ -178,6 +196,7 @@ export function blocGuideEn(c = couverture()) {
   const t = c.translated;
   const v = c.verified;
   const u = c.unverified;
+  const i = integrations();
   const list = names => (names.length ? code(names) : 'none');
   const lines = [
     `**${t.queries.size}** query types, **${t.aggs.size}** aggregations, **${t.filters.size}** Logstash filters, **${t.processors.size}** ingest processors, with the languages that go with them: Painless, Lucene syntax and grok. Approximate cases are reported as “to review”, untranslated ones as “to rework”; none goes unnoticed.`,
@@ -187,7 +206,11 @@ export function blocGuideEn(c = couverture()) {
     `- queries: ${list(u.queries)};`,
     `- aggregations: ${list(u.aggs)};`,
     `- Logstash filters: ${list(u.filters)};`,
-    '- ingest processors: Vector compiles the VRL of each one (`vector validate`) and the CI replays the pipeline tests of the Elastic integrations, but this bench does not count them.'
+    `- ingest processors: Vector compiles the VRL of each one (\`vector validate\`), and the CI replays the pipeline tests of ${i.n} data streams from the Elastic integrations. ${i.same} documents out of ${i.total} come out identical to those of Elasticsearch (${i.list}). \`system/auth\` and \`auditd/log\` are reported as “to rework”: the translation says which processors are missing.`,
+    '',
+    '“Ready” promises the same result, and the benches fail on a difference that is not reported. The only known differences of a translation reported as “ready”, kept because they are rare or come from a setting:',
+    '',
+    ...ecarts('en', ';', '.')
   ];
   return `${BEGIN}\n${lines.join('\n')}\n${END}`;
 }

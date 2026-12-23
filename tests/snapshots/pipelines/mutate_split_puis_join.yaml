@@ -10,4 +10,4 @@ transforms:
       .a = "x,y"
       .a = split(replace(.a, r',+$$', ""), ",")
       if .a == [""] { .a = [] }
-      if is_array(.a) { .a = join(.a, "-") ?? .a }
+      .a = join(map_values(flatten(.a)) -> |item| { if item == null { "" } else { string(item) ?? encode_json(item) } }, "-") ?? ""

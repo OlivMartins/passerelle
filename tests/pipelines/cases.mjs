@@ -15,6 +15,8 @@
  *            le banc échoue pour rappeler de retirer la mention. Formes acceptées :
  *              'raison'            dans les deux modes de compatibilité ECS de Logstash
  *              { v8: 'raison' }    dans un seul mode (v8 ou disabled)
+ *            Si la traduction ne signale pas l’écart (« à vérifier » ou « à reprendre »), il doit aussi figurer dans
+ *            tests/admis.mjs, avec sa description : sinon le banc échoue
  *   exact    tolérance du banc à désactiver pour ce cas : 'horodatage' (voir run.mjs)
  *   plugins  greffons Logstash absents de sa distribution, installés avant le banc : ['logstash-filter-bytes']
  *   chain    plusieurs pipelines reliés par pipeline { send_to }, à la place de filter et output :
@@ -203,8 +205,12 @@ export const CASES = [
   {
     id: 'mutate_join_nombres',
     filter: 'mutate { join => { "a" => "-" } }',
-    events: [{ a: [1, 2] }],
-    known: 'un tableau de nombres n’est pas joint : Logstash donne « 1-2 »'
+    events: [{ a: [1, 2] }]
+  },
+  {
+    id: 'mutate_join_tableau_melange',
+    filter: 'mutate { join => { "a" => "-" } }',
+    events: [{ a: [1, 2.5, null, true, ['x', ['y']]] }, { a: [null] }, { a: 'chaîne' }, { n: 1 }]
   },
   {
     id: 'mutate_merge',
@@ -227,9 +233,20 @@ export const CASES = [
   {
     id: 'mutate_merge_elements_vides',
     filter: 'mutate { merge => { "a" => "b" } }',
-    events: [{ a: ['x', ''], b: [['y'], null] }],
-    known:
-      'Logstash met les deux tableaux bout à bout ; la traduction en retire les chaînes vides et les nuls, et aplatit les tableaux imbriqués'
+    events: [{ a: ['x', ''], b: [['y'], null] }]
+  },
+  {
+    id: 'mutate_merge_plusieurs_sources',
+    filter: 'mutate { merge => { "a" => ["b", "c"] } }',
+    events: [
+      { a: ['x'], b: 'y', c: ['z'] },
+      { a: ['x'], c: '' }
+    ]
+  },
+  {
+    id: 'mutate_merge_absents',
+    filter: 'mutate { merge => { "a" => "b" } }',
+    events: [{ b: 'y' }, { a: 'x' }, { n: 1 }]
   },
 
   // mutate applique ses opérations dans un ordre fixe, pas dans celui du pipeline : rename avant uppercase, update avant replace
@@ -241,9 +258,7 @@ export const CASES = [
   {
     id: 'mutate_split_puis_join',
     filter: 'mutate { replace => { "a" => "x,y" } split => { "a" => "," } join => { "a" => "-" } }',
-    events: [{ n: 1 }],
-    known:
-      'configuration refusée par Vector (E651) : après replace et split, VRL sait que le champ est un tableau de chaînes, et refuse le repli que le moteur écrit autour de join'
+    events: [{ n: 1 }]
   },
   {
     id: 'mutate_ordre_update_replace',
@@ -317,9 +332,14 @@ export const CASES = [
     id: 'sprintf_nombres',
     filter: 'mutate { add_field => { "k" => "%{n}" } }',
     codec: 'json',
-    lines: ['{"n":1.0}', '{"n":1e21}'],
-    known:
-      'un flottant sans décimale s’écrit « 1.0 » et « 1.0E21 » pour Logstash, « 1 » et « 1000000000000000000000 » pour la traduction'
+    lines: ['{"n":1.0}', '{"n":2.5}', '{"n":[1.0,2]}']
+  },
+  {
+    id: 'sprintf_tres_grand_nombre',
+    filter: 'mutate { add_field => { "k" => "%{n}" } }',
+    codec: 'json',
+    lines: ['{"n":1e21}'],
+    known: 'un flottant de cette taille s’écrit « 1.0E21 » pour Logstash, « 1e+21 » pour la traduction'
   },
   {
     id: 'sprintf_imbrique',
@@ -501,9 +521,54 @@ export const CASES = [
   {
     id: 'grok_plusieurs_champs',
     filter: 'grok { match => { "message" => "%{WORD:w}" "autre" => "%{WORD:z}" } }',
-    events: [{ message: 'a', autre: 'b' }],
-    known:
-      'avec plusieurs champs dans match, Logstash s’arrête au premier qui correspond (break_on_match) ; la traduction les applique tous'
+    events: [{ message: 'a', autre: 'b' }]
+  },
+  {
+    id: 'grok_plusieurs_champs_suite',
+    filter:
+      'grok { match => { "message" => "%{INT:w}" "autre" => "%{WORD:z}" } add_tag => ["vu"] add_field => { "k" => "v" } }',
+    events: [{ message: 'a', autre: 'b' }, { message: '1', autre: 'b' }, { message: 'a' }]
+  },
+  {
+    id: 'grok_tous_les_motifs',
+    filter:
+      'grok { break_on_match => false match => { "message" => ["%{WORD:a}", "%{INT:n}"] "autre" => "%{WORD:z}" } }',
+    events: [
+      { message: 'abc 12', autre: 'b' },
+      { message: '--', autre: 'b' },
+      { message: '--', autre: '--' }
+    ]
+  },
+  {
+    id: 'grok_capture_vide',
+    filter: 'grok { match => { "message" => "%{WORD:a} %{GREEDYDATA:reste}" } }',
+    lines: ['abc ', 'abc suite']
+  },
+  {
+    id: 'grok_garde_captures_vides',
+    filter: 'grok { keep_empty_captures => true match => { "message" => "%{WORD:a} %{GREEDYDATA:reste}" } }',
+    lines: ['abc ']
+  },
+  {
+    id: 'grok_capture_facultative',
+    filter: 'grok { match => { "message" => "%{WORD:a} (?:%{NUMBER:n:int}|-) (?:%{NUMBER:[x][f]:float}|-)" } }',
+    lines: ['abc - -', 'abc 12 3', 'abc 12.7 1.5']
+  },
+  {
+    id: 'grok_nom_repete',
+    filter: 'grok { match => { "message" => "%{WORD:a} %{WORD:a}" } }',
+    lines: ['un deux']
+  },
+  {
+    id: 'grok_champ_existant_types',
+    filter: 'grok { match => { "message" => "%{WORD:a} %{WORD:b} %{WORD:[c][d]}" } }',
+    events: [{ message: 'x y z', a: 5, b: ['q'], c: { d: 's' } }]
+  },
+  {
+    id: 'grok_source_tableau',
+    filter: 'grok { match => { "message" => "%{WORD:a}" } }',
+    events: [{ message: ['x', 'y'] }],
+    known: 'Logstash applique le motif à chaque élément du tableau ; la traduction pose _grokparsefailure'
   },
   {
     id: 'grok_motif_defini',
@@ -540,8 +605,7 @@ export const CASES = [
   {
     id: 'grok_source_nombre',
     filter: 'grok { match => { "message" => "%{WORD:verb}" } }',
-    events: [{ message: 42 }],
-    known: 'Logstash lit un nombre comme du texte ; la traduction pose _grokparsefailure'
+    events: [{ message: 42 }]
   },
   {
     id: 'grok_etiquette_echec',
@@ -837,8 +901,17 @@ export const CASES = [
   {
     id: 'csv_invalide',
     filter: 'csv { columns => ["a", "b"] }',
-    lines: ['x,"guillemet non fermé'],
-    known: 'pour un guillemet non fermé, Logstash pose _csvparsefailure ; la traduction découpe quand même'
+    lines: ['x,"guillemet non fermé']
+  },
+  {
+    id: 'csv_guillemets',
+    filter: 'csv { separator => ";" columns => ["a", "b"] }',
+    lines: ['"x ""y""";"z;t"', 'x;y"z', '"x"y;z', 'x; "y"']
+  },
+  {
+    id: 'csv_source_non_chaine',
+    filter: 'csv { source => "s" columns => ["a", "b"] }',
+    events: [{ n: 1 }, { s: 'x,y' }]
   },
   { id: 'csv_cible', filter: 'csv { columns => ["a", "b"] target => "ligne" }', lines: ['x,y'] },
 

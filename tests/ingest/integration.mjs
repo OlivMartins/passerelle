@@ -5,13 +5,39 @@
  * Les champs déclarés dynamic_fields sont ignorés, comme le fait elastic-package.
  *
  *   ELASTIC_INTEGRATIONS=… node tests/ingest/integration.mjs packages/nginx/data_stream/access [--notes]
+ *   ELASTIC_INTEGRATIONS=… node tests/ingest/integration.mjs --tous     les flux d’integrations.txt et leur nombre attendu
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { E, INTEGRATIONS, needs, play, flat, pipelineInputs } from './commun.mjs';
 
 needs('ELASTIC_INTEGRATIONS', INTEGRATIONS);
 const [ds, ...flags] = process.argv.slice(2);
+if (ds === '--tous') {
+  const flux = readFileSync(new URL('./integrations.txt', import.meta.url), 'utf8')
+    .split('\n')
+    .map(l => /^([a-z]\S*)\s+(\d+)\/(\d+)/.exec(l))
+    .filter(Boolean);
+  let bad = 0;
+  for (const [, name, want, size] of flux) {
+    const [pkg, stream] = name.split('/');
+    const run = spawnSync(process.execPath, [
+      fileURLToPath(import.meta.url),
+      join('packages', pkg, 'data_stream', stream)
+    ]);
+    const out = `${run.stdout}${run.stderr}`;
+    const m = /^(\d+)\/(\d+) documents identiques$/m.exec(out);
+    const ok = !!m && +m[1] >= +want && m[2] === size;
+    if (!ok) bad++;
+    console.log(`${ok ? '✓' : '✗'} ${name} : ${m ? m[0] : 'aucun résultat'} (attendu ${want}/${size})`);
+    if (!ok) console.log(out);
+    else if (+m[1] > +want)
+      console.log(`  mieux qu’attendu : écrivez ${m[1]}/${size} dans tests/ingest/integrations.txt`);
+  }
+  process.exit(bad ? 1 : 0);
+}
 if (!ds) {
   console.error('usage : node tests/ingest/integration.mjs packages/<paquet>/data_stream/<flux>');
   process.exit(2);
@@ -67,6 +93,7 @@ const common = yml(join(tdir, 'test-common-config.yml'));
 let total = 0,
   same = 0;
 const diffs = {};
+const files = [];
 for (const f of readdirSync(tdir).filter(x => /\.(log|json)$/.test(x) && !/expected|config/.test(x))) {
   const exp = JSON.parse(readFileSync(join(tdir, `${f}-expected.json`), 'utf8')).expected;
   const own = yml(join(tdir, `${f.replace(/\.(log|json)$/, '')}-config.yml`));
@@ -81,11 +108,11 @@ for (const f of readdirSync(tdir).filter(x => /\.(log|json)$/.test(x) && !/expec
     );
   else {
     // Une ligne par document, ou des événements multilignes selon multiline.first_line_pattern
-    const lines = readFileSync(join(tdir, f), 'utf8')
-      .split('\n')
-      .filter(l => l.length);
     const ml =
       conf.multiline && conf.multiline.first_line_pattern ? new RegExp(conf.multiline.first_line_pattern) : null;
+    // elastic-package saute les lignes vides, sauf dans un événement multiligne, dont elles font partie
+    const text = readFileSync(join(tdir, f), 'utf8');
+    const lines = (ml ? text.replace(/\n$/, '') : text).split('\n').filter(l => ml || l.length);
     const msgs = [];
     for (const l of lines) {
       if (ml && msgs.length && !ml.test(l)) msgs[msgs.length - 1] += '\n' + l;
@@ -93,7 +120,18 @@ for (const f of readdirSync(tdir).filter(x => /\.(log|json)$/.test(x) && !/expec
     }
     docs = msgs.map(m => Object.assign({ message: m }, JSON.parse(JSON.stringify(fields))));
   }
-  const got = play(r, docs);
+  files.push({ f, exp, dyn, docs });
+}
+// Un seul Vector joue tous les fichiers : il met plusieurs secondes à démarrer sur un grand pipeline. Un document supprimé
+// par le pipeline décalerait les suivants : chaque fichier est alors joué à part.
+const all = play(
+  r,
+  files.flatMap(x => x.docs)
+);
+let at = 0;
+const whole = all.length === files.reduce((n, x) => n + x.docs.length, 0);
+for (const { f, exp, dyn, docs } of files) {
+  const got = whole ? all.slice(at, (at += docs.length)) : play(r, docs);
   exp.forEach((e, k) => {
     total++;
     const a = flat(e);

@@ -83,6 +83,23 @@ jobs:
           CLICKHOUSE_LOCAL: ${{ github.workspace }}/clickhouse local
           ES_URL: http://127.0.0.1:9200
         run: npm run test:boards
+      # Toute la chaîne d'un bout à l'autre : Logstash écrit dans Elasticsearch, Vector dans ClickHouse, mêmes réponses
+      - name: Installer Vector 0.59.0
+        run: |
+          curl -fsSL https://github.com/vectordotdev/vector/releases/download/v0.59.0/vector-0.59.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C "$RUNNER_TEMP"
+          echo "VECTOR_BIN=$(ls "$RUNNER_TEMP"/vector-x86_64-unknown-linux-gnu/bin/vector)" >> "$GITHUB_ENV"
+      - name: Chaîne complète (mapping, pipeline et requêtes, avant et après)
+        env:
+          CLICKHOUSE_LOCAL: ${{ github.workspace }}/clickhouse local
+          LOGSTASH_VERSION: ${{ matrix.es }}
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:chaine 2>&1 | tee chaine.log || {
+            status=$?
+            grep -E '^✗|écart' chaine.log | head -40 | while IFS= read -r l; do echo "::error::${l:0:900}"; done
+            exit "$status"
+          }
       # Chaque watch du banc jouée par Watcher (_execute) et par sa traduction : même décision des deux côtés
       - name: Watches (Watcher / ClickHouse)
         env:
@@ -160,6 +177,9 @@ jobs:
         run: node tests/ingest/valider.mjs
       - name: Compiler le VRL (sortie ClickHouse)
         run: node tests/ingest/valider.mjs --clickhouse
+      # Les documents des tests de pipeline, avec leur attendu produit par Elasticsearch, rejoués dans la traduction
+      - name: Tests de pipeline des intégrations Elastic (documents comparés à ceux d'Elasticsearch)
+        run: node tests/ingest/integration.mjs --tous
       - name: TLS des sources qui écoutent (handshake réel)
         run: node tests/ingest/tls.mjs
       - name: Scripts Painless (documents rejoués dans Vector)

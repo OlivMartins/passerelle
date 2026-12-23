@@ -1,0 +1,56 @@
+# Couverture : 3 directs, 0 à vérifier, 0 à reprendre
+
+transforms:
+  grok:
+    type: remap
+    inputs: [stdin_in_init]
+    source: |
+      # grok
+      matched = false
+      text = to_string(.message) ?? ""
+      parsed, err = parse_grok(text, s'%{WORD:a}')
+      if err == null {
+        caps = compact(parsed)
+        dup = {}
+        for_each(caps) -> |k, val| {
+          old = get!(., [k])
+          if old != null {
+            both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+            dup = set!(dup, [k], both)
+          }
+        }
+        . = merge(object!(.), merge(caps, dup))
+        matched = true
+      }
+      parsed, err = parse_grok(text, s'%{INT:n}')
+      if err == null {
+        caps = compact(parsed)
+        dup = {}
+        for_each(caps) -> |k, val| {
+          old = get!(., [k])
+          if old != null {
+            both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+            dup = set!(dup, [k], both)
+          }
+        }
+        . = merge(object!(.), merge(caps, dup))
+        matched = true
+      }
+      text = to_string(.autre) ?? ""
+      parsed, err = parse_grok(text, s'%{WORD:z}')
+      if err == null {
+        caps = compact(parsed)
+        dup = {}
+        for_each(caps) -> |k, val| {
+          old = get!(., [k])
+          if old != null {
+            both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+            dup = set!(dup, [k], both)
+          }
+        }
+        . = merge(object!(.), merge(caps, dup))
+        matched = true
+      }
+      if !matched {
+        .tags = compact(flatten([.tags, "_grokparsefailure"]))
+      }

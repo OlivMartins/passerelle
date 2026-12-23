@@ -1,0 +1,30 @@
+# Couverture : 3 directs, 0 à vérifier, 0 à reprendre
+
+transforms:
+  grok:
+    type: remap
+    inputs: [stdin_in_init]
+    source: |
+      # grok
+      parsed, err = parse_grok(to_string(.message) ?? "", s'%{WORD:a} (?:%{NUMBER:n}|-) (?:%{NUMBER:ls__x__f}|-)')
+      if err == null {
+        caps = compact(parsed)
+        if caps.n != null { caps.n = to_int(caps.n) ?? to_int(to_float(caps.n) ?? 0) }
+        if caps.ls__x__f != null { caps.ls__x__f = to_float(caps.ls__x__f) ?? 0.0 }
+        val = del(caps.ls__x__f)
+        if val != null {
+          old = .x.f
+          .x.f = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        dup = {}
+        for_each(caps) -> |k, val| {
+          old = get!(., [k])
+          if old != null {
+            both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+            dup = set!(dup, [k], both)
+          }
+        }
+        . = merge(object!(.), merge(caps, dup))
+      } else {
+        .tags = compact(flatten([.tags, "_grokparsefailure"]))
+      }

@@ -25,8 +25,8 @@ transforms:
     inputs: [dissect]
     source: |
       # mutate
-      ref_1 = if .date == null { "%{date}" } else if is_array(.date) { (join(map_values(flatten(array!(.date))) -> |item| { if item == null { "" } else { to_string(item) ?? encode_json(item) } }, ",") ?? "") } else { to_string(.date) ?? encode_json(.date) }
-      ref_2 = if .time == null { "%{time}" } else if is_array(.time) { (join(map_values(flatten(array!(.time))) -> |item| { if item == null { "" } else { to_string(item) ?? encode_json(item) } }, ",") ?? "") } else { to_string(.time) ?? encode_json(.time) }
+      ref_1 = if .date == null { "%{date}" } else if is_array(.date) { (join(map_values(flatten(array!(.date))) -> |item| { if item == null { "" } else { string(item) ?? encode_json(item) } }, ",") ?? "") } else if is_float(.date) { encode_json(.date) } else { to_string(.date) ?? encode_json(.date) }
+      ref_2 = if .time == null { "%{time}" } else if is_array(.time) { (join(map_values(flatten(array!(.time))) -> |item| { if item == null { "" } else { string(item) ?? encode_json(item) } }, ",") ?? "") } else if is_float(.time) { encode_json(.time) } else { to_string(.time) ?? encode_json(.time) }
       if exists(.date_time) { .date_time = push(array(.date_time) ?? [.date_time], ref_1 + " " + ref_2) } else { .date_time = ref_1 + " " + ref_2 }
   date:
     type: remap

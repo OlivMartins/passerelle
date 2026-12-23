@@ -7,7 +7,7 @@ transforms:
     source: |
       # csv
       row, err = parse_csv(.message, delimiter: ",")
-      if err == null {
+      if err == null && (match(.message, r'^(?:"(?:[^"]|"")*"|[^"\r\n,]*)(?:,(?:"(?:[^"]|"")*"|[^"\r\n,]*))*(?:[\r\n]|\z)') ?? false) {
         names = ["a", "n"]
         cols = {}
         for_each(row) -> |i, v| {
@@ -18,4 +18,6 @@ transforms:
         }
         . = merge!(., cols)
         .n = to_int(.n) ?? .n
+      } else if .message != null {
+        .tags = compact(flatten([.tags, "_csvparsefailure"]))
       }

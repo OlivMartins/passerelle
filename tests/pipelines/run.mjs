@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CASES } from './cases.mjs';
+import { estAdmis } from '../admis.mjs';
 import {
   ECS_MODES,
   inputOf,
@@ -224,12 +225,15 @@ for (const mode of modes) {
       (t.stats && (t.stats.approx || t.stats.ko)) ||
       (t.notes || []).some(n => n.level === 'warn' || n.level === 'err')
     );
+    // « Prêt » promet le même résultat : un écart que la traduction ne signale pas doit être admis, avec sa raison
+    const silent = !!known && !flagged && !estAdmis('logstash', c.id);
+    const needless = !!known && flagged && estAdmis('logstash', c.id);
     let status;
     // Un pipeline que Logstash refuse est un cas mal écrit, jamais un écart connu
     if (res.verdict === '=' && !known) {
       status = 'ok   ';
       totals.same++;
-    } else if (res.verdict !== '=' && res.verdict !== 'L✗' && known) {
+    } else if (res.verdict !== '=' && res.verdict !== 'L✗' && known && !silent && !needless) {
       status = 'connu';
       totals.known++;
     } else {
@@ -245,7 +249,11 @@ for (const mode of modes) {
         : res.verdict === 'L✗'
           ? ' — CAS À CORRIGER'
           : known
-            ? ` — ${known}${flagged ? '' : ' (non signalé par la traduction)'}`
+            ? silent
+              ? ` — ${known}. ANNONCÉ « PRÊT » : signalez-le (remarque « à vérifier »), ou décrivez-le dans tests/admis.mjs`
+              : needless
+                ? ` — ${known}. Signalé par la traduction : retirez-le de tests/admis.mjs`
+                : ` — ${known}${flagged ? '' : ' (admis : tests/admis.mjs)'}`
             : ' — ÉCART NON DÉCLARÉ';
     console.log(`${status} ${res.verdict.padEnd(3)} ${c.id}${why}`);
     if (res.detail && (status === 'ÉCHEC' || args.verbose))

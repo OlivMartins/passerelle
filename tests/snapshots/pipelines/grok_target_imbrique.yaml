@@ -6,11 +6,24 @@ transforms:
     inputs: [stdin_in_init]
     source: |
       # grok
-      parsed, err = parse_grok(.message, s'%{WORD:verb} %{NUMBER:ls__n__v}')
+      parsed, err = parse_grok(to_string(.message) ?? "", s'%{WORD:verb} %{NUMBER:ls__n__v}')
       if err == null {
-        .http = merge(object(.http) ?? {}, parsed)
-        .http.n.v = del(.http.ls__n__v)
-        .http.n.v = to_int(.http.n.v) ?? .http.n.v
+        caps = compact(parsed)
+        if caps.ls__n__v != null { caps.ls__n__v = to_int(caps.ls__n__v) ?? to_int(to_float(caps.ls__n__v) ?? 0) }
+        val = del(caps.ls__n__v)
+        if val != null {
+          old = .http.n.v
+          .http.n.v = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        dup = {}
+        for_each(caps) -> |k, val| {
+          old = get(.http, [k]) ?? null
+          if old != null {
+            both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+            dup = set!(dup, [k], both)
+          }
+        }
+        .http = merge(object(.http) ?? {}, merge(caps, dup))
       } else {
         .tags = compact(flatten([.tags, "_grokparsefailure"]))
       }

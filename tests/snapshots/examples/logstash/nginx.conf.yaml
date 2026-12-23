@@ -52,23 +52,55 @@ transforms:
     inputs: [kafka_in_init]
     source: |
       # grok · parse_access
-      parsed, err = parse_grok(.message, s'%{IPORHOST:ls__client__ip} - %{DATA:ls__user__name} \[%{HTTPDATE:ts}\] "%{WORD:ls__http__method} %{DATA:ls__url__path} HTTP/%{NUMBER:ls__http__version}" %{NUMBER:ls__http__status} %{NUMBER:ls__http__bytes} "%{DATA:referrer}" "%{DATA:agent}"')
+      parsed, err = parse_grok(to_string(.message) ?? "", s'%{IPORHOST:ls__client__ip} - %{DATA:ls__user__name} \[%{HTTPDATE:ts}\] "%{WORD:ls__http__method} %{DATA:ls__url__path} HTTP/%{NUMBER:ls__http__version}" %{NUMBER:ls__http__status} %{NUMBER:ls__http__bytes} "%{DATA:referrer}" "%{DATA:agent}"')
       if err == null {
-        dup = {}
-        for_each(parsed) -> |k, val| {
-          old = get!(., [k])
-          if old != null { dup = set!(dup, [k], push(array(old) ?? [old], val)) }
+        caps = compact(parsed)
+        if caps.ls__http__status != null { caps.ls__http__status = to_int(caps.ls__http__status) ?? to_int(to_float(caps.ls__http__status) ?? 0) }
+        if caps.ls__http__bytes != null { caps.ls__http__bytes = to_int(caps.ls__http__bytes) ?? to_int(to_float(caps.ls__http__bytes) ?? 0) }
+        val = del(caps.ls__http__status)
+        if val != null {
+          old = .http.status
+          .http.status = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
         }
-        . = merge(object!(.), merge(parsed, dup))
-        .client.ip = del(.ls__client__ip)
-        .user.name = del(.ls__user__name)
-        .http.method = del(.ls__http__method)
-        .url.path = del(.ls__url__path)
-        .http.version = del(.ls__http__version)
-        .http.status = del(.ls__http__status)
-        .http.bytes = del(.ls__http__bytes)
-        .http.status = to_int(.http.status) ?? .http.status
-        .http.bytes = to_int(.http.bytes) ?? .http.bytes
+        val = del(caps.ls__http__bytes)
+        if val != null {
+          old = .http.bytes
+          .http.bytes = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__client__ip)
+        if val != null {
+          old = .client.ip
+          .client.ip = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__user__name)
+        if val != null {
+          old = .user.name
+          .user.name = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__http__method)
+        if val != null {
+          old = .http.method
+          .http.method = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__url__path)
+        if val != null {
+          old = .url.path
+          .url.path = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        val = del(caps.ls__http__version)
+        if val != null {
+          old = .http.version
+          .http.version = if old == null { val } else if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+        }
+        dup = {}
+        for_each(caps) -> |k, val| {
+          old = get!(., [k])
+          if old != null {
+            both = if is_string(old) || is_array(old) { push(array(old) ?? [old], val) } else { old }
+            dup = set!(dup, [k], both)
+          }
+        }
+        . = merge(object!(.), merge(caps, dup))
       } else {
         .tags = compact(flatten([.tags, "_grokparsefailure"]))
       }
@@ -119,7 +151,7 @@ transforms:
       }
       if is_string(.http.method) { .http.method = downcase!(.http.method) }
       if exists(.event.dataset) { .event.dataset = push(array(.event.dataset) ?? [.event.dataset], "nginx.access") } else { .event.dataset = "nginx.access" }
-      ref_1 = if %kafka.topic == null { "%{[@metadata][kafka][topic]}" } else if is_array(%kafka.topic) { (join(map_values(flatten(array!(%kafka.topic))) -> |item| { if item == null { "" } else { to_string(item) ?? encode_json(item) } }, ",") ?? "") } else { to_string(%kafka.topic) ?? encode_json(%kafka.topic) }
+      ref_1 = if %kafka.topic == null { "%{[@metadata][kafka][topic]}" } else if is_array(%kafka.topic) { (join(map_values(flatten(array!(%kafka.topic))) -> |item| { if item == null { "" } else { string(item) ?? encode_json(item) } }, ",") ?? "") } else if is_float(%kafka.topic) { encode_json(%kafka.topic) } else { to_string(%kafka.topic) ?? encode_json(%kafka.topic) }
       if exists(.kafka.source_topic) { .kafka.source_topic = push(array(.kafka.source_topic) ?? [.kafka.source_topic], ref_1) } else { .kafka.source_topic = ref_1 }
       del(.message)
       del(.agent)

@@ -9,5 +9,5 @@ transforms:
       if is_object(.a) {
         .a = merge(.a, .b) ?? .a
       } else if !is_object(.b) {
-        .a = compact(flatten([.a, .b]))
+        .a = append(array(.a) ?? compact([.a], string: false), array(.b) ?? compact([.b], string: false))
       }

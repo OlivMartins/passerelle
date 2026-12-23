@@ -42,7 +42,7 @@ if (INTEGRATIONS) {
   const listed = existsSync(join(ROOT, 'tests/ingest/integrations.txt'))
     ? readFileSync(join(ROOT, 'tests/ingest/integrations.txt'), 'utf8')
         .split('\n')
-        .map(l => l.trim())
+        .map(l => l.trim().split(/\s+/)[0])
         .filter(l => l && !l.startsWith('#'))
     : [];
   const re = only ? new RegExp(only) : null;
