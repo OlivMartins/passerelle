@@ -48,6 +48,7 @@ code, pre, .mono { font-family: var(--mono); }
 .nav-item:hover { background: var(--line-2); color: var(--ink); }
 .nav-item[aria-current="page"] { color: var(--ink); background: var(--panel); box-shadow: inset 3px 0 0 var(--signal); }
 .theme-btn { align-self: center; display: grid; place-items: center; width: 36px; height: 36px; margin-top: 4px; border: 0; background: none; border-radius: 9px; color: var(--ink-3); cursor: pointer; }
+.lang-btn { font: 600 12px/1 var(--sans); letter-spacing: .04em; }
 .version { margin: 0; text-align: center; font-size: 11px; color: var(--ink-3); }
 .theme-btn svg { width: 18px; height: 18px; }
 .theme-btn:hover { background: var(--line-2); color: var(--ink); }

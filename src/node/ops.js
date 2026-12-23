@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import opsNet from 'node:net';
 import { clone, isObj } from '../engine/index.js';
 import { ENV_REF, expand, jobs, log, VERSION } from './common.js';
+import { fr, lazy } from '../i18n/index.js';
 
 /*
  * Ne dépend que de common.js et du moteur ; src/server.js et src/node/vector.js s’en servent. Les noms exportés
@@ -28,50 +29,51 @@ export function opsCheckConfig(s, file) {
   const err = m => {
     throw new Error(m + where);
   };
-  if (!isObj(s)) err('server attend une table (tokens, trusted_proxies, identity_header, metrics, audit_log, tracing)');
-  if (!Array.isArray(s.tokens)) err('server.tokens attend une liste de jetons (name, token, scopes)');
+  if (!isObj(s))
+    err(fr`server attend une table (tokens, trusted_proxies, identity_header, metrics, audit_log, tracing)`);
+  if (!Array.isArray(s.tokens)) err(fr`server.tokens attend une liste de jetons (name, token, scopes)`);
   const names = new Set([OPS_LEGACY_TOKEN]);
   s.tokens.forEach((t, i) => {
     const at = `server.tokens[${i}]`;
-    if (!isObj(t)) err(`${at} : attendu name, token et scopes`);
+    if (!isObj(t)) err(fr`${at} : attendu name, token et scopes`);
     const unknown = Object.keys(t).filter(k => !['name', 'token', 'scopes'].includes(k));
-    if (unknown.length) err(`${at} : clé inconnue ${unknown.join(', ')}`);
+    if (unknown.length) err(fr`${at} : clé inconnue ${unknown.join(', ')}`);
     if (typeof t.name !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(t.name))
-      err(`${at}.name attend un nom de 1 à 64 caractères (lettres, chiffres, point, tiret, tiret bas)`);
+      err(fr`${at}.name attend un nom de 1 à 64 caractères (lettres, chiffres, point, tiret, tiret bas)`);
     if (names.has(t.name))
       err(
-        `${at}.name « ${t.name} » est déjà pris${t.name === OPS_LEGACY_TOKEN ? ' (c’est le nom de PASSERELLE_TOKEN)' : ''}`
+        fr`${at}.name « ${t.name} » est déjà pris${t.name === OPS_LEGACY_TOKEN ? fr` (c’est le nom de PASSERELLE_TOKEN)` : ''}`
       );
     names.add(t.name);
     if (typeof t.token !== 'string' || !t.token)
       err(
-        `${at}.token attend une référence à une variable d’environnement, par exemple '\${TOKEN_${String(t.name)
+        fr`${at}.token attend une référence à une variable d’environnement, par exemple '\${TOKEN_${String(t.name)
           .toUpperCase()
           .replace(/[^A-Z0-9]+/g, '_')}}'`
       );
     if (!Array.isArray(t.scopes) || !t.scopes.length || t.scopes.some(x => !OPS_SCOPES.includes(x)))
-      err(`${at}.scopes attend une liste parmi ${OPS_SCOPES.join(', ')}`);
+      err(fr`${at}.scopes attend une liste parmi ${OPS_SCOPES.join(', ')}`);
   });
   if (!Array.isArray(s.trusted_proxies))
-    err('server.trusted_proxies attend une liste d’adresses IP ou de réseaux CIDR');
+    err(fr`server.trusted_proxies attend une liste d’adresses IP ou de réseaux CIDR`);
   try {
     opsProxyList(s.trusted_proxies);
   } catch (e) {
     err(e.message);
   }
   if (typeof s.identity_header !== 'string' || (s.identity_header && !/^[A-Za-z0-9-]{1,64}$/.test(s.identity_header)))
-    err('server.identity_header attend un nom d’en-tête HTTP, par exemple X-Forwarded-User');
-  if (typeof s.metrics !== 'boolean') err('server.metrics attend true ou false');
-  if (typeof s.audit_log !== 'string') err('server.audit_log attend un chemin de fichier');
+    err(fr`server.identity_header attend un nom d’en-tête HTTP, par exemple X-Forwarded-User`);
+  if (typeof s.metrics !== 'boolean') err(fr`server.metrics attend true ou false`);
+  if (typeof s.audit_log !== 'string') err(fr`server.audit_log attend un chemin de fichier`);
   const t = s.tracing;
-  if (!isObj(t)) err('server.tracing attend une table (endpoint, headers, sample_ratio, service_name)');
-  if (typeof t.endpoint !== 'string') err('server.tracing.endpoint attend l’adresse d’un collecteur OTLP/HTTP');
+  if (!isObj(t)) err(fr`server.tracing attend une table (endpoint, headers, sample_ratio, service_name)`);
+  if (typeof t.endpoint !== 'string') err(fr`server.tracing.endpoint attend l’adresse d’un collecteur OTLP/HTTP`);
   if (typeof t.service_name !== 'string' || !t.service_name.trim())
-    err('server.tracing.service_name ne peut pas être vide');
+    err(fr`server.tracing.service_name ne peut pas être vide`);
   if (typeof t.sample_ratio !== 'number' || !(t.sample_ratio >= 0 && t.sample_ratio <= 1))
-    err('server.tracing.sample_ratio attend un nombre de 0 à 1');
+    err(fr`server.tracing.sample_ratio attend un nombre de 0 à 1`);
   if (!isObj(t.headers) || Object.values(t.headers).some(v => typeof v !== 'string'))
-    err('server.tracing.headers attend une table nom: valeur');
+    err(fr`server.tracing.headers attend une table nom: valeur`);
 }
 
 // Adresses des reverse proxies de confiance → net.BlockList (null si aucun)
@@ -83,7 +85,7 @@ export function opsProxyList(list) {
     const m = /^([^/]+)(?:\/(\d{1,3}))?$/.exec(text);
     const family = m ? opsNet.isIP(m[1]) : 0;
     if (!family || (m[2] !== undefined && Number(m[2]) > (family === 4 ? 32 : 128)))
-      throw new Error(`server.trusted_proxies : « ${text} » n’est ni une adresse IP ni un réseau CIDR (10.0.0.0/8)`);
+      throw new Error(fr`server.trusted_proxies : « ${text} » n’est ni une adresse IP ni un réseau CIDR (10.0.0.0/8)`);
     const type = family === 4 ? 'ipv4' : 'ipv6';
     if (m[2] === undefined) bl.addAddress(m[1], type);
     else bl.addSubnet(m[1], Number(m[2]), type);
@@ -104,13 +106,13 @@ export function opsRuntime(cfg) {
   const add = (name, secret, scopes, from) => {
     if (!secret)
       throw new Error(
-        `${from} : la variable d’environnement est absente ou vide, le jeton « ${name} » n’aurait aucune valeur`
+        fr`${from} : la variable d’environnement est absente ou vide, le jeton « ${name} » n’aurait aucune valeur`
       );
     const digest = opsDigest(secret);
     const hex = digest.toString('hex');
     if (seen.has(hex))
       throw new Error(
-        `${from} a la même valeur que le jeton « ${seen.get(hex)} » : deux jetons ne peuvent pas être identiques`
+        fr`${from} a la même valeur que le jeton « ${seen.get(hex)} » : deux jetons ne peuvent pas être identiques`
       );
     seen.set(hex, name);
     tokens.push({ name, scopes: new Set(scopes), digest });
@@ -129,7 +131,7 @@ export function opsRuntime(cfg) {
     }
     if (!u || !/^https?:$/.test(u.protocol))
       throw new Error(
-        `server.tracing.endpoint : « ${endpoint} » n’est pas une adresse http:// ou https:// (collecteur OTLP/HTTP, par exemple http://collecteur:4318/v1/traces)`
+        fr`server.tracing.endpoint : « ${endpoint} » n’est pas une adresse http:// ou https:// (collecteur OTLP/HTTP, par exemple http://collecteur:4318/v1/traces)`
       );
     const headers = {};
     for (const [k, v] of Object.entries(s.tracing.headers))
@@ -156,11 +158,11 @@ export function opsShown(server) {
   const c = clone(server);
   c.tokens = c.tokens.map(t => ({
     name: t.name,
-    token: ENV_REF.test(t.token) ? t.token : '(en clair, masqué)',
+    token: ENV_REF.test(t.token) ? t.token : fr`(en clair, masqué)`,
     scopes: t.scopes
   }));
   for (const k of Object.keys(c.tracing.headers))
-    if (!opsHeaderRef(c.tracing.headers[k])) c.tracing.headers[k] = '(en clair, masqué)';
+    if (!opsHeaderRef(c.tracing.headers[k])) c.tracing.headers[k] = fr`(en clair, masqué)`;
   return c;
 }
 
@@ -217,7 +219,7 @@ export function opsIdentity(req, rt, trusted) {
 export function opsAuth(req, rt) {
   if (!rt.authRequired) return { ok: true, name: null, scopes: new Set(OPS_SCOPES) };
   const m = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || '');
-  if (!m) return { ok: false, reason: 'absent' };
+  if (!m) return { ok: false, reason: fr`absent` };
   const digest = opsDigest(m[1]);
   let found = null;
   // Tous les jetons sont comparés, sans sortie anticipée : la durée ne dit pas lequel a répondu
@@ -231,12 +233,12 @@ export function opsAuth(req, rt) {
  */
 export function opsListenRefusal(rt, host, port) {
   if (rt.authRequired || opsLoopbackHost(host)) return '';
-  return `écoute sur ${String(host).includes(':') ? `[${host}]` : host}:${port} sans jeton : définissez PASSERELLE_TOKEN (ou server.tokens), ou écoutez sur la boucle locale (127.0.0.1:${port}). Sans jeton, n’importe quelle machine qui joint ce port appellerait l’API.`;
+  return fr`écoute sur ${String(host).includes(':') ? `[${host}]` : host}:${port} sans jeton : définissez PASSERELLE_TOKEN (ou server.tokens), ou écoutez sur la boucle locale (127.0.0.1:${port}). Sans jeton, n’importe quelle machine qui joint ce port appellerait l’API.`;
 }
 // Sans jeton, la connexion doit venir de la boucle locale : rend le message de refus, ou '' si elle est admise
 export function opsPeerRefusal(rt, req) {
   if (rt.authRequired || opsLoopbackAddr(req.socket && req.socket.remoteAddress)) return '';
-  return 'sans jeton configuré (PASSERELLE_TOKEN ou server.tokens), l’API n’accepte que les connexions de la boucle locale';
+  return fr`sans jeton configuré (PASSERELLE_TOKEN ou server.tokens), l’API n’accepte que les connexions de la boucle locale`;
 }
 export function opsScopeOf(pathname) {
   if (pathname === '/metrics') return 'metrics';
@@ -370,7 +372,7 @@ export function opsEnd(rq, res) {
 
   log(
     'info',
-    'requête',
+    fr`requête`,
     Object.assign(
       { method: rq.method, path: rq.path, status, ms, ip: rq.ip },
       rq.peer !== rq.ip ? { peer: rq.peer } : {},
@@ -460,7 +462,7 @@ function opsAudit(entry) {
     );
   } catch (e) {
     opsInc('passerelle_audit_write_errors_total');
-    opsWarnOnce('audit', `écriture impossible dans le journal d’audit ${opsAuditFile} : ${e.code || e.message}`);
+    opsWarnOnce('audit', fr`écriture impossible dans le journal d’audit ${opsAuditFile} : ${e.code || e.message}`);
   }
 }
 const opsWarned = new Map();
@@ -474,57 +476,57 @@ function opsWarnOnce(key, msg) {
 /* ---------- Métriques (format texte de Prometheus) ---------- */
 const OPS_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120];
 // nom → [type, aide]. Les étiquettes ont toutes un ensemble de valeurs fermé (routes connues, statuts, verdicts, noms de jetons de la configuration).
-const OPS_METRICS = {
-  passerelle_build_info: ['gauge', 'Version de Passerelle et de Node.js (valeur 1).'],
-  passerelle_http_requests_total: ['counter', 'Requêtes HTTP traitées, par méthode, route et statut.'],
-  passerelle_http_request_duration_seconds: ['histogram', 'Durée de traitement des requêtes HTTP, par route.'],
-  passerelle_http_requests_in_flight: ['gauge', 'Requêtes HTTP en cours.'],
-  passerelle_token_requests_total: ['counter', 'Requêtes authentifiées, par nom de jeton.'],
+const OPS_METRICS = lazy(() => ({
+  passerelle_build_info: ['gauge', fr`Version de Passerelle et de Node.js (valeur 1).`],
+  passerelle_http_requests_total: ['counter', fr`Requêtes HTTP traitées, par méthode, route et statut.`],
+  passerelle_http_request_duration_seconds: ['histogram', fr`Durée de traitement des requêtes HTTP, par route.`],
+  passerelle_http_requests_in_flight: ['gauge', fr`Requêtes HTTP en cours.`],
+  passerelle_token_requests_total: ['counter', fr`Requêtes authentifiées, par nom de jeton.`],
   passerelle_auth_failures_total: [
     'counter',
-    'Requêtes refusées avant traitement, par raison (absent, invalide, portee, intersite).'
+    fr`Requêtes refusées avant traitement, par raison (absent, invalide, portee, intersite).`
   ],
   passerelle_translations_total: [
     'counter',
-    'Traductions rendues, par action et verdict (ready, review, todo, unrecognized).'
+    fr`Traductions rendues, par action et verdict (ready, review, todo, unrecognized).`
   ],
   passerelle_validations_total: [
     'counter',
-    'Validations par un moteur réel, par action (validate.sql, validate.vector) et résultat (valid, invalid, rejected, error).'
+    fr`Validations par un moteur réel, par action (validate.sql, validate.vector) et résultat (valid, invalid, rejected, error).`
   ],
-  passerelle_validation_jobs_running: ['gauge', 'Validations en cours (le service en accepte deux à la fois).'],
-  passerelle_validation_rejected_total: ['counter', 'Validations refusées parce que deux étaient déjà en cours.'],
-  passerelle_config_reloads_total: ['counter', 'Rechargements de la configuration (SIGHUP), par résultat.'],
-  passerelle_audit_events_total: ['counter', 'Événements écrits dans le journal d’audit.'],
-  passerelle_audit_write_errors_total: ['counter', 'Écritures du journal d’audit qui ont échoué.'],
-  passerelle_trace_spans_exported_total: ['counter', 'Spans envoyés au collecteur OpenTelemetry.'],
-  passerelle_trace_spans_dropped_total: ['counter', 'Spans perdus : file pleine ou export échoué.'],
-  passerelle_trace_export_errors_total: ['counter', 'Envois au collecteur OpenTelemetry qui ont échoué.'],
-  passerelle_ai_help_jobs_created_total: ['counter', 'AI help : travaux créés, par domaine.'],
+  passerelle_validation_jobs_running: ['gauge', fr`Validations en cours (le service en accepte deux à la fois).`],
+  passerelle_validation_rejected_total: ['counter', fr`Validations refusées parce que deux étaient déjà en cours.`],
+  passerelle_config_reloads_total: ['counter', fr`Rechargements de la configuration (SIGHUP), par résultat.`],
+  passerelle_audit_events_total: ['counter', fr`Événements écrits dans le journal d’audit.`],
+  passerelle_audit_write_errors_total: ['counter', fr`Écritures du journal d’audit qui ont échoué.`],
+  passerelle_trace_spans_exported_total: ['counter', fr`Spans envoyés au collecteur OpenTelemetry.`],
+  passerelle_trace_spans_dropped_total: ['counter', fr`Spans perdus : file pleine ou export échoué.`],
+  passerelle_trace_export_errors_total: ['counter', fr`Envois au collecteur OpenTelemetry qui ont échoué.`],
+  passerelle_ai_help_jobs_created_total: ['counter', fr`AI help : travaux créés, par domaine.`],
   passerelle_ai_help_jobs_total: [
     'counter',
-    'AI help : trous traités, par domaine, emplacement et issue (gardée, compilée, exécutée, refusée, impossible, indisponible).'
+    fr`AI help : trous traités, par domaine, emplacement et issue (gardée, compilée, exécutée, refusée, impossible, indisponible).`
   ],
-  passerelle_ai_help_upstream_seconds: ['histogram', 'AI help : durée des appels au service de modèle, par profil.'],
+  passerelle_ai_help_upstream_seconds: ['histogram', fr`AI help : durée des appels au service de modèle, par profil.`],
   passerelle_ai_help_upstream_errors_total: [
     'counter',
-    'AI help : appels au modèle en échec, par classe (auth, model, quota, upstream, timeout, tls, connect, format…).'
+    fr`AI help : appels au modèle en échec, par classe (auth, model, quota, upstream, timeout, tls, connect, format…).`
   ],
-  passerelle_ai_help_tokens_total: ['counter', 'AI help : jetons consommés, par profil et sens (input, output).'],
+  passerelle_ai_help_tokens_total: ['counter', fr`AI help : jetons consommés, par profil et sens (input, output).`],
   passerelle_ai_help_budget_remaining: [
     'gauge',
-    'AI help : jetons restants du budget du jour (tokens_per_day), par profil.'
+    fr`AI help : jetons restants du budget du jour (tokens_per_day), par profil.`
   ],
   passerelle_ai_help_tls_expiry_seconds: [
     'gauge',
-    'AI help : secondes avant l’expiration du certificat du service de modèle, par profil.'
+    fr`AI help : secondes avant l’expiration du certificat du service de modèle, par profil.`
   ],
-  passerelle_ai_help_cache_hits_total: ['counter', 'AI help : réponses servies par le cache, sans appel au modèle.'],
-  passerelle_ai_help_accept_total: ['counter', 'AI help : propositions acceptées.'],
-  process_start_time_seconds: ['gauge', 'Démarrage du processus, en secondes depuis l’epoch Unix.'],
-  process_resident_memory_bytes: ['gauge', 'Mémoire résidente du processus.'],
-  process_cpu_seconds_total: ['counter', 'Temps processeur utilisateur et système du processus.']
-};
+  passerelle_ai_help_cache_hits_total: ['counter', fr`AI help : réponses servies par le cache, sans appel au modèle.`],
+  passerelle_ai_help_accept_total: ['counter', fr`AI help : propositions acceptées.`],
+  process_start_time_seconds: ['gauge', fr`Démarrage du processus, en secondes depuis l’epoch Unix.`],
+  process_resident_memory_bytes: ['gauge', fr`Mémoire résidente du processus.`],
+  process_cpu_seconds_total: ['counter', fr`Temps processeur utilisateur et système du processus.`]
+}));
 // Séries calculées à chaque relevé ; d’autres modules en inscrivent (opsLiveRegister) sans que ops.js les importe
 export function opsLiveRegister(name, fn) {
   OPS_LIVE[name] = fn;
@@ -704,7 +706,7 @@ export async function opsWithSpan(name, kind, attrs, fn) {
     opsSpanEnd(span, 0);
     return r;
   } catch (e) {
-    opsSpanEnd(span, 2, { 'error.type': e && e.status ? String(e.status) : (e && e.name) || 'erreur' });
+    opsSpanEnd(span, 2, { 'error.type': e && e.status ? String(e.status) : (e && e.name) || fr`erreur` });
     throw e;
   }
 }
@@ -759,7 +761,7 @@ function opsTraceFlush() {
       opsInc('passerelle_trace_spans_dropped_total', {}, batch.length);
       opsWarnOnce(
         'traces',
-        `export des traces impossible vers ${cfg.endpoint.replace(/^(\w+:\/\/)[^/@]*@/, '$1')} : ${e.name === 'TimeoutError' ? 'délai dépassé' : (e.cause && (e.cause.code || e.cause.message)) || e.message}`
+        fr`export des traces impossible vers ${cfg.endpoint.replace(/^(\w+:\/\/)[^/@]*@/, '$1')} : ${e.name === 'TimeoutError' ? fr`délai dépassé` : (e.cause && (e.cause.code || e.cause.message)) || e.message}`
       );
     }
   })();

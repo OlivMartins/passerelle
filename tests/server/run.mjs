@@ -5,6 +5,7 @@
  * Linux seulement (le faux Vector est un script shell).
  *   node tests/server/run.mjs
  */
+import '../francais.mjs';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, chmodSync, existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { networkInterfaces, tmpdir } from 'node:os';

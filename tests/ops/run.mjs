@@ -13,6 +13,7 @@
  * Linux seulement.
  *   node tests/ops/run.mjs
  */
+import '../francais.mjs';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, statSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /*
- * Ce que Passerelle traduit, et ce que ses bancs vérifient : les chiffres de docs/COUVERTURE.md, et la phrase du README
+ * Ce que Passerelle traduit, et ce que ses bancs vérifient : les chiffres de docs/COUVERTURE.md et de sa version
+ * anglaise, et la phrase de chaque README
  * qui les résume. Ils ne s'écrivent pas à la main.
  *
  *   traduit   les tables du moteur : types de requêtes (QUERY_SPECS) et agrégations (AGG_SPECS) de src/engine/dsl-strict.js,
@@ -29,6 +30,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const README = join(ROOT, 'README.md');
 const README_EN = join(ROOT, 'README.en.md');
 const GUIDE = join(ROOT, 'docs', 'COUVERTURE.md');
+const GUIDE_EN = join(ROOT, 'docs', 'COUVERTURE.en.md');
 const BEGIN = '<!-- couverture:début (généré par scripts/couverture.mjs --ecrire : ne pas modifier à la main) -->';
 const END = '<!-- couverture:fin -->';
 
@@ -172,6 +174,28 @@ export function blocGuide(c = couverture()) {
   ];
   return `${BEGIN}\n${lines.join('\n')}\n${END}`;
 }
+export function blocGuideEn(c = couverture()) {
+  const t = c.translated;
+  const v = c.verified;
+  const u = c.unverified;
+  const list = names => (names.length ? code(names) : 'none');
+  const lines = [
+    `**${t.queries.size}** query types, **${t.aggs.size}** aggregations, **${t.filters.size}** Logstash filters, **${t.processors.size}** ingest processors, with the languages that go with them: Painless, Lucene syntax and grok. Approximate cases are reported as “to review”, untranslated ones as “to rework”; none goes unnoticed.`,
+    '',
+    `“Translated” does not mean “verified”. The differential bench (${c.cases.differential.toLocaleString('en-GB')} cases, described just below) replays **${v.queries.size}** of these query types and **${v.aggs.size}** of these aggregations on Elasticsearch and on ClickHouse, with the same result. The Logstash / Vector equivalence bench (${c.cases.pipelines.toLocaleString('en-GB')} cases) replays **${v.filters.size}** of these filters. The others are translated and covered by the snapshots of \`tests/snapshots\`, but not compared with the original engine:`,
+    '',
+    `- queries: ${list(u.queries)};`,
+    `- aggregations: ${list(u.aggs)};`,
+    `- Logstash filters: ${list(u.filters)};`,
+    '- ingest processors: Vector compiles the VRL of each one (`vector validate`) and the CI replays the pipeline tests of the Elastic integrations, but this bench does not count them.'
+  ];
+  return `${BEGIN}\n${lines.join('\n')}\n${END}`;
+}
+// Chaque page de couverture, et le bloc qu’elle doit porter
+const PAGES = [
+  [GUIDE, blocGuide],
+  [GUIDE_EN, blocGuideEn]
+];
 
 // La phrase de chaque README, et sa forme quels que soient les chiffres
 const PHRASES = [
@@ -191,10 +215,10 @@ const PHRASES = [
 
 // Le tableau « Couverture détaillée » doit lister exactement ce que le moteur traduit
 const ROWS = {
-  queries: ['Requêtes'],
-  aggs: ['Métriques', 'Regroupements', 'Pipelines d’agrégation'],
-  filters: ['Filtres Logstash'],
-  processors: ['Pipelines d’ingestion Elasticsearch']
+  queries: ['Requêtes', 'Queries'],
+  aggs: ['Métriques', 'Regroupements', 'Pipelines d’agrégation', 'Metrics', 'Groupings', 'Pipeline aggregations'],
+  filters: ['Filtres Logstash', 'Logstash filters'],
+  processors: ['Pipelines d’ingestion Elasticsearch', 'Elasticsearch ingest pipelines']
 };
 
 export function tableNames(guide) {
@@ -209,38 +233,39 @@ export function tableNames(guide) {
 
 // Les écarts entre ces deux textes et ce que le moteur et les bancs montrent ; vide si tout est à jour
 export function drift(c = couverture()) {
-  const guide = readFileSync(GUIDE, 'utf8');
   const problems = [];
   for (const [file, phrase] of PHRASES)
     if (!readFileSync(file, 'utf8').includes(phrase(c.translated)))
       problems.push(`${basename(file)} n’annonce pas « ${phrase(c.translated)} »`);
-  const b = guide.indexOf(BEGIN);
-  const e = guide.indexOf(END);
-  if (b < 0 || e < b) problems.push('docs/COUVERTURE.md n’a plus le bloc « couverture:début … couverture:fin »');
-  else if (guide.slice(b, e + END.length) !== blocGuide(c)) {
-    problems.push(
-      'le bloc de chiffres de docs/COUVERTURE.md n’est plus celui que le moteur et les bancs donnent : node scripts/couverture.mjs --ecrire'
-    );
-  }
-  const listed = tableNames(guide);
   const labels = {
     queries: 'requêtes',
     aggs: 'agrégations',
     filters: 'filtres Logstash',
     processors: 'processeurs d’ingestion'
   };
-  for (const k of Object.keys(ROWS)) {
-    const inTable = new Set(listed[k]);
-    const missing = minus(c.translated[k], inTable);
-    const extra = minus(inTable, c.translated[k]);
-    if (missing.length)
+  for (const [file, bloc] of PAGES) {
+    const page = `docs/${basename(file)}`;
+    const guide = readFileSync(file, 'utf8');
+    const b = guide.indexOf(BEGIN);
+    const e = guide.indexOf(END);
+    if (b < 0 || e < b) problems.push(`${page} n’a plus le bloc « couverture:début … couverture:fin »`);
+    else if (guide.slice(b, e + END.length) !== bloc(c)) {
       problems.push(
-        `le tableau de docs/COUVERTURE.md omet ces ${labels[k]} que le moteur traduit : ${missing.join(', ')}`
+        `le bloc de chiffres de ${page} n’est plus celui que le moteur et les bancs donnent : node scripts/couverture.mjs --ecrire`
       );
-    if (extra.length)
-      problems.push(
-        `le tableau de docs/COUVERTURE.md liste ces ${labels[k]} que le moteur ne traduit pas : ${extra.join(', ')}`
-      );
+    }
+    const listed = tableNames(guide);
+    for (const k of Object.keys(ROWS)) {
+      const inTable = new Set(listed[k]);
+      const missing = minus(c.translated[k], inTable);
+      const extra = minus(inTable, c.translated[k]);
+      if (missing.length)
+        problems.push(`le tableau de ${page} omet ces ${labels[k]} que le moteur traduit : ${missing.join(', ')}`);
+      if (extra.length)
+        problems.push(
+          `le tableau de ${page} liste ces ${labels[k]} que le moteur ne traduit pas : ${extra.join(', ')}`
+        );
+    }
   }
   return problems;
 }
@@ -251,24 +276,28 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const mode = process.argv[2];
   const c = couverture();
   if (mode === '--ecrire') {
-    const guide = readFileSync(GUIDE, 'utf8');
-    const b = guide.indexOf(BEGIN);
-    const e = guide.indexOf(END);
-    if (b < 0 || e < b || PHRASES.some(([file, , re]) => !re.test(readFileSync(file, 'utf8')))) {
+    const texts = PAGES.map(([file]) => readFileSync(file, 'utf8'));
+    const bad = t => t.indexOf(BEGIN) < 0 || t.indexOf(END) < t.indexOf(BEGIN);
+    if (texts.some(bad) || PHRASES.some(([file, , re]) => !re.test(readFileSync(file, 'utf8')))) {
       console.error(
-        'le bloc « couverture:début … couverture:fin » de docs/COUVERTURE.md, ou la phrase d’un README, est introuvable'
+        'le bloc « couverture:début … couverture:fin » d’une page de couverture, ou la phrase d’un README, est introuvable'
       );
       process.exit(1);
     }
-    writeFileSync(GUIDE, guide.slice(0, b) + blocGuide(c) + guide.slice(e + END.length));
+    PAGES.forEach(([file, bloc], i) => {
+      const t = texts[i];
+      writeFileSync(file, t.slice(0, t.indexOf(BEGIN)) + bloc(c) + t.slice(t.indexOf(END) + END.length));
+    });
     for (const [file, phrase, re] of PHRASES)
       writeFileSync(file, readFileSync(file, 'utf8').replace(re, phrase(c.translated)));
-    console.log('docs/COUVERTURE.md, README.md et README.en.md : chiffres réécrits');
+    console.log('docs/COUVERTURE.md, docs/COUVERTURE.en.md, README.md et README.en.md : chiffres réécrits');
   } else if (mode === '--verifier') {
     const problems = drift(c);
     for (const p of problems) console.error(`✗ ${p}`);
     if (problems.length) process.exit(1);
-    console.log('✓ le README et docs/COUVERTURE.md disent ce que le moteur traduit et ce que les bancs vérifient');
+    console.log(
+      '✓ les README et les pages de couverture disent ce que le moteur traduit et ce que les bancs vérifient'
+    );
   } else {
     const t = c.translated;
     const v = c.verified;

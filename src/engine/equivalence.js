@@ -1,5 +1,9 @@
 /* Passerelle — moteur : équivalence de deux moteurs (Elasticsearch / ClickHouse, Logstash / Vector) */
 import { csvCell, isObj, tableConfig, VERDICTS } from './base.js';
+import { fr, french, lang, lazy, tr } from '../i18n/index.js';
+
+// Le message par lequel le SQL d’un élément non traduit s’arrête, dans les deux langues (throwIf)
+const THROWN = /Passerelle ?: .* (?:à traduire|to translate)/;
 
 /*
  * Le comparateur du banc différentiel (tests/differential, tests/pipelines) et celui de « passerelle verify »,
@@ -194,23 +198,23 @@ export function eqCompareRowsDetailed(esRows, chRows, tol, unordered) {
     JSON.stringify(esKeys.filter(k => common.has(k))) === JSON.stringify(chKeys.filter(k => common.has(k)));
   const out = [];
   const both = text => out.push({ text, safe: text });
-  if (esRows.length !== chRows.length) both(`ES ${esRows.length} lignes / CH ${chRows.length}`);
+  if (esRows.length !== chRows.length) both(fr`ES ${esRows.length} lignes / CH ${chRows.length}`);
   if (missing.length)
     out.push({
-      text: `${missing.length} absentes côté CH, ex. ${missing.slice(0, 3).join(' ')}`,
-      safe: `${missing.length} absentes côté CH`
+      text: fr`${missing.length} absentes côté CH, ex. ${missing.slice(0, 3).join(' ')}`,
+      safe: fr`${missing.length} absentes côté CH`
     });
   if (extra.length)
     out.push({
-      text: `${extra.length} en trop côté CH, ex. ${extra.slice(0, 3).join(' ')}`,
-      safe: `${extra.length} en trop côté CH`
+      text: fr`${extra.length} en trop côté CH, ex. ${extra.slice(0, 3).join(' ')}`,
+      safe: fr`${extra.length} en trop côté CH`
     });
   if (diffs.length)
     out.push({
-      text: `${diffs.length} valeurs ≠, ex. ${diffs.slice(0, 2).join(' ; ')}`,
-      safe: `${diffs.length} valeurs ≠`
+      text: fr`${diffs.length} valeurs ≠, ex. ${diffs.slice(0, 2).join(fr` ; `)}`,
+      safe: fr`${diffs.length} valeurs ≠`
     });
-  if (!sameOrder && !unordered) both('ordre différent');
+  if (!sameOrder && !unordered) both(fr`ordre différent`);
   return out;
 }
 export const eqCompareRows = (esRows, chRows, tol, unordered) =>
@@ -222,8 +226,8 @@ export function eqCompareIdsDetailed(label, esIds, chIds, safeLabel) {
   const sameSet = esIds.length === chIds.length && [...esIds].sort().join() === [...chIds].sort().join();
   return [
     {
-      text: `[${label}] ${sameSet ? 'mêmes documents, ordre différent' : 'documents différents'} : ES ${esIds.slice(0, 6).join(',')}… / CH ${chIds.slice(0, 6).join(',')}…`,
-      safe: `[${safeLabel === undefined ? label : safeLabel}] ${sameSet ? 'mêmes documents, ordre différent' : `documents différents (ES ${esIds.length}, CH ${chIds.length})`}`
+      text: fr`[${label}] ${sameSet ? fr`mêmes documents, ordre différent` : fr`documents différents`} : ES ${esIds.slice(0, 6).join(',')}… / CH ${chIds.slice(0, 6).join(',')}…`,
+      safe: `[${safeLabel === undefined ? label : safeLabel}] ${sameSet ? fr`mêmes documents, ordre différent` : fr`documents différents (ES ${esIds.length}, CH ${chIds.length})`}`
     }
   ];
 }
@@ -232,7 +236,7 @@ export const eqCompareIds = (label, esIds, chIds) => eqCompareIdsDetailed(label,
 export const eqEsError = r => {
   const e = (r.body && r.body.error) || {};
   const cause = (e.root_cause && e.root_cause[0]) || e;
-  return `HTTP ${r.status} ${cause.type || ''} : ${String(cause.reason || '').slice(0, 160)}`;
+  return fr`HTTP ${r.status} ${cause.type || ''} : ${String(cause.reason || '').slice(0, 160)}`;
 };
 
 /*
@@ -249,21 +253,22 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
   let compared = 0;
   const add = list => diffs.push(...list);
   for (const s of t.statements) {
+    const title = french(s.title);
     const q = await io.sql(s.sql);
     // Instruction-trou d’AI help (agrégation ou pipeline non traduits, « … : à reprendre (h2) ») : elle s’arrête par
     // construction sur le message de Passerelle. Ce n’est pas une erreur de ClickHouse, et rien n’est à comparer.
-    if (q.error && /: à reprendre \(h\d+\)$/.test(s.title) && /Passerelle : .* à traduire/.test(q.error)) continue;
+    if (q.error && /: à reprendre \(h\d+\)$/.test(title) && THROWN.test(q.error)) continue;
     if (q.error) {
       failed = true;
       diffs.push({
-        text: `[${s.title}] ClickHouse : ${q.error}`,
-        safe: `[${s.title}] ClickHouse : erreur`,
+        text: fr`[${s.title}] ClickHouse : ${q.error}`,
+        safe: fr`[${s.title}] ClickHouse : erreur`,
         error: q.error
       });
       continue;
     }
     let m;
-    if ((m = /^Agrégation (.+)$/.exec(s.title))) {
+    if ((m = /^Agrégation (.+)$/.exec(title))) {
       const esRows = eqBucketRows(esBody.aggregations, defs, m[1].split(' › '));
       const d = eqCompareRowsDetailed(esRows, q.rows, tol, esRows.keyed);
       compared++;
@@ -289,11 +294,11 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
       compared++;
       for (const k of new Set([...esGroups.keys(), ...chGroups.keys()]))
         add(eqCompareIdsDetailed(`${m[1]} ${k}`, esGroups.get(k) || [], chGroups.get(k) || [], m[1]));
-    } else if (s.title === 'Mesures globales') {
+    } else if (title === 'Mesures globales') {
       const d = eqCompareRowsDetailed([{ keys: {}, m: eqLeafMetrics(esBody.aggregations, defs) }], q.rows, tol);
       compared++;
-      add(d.map(x => ({ text: `[mesures] ${x.text}`, safe: `[mesures] ${x.safe}` })));
-    } else if ((m = /^Pipeline (.+)$/.exec(s.title))) {
+      add(d.map(x => ({ text: fr`[mesures] ${x.text}`, safe: fr`[mesures] ${x.safe}` })));
+    } else if ((m = /^Pipeline (.+)$/.exec(title))) {
       const d = eqCompareRowsDetailed(
         [{ keys: {}, m: eqMetricColumns(m[1], esBody.aggregations[m[1]], null) || {} }],
         q.rows,
@@ -304,7 +309,7 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
     } else if (s.title === 'Documents' && q.rows.length && q.rows.every(x => x._id === undefined)) {
       // Sans l’identifiant des documents (colonnes choisies par _source, table sans _id), rien ne les apparie ici ;
       // verify dashboards les compare par leurs colonnes
-      skipped.push('Documents (sans _id)');
+      skipped.push(fr`Documents (sans _id)`);
     } else if (s.title === 'Documents') {
       compared++;
       add(
@@ -314,12 +319,12 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
           q.rows.map(x => x._id)
         )
       );
-    } else if (/^Total|^Comptage/.test(s.title)) {
+    } else if (/^Total|^Comptage/.test(title)) {
       const row = q.rows[0] || {};
       const n = row.total !== undefined ? row.total : row.count;
       compared++;
       if (esBody.hits.total.value !== n)
-        diffs.push({ text: `[total] ES ${esBody.hits.total.value} / CH ${n}`, safe: '[total] comptes différents' });
+        diffs.push({ text: `[total] ES ${esBody.hits.total.value} / CH ${n}`, safe: fr`[total] comptes différents` });
     } else skipped.push(s.title);
   }
   return { failed, diffs, skipped, compared };
@@ -378,7 +383,11 @@ export async function eqRunComposite(c, io) {
     after = a.after_key;
   }
   if (!complete)
-    return { verdict: 'INC', detail: `plus de ${MAX_PAGES} pages côté Elasticsearch : comparaison interrompue`, docs };
+    return {
+      verdict: 'INC',
+      detail: fr`plus de ${MAX_PAGES} pages côté Elasticsearch : comparaison interrompue`,
+      docs
+    };
 
   const chRows = [];
   let t = null;
@@ -399,8 +408,8 @@ export async function eqRunComposite(c, io) {
     if (p > 0 && key === firstKey)
       return {
         verdict: '≠',
-        detail: `pagination bouclée : la page ${p + 1} recommence à la première clé ${key}`,
-        safe: 'pagination bouclée côté ClickHouse',
+        detail: fr`pagination bouclée : la page ${p + 1} recommence à la première clé ${key}`,
+        safe: fr`pagination bouclée côté ClickHouse`,
         t,
         docs
       };
@@ -415,9 +424,14 @@ export async function eqRunComposite(c, io) {
     }
   }
   if (!chComplete)
-    return { verdict: 'INC', detail: `plus de ${MAX_PAGES} pages côté ClickHouse : comparaison interrompue`, t, docs };
+    return {
+      verdict: 'INC',
+      detail: fr`plus de ${MAX_PAGES} pages côté ClickHouse : comparaison interrompue`,
+      t,
+      docs
+    };
   const diffs = eqCompareRowsDetailed(esRows, chRows, c.tol, stream);
-  const tail = ` (${esRows.length} groupes ES, ${pages} pages CH)`;
+  const tail = fr` (${esRows.length} groupes ES, ${pages} pages CH)`;
   return {
     verdict: diffs.length ? '≠' : '=',
     detail: `${diffs.map(d => d.text).join(' | ')}${tail}`,
@@ -437,36 +451,36 @@ export async function eqRunCase(c, io) {
   if (c.composite) return eqRunComposite(c, io);
   const t = io.translate(c.dsl);
   // Sans appel à Elasticsearch quand la traduction échoue : sur un cluster de production, une requête inutile pèse
-  if (c.noProbe && t.error) return { verdict: 'TR✗', detail: `traducteur : ${t.error}`, t };
+  if (c.noProbe && t.error) return { verdict: 'TR✗', detail: fr`traducteur : ${t.error}`, t };
   if (c.skipTodo && !t.error && t.stats && t.stats.ko)
     return {
       verdict: 'RP',
-      detail: 'traduction à reprendre : le SQL s’arrête sur une construction sans équivalent',
+      detail: fr`traduction à reprendre : le SQL s’arrête sur une construction sans équivalent`,
       t
     };
   // Listes nommées : la table et ses lignes sont créées avant la requête, comme le fera l’utilisateur
   for (const list of t.lists || []) {
     const err = io.setup ? await io.setup(list) : null;
-    if (err) return { verdict: 'CH✗', detail: `liste ${list.name} : ${err}`, t };
+    if (err) return { verdict: 'CH✗', detail: fr`liste ${list.name} : ${err}`, t };
   }
   const r = c.pit ? await io.searchPit(c.dsl) : await io.search(c.dsl);
   if (t.error)
     return {
       verdict: r.status === 200 ? 'TR✗' : '=',
-      detail: `traducteur : ${t.error}${r.status === 200 ? '' : ` ; Elasticsearch refuse aussi (${eqEsError(r)})`}`
+      detail: fr`traducteur : ${t.error}${r.status === 200 ? '' : fr` ; Elasticsearch refuse aussi (${eqEsError(r)})`}`
     };
   if (r.status !== 200) {
     // Elasticsearch refuse la requête : la traduction doit le signaler (« à reprendre »), pas produire un SQL silencieux
     return t.stats.ko
-      ? { verdict: '=', detail: `refusée des deux côtés : ${eqEsError(r)}`, t }
-      : { verdict: 'ES✗', detail: `${eqEsError(r)} — la traduction produit pourtant du SQL sans rien signaler`, t };
+      ? { verdict: '=', detail: fr`refusée des deux côtés : ${eqEsError(r)}`, t }
+      : { verdict: 'ES✗', detail: fr`${eqEsError(r)} — la traduction produit pourtant du SQL sans rien signaler`, t };
   }
   const docs = r.body.hits && r.body.hits.total ? r.body.hits.total.value : null;
   // Une réponse partielle ne prouve rien : des shards manquent d’un côté seulement
   if (r.body.timed_out || (r.body._shards && r.body._shards.failed))
     return {
       verdict: 'ES✗',
-      detail: `réponse partielle d’Elasticsearch (${r.body.timed_out ? 'délai dépassé' : `${r.body._shards.failed} shard(s) en échec`})`,
+      detail: fr`réponse partielle d’Elasticsearch (${r.body.timed_out ? fr`délai dépassé` : fr`${r.body._shards.failed} shard(s) en échec`})`,
       t,
       docs
     };
@@ -475,12 +489,12 @@ export async function eqRunCase(c, io) {
     // sur le message de Passerelle, au lieu de renvoyer un résultat.
     const errors = [];
     for (const s of t.statements) errors.push((await io.sql(s.sql)).error || '');
-    const stopped = t.stats.ko > 0 && errors.some(e => /Passerelle : .* à traduire/.test(e));
+    const stopped = t.stats.ko > 0 && errors.some(e => THROWN.test(e));
     return {
       verdict: stopped ? '=' : '≠',
       detail: stopped
-        ? 'déclarée à reprendre, le SQL s’arrête'
-        : `attendu : à reprendre et SQL arrêté ; obtenu ko=${t.stats.ko}, ${errors.join(' | ') || 'exécution sans erreur'}`,
+        ? fr`déclarée à reprendre, le SQL s’arrête`
+        : fr`attendu : à reprendre et SQL arrêté ; obtenu ko=${t.stats.ko}, ${errors.join(' | ') || fr`exécution sans erreur`}`,
       t,
       docs
     };
@@ -587,26 +601,26 @@ export function eqWindow(opts, now) {
     const from = Date.parse(opts.from);
     const to = Date.parse(opts.to || new Date(now).toISOString());
     if (!Number.isFinite(from) || !Number.isFinite(to))
-      return { error: 'la fenêtre attend des dates ISO 8601 (2026-10-28T10:00:00Z)' };
-    if (from >= to) return { error: 'le début de la fenêtre doit précéder sa fin' };
+      return { error: fr`la fenêtre attend des dates ISO 8601 (2026-10-28T10:00:00Z)` };
+    if (from >= to) return { error: fr`le début de la fenêtre doit précéder sa fin` };
     return { from, to, explicit: true };
   }
   const length = eqDuration(opts.length || '1h');
   const lag = eqDuration(opts.lag || '10m');
   if (length === null || lag === null || length <= 0)
-    return { error: 'la longueur et le retard de la fenêtre s’écrivent 90s, 15m, 2h ou 7d' };
+    return { error: fr`la longueur et le retard de la fenêtre s’écrivent 90s, 15m, 2h ou 7d` };
   const to = Math.floor((now - lag) / minute) * minute;
   return { from: to - length, to, explicit: false };
 }
 
 /* ---------- États et rapport ---------- */
-export const EQ_STATES = {
-  identical: 'identique',
-  different: 'différent',
-  inconclusive: 'non concluant',
-  not_compared: 'non comparé',
-  error: 'en erreur'
-};
+export const EQ_STATES = lazy(() => ({
+  identical: fr`identique`,
+  different: fr`différent`,
+  inconclusive: fr`non concluant`,
+  not_compared: fr`non comparé`,
+  error: fr`en erreur`
+}));
 const EQ_STATE_ORDER = ['different', 'error', 'inconclusive', 'not_compared', 'identical'];
 
 // État d’une requête d’après le résultat d’eqRunCase
@@ -617,17 +631,17 @@ export function eqStateOf(res) {
       if (res.docs === 0)
         return {
           state: 'inconclusive',
-          reason: 'aucun document dans la fenêtre : deux résultats vides sont égaux sans rien prouver'
+          reason: fr`aucun document dans la fenêtre : deux résultats vides sont égaux sans rien prouver`
         };
       if (res.skipped && res.skipped.length)
-        return { state: 'inconclusive', reason: `instruction non comparée : ${res.skipped.join(', ')}` };
+        return { state: 'inconclusive', reason: fr`instruction non comparée : ${res.skipped.join(', ')}` };
       return { state: 'identical', reason: '' };
     case '≠':
       return {
         state: 'different',
         reason:
           res.estimate > 0
-            ? `Elasticsearch annonce une marge d’erreur sur ses terms (doc_count_error_upper_bound jusqu’à ${res.estimate}) : un écart peut venir de cette estimation par shard, pas de la traduction. Relancez avec un shard_size plus grand pour le savoir.`
+            ? fr`Elasticsearch annonce une marge d’erreur sur ses terms (doc_count_error_upper_bound jusqu’à ${res.estimate}) : un écart peut venir de cette estimation par shard, pas de la traduction. Relancez avec un shard_size plus grand pour le savoir.`
             : ''
       };
     case 'RP':
@@ -635,11 +649,11 @@ export function eqStateOf(res) {
     case 'INC':
       return { state: 'inconclusive', reason: res.detail };
     case 'TR✗':
-      return { state: 'error', reason: `traduction : ${res.detail}` };
+      return { state: 'error', reason: fr`traduction : ${res.detail}` };
     case 'ES✗':
-      return { state: 'error', reason: `Elasticsearch : ${res.detail}` };
+      return { state: 'error', reason: fr`Elasticsearch : ${res.detail}` };
     default:
-      return { state: 'error', reason: `ClickHouse : ${res.detail}` };
+      return { state: 'error', reason: fr`ClickHouse : ${res.detail}` };
   }
 }
 
@@ -655,13 +669,13 @@ export function eqSummarize(items) {
 // Verdict d’ensemble : ce que dit le rapport en une phrase
 export function eqSentence(sum, what) {
   const s = sum.byState;
-  if (!sum.total) return `Aucun ${what} comparé.`;
-  const parts = [`${s.identical} identique${s.identical > 1 ? 's' : ''}`];
-  if (s.different) parts.push(`${s.different} différent${s.different > 1 ? 's' : ''}`);
-  if (s.error) parts.push(`${s.error} en erreur`);
-  if (s.inconclusive) parts.push(`${s.inconclusive} non concluant${s.inconclusive > 1 ? 's' : ''}`);
-  if (s.not_compared) parts.push(`${s.not_compared} non comparé${s.not_compared > 1 ? 's' : ''}`);
-  return `${sum.total} ${what}${sum.total > 1 ? 's' : ''} : ${parts.join(', ')}.`;
+  if (!sum.total) return fr`Aucun ${what} comparé.`;
+  const parts = [fr`${s.identical} identique${s.identical > 1 ? 's' : ''}`];
+  if (s.different) parts.push(fr`${s.different} différent${s.different > 1 ? 's' : ''}`);
+  if (s.error) parts.push(fr`${s.error} en erreur`);
+  if (s.inconclusive) parts.push(fr`${s.inconclusive} non concluant${s.inconclusive > 1 ? 's' : ''}`);
+  if (s.not_compared) parts.push(fr`${s.not_compared} non comparé${s.not_compared > 1 ? 's' : ''}`);
+  return fr`${sum.total} ${what}${sum.total > 1 ? 's' : ''} : ${parts.join(', ')}.`;
 }
 
 export const eqMd = s =>
@@ -687,30 +701,30 @@ function eqSorted(items) {
 }
 export function eqReportMarkdown(rep) {
   const L = [];
-  const what = rep.kind === 'pipelines' ? 'pipeline' : 'requête';
-  L.push(`# Rapport d’équivalence — ${rep.kind === 'pipelines' ? 'pipelines' : 'requêtes'}`, '');
-  L.push(`**Daté du ${eqFrDate(rep.generated_at)}** · Passerelle ${rep.passerelle}`, '');
+  const what = rep.kind === 'pipelines' ? 'pipeline' : fr`requête`;
+  L.push(fr`# Rapport d’équivalence — ${rep.kind === 'pipelines' ? 'pipelines' : fr`requêtes`}`, '');
+  L.push(fr`**Daté du ${eqFrDate(rep.generated_at)}** · Passerelle ${rep.passerelle}`, '');
   L.push(`> ${eqSentence(rep.summary, what)}`, '');
-  L.push('## Conditions de la comparaison', '');
+  L.push(fr`## Conditions de la comparaison`, '');
   const cond = rep.conditions;
   if (cond.window)
     L.push(
-      `- Fenêtre de temps : du ${eqFrDate(new Date(cond.window.from).toISOString())} au ${eqFrDate(new Date(cond.window.to).toISOString())} (fin exclue), champ \`${eqMd(cond.window.field)}\`${cond.window.explicit ? '' : `, ${eqMd(cond.window.length)} se terminant ${eqMd(cond.window.lag)} avant le lancement`}.`
+      fr`- Fenêtre de temps : du ${eqFrDate(new Date(cond.window.from).toISOString())} au ${eqFrDate(new Date(cond.window.to).toISOString())} (fin exclue), champ \`${eqMd(cond.window.field)}\`${cond.window.explicit ? '' : fr`, ${eqMd(cond.window.length)} se terminant ${eqMd(cond.window.lag)} avant le lancement`}.`
     );
-  for (const [name, v] of Object.entries(cond.engines || {})) L.push(`- ${name} : ${eqMd(v)}`);
-  if (cond.sample) L.push(`- Échantillon : ${eqMd(cond.sample)}`);
+  for (const [name, v] of Object.entries(cond.engines || {})) L.push(fr`- ${tr(name)} : ${eqMd(v)}`);
+  if (cond.sample) L.push(fr`- Échantillon : ${eqMd(cond.sample)}`);
   for (const line of cond.notes || []) L.push(`- ${eqMd(line)}`);
   L.push('');
   const s = rep.summary;
-  L.push('## Bilan', '', '| État | Nombre |', '|---|---:|');
+  L.push(fr`## Bilan`, '', fr`| État | Nombre |`, '|---|---:|');
   for (const k of EQ_STATE_ORDER) L.push(`| ${EQ_STATES[k]} | ${s.byState[k]} |`);
   L.push('');
-  L.push(`## Détail par ${what}`, '');
+  L.push(fr`## Détail par ${what}`, '');
   const pipelines = rep.kind === 'pipelines';
   L.push(
     pipelines
-      ? '| Pipeline | Traduction | État | Événements | Durée |'
-      : '| Requête | Traduction | État | Documents | Durée |',
+      ? fr`| Pipeline | Traduction | État | Événements | Durée |`
+      : fr`| Requête | Traduction | État | Documents | Durée |`,
     '|---|---|---|---:|---:|'
   );
   for (const it of eqSorted(rep.items))
@@ -720,10 +734,10 @@ export function eqReportMarkdown(rep) {
   L.push('');
   const detailed = eqSorted(rep.items).filter(it => it.state !== 'identical');
   if (detailed.length) {
-    L.push('## À lire', '');
+    L.push(fr`## À lire`, '');
     for (const it of detailed) {
       L.push(`### ${eqMd(it.title)} — ${EQ_STATES[it.state]}`, '');
-      if (it.source) L.push(`Source : \`${eqMd(it.source)}\``, '');
+      if (it.source) L.push(fr`Source : \`${eqMd(it.source)}\``, '');
       if (it.reason) L.push(it.reason, '');
       for (const d of it.diffs || []) L.push(`- ${d}`);
       if ((it.diffs || []).length) L.push('');
@@ -733,8 +747,8 @@ export function eqReportMarkdown(rep) {
     '---',
     '',
     rep.values_hidden
-      ? 'Les valeurs des données (clés de groupe, identifiants, champs) sont masquées : le rapport ne contient que des comptes.'
-      : 'Ce rapport peut citer des valeurs des données comparées (clés de groupe, identifiants, champs). Relancez avec --no-values avant de le partager hors de l’organisation.'
+      ? fr`Les valeurs des données (clés de groupe, identifiants, champs) sont masquées : le rapport ne contient que des comptes.`
+      : fr`Ce rapport peut citer des valeurs des données comparées (clés de groupe, identifiants, champs). Relancez avec --no-values avant de le partager hors de l’organisation.`
   );
   return L.join('\n') + '\n';
 }
@@ -762,11 +776,12 @@ export function eqReportCSV(rep) {
 export function eqReportHTML(rep) {
   const h = eqHtml;
   const s = rep.summary;
-  const what = rep.kind === 'pipelines' ? 'pipeline' : 'requête';
+  const what = rep.kind === 'pipelines' ? 'pipeline' : fr`requête`;
   const badge = st => `<span class="v v-${st}">${h(EQ_STATES[st])}</span>`;
   const bar = EQ_STATE_ORDER.filter(k => s.byState[k])
     .map(
-      k => `<span class="seg v-${k}" style="flex:${s.byState[k]}" title="${h(EQ_STATES[k])} : ${s.byState[k]}"></span>`
+      k =>
+        `<span class="seg v-${k}" style="flex:${s.byState[k]}" title="${fr`${h(EQ_STATES[k])} : ${s.byState[k]}`}"></span>`
     )
     .join('');
   const rows = eqSorted(rep.items)
@@ -786,14 +801,14 @@ export function eqReportHTML(rep) {
   const lines = [];
   if (cond.window)
     lines.push(
-      `Fenêtre de temps : du ${eqFrDate(new Date(cond.window.from).toISOString())} au ${eqFrDate(new Date(cond.window.to).toISOString())} (fin exclue), champ <code>${h(cond.window.field)}</code>`
+      fr`Fenêtre de temps : du ${eqFrDate(new Date(cond.window.from).toISOString())} au ${eqFrDate(new Date(cond.window.to).toISOString())} (fin exclue), champ <code>${h(cond.window.field)}</code>`
     );
-  for (const [name, v] of Object.entries(cond.engines || {})) lines.push(`${h(name)} : ${h(v)}`);
-  if (cond.sample) lines.push(`Échantillon : ${h(cond.sample)}`);
+  for (const [name, v] of Object.entries(cond.engines || {})) lines.push(fr`${h(tr(name))} : ${h(v)}`);
+  if (cond.sample) lines.push(fr`Échantillon : ${h(cond.sample)}`);
   for (const l of cond.notes || []) lines.push(h(l));
   return `<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rapport d’équivalence</title>
+<html lang="${lang()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${fr`Rapport d’équivalence`}</title>
 <style>
 :root{--bg:#fbfbf9;--fg:#1d1d1b;--muted:#6b6b66;--line:#e3e2dc;--card:#fff;--ok:#2f7d4f;--warn:#b7791f;--bad:#c0392b;--none:#7a7a7a;--code:#f3f2ee}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#161615;--fg:#ecebe6;--muted:#a3a29b;--line:#34332f;--card:#1f1f1d;--ok:#5fbf86;--warn:#e0a84a;--bad:#ec7063;--none:#a0a0a0;--code:#262624}}
@@ -808,15 +823,15 @@ th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;verti
 .obj{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:12px 0}.obj ul{margin:6px 0 0;padding-left:20px}
 code{background:var(--code);border-radius:4px;padding:0 4px;font-size:13px}
 </style></head><body><main>
-<h1>Rapport d’équivalence — ${rep.kind === 'pipelines' ? 'pipelines' : 'requêtes'}</h1>
-<p class="muted">Daté du ${h(eqFrDate(rep.generated_at))} · Passerelle ${h(rep.passerelle)}</p>
+<h1>${fr`Rapport d’équivalence — ${rep.kind === 'pipelines' ? 'pipelines' : fr`requêtes`}`}</h1>
+<p class="muted">${fr`Daté du ${h(eqFrDate(rep.generated_at))} · Passerelle ${h(rep.passerelle)}`}</p>
 <p><b>${h(eqSentence(s, what))}</b></p>
 <div class="bar">${bar}</div>
-<h2>Conditions de la comparaison</h2><ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul>
-<h2>Détail par ${what}</h2>
-<div class="tw"><table><thead><tr><th>${rep.kind === 'pipelines' ? 'Pipeline' : 'Requête'}</th><th>Traduction</th><th>État</th><th class="n">${rep.kind === 'pipelines' ? 'Événements' : 'Documents'}</th><th class="n">Durée</th></tr></thead><tbody>${rows}</tbody></table></div>
-${details ? `<h2>À lire</h2>${details}` : ''}
-<p class="muted">${rep.values_hidden ? 'Les valeurs des données sont masquées : le rapport ne contient que des comptes.' : 'Ce rapport peut citer des valeurs des données comparées. Relancez avec --no-values avant de le partager hors de l’organisation.'}</p>
+<h2>${fr`Conditions de la comparaison`}</h2><ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul>
+<h2>${fr`Détail par ${what}`}</h2>
+<div class="tw"><table><thead><tr><th>${rep.kind === 'pipelines' ? fr`Pipeline` : fr`Requête`}</th><th>${fr`Traduction`}</th><th>${fr`État`}</th><th class="n">${rep.kind === 'pipelines' ? fr`Événements` : 'Documents'}</th><th class="n">${fr`Durée`}</th></tr></thead><tbody>${rows}</tbody></table></div>
+${details ? `<h2>${fr`À lire`}</h2>${details}` : ''}
+<p class="muted">${rep.values_hidden ? fr`Les valeurs des données sont masquées : le rapport ne contient que des comptes.` : fr`Ce rapport peut citer des valeurs des données comparées. Relancez avec --no-values avant de le partager hors de l’organisation.`}</p>
 </main></body></html>
 `;
 }

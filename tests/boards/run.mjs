@@ -12,6 +12,7 @@
  * Deux contre-épreuves gardent le banc honnête : une traduction faussée exprès, et des documents en moins d’un côté,
  * doivent toutes deux donner « écart ».
  */
+import '../francais.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

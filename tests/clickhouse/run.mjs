@@ -17,6 +17,7 @@
  *
  * Code de sortie : 0 si tout s’exécute et chaque valeur contrôlée est juste, 1 sinon.
  */
+import '../francais.mjs';
 import { readFileSync, readdirSync, mkdirSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';

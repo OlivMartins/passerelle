@@ -1,5 +1,6 @@
 /* Passerelle — moteur : KQL, le langage de requête de Kibana, vers le DSL d’Elasticsearch */
 import { escRe } from './base.js';
+import { fr } from '../i18n/index.js';
 
 /*
  * Kibana traduit lui-même KQL en DSL avant d’interroger Elasticsearch (kbn-es-query). La traduction ci-dessous suit
@@ -25,7 +26,7 @@ export function kqlParse(input) {
   let depth = 0;
   const sp = c => c === ' ' || c === '\t' || c === '\r' || c === '\n' || c === ' ';
   const fail = msg => {
-    throw new Error(`KQL : ${msg} (position ${i + 1})`);
+    throw new Error(fr`KQL : ${msg} (position ${i + 1})`);
   };
   const spaces = () => {
     const st = i;
@@ -38,7 +39,7 @@ export function kqlParse(input) {
     (sp(s[j]) && ((word('or', j + 1) && sp(s[j + 3])) || (word('and', j + 1) && sp(s[j + 4])))) ||
     (word('not', j) && sp(s[j + 3]));
   const nested = fn => {
-    if (++depth > KQL_MAX_DEPTH) fail(`requête imbriquée sur plus de ${KQL_MAX_DEPTH} niveaux`);
+    if (++depth > KQL_MAX_DEPTH) fail(fr`requête imbriquée sur plus de ${KQL_MAX_DEPTH} niveaux`);
     try {
       return fn();
     } finally {
@@ -90,7 +91,7 @@ export function kqlParse(input) {
       }
       v += s[i++];
     }
-    if (i >= s.length) fail('guillemet non fermé');
+    if (i >= s.length) fail(fr`guillemet non fermé`);
     i++;
     return { value: v, quoted: true };
   }
@@ -164,7 +165,7 @@ export function kqlParse(input) {
       spaces();
       const q = nested(orQuery);
       spaces();
-      if (s[i] !== ')') fail('« ) » attendue');
+      if (s[i] !== ')') fail(fr`« ) » attendue`);
       i++;
       return q;
     }
@@ -183,7 +184,7 @@ export function kqlParse(input) {
           spaces();
           const q = nested(orQuery);
           spaces();
-          if (s[i] !== '}') fail('« } » attendue');
+          if (s[i] !== '}') fail(fr`« } » attendue`);
           i++;
           return { type: 'nested', path: f.value, query: q };
         }
@@ -202,7 +203,7 @@ export function kqlParse(input) {
         i += m[1].length;
         spaces();
         const v = literal();
-        if (!v) fail('valeur attendue après l’opérateur de comparaison');
+        if (!v) fail(fr`valeur attendue après l’opérateur de comparaison`);
         return { type: 'range', field: f, op: { '<=': 'lte', '>=': 'gte', '<': 'lt', '>': 'gt' }[m[1]], value: v };
       }
       if (s[i] === ':') {
@@ -214,7 +215,7 @@ export function kqlParse(input) {
     }
     i = st;
     const v = literal();
-    if (!v) fail(s[i] === undefined ? 'requête incomplète' : `caractère inattendu « ${s[i]} »`);
+    if (!v) fail(s[i] === undefined ? fr`requête incomplète` : fr`caractère inattendu « ${s[i]} »`);
     return { type: 'is', field: null, value: v };
   }
   // Valeurs d’un champ : une valeur, ou une liste entre parenthèses reliée par or, and, not
@@ -224,12 +225,12 @@ export function kqlParse(input) {
       spaces();
       const p = nested(orList);
       spaces();
-      if (s[i] !== ')') fail('« ) » attendue');
+      if (s[i] !== ')') fail(fr`« ) » attendue`);
       i++;
       return p;
     }
     const v = literal();
-    if (!v) fail('valeur attendue');
+    if (!v) fail(fr`valeur attendue`);
     return f => ({ type: 'is', field: f, value: v });
   }
   function orList() {
@@ -254,7 +255,7 @@ export function kqlParse(input) {
   if (i >= s.length) return { type: 'all' };
   const q = orQuery();
   spaces();
-  if (i < s.length) fail(`fin de requête attendue, trouvé « ${s.slice(i, i + 12)} »`);
+  if (i < s.length) fail(fr`fin de requête attendue, trouvé « ${s.slice(i, i + 12)} »`);
   return q;
 }
 // Valeur à joker écrite pour query_string : les caractères réservés sont échappés, le joker reste *
@@ -290,9 +291,8 @@ export function kqlToDSL(node, opts) {
     if (known.length) return known;
     issues.push({
       kind: 'todo',
-      label: `champ à motif « ${name.split(KQL_WILD).join('*')} »`,
-      detail:
-        'Kibana remplace un nom de champ à motif par les champs de la vue de données qui y correspondent. La liste des champs n’est pas dans l’export : écrivez les champs voulus.'
+      label: fr`champ à motif « ${name.split(KQL_WILD).join('*')} »`,
+      detail: fr`Kibana remplace un nom de champ à motif par les champs de la vue de données qui y correspondent. La liste des champs n’est pas dans l’export : écrivez les champs voulus.`
     });
     return [];
   };
@@ -339,9 +339,8 @@ export function kqlToDSL(node, opts) {
           if (v.wildcard) return { query_string: { query: kqlQueryString(v.value) } };
           issues.push({
             kind: 'review',
-            label: 'recherche sans nom de champ',
-            detail:
-              'Kibana cherche une valeur sans champ dans tous les champs (index.query.default_field, * par défaut) ; la traduction la cherche dans les champs texte de la configuration (text_fields).'
+            label: fr`recherche sans nom de champ`,
+            detail: fr`Kibana cherche une valeur sans champ dans tous les champs (index.query.default_field, * par défaut) ; la traduction la cherche dans les champs texte de la configuration (text_fields).`
           });
           return { multi_match: { type: v.quoted ? 'phrase' : 'best_fields', query: v.value, lenient: true } };
         }
@@ -362,7 +361,7 @@ export function kqlToDSL(node, opts) {
         );
       }
     }
-    throw new Error(`KQL : nœud ${n.type} inconnu`);
+    throw new Error(fr`KQL : nœud ${n.type} inconnu`);
   }
   return walk(node, opts.nestedPath || '');
 }

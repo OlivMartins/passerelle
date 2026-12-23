@@ -24,6 +24,7 @@ import { opsAuditEvent, opsInc, opsObserve } from '../ops.js';
 import { aihChat } from './client.js';
 import { aihShown } from './config.js';
 import { aihQuota } from './jobs.js';
+import { fr } from '../../i18n/index.js';
 
 /*
  * body : { text }. ctx : { check, usage(), caller, auditRequests, signal }.
@@ -31,17 +32,17 @@ import { aihQuota } from './jobs.js';
  */
 export async function aihRouteIntent(body, ctx) {
   const text = typeof body.text === 'string' ? body.text.trim() : '';
-  if (!text) throw new HttpError(400, 'text attendu : la demande tapée dans la barre de l’accueil');
+  if (!text) throw new HttpError(400, fr`text attendu : la demande tapée dans la barre de l’accueil`);
   if (text.length > INTENT_MAX_CHARS)
-    throw new HttpError(413, `demande trop longue : ${INTENT_MAX_CHARS} caractères au plus`);
+    throw new HttpError(413, fr`demande trop longue : ${INTENT_MAX_CHARS} caractères au plus`);
   if (intentSniff(text))
     throw new HttpError(
       400,
-      'contenu reconnu (requête, pipeline, journal) : il s’aiguille dans la page, sans modèle, et n’est pas envoyé'
+      fr`contenu reconnu (requête, pipeline, journal) : il s’aiguille dans la page, sans modèle, et n’est pas envoyé`
     );
   // La barre ne laisse passer que lettres, chiffres et ponctuation simple : le service n’accepte rien d’autre
   if (intentClean(text) !== text)
-    throw new HttpError(400, 'caractères non admis : lettres, chiffres et ponctuation simple seulement');
+    throw new HttpError(400, fr`caractères non admis : lettres, chiffres et ponctuation simple seulement`);
   const p = ctx.check.profiles.get('default');
   const why = aihQuota(p, ctx.usage());
   if (why) throw new HttpError(429, why);
@@ -68,8 +69,8 @@ export async function aihRouteIntent(body, ctx) {
     res = await aihChat(p, { messages: req.messages, schema: req.schema, signal: ctx.signal });
   } catch (e) {
     opsInc('passerelle_ai_help_upstream_errors_total', { class: e.cls || 'autre' });
-    audit(`erreur ${e.cls || ''}`.trim(), { ms: Date.now() - t0 });
-    throw new HttpError(e.cls === 'aborted' ? 499 : 502, `service de modèle : ${e.message}`);
+    audit(fr`erreur ${e.cls || ''}`.trim(), { ms: Date.now() - t0 });
+    throw new HttpError(e.cls === 'aborted' ? 499 : 502, fr`service de modèle : ${e.message}`);
   }
   const ms = Date.now() - t0;
   opsObserve('passerelle_ai_help_upstream_seconds', { profile: p.name }, ms / 1000);

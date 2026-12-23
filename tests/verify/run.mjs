@@ -12,6 +12,7 @@
  * compare, signale et se tait comme elle le dit. Linux seulement (les faux binaires sont des scripts exécutables).
  *   node tests/verify/run.mjs
  */
+import '../francais.mjs';
 import {
   readFileSync,
   writeFileSync,
@@ -1058,6 +1059,14 @@ const states = rep => Object.fromEntries(rep.items.map(i => [i.title, i.state]))
       rep.kind === 'queries' && rep.summary.total === 4 && rep.summary.byState.identical === 4,
       'bilan : 4 identiques'
     );
+    const en = await cli(['verify', 'queries', QDIR, '--index', 'logs-app', ...WINDOW, '--format', 'json'], {
+      ES_USER: 'lecteur-es',
+      ES_PASSWORD: 'mdp-es-77',
+      PASSERELLE_LANG: 'en'
+    });
+    same(json(en) && states(json(en)), states(rep), 'en anglais : les mêmes requêtes, les mêmes états');
+    esLog.length = esLog.length / 2;
+    chLog.length = chLog.length / 2;
     check(
       rep.conditions.window.from === Date.parse('2026-10-28T10:00:00Z') &&
         rep.conditions.window.to === Date.parse('2026-10-28T11:00:00Z') &&
@@ -1507,6 +1516,14 @@ const states = rep => Object.fromEntries(rep.items.map(i => [i.title, i.state]))
     check(
       />Elasticsearch<\/p>.*>ClickHouse<\/p>/s.test(html) && rep.summary.byState.identical === 1,
       'verify dashboards : avant et après dans le rapport, panneau identique'
+    );
+    const EN = join(TMP, 'boards');
+    r = await cli(['verify', 'dashboards', KB, ...WINDOW, '--out', EN, '--lang', 'en']);
+    const report = existsSync(EN) && readdirSync(EN).find(f => f.endsWith('.json'));
+    check(
+      r.code === 0 && !!report && JSON.parse(readFileSync(join(EN, report), 'utf8')).summary.byState.identical === 1,
+      'verify dashboards --lang en : le même panneau, identique',
+      r.stderr
     );
     check(
       made.every(f => (statSync(join(BOUT, f)).mode & 0o77) === 0) && !/mdp-ch-91/.test(html + J(rep)),

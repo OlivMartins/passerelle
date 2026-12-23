@@ -24,10 +24,11 @@ import { aihEvalCommand } from './eval.js';
 import { aihCreateJob, aihJobView } from './jobs.js';
 import { aihWork } from './pool.js';
 import { aihUsage } from './routes.js';
+import { fr } from '../../i18n/index.js';
 
 async function doctor(o) {
   if (o.format !== undefined && o.format !== 'json')
-    fail(`--format attend json pour ai-help doctor, pas « ${o.format} »`);
+    fail(fr`--format attend json pour ai-help doctor, pas « ${o.format} »`);
   const cfg = loadCfgOrFail(o);
   const d = await aihDoctor({ cfg, profile: [].concat(o.profile || [])[0], cli: o, strict: !!o.strict });
   if (o.format === 'json') process.stdout.write(`${JSON.stringify(d, null, 2)}\n`);
@@ -126,7 +127,7 @@ export function aihUnits(domain, inputs) {
         ? ingestInputs(files)
         : files.map(f => ({ name: path.basename(f), text: fs.readFileSync(f, 'utf8') }));
     units.push({
-      label: inputs.length === 1 ? rel(inputs[0]) : `${files.length} fichiers`,
+      label: inputs.length === 1 ? rel(inputs[0]) : fr`${files.length} fichiers`,
       files: files.map(rel),
       input: list[0].text,
       options: { inputs: list, name: domain }
@@ -156,22 +157,23 @@ const outName = f =>
 async function propose(o) {
   const domain = o._.shift();
   if (!AIH_DOMAINS.includes(domain))
-    fail(`domaine attendu : ${AIH_DOMAINS.join(', ')} (passerelle ai-help propose dsl requetes/)`);
-  if (!o._.length) fail('aucune entrée. Exemple : passerelle ai-help propose dsl requetes/ --dry-run');
+    fail(fr`domaine attendu : ${AIH_DOMAINS.join(', ')} (passerelle ai-help propose dsl requetes/)`);
+  if (!o._.length) fail(fr`aucune entrée. Exemple : passerelle ai-help propose dsl requetes/ --dry-run`);
   if (o.replay)
-    process.stderr.write('note : --replay (banc Elasticsearch / ClickHouse) n’est pas encore joué par AI help\n');
+    process.stderr.write(fr`note : --replay (banc Elasticsearch / ClickHouse) n’est pas encore joué par AI help
+`);
   const cfg = loadCfgOrFail(o);
   const chk = aihCheck(cfg, { cli: o });
   const def = chk.profiles.get('default');
-  if (!o['dry-run'] && chk.errors.length) fail(`configuration ai_help refusée :\n  - ${chk.errors.join('\n  - ')}`);
+  if (!o['dry-run'] && chk.errors.length) fail(fr`configuration ai_help refusée :\n  - ${chk.errors.join('\n  - ')}`);
   if (!def.data.domains.includes(domain))
-    fail(`domaine « ${domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`);
-  if (domain === 'logs' && !o['dry-run'] && o.consent !== 'lignes')
+    fail(fr`domaine « ${domain} » exclu de ce qui part vers le modèle (ai_help.data.domains)`);
+  if (domain === 'logs' && !o['dry-run'] && o.consent !== 'lignes' && o.consent !== 'lines')
     fail(
-      'Log vers Vector : les lignes non reconnues partiraient vers le modèle (masquées). Voyez-les avec --dry-run, puis ajoutez --consent lignes.'
+      fr`Log vers Vector : les lignes non reconnues partiraient vers le modèle (masquées). Voyez-les avec --dry-run, puis ajoutez --consent lignes.`
     );
   const units = aihUnits(domain, o._);
-  if (!units.length) fail('aucun fichier correspondant trouvé');
+  if (!units.length) fail(fr`aucun fichier correspondant trouvé`);
   if (o.out) outDir(o.out);
   const ai = {
     literals: def.data.literals,
@@ -220,13 +222,13 @@ async function propose(o) {
       const open = prep.holes.filter(h => !done.has(h.fingerprint));
       if (open.length < prep.holes.length)
         process.stderr.write(
-          `${f} : ${prep.holes.length - open.length} trou(s) déjà accepté(s) dans ${aih.dir}, non renvoyé(s) au modèle\n`
+          fr`${f} : ${prep.holes.length - open.length} trou(s) déjà accepté(s) dans ${aih.dir}, non renvoyé(s) au modèle\n`
         );
       if (!open.length) continue;
       holes = open.map(h => h.id);
     }
     const job = await aihCreateJob(
-      { domain, input, options, holes, consent: o.consent },
+      { domain, input, options, holes, consent: o.consent && 'lignes' },
       {
         cfg,
         check: Object.assign({}, chk, { enabled: true }),
@@ -246,7 +248,7 @@ async function propose(o) {
     for (const h of view.holes) {
       const p = h.proposal;
       process.stderr.write(
-        `${f} ${h.id} ${h.kind} (${h.slot}) → ${h.status}${p ? ` : ${p.code.split('\n')[0].slice(0, 100)}` : h.reasonStatus ? ` (${h.reasonStatus})` : ''}\n`
+        `${f} ${h.id} ${h.kind} (${h.slot}) → ${h.status}${p ? fr` : ${p.code.split('\n')[0].slice(0, 100)}` : h.reasonStatus ? ` (${h.reasonStatus})` : ''}\n`
       );
       if (['refusée', 'impossible'].includes(h.status)) worst = Math.max(worst, 2);
     }
@@ -263,5 +265,5 @@ export function aiHelpCommand(o) {
   if (sub === 'accept') return aihAcceptCommand(o);
   if (sub === 'check') return aihCheckCommand(o, loadCfgOrFail(o), aihUnits);
   if (sub === 'eval') return aihEvalCommand(o, loadCfgOrFail(o)).catch(e => fail(e.message));
-  return fail(`sous-commande inconnue : ai-help ${sub || ''}`.trim() + ' (doctor, propose, accept, check, eval)');
+  return fail(fr`sous-commande inconnue : ai-help ${sub || ''}`.trim() + ' (doctor, propose, accept, check, eval)');
 }

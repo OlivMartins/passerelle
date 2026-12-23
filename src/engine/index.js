@@ -2,6 +2,10 @@
  * Passerelle — façade du moteur de traduction : tout ce que les modules de src/engine exportent.
  * Le moteur ne dépend d’aucune API de Node.js ni du navigateur : il tourne aussi bien dans l’interface que dans le serveur.
  */
+import '../i18n/en/engine-aihelp.js';
+import '../i18n/en/engine.js';
+
+export * from '../i18n/index.js';
 export * from './base.js';
 export * from './remarques.js';
 export * from './ip.js';

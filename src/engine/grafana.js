@@ -2,6 +2,7 @@
 import { chStr, clone, isObj, tableConfig, VERDICT_RANK, verdictOf, VERDICTS } from './base.js';
 import { indent, javaDouble, makeDslCtx, mapField, rawAlias, translateDSL } from './dsl.js';
 import { aihEntryHoles } from './aihelp/collect.js';
+import { fr, french } from '../i18n/index.js';
 
 /*
  * Un panneau Grafana interroge Elasticsearch par un modèle de requête (Lucene, mesures, regroupements) que la source
@@ -71,13 +72,12 @@ function grafanaRead(text) {
   try {
     j = JSON.parse(String(text || '').replace(/^\uFEFF/, ''));
   } catch (e) {
-    return { error: `JSON invalide : ${e.message}` };
+    return { error: fr`JSON invalide : ${e.message}` };
   }
-  if (!isObj(j)) return { error: 'Le tableau de bord doit être un objet JSON.' };
+  if (!isObj(j)) return { error: fr`Le tableau de bord doit être un objet JSON.` };
   if (typeof j.apiVersion === 'string' && /dashboard\.grafana\.app\/v2/.test(j.apiVersion))
     return {
-      error:
-        'Tableau de bord au schéma v2 (dashboard.grafana.app/v2) : exportez-le au format JSON classique (Exporter > Exporter au format JSON, modèle classique).'
+      error: fr`Tableau de bord au schéma v2 (dashboard.grafana.app/v2) : exportez-le au format JSON classique (Exporter > Exporter au format JSON, modèle classique).`
     };
   const wrapper =
     isObj(j.dashboard) && (isObj(j.meta) || j.overwrite !== undefined || j.folderUid !== undefined)
@@ -87,7 +87,7 @@ function grafanaRead(text) {
         : null;
   const dash = wrapper === 'api' ? j.dashboard : wrapper === 'resource' ? j.spec : j;
   if (!Array.isArray(dash.panels) && !Array.isArray(dash.rows))
-    return { error: 'Aucun panneau : ce JSON n’est pas un tableau de bord Grafana.' };
+    return { error: fr`Aucun panneau : ce JSON n’est pas un tableau de bord Grafana.` };
   return { root: j, dash, wrapper };
 }
 // Panneaux, y compris ceux des lignes repliées et des lignes des anciens tableaux de bord (rows)
@@ -191,8 +191,8 @@ function esTargetDSL(t, env) {
   if (qt === 'esql' || qt === 'PPL' || qt === 'SQL') {
     issues.push({
       kind: 'todo',
-      label: `requête ${qt === 'esql' ? 'ES|QL' : qt}`,
-      detail: `La requête se réécrit en SQL ClickHouse : ${String(t.query || '').slice(0, 300)}`
+      label: fr`requête ${qt === 'esql' ? 'ES|QL' : qt}`,
+      detail: fr`La requête se réécrit en SQL ClickHouse : ${String(t.query || '').slice(0, 300)}`
     });
     return null;
   }
@@ -201,15 +201,15 @@ function esTargetDSL(t, env) {
     try {
       raw = JSON.parse(t.query || '{}');
     } catch (e) {
-      issues.push({ kind: 'todo', label: 'requête DSL illisible', detail: e.message });
+      issues.push({ kind: 'todo', label: fr`requête DSL illisible`, detail: e.message });
       return null;
     }
     if (isObj(raw.query)) filter.push(raw.query);
     if (raw.aggs || raw.aggregations) {
       issues.push({
         kind: 'todo',
-        label: 'agrégations du DSL brut',
-        detail: 'Les agrégations écrites à la main dans le DSL brut de Grafana se recréent dans le SQL.'
+        label: fr`agrégations du DSL brut`,
+        detail: fr`Les agrégations écrites à la main dans le DSL brut de Grafana se recréent dans le SQL.`
       });
     }
   } else if (typeof t.query === 'string' && t.query.trim())
@@ -268,8 +268,7 @@ function esTargetDSL(t, env) {
           issues.push({
             kind: 'review',
             label: 'Unique Count',
-            detail:
-              'Elasticsearch estime le nombre de valeurs distinctes (HyperLogLog++) ; ClickHouse le calcule selon la configuration (uniq approché, uniqExact exact).'
+            detail: fr`Elasticsearch estime le nombre de valeurs distinctes (HyperLogLog++) ; ClickHouse le calcule selon la configuration (uniq approché, uniqExact exact).`
           });
         if (visible) columns.push({ sql: name, label: describe(m), field: m.field });
         break;
@@ -310,8 +309,8 @@ function esTargetDSL(t, env) {
         if (!fields.length) {
           issues.push({
             kind: 'todo',
-            label: 'Top Metrics sans champ',
-            detail: 'La mesure ne nomme aucun champ à renvoyer.'
+            label: fr`Top Metrics sans champ`,
+            detail: fr`La mesure ne nomme aucun champ à renvoyer.`
           });
           break;
         }
@@ -324,12 +323,12 @@ function esTargetDSL(t, env) {
         if (!st.orderBy)
           issues.push({
             kind: 'todo',
-            label: 'Top Metrics sans tri',
-            detail: 'Elasticsearch refuse top_metrics sans tri : choisissez le champ de tri.'
+            label: fr`Top Metrics sans tri`,
+            detail: fr`Elasticsearch refuse top_metrics sans tri : choisissez le champ de tri.`
           });
         if (visible)
           fields.forEach(f =>
-            columns.push({ sql: fields.length > 1 ? `${name}_${rawAlias(f)}` : name, label: `Top Metrics ${f}` })
+            columns.push({ sql: fields.length > 1 ? `${name}_${rawAlias(f)}` : name, label: fr`Top Metrics ${f}` })
           );
         break;
       }
@@ -353,8 +352,8 @@ function esTargetDSL(t, env) {
         if (!byId(ref)) {
           issues.push({
             kind: 'todo',
-            label: `${ES_METRIC_LABEL[m.type]} sans mesure`,
-            detail: 'Le calcul porte sur une mesure absente de la requête.'
+            label: fr`${ES_METRIC_LABEL[m.type]} sans mesure`,
+            detail: fr`Le calcul porte sur une mesure absente de la requête.`
           });
           break;
         }
@@ -375,9 +374,8 @@ function esTargetDSL(t, env) {
           if (!MOVING_MODEL[model])
             issues.push({
               kind: 'review',
-              label: `moyenne mobile ${model}`,
-              detail:
-                'moving_avg n’existe plus dans Elasticsearch 8 ; ce modèle devient une moyenne simple sur la fenêtre.'
+              label: fr`moyenne mobile ${model}`,
+              detail: fr`moving_avg n’existe plus dans Elasticsearch 8 ; ce modèle devient une moyenne simple sur la fenêtre.`
             });
           metricDefs[name] = {
             moving_fn: {
@@ -395,9 +393,8 @@ function esTargetDSL(t, env) {
         if (m.type === 'derivative' && st.unit)
           issues.push({
             kind: 'review',
-            label: `dérivée par ${st.unit}`,
-            detail:
-              'Grafana affiche la dérivée ramenée à l’unité (normalized_value) ; la traduction donne la différence par tranche.'
+            label: fr`dérivée par ${st.unit}`,
+            detail: fr`Grafana affiche la dérivée ramenée à l’unité (normalized_value) ; la traduction donne la différence par tranche.`
           });
         if (visible) columns.push({ sql: name, label: `${ES_METRIC_LABEL[m.type]} ${describe(byId(ref))}` });
         break;
@@ -413,8 +410,8 @@ function esTargetDSL(t, env) {
         if (!Object.keys(bp).length || !script) {
           issues.push({
             kind: 'todo',
-            label: 'Bucket Script incomplet',
-            detail: 'Variables ou script manquants : Grafana n’envoie pas ce calcul.'
+            label: fr`Bucket Script incomplet`,
+            detail: fr`Variables ou script manquants : Grafana n’envoie pas ce calcul.`
           });
           break;
         }
@@ -436,8 +433,8 @@ function esTargetDSL(t, env) {
         if (!st.groupBy || !m.field) {
           issues.push({
             kind: 'todo',
-            label: `${ES_METRIC_LABEL[m.type]} incomplet`,
-            detail: 'Champ ou regroupement manquant : Grafana n’envoie pas ce calcul.'
+            label: fr`${ES_METRIC_LABEL[m.type]} incomplet`,
+            detail: fr`Champ ou regroupement manquant : Grafana n’envoie pas ce calcul.`
           });
           break;
         }
@@ -457,8 +454,8 @@ function esTargetDSL(t, env) {
       default:
         issues.push({
           kind: 'todo',
-          label: `mesure ${m.type}`,
-          detail: `La mesure « ${m.type} » n’a pas de traduction automatique.`
+          label: fr`mesure ${m.type}`,
+          detail: fr`La mesure « ${m.type} » n’a pas de traduction automatique.`
         });
     }
   }
@@ -489,7 +486,7 @@ function esTargetDSL(t, env) {
           issues.push({
             kind: 'review',
             label: `trimEdges ${st.trimEdges}`,
-            detail: 'Grafana masque les premières et dernières tranches ; le SQL les renvoie.'
+            detail: fr`Grafana masque les premières et dernières tranches ; le SQL les renvoie.`
           });
         def = { date_histogram: body };
         break;
@@ -527,8 +524,8 @@ function esTargetDSL(t, env) {
             body.order = { _count: dir };
             issues.push({
               kind: 'review',
-              label: 'tri des groupes',
-              detail: `Le tri porte sur une mesure absente (${ob}) : tri par nombre de documents.`
+              label: fr`tri des groupes`,
+              detail: fr`Le tri porte sur une mesure absente (${ob}) : tri par nombre de documents.`
             });
           } else if (m.type === 'count') body.order = { _count: dir };
           else if (ES_SIBLINGS.has(m.type)) {
@@ -537,8 +534,8 @@ function esTargetDSL(t, env) {
             body.order = { _count: dir };
             issues.push({
               kind: 'todo',
-              label: 'tri des groupes par un centile',
-              detail: `Les groupes sont triés par ${ob} : le tri se réécrit à la main.`
+              label: fr`tri des groupes par un centile`,
+              detail: fr`Les groupes sont triés par ${ob} : le tri se réécrit à la main.`
             });
           } else {
             // Grafana recalcule la mesure de tri directement sous le terms
@@ -550,8 +547,8 @@ function esTargetDSL(t, env) {
               delete def.aggs;
               issues.push({
                 kind: 'todo',
-                label: 'tri des groupes par un calcul',
-                detail: `Les groupes sont triés par ${ES_METRIC_LABEL[m.type]} : à reprendre.`
+                label: fr`tri des groupes par un calcul`,
+                detail: fr`Les groupes sont triés par ${ES_METRIC_LABEL[m.type]} : à reprendre.`
               });
             }
           }
@@ -559,7 +556,7 @@ function esTargetDSL(t, env) {
         break;
       }
       case 'filters': {
-        name = gName(used, 'filtre');
+        name = gName(used, fr`filtre`);
         labels.push(name);
         const filters = {};
         for (const f of [].concat(st.filters || []))
@@ -568,8 +565,8 @@ function esTargetDSL(t, env) {
         if (!Object.keys(filters).length) {
           issues.push({
             kind: 'review',
-            label: 'filtres vides',
-            detail: 'Grafana n’envoie pas un regroupement Filters sans filtre : il est ignoré.'
+            label: fr`filtres vides`,
+            detail: fr`Grafana n’envoie pas un regroupement Filters sans filtre : il est ignoré.`
           });
           continue;
         }
@@ -584,15 +581,15 @@ function esTargetDSL(t, env) {
       case 'nested':
         issues.push({
           kind: 'todo',
-          label: 'regroupement Nested',
-          detail: 'Les documents imbriqués se lisent par ARRAY JOIN : à reprendre.'
+          label: fr`regroupement Nested`,
+          detail: fr`Les documents imbriqués se lisent par ARRAY JOIN : à reprendre.`
         });
         continue;
       default:
         issues.push({
           kind: 'todo',
-          label: `regroupement ${b.type}`,
-          detail: `Le regroupement « ${b.type} » n’a pas de traduction automatique.`
+          label: fr`regroupement ${b.type}`,
+          detail: fr`Le regroupement « ${b.type} » n’a pas de traduction automatique.`
         });
         continue;
     }
@@ -600,7 +597,7 @@ function esTargetDSL(t, env) {
   }
   // Mesures sans regroupement : un groupe unique les porte, avec le nombre de documents (valeur unique de Grafana)
   if (!levels.length && Object.keys(metricDefs).length + columns.length)
-    levels.push({ name: 'tout', def: { filters: { filters: { tout: { match_all: {} } } } }, hidden: true });
+    levels.push({ name: fr`tout`, def: { filters: { filters: { tout: { match_all: {} } } } }, hidden: true });
   for (const l of levels.slice().reverse()) {
     if (Object.keys(aggs).length) l.def.aggs = Object.assign({}, l.def.aggs || {}, aggs);
     aggs = { [l.name]: l.def };
@@ -608,14 +605,14 @@ function esTargetDSL(t, env) {
   if (!levels.length && Object.values(metricDefs).some(d => Object.keys(d).some(k => ES_PIPELINES.has(k))))
     issues.push({
       kind: 'todo',
-      label: 'calcul sans histogramme',
-      detail: 'Dérivées, cumuls et moyennes mobiles demandent un histogramme de dates (Elasticsearch les refuse sinon).'
+      label: fr`calcul sans histogramme`,
+      detail: fr`Dérivées, cumuls et moyennes mobiles demandent un histogramme de dates (Elasticsearch les refuse sinon).`
     });
   if (!columns.length)
     issues.push({
       kind: 'review',
-      label: 'aucune mesure affichée',
-      detail: 'Toutes les mesures sont masquées : le panneau n’affiche rien.'
+      label: fr`aucune mesure affichée`,
+      detail: fr`Toutes les mesures sont masquées : le panneau n’affiche rien.`
     });
   const dsl = Object.assign({ size: 0, query: { bool: { filter } } }, Object.keys(aggs).length ? { aggs } : {});
   return {
@@ -634,11 +631,11 @@ function deepestStatement(r, levels) {
   const st = r.statements || [];
   const want = levels.length;
   return (
-    st.find(s => s.title === `Agrégation ${levels.join(' › ')}`) ||
+    st.find(s => french(s.title) === `Agrégation ${levels.join(' › ')}`) ||
     st
-      .filter(s => /^Agrégation /.test(s.title))
+      .filter(s => /^Agrégation /.test(french(s.title)))
       .sort((a, b) => b.title.split(' › ').length - a.title.split(' › ').length)[0] ||
-    (want ? null : st.find(s => /^(Mesures globales|Comptage)/.test(s.title)) || st[0])
+    (want ? null : st.find(s => /^(Mesures globales|Comptage)/.test(french(s.title))) || st[0])
   );
 }
 const backtick = s => '`' + String(s).replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`';
@@ -673,10 +670,10 @@ function esVariableSQL(v, env, cfg, index, vars) {
     try {
       q = JSON.parse(q);
     } catch {
-      return { error: `requête de variable illisible : ${v.query}` };
+      return { error: fr`requête de variable illisible : ${v.query}` };
     }
   }
-  if (!isObj(q)) return { error: 'requête de variable illisible' };
+  if (!isObj(q)) return { error: fr`requête de variable illisible` };
   if (q.find === 'terms') {
     const order = q.orderBy === 'doc_count' ? { _count: q.order || 'desc' } : { _key: q.order || 'asc' };
     const filter = [{ range: { [env.timeField]: { gte: '$__from', lte: '$__to', format: 'epoch_millis' } } }];
@@ -688,8 +685,8 @@ function esVariableSQL(v, env, cfg, index, vars) {
     };
     const r = translateDSL(JSON.stringify(dsl), cfg, { index, grafana: true, variables: vars });
     if (r.error) return { error: r.error, result: r };
-    const st = deepestStatement(r, ['valeur']);
-    return { sql: `SELECT valeur\nFROM\n(\n${indent(st.sql.replace(/;\s*$/, ''), '    ')}\n)`, result: r, dsl };
+    const st = deepestStatement(r, [fr`valeur`]);
+    return { sql: fr`SELECT valeur\nFROM\n(\n${indent(st.sql.replace(/;\s*$/, ''), '    ')}\n)`, result: r, dsl };
   }
   if (q.find === 'fields') {
     const table = (r => r.table)(translateDSL('{"size":0}', cfg, { index }));
@@ -703,11 +700,11 @@ function esVariableSQL(v, env, cfg, index, vars) {
       }[q.type] || null;
     return {
       sql: `SELECT name\nFROM system.columns\nWHERE database = ${chStr(db)} AND table = ${chStr(tb)}${typ ? `\n  AND ${typ}` : ''}\nORDER BY name`,
-      review: 'La liste des champs d’Elasticsearch devient celle des colonnes de la table.'
+      review: fr`La liste des champs d’Elasticsearch devient celle des colonnes de la table.`
     };
   }
   return {
-    error: `variable « ${q.find || '?'} » : seules les listes de valeurs (terms) et de champs (fields) se traduisent`
+    error: fr`variable « ${q.find || '?'} » : seules les listes de valeurs (terms) et de champs (fields) se traduisent`
   };
 }
 
@@ -718,7 +715,7 @@ export function grafanaDashboard(text, cfg, opts) {
   } catch (e) {
     // Une liste écrite comme un objet, un titre qui n’est pas un texte… : le fichier est refusé, le service continue
     if (e instanceof TypeError)
-      return { error: 'tableau de bord mal formé : un champ n’a pas le type attendu par Grafana' };
+      return { error: fr`tableau de bord mal formé : un champ n’a pas le type attendu par Grafana` };
     throw e;
   }
 }
@@ -743,7 +740,7 @@ function convertDashboard(text, cfg, opts) {
     const out = { refId: t.refId || 'A', issues, verdict: 'ready', notes: [], sql: '', kind: spec ? spec.kind : null };
     if (!spec) {
       out.verdict = 'todo';
-      out.sql = `SELECT throwIf(1, ${chStr(`Passerelle : ${issues.map(i => i.label).join(', ')} à traduire`)})`;
+      out.sql = `SELECT throwIf(1, ${chStr(fr`Passerelle : ${issues.map(i => i.label).join(', ')} à traduire`)})`;
       return out;
     }
     const r = translateDSL(JSON.stringify(spec.dsl), cfg, { index, grafana: true, variables: vars });
@@ -752,8 +749,8 @@ function convertDashboard(text, cfg, opts) {
     out.table = r.table;
     if (r.error) {
       out.verdict = 'todo';
-      issues.push({ kind: 'todo', label: 'requête refusée par la traduction', detail: r.error });
-      out.sql = `SELECT throwIf(1, ${chStr(`Passerelle : ${r.error}`.slice(0, 300))})`;
+      issues.push({ kind: 'todo', label: fr`requête refusée par la traduction`, detail: r.error });
+      out.sql = `SELECT throwIf(1, ${chStr(fr`Passerelle : ${r.error}`.slice(0, 300))})`;
       return out;
     }
     out.notes = r.notes;
@@ -768,8 +765,8 @@ function convertDashboard(text, cfg, opts) {
       if (spec.kind === 'logs')
         issues.push({
           kind: 'review',
-          label: 'colonnes du panneau de journaux',
-          detail: `Le plugin lit timestamp, body et level : body vient de ${msg} (premier champ de clickhouse.text_fields) ; ajoutez « … AS level » pour colorer les niveaux.`
+          label: fr`colonnes du panneau de journaux`,
+          detail: fr`Le plugin lit timestamp, body et level : body vient de ${msg} (premier champ de clickhouse.text_fields) ; ajoutez « … AS level » pour colorer les niveaux.`
         });
     } else {
       const st = deepestStatement(r, spec.levels);
@@ -777,10 +774,10 @@ function convertDashboard(text, cfg, opts) {
         out.verdict = 'todo';
         issues.push({
           kind: 'todo',
-          label: 'requête introuvable',
-          detail: 'La traduction ne donne pas de requête pour tous les regroupements.'
+          label: fr`requête introuvable`,
+          detail: fr`La traduction ne donne pas de requête pour tous les regroupements.`
         });
-        out.sql = `SELECT throwIf(1, 'Passerelle : requête à traduire')`;
+        out.sql = fr`SELECT throwIf(1, 'Passerelle : requête à traduire')`;
         return out;
       }
       out.sql = grafanaSQL(st.sql, spec);
@@ -807,7 +804,7 @@ function convertDashboard(text, cfg, opts) {
       }
       continue;
     }
-    const entry = { id: p.id, title: p.title || '(sans titre)', type: p.type, targets: [], verdict: 'ready' };
+    const entry = { id: p.id, title: p.title || fr`(sans titre)`, type: p.type, targets: [], verdict: 'ready' };
     const overrides = [];
     for (const t of esTargets) {
       const alias = typeof t.alias === 'string' && t.alias.trim() ? t.alias : null;
@@ -885,8 +882,8 @@ function convertDashboard(text, cfg, opts) {
     if (p.alert) {
       entry.targets[0].issues.push({
         kind: 'todo',
-        label: 'alerte du panneau',
-        detail: 'Les alertes des anciens panneaux Graph se recréent en règles d’alerte Grafana.'
+        label: fr`alerte du panneau`,
+        detail: fr`Les alertes des anciens panneaux Graph se recréent en règles d’alerte Grafana.`
       });
       entry.verdict = 'todo';
     }
@@ -902,8 +899,8 @@ function convertDashboard(text, cfg, opts) {
         )
       ]
         .slice(0, 4)
-        .join(' ; ');
-      p.description = `${p.description ? `${p.description}\n\n` : ''}Passerelle : ${VERDICTS[entry.verdict]}${why ? ` — ${why}` : ''}.`;
+        .join(fr` ; `);
+      p.description = fr`${p.description ? `${p.description}\n\n` : ''}Passerelle : ${VERDICTS[entry.verdict]}${why ? ` — ${why}` : ''}.`;
     }
     report.panels.push(entry);
   }
@@ -913,7 +910,7 @@ function convertDashboard(text, cfg, opts) {
       v.query = CH_PLUGIN;
       v.current = {};
       v.options = [];
-      report.variables.push({ name: v.name, verdict: 'ready', detail: 'source de données ClickHouse' });
+      report.variables.push({ name: v.name, verdict: 'ready', detail: fr`source de données ClickHouse` });
       continue;
     }
     if (src.isES(v.datasource) !== true) continue;
@@ -922,7 +919,7 @@ function convertDashboard(text, cfg, opts) {
       report.variables.push({
         name: v.name,
         verdict: 'review',
-        detail: 'Filtres ad hoc : le plugin ClickHouse les ajoute à chaque requête (ClickHouse 22.7 ou plus récent).'
+        detail: fr`Filtres ad hoc : le plugin ClickHouse les ajoute à chaque requête (ClickHouse 22.7 ou plus récent).`
       });
       continue;
     }
@@ -931,7 +928,7 @@ function convertDashboard(text, cfg, opts) {
     v.datasource = src.chRef(v.datasource);
     if (r.error) {
       report.variables.push({ name: v.name, verdict: 'todo', detail: r.error });
-      v.query = { editorType: 'sql', rawSql: `SELECT throwIf(1, ${chStr(`Passerelle : ${r.error}`.slice(0, 200))})` };
+      v.query = { editorType: 'sql', rawSql: `SELECT throwIf(1, ${chStr(fr`Passerelle : ${r.error}`.slice(0, 200))})` };
       v.definition = v.query.rawSql;
       continue;
     }
@@ -940,7 +937,7 @@ function convertDashboard(text, cfg, opts) {
     const hadAll = v.allValue !== undefined && v.allValue !== null && v.allValue !== '';
     if (hadAll) {
       report.notes.push(
-        `Variable ${v.name} : la valeur « All » personnalisée (${v.allValue}) est retirée ; $__conditionalAll lève la condition quand tout est sélectionné.`
+        fr`Variable ${v.name} : la valeur « All » personnalisée (${v.allValue}) est retirée ; $__conditionalAll lève la condition quand tout est sélectionné.`
       );
       v.allValue = null;
     }
@@ -949,7 +946,7 @@ function convertDashboard(text, cfg, opts) {
     report.variables.push({
       name: v.name,
       verdict: r.review ? 'review' : r.result ? worstGrafana([verdictOf(r.result)]) : 'ready',
-      detail: r.review || 'liste de valeurs',
+      detail: r.review || fr`liste de valeurs`,
       sql: r.sql
     });
   }
@@ -988,7 +985,7 @@ function convertDashboard(text, cfg, opts) {
       rawSql: sql,
       pluginVersion: CH_PLUGIN_VERSION
     };
-    report.annotations.push({ name, verdict: verdictOf(r), detail: 'requête d’annotations (time, text, tags)', sql });
+    report.annotations.push({ name, verdict: verdictOf(r), detail: fr`requête d’annotations (time, text, tags)`, sql });
   }
   // Entrées et dépendances : la source ClickHouse à choisir à l’import
   if (Array.isArray(dash.__inputs) || read.wrapper !== 'api') {
@@ -997,7 +994,7 @@ function convertDashboard(text, cfg, opts) {
       inputs.unshift({
         name: CH_INPUT,
         label: 'ClickHouse',
-        description: 'Source de données ClickHouse (remplace Elasticsearch)',
+        description: fr`Source de données ClickHouse (remplace Elasticsearch)`,
         type: 'datasource',
         pluginId: CH_PLUGIN,
         pluginName: 'ClickHouse'
@@ -1017,12 +1014,12 @@ function convertDashboard(text, cfg, opts) {
       : `${dash.title} (ClickHouse)`;
   if (!index)
     report.notes.push(
-      `Aucun index précisé : le tableau de bord ne le contient pas (il est réglé dans la source de données Elasticsearch). La table par défaut ${cfg.clickhouse.default_table} est utilisée ; précisez l’index (--index) pour viser la table de clickhouse.index_mapping.`
+      fr`Aucun index précisé : le tableau de bord ne le contient pas (il est réglé dans la source de données Elasticsearch). La table par défaut ${cfg.clickhouse.default_table} est utilisée ; précisez l’index (--index) pour viser la table de clickhouse.index_mapping.`
     );
   const tables = [...new Set(report.panels.flatMap(p => p.targets.map(t => t.table)).filter(Boolean))];
   if (tables.length)
     report.notes.push(
-      `Table${tables.length > 1 ? 's' : ''} interrogée${tables.length > 1 ? 's' : ''} : ${tables.join(', ')}.`
+      fr`Table${tables.length > 1 ? 's' : ''} interrogée${tables.length > 1 ? 's' : ''} : ${tables.join(', ')}.`
     );
   const verdicts = report.panels
     .map(p => p.verdict)
@@ -1086,19 +1083,19 @@ export function grafanaReportMarkdown(r, name) {
       .replace(/\s+/g, ' ')
       .trim();
   const cell = x => flat(x).replace(/\|/g, '\\|');
-  L.push(`# Conversion Grafana vers ClickHouse${name ? ` : ${flat(name)}` : ''}`, '');
+  L.push(fr`# Conversion Grafana vers ClickHouse${name ? fr` : ${flat(name)}` : ''}`, '');
   L.push(
-    `Verdict : **${VERDICTS[r.verdict]}**. ${s.panels} panneau${s.panels > 1 ? 'x' : ''} converti${s.panels > 1 ? 's' : ''} (${v.ready} prêt${v.ready > 1 ? 's' : ''}, ${v.review} à vérifier, ${v.todo} à reprendre), ${s.queries} requête${s.queries > 1 ? 's' : ''}.`,
+    fr`Verdict : **${VERDICTS[r.verdict]}**. ${s.panels} panneau${s.panels > 1 ? 'x' : ''} converti${s.panels > 1 ? 's' : ''} (${v.ready} prêt${v.ready > 1 ? 's' : ''}, ${v.review} à vérifier, ${v.todo} à reprendre), ${s.queries} requête${s.queries > 1 ? 's' : ''}.`,
     ''
   );
   for (const n of r.report.notes) L.push(`- ${flat(n)}`);
   if (r.report.notes.length) L.push('');
   L.push(
-    'Le tableau de bord converti s’importe dans Grafana (Tableaux de bord > Nouveau > Importer) : choisissez la source ClickHouse demandée. Les requêtes utilisent les macros du plugin ClickHouse ($__timeFilter, $__interval_s, $__conditionalAll) et les variables du tableau de bord.',
+    fr`Le tableau de bord converti s’importe dans Grafana (Tableaux de bord > Nouveau > Importer) : choisissez la source ClickHouse demandée. Les requêtes utilisent les macros du plugin ClickHouse ($__timeFilter, $__interval_s, $__conditionalAll) et les variables du tableau de bord.`,
     ''
   );
   if (r.report.panels.length) {
-    L.push('## Panneaux', '', '| Panneau | Type | Verdict | Points |', '|---|---|---|---|');
+    L.push(fr`## Panneaux`, '', fr`| Panneau | Type | Verdict | Points |`, '|---|---|---|---|');
     for (const p of r.report.panels) {
       const pts = [
         ...new Set(
@@ -1110,36 +1107,38 @@ export function grafanaReportMarkdown(r, name) {
           )
         )
       ];
-      L.push(`| ${cell(p.title)} | ${cell(p.type)} | ${VERDICTS[p.verdict]} | ${cell(pts.join(' ; '))} |`);
+      L.push(`| ${cell(p.title)} | ${cell(p.type)} | ${VERDICTS[p.verdict]} | ${cell(pts.join(fr` ; `))} |`);
     }
     L.push('');
   }
   if (r.report.variables.length) {
-    L.push('## Variables', '', '| Variable | Verdict | Traduction |', '|---|---|---|');
+    L.push('## Variables', '', fr`| Variable | Verdict | Traduction |`, '|---|---|---|');
     for (const x of r.report.variables) L.push(`| ${cell(x.name)} | ${VERDICTS[x.verdict]} | ${cell(x.detail)} |`);
     L.push('');
   }
   if (r.report.annotations.length) {
-    L.push('## Annotations', '', '| Annotation | Verdict | Traduction |', '|---|---|---|');
+    L.push('## Annotations', '', fr`| Annotation | Verdict | Traduction |`, '|---|---|---|');
     for (const x of r.report.annotations) L.push(`| ${cell(x.name)} | ${VERDICTS[x.verdict]} | ${cell(x.detail)} |`);
     L.push('');
   }
-  L.push('## Détail', '');
+  L.push(fr`## Détail`, '');
   for (const p of r.report.panels) {
     L.push(
       `### ${flat(p.title)}`,
       '',
-      `${VERDICTS[p.verdict].replace(/^./, c => c.toUpperCase())}. Panneau ${flat(p.type)}.`,
+      fr`${VERDICTS[p.verdict].replace(/^./, c => c.toUpperCase())}. Panneau ${flat(p.type)}.`,
       ''
     );
     for (const t of p.targets) {
-      L.push(`**Requête ${flat(t.refId)}** — ${VERDICTS[t.verdict]}${t.table ? `, table ${t.table}` : ''}.`, '');
+      L.push(fr`**Requête ${flat(t.refId)}** — ${VERDICTS[t.verdict]}${t.table ? `, table ${t.table}` : ''}.`, '');
       for (const i of t.issues)
         L.push(
-          `- ${i.kind === 'todo' ? 'À reprendre' : i.kind === 'review' ? 'À vérifier' : 'À noter'} : **${flat(i.label)}** — ${flat(i.detail)}`
+          fr`- ${i.kind === 'todo' ? fr`À reprendre` : i.kind === 'review' ? fr`À vérifier` : fr`À noter`} : **${flat(i.label)}** — ${flat(i.detail)}`
         );
       for (const n of t.notes)
-        L.push(`- ${n.level === 'err' ? 'À reprendre' : 'À vérifier'} : **${flat(n.title)}** — ${flat(n.detail)}`);
+        L.push(
+          fr`- ${n.level === 'err' ? fr`À reprendre` : fr`À vérifier`} : **${flat(n.title)}** — ${flat(n.detail)}`
+        );
       if (t.issues.length || t.notes.length) L.push('');
       L.push('```sql', t.sql, '```', '');
     }

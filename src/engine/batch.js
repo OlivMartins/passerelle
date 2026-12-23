@@ -11,6 +11,7 @@
  *   - rapport en Markdown, noms échappés.
  * Pur : ni API du navigateur, ni de Node.
  */
+import { fr, lazy } from '../i18n/index.js';
 
 export const BATCH_LIMITS = {
   // Fichiers lus pour un dépôt, un choix ou un dossier
@@ -31,20 +32,20 @@ const SKIP_DIR = /^(?:\.|node_modules$|__pycache__$|vendor$|dist$|build$)/;
 export const batchSkipDir = name => SKIP_DIR.test(String(name || ''));
 
 // Sections de la page, et dossier de chacune dans l’archive d’un lot
-export const BATCH_SECTIONS = {
-  dsl: { dir: 'requetes', label: 'Requêtes' },
+export const BATCH_SECTIONS = lazy(() => ({
+  dsl: { dir: 'requetes', label: fr`Requêtes` },
   logs: { dir: 'journaux', label: 'Logs' },
-  ls: { dir: 'logstash', label: 'Ingestion › Logstash' },
-  ingest: { dir: 'ingestion', label: 'Ingestion › Elasticsearch' },
+  ls: { dir: 'logstash', label: fr`Ingestion › Logstash` },
+  ingest: { dir: 'ingestion', label: fr`Ingestion › Elasticsearch` },
   kibana: { dir: 'kibana', label: 'Kibana' },
-  grafana: { dir: 'grafana', label: 'Autres › Grafana' },
-  watcher: { dir: 'watcher', label: 'Autres › Watcher' },
-  schema: { dir: 'schema', label: 'Autres › Schéma' },
-  analyzers: { dir: 'analyseurs', label: 'Autres › Analyseurs' }
-};
+  grafana: { dir: 'grafana', label: fr`Autres › Grafana` },
+  watcher: { dir: 'watcher', label: fr`Autres › Watcher` },
+  schema: { dir: 'schema', label: fr`Autres › Schéma` },
+  analyzers: { dir: 'analyseurs', label: fr`Autres › Analyseurs` }
+}));
 
 export const fileSize = n =>
-  n >= 1024 * 1024 ? `${Math.round(n / (1024 * 1024))} Mio` : `${Math.round(n / 1024)} Kio`;
+  n >= 1024 * 1024 ? fr`${Math.round(n / (1024 * 1024))} Mio` : fr`${Math.round(n / 1024)} Kio`;
 
 /*
  * Un fichier avant lecture : rend la raison de l’écarter, ou '' pour le lire.
@@ -55,13 +56,13 @@ export function batchSkip(path, size, folder) {
     .split(/[\\/]+/)
     .filter(Boolean);
   const name = parts[parts.length - 1] || '';
-  if (folder && parts.slice(0, -1).some(batchSkipDir)) return 'dossier caché ou de dépendances';
-  if (folder && name.startsWith('.')) return 'fichier caché';
+  if (folder && parts.slice(0, -1).some(batchSkipDir)) return fr`dossier caché ou de dépendances`;
+  if (folder && name.startsWith('.')) return fr`fichier caché`;
   if (folder && !BATCH_EXTENSIONS.includes((/\.([^.]+)$/.exec(name) || [])[1]?.toLowerCase()))
-    return 'extension non lue dans un dossier';
+    return fr`extension non lue dans un dossier`;
   if (size > BATCH_LIMITS.fileBytes)
-    return `trop volumineux (${fileSize(size)}, ${fileSize(BATCH_LIMITS.fileBytes)} au plus)`;
-  if (!size) return 'vide';
+    return fr`trop volumineux (${fileSize(size)}, ${fileSize(BATCH_LIMITS.fileBytes)} au plus)`;
+  if (!size) return fr`vide`;
   return '';
 }
 
@@ -89,7 +90,7 @@ export function batchSafeName(path) {
     .map(p => p.replace(/[^\w.-]+/g, '_').replace(/^\.+/, ''))
     .filter(p => p && p !== '_')
     .join('/');
-  return out.slice(-120).replace(/^\/+/, '') || 'fichier';
+  return out.slice(-120).replace(/^\/+/, '') || fr`fichier`;
 }
 // Noms uniques dans une archive : « a.sql », « a-2.sql »…
 export function batchUnique(files) {
@@ -121,13 +122,13 @@ export function batchConfig(cfg, profiles) {
   };
 }
 
-const VERDICT_LABEL = {
-  ready: 'prêt',
-  review: 'à vérifier',
-  todo: 'à reprendre',
-  unrecognized: 'non reconnu',
-  skipped: 'écarté'
-};
+const VERDICT_LABEL = lazy(() => ({
+  ready: fr`prêt`,
+  review: fr`à vérifier`,
+  todo: fr`à reprendre`,
+  unrecognized: fr`non reconnu`,
+  skipped: fr`écarté`
+}));
 // Une cellule de tableau Markdown : ni barre, ni retour à la ligne, ni balise
 const cell = s =>
   String(s === undefined || s === null ? '' : s)
@@ -156,7 +157,7 @@ export function batchCauses(rows) {
   return [...by.values()]
     .map(({ titles, ...e }) => {
       const [first, ...others] = titles;
-      const more = others.length ? `, et ${others.length} autre${others.length > 1 ? 's' : ''} du même genre` : '';
+      const more = others.length ? fr`, et ${others.length} autre${others.length > 1 ? 's' : ''} du même genre` : '';
       return { ...e, title: `${first}${more}` };
     })
     .sort((a, b) => (a.level === 'err' ? 0 : 1) - (b.level === 'err' ? 0 : 1) || b.files.length - a.files.length);
@@ -172,13 +173,13 @@ export function batchReport(rows, meta) {
     counts[r.kind ? r.verdict : 'skipped']++;
   });
   const lines = [
-    `# Lot traduit par Passerelle${meta && meta.version ? ` ${meta.version}` : ''}`,
+    fr`# Lot traduit par Passerelle${meta && meta.version ? ` ${meta.version}` : ''}`,
     '',
-    `${rows.length} fichier${rows.length > 1 ? 's' : ''} : ${counts.ready} prêt${counts.ready > 1 ? 's' : ''}, ${counts.review} à vérifier, ${counts.todo} à reprendre, ${counts.unrecognized} non reconnu${counts.unrecognized > 1 ? 's' : ''}, ${counts.skipped} écarté${counts.skipped > 1 ? 's' : ''}.`,
+    fr`${rows.length} fichier${rows.length > 1 ? 's' : ''} : ${counts.ready} prêt${counts.ready > 1 ? 's' : ''}, ${counts.review} à vérifier, ${counts.todo} à reprendre, ${counts.unrecognized} non reconnu${counts.unrecognized > 1 ? 's' : ''}, ${counts.skipped} écarté${counts.skipped > 1 ? 's' : ''}.`,
     '',
-    'Chaque section a son dossier dans cette archive, avec ses traductions et ses remarques. Un verdict « à vérifier » ou « à reprendre » renvoie aux remarques de la section.',
+    fr`Chaque section a son dossier dans cette archive, avec ses traductions et ses remarques. Un verdict « à vérifier » ou « à reprendre » renvoie aux remarques de la section.`,
     '',
-    '| Fichier | Section | Verdict | Détail |',
+    fr`| Fichier | Section | Verdict | Détail |`,
     '|---|---|---|---|'
   ];
   for (const r of rows)
@@ -187,14 +188,14 @@ export function batchReport(rows, meta) {
     );
   const causes = batchCauses(rows);
   if (causes.length) {
-    lines.push('', '## Par cause', '', '| Cause | Code | Fichiers |', '|---|---|---|');
+    lines.push('', fr`## Par cause`, '', fr`| Cause | Code | Fichiers |`, '|---|---|---|');
     for (const c of causes) {
       const names = c.files.map(i => rows[i].name);
       lines.push(
-        `| ${cell(c.title)} | ${cell(/^[A-Z_]+$/.test(c.id) ? c.id : '—')} | ${cell(names.slice(0, 10).join(', '))}${names.length > 10 ? `, et ${names.length - 10} autres` : ''} |`
+        `| ${cell(c.title)} | ${cell(/^[A-Z_]+$/.test(c.id) ? c.id : '—')} | ${cell(names.slice(0, 10).join(', '))}${names.length > 10 ? fr`, et ${names.length - 10} autres` : ''} |`
       );
     }
   }
-  lines.push('', 'Traduction faite dans le navigateur : aucun de ces fichiers n’a quitté le poste.', '');
+  lines.push('', fr`Traduction faite dans le navigateur : aucun de ces fichiers n’a quitté le poste.`, '');
   return { counts, markdown: lines.join('\n') };
 }

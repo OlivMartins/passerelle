@@ -20,6 +20,7 @@
  *
  * Une proposition n’est jamais une traduction : au mieux « à vérifier » (voir docs/AI-HELP.md).
  */
+import { french, fr, lazy } from '../../i18n/index.js';
 
 // Ce module ne dépend d’aucun autre : base.js et le DSL l’importent, il ne doit pas entrer dans leur cycle.
 // Mêmes règles que chStr et chComment de base.js : un littéral ClickHouse, un commentaire qui ne se referme pas.
@@ -36,29 +37,29 @@ export const AIH_CONTRACT = 1;
 /*
  * Emplacements : ce que la réponse du modèle doit être. label : ce que l’interface affiche (« Condition sur logs.events »).
  */
-export const AIH_SLOTS = {
-  'ch.bool': { lang: 'sql', label: 'Condition', contract: 'une expression booléenne ClickHouse' },
-  'ch.expr': { lang: 'sql', label: 'Expression', contract: 'une expression ClickHouse du type attendu' },
-  'ch.agg': { lang: 'sql', label: 'Mesure', contract: 'une expression d’agrégat ClickHouse' },
+export const AIH_SLOTS = lazy(() => ({
+  'ch.bool': { lang: 'sql', label: fr`Condition`, contract: 'une expression booléenne ClickHouse' },
+  'ch.expr': { lang: 'sql', label: fr`Expression`, contract: 'une expression ClickHouse du type attendu' },
+  'ch.agg': { lang: 'sql', label: fr`Mesure`, contract: 'une expression d’agrégat ClickHouse' },
   'ch.statement': {
     lang: 'sql',
-    label: 'Requête',
+    label: fr`Requête`,
     contract: 'un seul SELECT ClickHouse qui ne lit que la CTE base fournie'
   },
-  'ch.type': { lang: 'sql', label: 'Type de colonne', contract: 'un type ClickHouse (et son codec éventuel)' },
-  'vrl.block': { lang: 'vrl', label: 'Bloc VRL', contract: 'un bloc VRL pour un transform remap' },
+  'ch.type': { lang: 'sql', label: fr`Type de colonne`, contract: 'un type ClickHouse (et son codec éventuel)' },
+  'vrl.block': { lang: 'vrl', label: fr`Bloc VRL`, contract: 'un bloc VRL pour un transform remap' },
   'vrl.parse': {
     lang: 'vrl',
-    label: 'Découpage VRL',
+    label: fr`Découpage VRL`,
     contract:
       'un bloc VRL pour les lignes que le format retenu ne lit pas : il découpe .message en champs, sans fonction qui avorte (parse_regex et non parse_regex!, avec ??), et, s’il y parvient, efface la marque d’échec posée juste avant (del(.error) et l’étiquette _vrl_parse_failure, ou l’attribut log.parse.error)'
   },
   'input.fix': {
     lang: 'text',
-    label: 'Entrée corrigée',
+    label: fr`Entrée corrigée`,
     contract: 'l’entrée corrigée, dans le même format, traduite ensuite par le moteur'
   }
-};
+}));
 export const AIH_ASSIST = ['model', 'rules', 'explain', 'none'];
 export const AIH_DOMAINS = ['dsl', 'logs', 'ingest', 'logstash', 'kibana', 'grafana', 'watcher', 'schema', 'analyzers'];
 // Ancre lisible dans la sortie, devant l’identifiant du trou
@@ -155,7 +156,8 @@ export function aihFingerprint(h) {
       domain: h.domain,
       kind: h.kind,
       slot: h.slot,
-      source: h.source,
+      // La source d’un trou sans code est un texte de Passerelle : l’empreinte est la même dans les deux langues
+      source: typeof h.source === 'string' ? french(h.source) : h.source,
       table: ctx.table || '',
       columns: ctx.columns || {}
     })
@@ -183,7 +185,7 @@ export function aihHoles(domain, prefix) {
       const h = {
         id,
         domain: spec.domain || domain,
-        kind: String(spec.kind || 'inconnu'),
+        kind: french(String(spec.kind || 'inconnu')), // il entre dans l’empreinte : le même dans les deux langues
         slot,
         assist: AIH_ASSIST.includes(spec.assist) ? spec.assist : 'model',
         source: spec.source === undefined ? null : spec.source,
@@ -213,10 +215,10 @@ export function aihHoles(domain, prefix) {
 /* ---------- Marqueurs SQL ---------- */
 // Expression qui arrête la requête (throwIf), suivie de son ancre : une clause non traduite ne rend jamais un résultat faux
 export const aihSqlStop = (what, id) =>
-  `throwIf(1, ${chStr(`Passerelle : ${what} à traduire`)}) ${aihAnchor('sql', chComment(id))}`;
+  `throwIf(1, ${chStr(fr`Passerelle : ${what} à traduire`)}) ${aihAnchor('sql', chComment(id))}`;
 // Mesure non traduite : NULL, comme avant, avec son ancre
 export const aihSqlNull = (what, id) =>
-  `NULL /* ${chComment(`${what} à traduire`)} · ${AIH_ANCHOR} ${chComment(id)} */`;
+  `NULL /* ${chComment(fr`${what} à traduire`)} · ${AIH_ANCHOR} ${chComment(id)} */`;
 
 /* ---------- Colonnes de la seule table concernée ---------- */
 export function aihTableColumns(cfg, table) {
@@ -267,7 +269,7 @@ export function aihInputHole(domain, input, reason) {
     assist: 'model',
     source: String(input || ''),
     reason: String(reason || ''),
-    title: 'Entrée non reconnue',
+    title: fr`Entrée non reconnue`,
     marker: ''
   });
   h.keep = true;
@@ -278,7 +280,7 @@ export function aihInputHole(domain, input, reason) {
 export function aihSlotLabel(h) {
   const s = AIH_SLOTS[h.slot] || { label: h.slot };
   const t = h.context && h.context.table;
-  return t ? `${s.label} sur ${t}` : s.label;
+  return t ? fr`${s.label} sur ${t}` : s.label;
 }
 
 // Résumé des trous d’une traduction : nombre envoyable au modèle, nombre d’explications seulement

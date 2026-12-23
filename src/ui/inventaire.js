@@ -3,7 +3,7 @@
  * lesquelles l’onglet ne répondait plus. Le travailleur reçoit le script de la page elle-même : rien ne s’ajoute à
  * son poids, et cela marche aussi quand elle est ouverte depuis un fichier.
  */
-import { kibanaInventory } from '../engine/index.js';
+import { kibanaInventory, lang, setLang } from '../engine/index.js';
 
 const LARGE = 1024 * 1024;
 export const isLarge = files => files.reduce((n, f) => n + f.text.length, 0) > LARGE;
@@ -25,6 +25,7 @@ const STOP = 'passerelle : travailleur prêt';
 export function inventoryWorker() {
   self.onmessage = ({ data }) => {
     try {
+      setLang(data.lang);
       self.postMessage({ inv: compute(data.files, data.cfg) });
     } catch (e) {
       self.postMessage({ error: e.message });
@@ -54,9 +55,13 @@ let running = null; // { key, worker, promise }
  * souvent le même export) ; une autre attend son tour.
  */
 export function inventoryAsync(files, cfg) {
-  const same = r => r.cfg === cfg && r.texts.length === files.length && r.texts.every((t, i) => t === files[i].text);
+  const same = r =>
+    r.lang === lang() &&
+    r.cfg === cfg &&
+    r.texts.length === files.length &&
+    r.texts.every((t, i) => t === files[i].text);
   if (running && same(running)) return running.promise;
-  const job = { cfg, texts: files.map(f => f.text) };
+  const job = { cfg, lang: lang(), texts: files.map(f => f.text) };
   const before = running ? running.promise.catch(() => {}) : Promise.resolve();
   job.promise = before
     .then(() => (job.stopped ? null : inWorker(job, files, cfg)))
@@ -95,7 +100,7 @@ function inWorker(job, files, cfg) {
         reject(err);
       }
     };
-    worker.postMessage({ files: files.map(f => ({ name: f.name, text: f.text })), cfg });
+    worker.postMessage({ files: files.map(f => ({ name: f.name, text: f.text })), cfg, lang: lang() });
   });
 }
 // Abandonne le calcul en cours : sa promesse rend null

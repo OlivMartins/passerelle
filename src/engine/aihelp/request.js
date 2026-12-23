@@ -14,6 +14,7 @@
  * n’est demandée au modèle : ce sont les épreuves de Passerelle qui jugent.
  */
 import { aihCanonical, aihSha256, AIH_SLOTS } from './holes.js';
+import { fr, lang, withLang } from '../../i18n/index.js';
 
 // Version des gabarits de demande : elle entre dans la clé du cache
 export const AIH_PROMPT_VERSION = 1;
@@ -195,7 +196,11 @@ const LANG_LABEL = { sql: 'SQL ClickHouse', vrl: 'VRL (Vector Remap Language)', 
  * Rend { messages, schema, params, redactions, bytes, sha256, masked } ; error si la demande dépasse le plafond.
  */
 export function aihRequest(hole, opts) {
-  const o = opts || {};
+  // La consigne reste celle qui a été évaluée, en français ; ce que la personne lira suit sa langue
+  const answer = lang();
+  return withLang('fr', () => writeRequest(hole, opts || {}, answer));
+}
+function writeRequest(hole, o, answer) {
   const slot = AIH_SLOTS[hole.slot] || AIH_SLOTS['ch.expr'];
   const m = aihMask(hole.source, { literals: o.literals, redact: o.redact });
   const ctx = hole.context || {};
@@ -208,7 +213,9 @@ export function aihRequest(hole, opts) {
   const lines = [];
   if (o.explain) {
     lines.push(
-      'Tu expliques à un ingénieur pourquoi Passerelle n’a pas traduit cet élément, et comment le reprendre à la main. Réponds en français, en quelques phrases, sans bloc de code applicable.'
+      'Tu expliques à un ingénieur pourquoi Passerelle n’a pas traduit cet élément, et comment le reprendre à la main. Réponds ' +
+        (answer === 'en' ? 'en anglais' : 'en français') +
+        ', en quelques phrases, sans bloc de code applicable.'
     );
   } else {
     lines.push(
@@ -221,6 +228,7 @@ export function aihRequest(hole, opts) {
       lines[3] =
         'Règles : les valeurs masquées s’écrivent {p1:String} à la place d’une chaîne VRL ; aucune fonction qui lit l’environnement, le réseau ou des fichiers (get_env_var, get_secret, http_request, dns_lookup…) ; pas de commentaire.';
   }
+  if (answer === 'en' && !o.explain) lines.push('Écris les hypothèses (assumptions) en anglais.');
   const ex = (
     KIND_EXAMPLES[hole.kind] ||
     EXAMPLES[slot.lang === 'sql' && hole.slot === 'ch.type' ? 'type' : slot.lang] ||
@@ -265,12 +273,16 @@ export function aihRequest(hole, opts) {
         v: AIH_PROMPT_VERSION,
         fp: hole.fingerprint,
         literals: o.literals || 'mask',
-        explain: !!o.explain
+        explain: !!o.explain,
+        ...(answer === 'en' ? { lang: 'en' } : {})
       })
     )
   };
   if (o.max_request_bytes && bytes > o.max_request_bytes)
-    out.error = `demande de ${bytes} octets, au-delà de ai_help.data.max_request_bytes (${o.max_request_bytes})`;
+    out.error = withLang(
+      answer,
+      () => fr`demande de ${bytes} octets, au-delà de ai_help.data.max_request_bytes (${o.max_request_bytes})`
+    );
   return out;
 }
 const aihUtf8Length = s => {
@@ -296,7 +308,7 @@ function sqlTokens(sql) {
     if (c === "'" || c === '"' || c === '`') {
       let j = i + 1;
       while (j < s.length && s[j] !== c) j += s[j] === '\\' ? 2 : 1;
-      if (j >= s.length) return { error: 'chaîne ou identifiant non fermé' };
+      if (j >= s.length) return { error: fr`chaîne ou identifiant non fermé` };
       toks.push({ t: c === "'" ? 'str' : 'qid', v: s.slice(i + 1, j) });
       i = j + 1;
       continue;
@@ -309,7 +321,7 @@ function sqlTokens(sql) {
     }
     if (s.startsWith('/*', i)) {
       const j = s.indexOf('*/', i + 2);
-      if (j < 0) return { error: 'commentaire non fermé' };
+      if (j < 0) return { error: fr`commentaire non fermé` };
       i = j + 2;
       continue;
     }
@@ -359,8 +371,8 @@ export function aihGuard(slot, code, ctx) {
   const c = ctx || {};
   const errors = [];
   const text = String(code || '').trim();
-  if (!text) return { ok: false, errors: ['proposition vide'] };
-  if (text.length > 20000) return { ok: false, errors: ['proposition trop longue (plus de 20 000 caractères)'] };
+  if (!text) return { ok: false, errors: [fr`proposition vide`] };
+  if (text.length > 20000) return { ok: false, errors: [fr`proposition trop longue (plus de 20 000 caractères)`] };
   const lang = (AIH_SLOTS[slot] || {}).lang;
   if (lang === 'vrl') {
     const bad =
@@ -369,28 +381,28 @@ export function aihGuard(slot, code, ctx) {
       );
     if (bad)
       errors.push(
-        `fonction refusée : ${bad[1]}() lit hors de l’événement (environnement, secrets, réseau ou fichiers)`
+        fr`fonction refusée : ${bad[1]}() lit hors de l’événement (environnement, secrets, réseau ou fichiers)`
       );
     if (/\$\{|\$[A-Za-z_]/.test(text))
-      errors.push('interpolation $… refusée : Vector la résoudrait depuis son environnement');
+      errors.push(fr`interpolation $… refusée : Vector la résoudrait depuis son environnement`);
     return { ok: !errors.length, errors };
   }
   if (lang === 'text') return { ok: true, errors };
   if (slot === 'ch.type') {
     if (!/^[A-Za-z][A-Za-z0-9_]*(\(.*\))?(\s+CODEC\(.*\))?(\s+DEFAULT\s+.*)?$/s.test(text) || /;/.test(text))
-      errors.push('un type ClickHouse attendu, par exemple LowCardinality(String) ou String CODEC(ZSTD(3))');
-    if (/\b(url|file|s3|remote|executable)\s*\(/i.test(text)) errors.push('fonction refusée dans un type');
+      errors.push(fr`un type ClickHouse attendu, par exemple LowCardinality(String) ou String CODEC(ZSTD(3))`);
+    if (/\b(url|file|s3|remote|executable)\s*\(/i.test(text)) errors.push(fr`fonction refusée dans un type`);
     return { ok: !errors.length, errors };
   }
   const lx = sqlTokens(text);
   if (lx.error) return { ok: false, errors: [lx.error] };
   const toks = lx.toks;
   const statement = slot === 'ch.statement';
-  if (toks.some(t => t.t === 'comment')) errors.push('commentaire refusé dans le code proposé');
-  if (toks.some(t => t.t === 'op' && t.v === ';')) errors.push('une seule expression : point-virgule refusé');
+  if (toks.some(t => t.t === 'comment')) errors.push(fr`commentaire refusé dans le code proposé`);
+  if (toks.some(t => t.t === 'op' && t.v === ';')) errors.push(fr`une seule expression : point-virgule refusé`);
   const first = toks.find(t => t.t === 'id');
   if (statement && (!first || !/^SELECT$/i.test(first.v)))
-    errors.push('un seul SELECT attendu, qui lit la CTE base fournie (contrat ch.statement)');
+    errors.push(fr`un seul SELECT attendu, qui lit la CTE base fournie (contrat ch.statement)`);
   const known = new Set(Object.keys(c.columns || {}).map(k => k.toLowerCase()));
   // Alias (AS x) et paramètres de lambda (x -> …) : des noms que la proposition définit elle-même
   const aliases = new Set();
@@ -407,18 +419,18 @@ export function aihGuard(slot, code, ctx) {
     const next = toks[i + 1];
     const prev = toks[i - 1];
     const isCall = next && next.t === 'op' && next.v === '(' && t.t === 'id';
-    if (isCall && SQL_FORBIDDEN_FN.test(t.v)) errors.push(`fonction refusée : ${t.v}()`);
-    if (t.t === 'id' && SQL_FORBIDDEN_KW.test(t.v)) errors.push(`mot clé refusé : ${t.v.toUpperCase()}`);
-    if (t.t === 'id' && /^system$/i.test(t.v) && next && next.v === '.') errors.push('tables system.* refusées');
+    if (isCall && SQL_FORBIDDEN_FN.test(t.v)) errors.push(fr`fonction refusée : ${t.v}()`);
+    if (t.t === 'id' && SQL_FORBIDDEN_KW.test(t.v)) errors.push(fr`mot clé refusé : ${t.v.toUpperCase()}`);
+    if (t.t === 'id' && /^system$/i.test(t.v) && next && next.v === '.') errors.push(fr`tables system.* refusées`);
     if (t.t === 'id' && /^(SELECT|FROM|JOIN|ARRAY JOIN)$/i.test(t.v) && !statement)
-      errors.push(`${t.v.toUpperCase()} refusé : le contrat ${slot} attend une expression, pas une requête`);
+      errors.push(fr`${t.v.toUpperCase()} refusé : le contrat ${slot} attend une expression, pas une requête`);
     // FROM / JOIN : seulement la CTE fournie (base), ou une sous-requête
     if (t.t === 'id' && /^(FROM|JOIN)$/i.test(t.v) && statement) {
       const tgt = toks[i + 1];
       if (tgt && !(tgt.t === 'op' && tgt.v === '(') && String(tgt.v).toLowerCase() !== (c.cte || 'base'))
-        errors.push(`${t.v.toUpperCase()} ${tgt.v} refusé : la requête ne lit que la CTE ${c.cte || 'base'}`);
+        errors.push(fr`${t.v.toUpperCase()} ${tgt.v} refusé : la requête ne lit que la CTE ${c.cte || 'base'}`);
       if (tgt && toks[i + 2] && toks[i + 2].v === '.')
-        errors.push(`table qualifiée refusée après ${t.v.toUpperCase()}`);
+        errors.push(fr`table qualifiée refusée après ${t.v.toUpperCase()}`);
     }
     // Colonnes : une colonne du schéma, une fonction, un mot clé, un alias de la proposition
     if (known.size && !isCall && !(prev && prev.t === 'op' && prev.v === '.')) {
@@ -436,7 +448,7 @@ export function aihGuard(slot, code, ctx) {
   }
   if (unknown.size)
     errors.push(
-      `colonne${unknown.size > 1 ? 's' : ''} absente${unknown.size > 1 ? 's' : ''} du schéma : ${[...unknown].slice(0, 6).join(', ')}`
+      fr`colonne${unknown.size > 1 ? 's' : ''} absente${unknown.size > 1 ? 's' : ''} du schéma : ${[...unknown].slice(0, 6).join(', ')}`
     );
   return { ok: !errors.length, errors: [...new Set(errors)] };
 }
@@ -474,7 +486,7 @@ export function aihApply(text, hole, code, label, raw) {
         const at = line.indexOf(hole.marker);
         if (at < 0) return line;
         const ind = line.slice(0, at);
-        return [`${ind}# ✦ ${tag} (proposition, à vérifier) — ${hole.marker.replace(/^#\s*/, '')}`]
+        return [fr`${ind}# ✦ ${tag} (proposition, à vérifier) — ${hole.marker.replace(/^#\s*/, '')}`]
           .concat(
             String(code)
               .split('\n')

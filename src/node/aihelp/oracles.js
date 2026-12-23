@@ -14,6 +14,7 @@ import { execFile } from 'node:child_process';
 import { aihGuard, AIH_SLOTS, chIdent, toYAML } from '../../engine/index.js';
 import { opsWithSpan } from '../ops.js';
 import { validateVector } from '../vector.js';
+import { fr, lazy } from '../../i18n/index.js';
 
 /* ---------- clickhouse local ---------- */
 // PASSERELLE_CLICKHOUSE_LOCAL (ou CLICKHOUSE_LOCAL, comme les bancs du dépôt) : « /chemin/clickhouse local »
@@ -32,8 +33,8 @@ function chLocal(sql, timeoutMs) {
       { timeout: timeoutMs || 20000, maxBuffer: 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
         if (err && err.code === 'ENOENT')
-          return resolve({ ok: false, missing: true, error: `binaire introuvable : ${cmd.bin}` });
-        if (err && err.killed) return resolve({ ok: false, error: 'délai dépassé' });
+          return resolve({ ok: false, missing: true, error: fr`binaire introuvable : ${cmd.bin}` });
+        if (err && err.killed) return resolve({ ok: false, error: fr`délai dépassé` });
         const msg = String(stderr || '').trim();
         resolve(err ? { ok: false, error: firstError(msg || err.message) } : { ok: true, out: String(stdout) });
       }
@@ -79,12 +80,12 @@ const statements = sql =>
   String(sql)
     .split(/;\s*\n\n(?=--)/)
     .map(s => s.replace(/;\s*$/, '').trim())
-    .filter(s => s && !/throwIf\(1, 'Passerelle : /.test(s));
+    .filter(s => s && !/throwIf\(1, 'Passerelle ?: /.test(s));
 
 /* ---------- Les épreuves ---------- */
 export function aihOracleGuard(hole, code) {
   const g = aihGuard(hole.slot, code, { columns: hole.context && hole.context.columns, cte: 'base' });
-  return { step: 'guard', status: g.ok ? 'ok' : 'err', detail: g.ok ? 'règles respectées' : g.errors.join(' ; ') };
+  return { step: 'guard', status: g.ok ? 'ok' : 'err', detail: g.ok ? fr`règles respectées` : g.errors.join(fr` ; `) };
 }
 /*
  * Compilation et exécution d’une proposition SQL. applied : le texte de la traduction où la proposition a remplacé le
@@ -96,7 +97,7 @@ export async function aihOracleSql(hole, code, applied, holes) {
     { step: 'compile', status: 'skip', detail: why },
     { step: 'execute', status: 'skip', detail: why }
   ];
-  if (!cmd) return skip('clickhouse local non disponible (PASSERELLE_CLICKHOUSE_LOCAL) : seule la garde a jugé');
+  if (!cmd) return skip(fr`clickhouse local non disponible (PASSERELLE_CLICKHOUSE_LOCAL) : seule la garde a jugé`);
   const ctx = hole.context || {};
   // Un type de colonne : une table d’essai qui le porte
   if (hole.slot === 'ch.type') {
@@ -106,15 +107,15 @@ export async function aihOracleSql(hole, code, applied, holes) {
     if (t.missing) return skip(t.error);
     return [
       t.ok
-        ? { step: 'compile', status: 'ok', detail: 'clickhouse local : table d’essai créée' }
+        ? { step: 'compile', status: 'ok', detail: fr`clickhouse local : table d’essai créée` }
         : { step: 'compile', status: 'err', detail: t.error },
       t.ok
-        ? { step: 'execute', status: 'ok', detail: 'valeurs synthétiques insérées' }
-        : { step: 'execute', status: 'skip', detail: 'compilation en échec' }
+        ? { step: 'execute', status: 'ok', detail: fr`valeurs synthétiques insérées` }
+        : { step: 'execute', status: 'skip', detail: fr`compilation en échec` }
     ];
   }
   const d = ddlFor(ctx.table, ctx.columns);
-  if (!d) return skip('schéma de la table inconnu (clickhouse.columns) : rien à compiler contre');
+  if (!d) return skip(fr`schéma de la table inconnu (clickhouse.columns) : rien à compiler contre`);
   let list;
   if (applied) list = statements(neutral(aihNeutralize(applied, holes, hole.id)));
   else
@@ -125,7 +126,7 @@ export async function aihOracleSql(hole, code, applied, holes) {
           : `SELECT ${hole.slot === 'ch.agg' ? code : `count() FROM ${d.full} WHERE ${code}`}${hole.slot === 'ch.agg' ? ` FROM ${d.full}` : ''}`
       )
     ];
-  if (!list.length) return skip('aucune instruction à éprouver');
+  if (!list.length) return skip(fr`aucune instruction à éprouver`);
   // Un span par épreuve (traces OpenTelemetry), sans le SQL : l’emplacement, l’étape et l’issue
   const attrs = step => ({
     'passerelle.ai_help.step': step,
@@ -139,12 +140,12 @@ export async function aihOracleSql(hole, code, applied, holes) {
   if (!plan.ok)
     return [
       { step: 'compile', status: 'err', detail: plan.error },
-      { step: 'execute', status: 'skip', detail: 'compilation en échec' }
+      { step: 'execute', status: 'skip', detail: fr`compilation en échec` }
     ];
   const compile = {
     step: 'compile',
     status: 'ok',
-    detail: `clickhouse local : ${list.length} instruction${list.length > 1 ? 's' : ''}, tables vides`
+    detail: fr`clickhouse local : ${list.length} instruction${list.length > 1 ? 's' : ''}, tables vides`
   };
   const run = await opsWithSpan('ai_help.execute', 1, attrs('execute'), () =>
     chLocal(
@@ -154,38 +155,39 @@ export async function aihOracleSql(hole, code, applied, holes) {
   return [
     compile,
     run.ok
-      ? { step: 'execute', status: 'ok', detail: 'jeu synthétique de 200 lignes tiré des types, sans erreur' }
+      ? { step: 'execute', status: 'ok', detail: fr`jeu synthétique de 200 lignes tiré des types, sans erreur` }
       : { step: 'execute', status: 'err', detail: run.error }
   ];
 }
 // Compilation d’une proposition VRL : la configuration où elle a pris la place du commentaire, jugée par vector validate
 export async function aihOracleVrl(hole, applied, config) {
-  if (!applied) return [{ step: 'compile', status: 'skip', detail: 'proposition sans marqueur dans la configuration' }];
+  if (!applied)
+    return [{ step: 'compile', status: 'skip', detail: fr`proposition sans marqueur dans la configuration` }];
   try {
     const text = config ? `${toYAML(config)}\n` : applied;
     const v = await validateVector(text, 'yaml');
     return [
       v.valid
         ? { step: 'compile', status: 'ok', detail: 'vector validate' }
-        : { step: 'compile', status: 'err', detail: firstError(v.output || 'refusée par Vector') },
+        : { step: 'compile', status: 'err', detail: firstError(v.output || fr`refusée par Vector`) },
       {
         step: 'execute',
         status: 'skip',
-        detail: 'rejeu d’un échantillon : passerelle assist --sample, ou verify pipelines'
+        detail: fr`rejeu d’un échantillon : passerelle assist --sample, ou verify pipelines`
       }
     ];
   } catch (e) {
     return [
-      { step: 'compile', status: 'skip', detail: `Vector non disponible (${e.message})` },
-      { step: 'execute', status: 'skip', detail: 'Vector non disponible' }
+      { step: 'compile', status: 'skip', detail: fr`Vector non disponible (${e.message})` },
+      { step: 'execute', status: 'skip', detail: fr`Vector non disponible` }
     ];
   }
 }
-export const AIH_BENCH_SKIP = {
+export const AIH_BENCH_SKIP = lazy(() => ({
   step: 'replay',
   status: 'skip',
-  detail: 'banc Elasticsearch / ClickHouse : pas encore joué par AI help'
-};
+  detail: fr`banc Elasticsearch / ClickHouse : pas encore joué par AI help`
+}));
 export const aihLang = slot => (AIH_SLOTS[slot] || {}).lang || 'sql';
 
 /*
@@ -201,13 +203,13 @@ export async function aihCompareSql(hole, proposal, expected, literals) {
       .replace(/\s+/g, ' ')
       .replace(/^\((.*)\)$/, '$1')
       .trim();
-  if (norm(proposal) === norm(expected)) return { state: 'confirmée', detail: 'même SQL que le moteur' };
+  if (norm(proposal) === norm(expected)) return { state: 'confirmée', detail: fr`même SQL que le moteur` };
   const cmd = chLocalCommand();
   const d = ddlFor(ctx.table, ctx.columns);
   if (!cmd || !d || hole.slot !== 'ch.bool')
     return {
       state: 'non comparée',
-      detail: !cmd ? 'clickhouse local non disponible' : !d ? 'schéma inconnu' : `emplacement ${hole.slot}`
+      detail: !cmd ? fr`clickhouse local non disponible` : !d ? fr`schéma inconnu` : `emplacement ${hole.slot}`
     };
   const cols = Object.entries(ctx.columns);
   const str = cols.filter(([, t]) => /String/.test(t)).map(([c]) => c);
@@ -235,6 +237,6 @@ export async function aihCompareSql(hole, proposal, expected, literals) {
   if (!r.ok) return { state: 'non comparée', detail: r.error };
   const [n, diff] = r.out.trim().split('\n').pop().split('\t').map(Number);
   return diff === 0
-    ? { state: 'confirmée', detail: `même résultat que le moteur sur ${n} lignes synthétiques` }
-    : { state: 'différente', detail: `${diff} ligne(s) sur ${n} jugées autrement que par le moteur` };
+    ? { state: 'confirmée', detail: fr`même résultat que le moteur sur ${n} lignes synthétiques` }
+    : { state: 'différente', detail: fr`${diff} ligne(s) sur ${n} jugées autrement que par le moteur` };
 }

@@ -1,6 +1,7 @@
 /* Passerelle — moteur : contrôle strict d’une requête DSL, avant traduction */
 import { chStr, isObj } from './base.js';
 import { aihAnchor } from './aihelp/holes.js';
+import { fr, lazy } from '../i18n/index.js';
 
 /*
  * Elasticsearch refuse une clé qu’il ne connaît pas. Ignorer cette clé rendait un SQL qui s’exécute
@@ -51,19 +52,17 @@ const BODY_NO_EFFECT = new Set([
   'rescore',
   'pit'
 ]);
-const BODY_TODO = {
-  knn: 'La recherche vectorielle (knn) n’a pas d’équivalent automatique : écrivez-la avec une fonction de distance (L2Distance, cosineDistance) et un index vector_similarity.',
-  retriever: 'Les retrievers (combinaison de recherches, RRF) n’ont pas d’équivalent en SQL.',
-  rank: 'Le classement par fusion (rank, RRF) n’a pas d’équivalent en SQL.',
-  sub_searches: 'Les sous-recherches combinées n’ont pas d’équivalent en SQL.',
-  min_score: 'Le seuil de score écarte des documents, mais le score de pertinence n’existe pas en SQL.',
-  terminate_after:
-    'Elasticsearch s’arrête après N documents par shard : le résultat dépend de la répartition, ClickHouse lit tout.',
-  suggest: 'Les suggestions (correction orthographique, complétion) n’ont pas d’équivalent en SQL.',
-  slice:
-    'Le découpage en tranches (slice) d’un parcours parallèle est à réécrire, par exemple avec cityHash64(clé) % N.',
-  ext: 'Les extensions de plugin (ext) n’ont pas d’équivalent.'
-};
+const BODY_TODO = lazy(() => ({
+  knn: fr`La recherche vectorielle (knn) n’a pas d’équivalent automatique : écrivez-la avec une fonction de distance (L2Distance, cosineDistance) et un index vector_similarity.`,
+  retriever: fr`Les retrievers (combinaison de recherches, RRF) n’ont pas d’équivalent en SQL.`,
+  rank: fr`Le classement par fusion (rank, RRF) n’a pas d’équivalent en SQL.`,
+  sub_searches: fr`Les sous-recherches combinées n’ont pas d’équivalent en SQL.`,
+  min_score: fr`Le seuil de score écarte des documents, mais le score de pertinence n’existe pas en SQL.`,
+  terminate_after: fr`Elasticsearch s’arrête après N documents par shard : le résultat dépend de la répartition, ClickHouse lit tout.`,
+  suggest: fr`Les suggestions (correction orthographique, complétion) n’ont pas d’équivalent en SQL.`,
+  slice: fr`Le découpage en tranches (slice) d’un parcours parallèle est à réécrire, par exemple avec cityHash64(clé) % N.`,
+  ext: fr`Les extensions de plugin (ext) n’ont pas d’équivalent.`
+}));
 
 /* ---------- Clauses de requête ---------- */
 // field : forme { <champ>: valeur ou { paramètres } } ; queries : sous-requêtes à contrôler aussi
@@ -495,18 +494,18 @@ export function checkDSL(dsl) {
       if (!spec.params.includes(k)) {
         issue(
           'todo',
-          `paramètre « ${k} » (${where})`,
-          `Paramètre inconnu : Elasticsearch le refuserait s’il ne le connaît pas, et la traduction ne l’applique pas. Corrigez son nom ou retirez-le.`
+          fr`paramètre « ${k} » (${where})`,
+          fr`Paramètre inconnu : Elasticsearch le refuserait s’il ne le connaît pas, et la traduction ne l’applique pas. Corrigez son nom ou retirez-le.`
         );
         continue;
       }
       if (spec.todo && spec.todo[k] && spec.todo[k](v))
-        issue('todo', `option « ${k} » (${where})`, `L’option ${k} change le résultat et n’est pas traduite.`);
+        issue('todo', fr`option « ${k} » (${where})`, fr`L’option ${k} change le résultat et n’est pas traduite.`);
       else if (spec.review && spec.review[k] && spec.review[k](v))
         issue(
           'review',
-          `option « ${k} » (${where})`,
-          `L’option ${k} n’est pas appliquée : vérifiez que le résultat n’en dépend pas.`
+          fr`option « ${k} » (${where})`,
+          fr`L’option ${k} n’est pas appliquée : vérifiez que le résultat n’en dépend pas.`
         );
     }
   }
@@ -515,23 +514,23 @@ export function checkDSL(dsl) {
   function query(q, where) {
     if (q === undefined) return;
     // Une clause ignorée laisserait passer tous les documents, avec un verdict « prête »
-    if (!isObj(q)) return error(`${where} : une clause est un objet, pas ${shown(q)}`);
+    if (!isObj(q)) return error(fr`${where} : une clause est un objet, pas ${shown(q)}`);
     const keys = Object.keys(q);
     if (keys.length > 1) {
-      error(`${where} : une clause par objet, trouvé ${keys.join(', ')}`);
+      error(fr`${where} : une clause par objet, trouvé ${keys.join(', ')}`);
       return;
     }
-    if (!keys.length) return error(`${where} : clause vide`);
+    if (!keys.length) return error(fr`${where} : clause vide`);
     const type = keys[0];
     const body = q[type];
     const spec = QUERY_SPECS[type];
-    const at = `${type} dans ${where}`;
+    const at = fr`${type} dans ${where}`;
     if (!spec) return;
-    if (!isObj(body)) return error(`${at} : un objet est attendu, pas ${shown(body)}`);
+    if (!isObj(body)) return error(fr`${at} : un objet est attendu, pas ${shown(body)}`);
     if (spec.bool) {
       for (const k of Object.keys(body))
         if (!BOOL_KEYS.has(k))
-          error(`${at} : clé « ${k} » inconnue (must, filter, should, must_not, minimum_should_match)`);
+          error(fr`${at} : clé « ${k} » inconnue (must, filter, should, must_not, minimum_should_match)`);
       for (const k of ['must', 'filter', 'should', 'must_not'])
         list(body[k]).forEach((c, i) => query(c, `${where}.bool.${k}[${i}]`));
       return;
@@ -541,7 +540,7 @@ export function checkDSL(dsl) {
         k => !COMMON_PARAMS.includes(k) && !(spec.geo && spec.params.includes(k))
       );
       if (fields.length > 1) {
-        error(`${at} : un seul champ par clause, trouvé ${fields.join(', ')}`);
+        error(fr`${at} : un seul champ par clause, trouvé ${fields.join(', ')}`);
         return;
       }
       if (spec.geo) {
@@ -550,8 +549,8 @@ export function checkDSL(dsl) {
       }
       if (spec.terms) return;
       const v = body[fields[0]];
-      if (isObj(v)) params(v, spec, `${at}, champ ${fields[0]}`, COMMON_PARAMS);
-      else if (spec.object && fields.length) error(`${at} : les bornes de ${fields[0]} s’écrivent dans un objet`);
+      if (isObj(v)) params(v, spec, fr`${at}, champ ${fields[0]}`, COMMON_PARAMS);
+      else if (spec.object && fields.length) error(fr`${at} : les bornes de ${fields[0]} s’écrivent dans un objet`);
       return;
     }
     params(body, spec, at, COMMON_PARAMS);
@@ -567,21 +566,23 @@ export function checkDSL(dsl) {
 
   function aggs(defs, where) {
     if (defs === undefined || defs === null) return;
-    if (!isObj(defs)) return error(`${where} : un objet est attendu`);
+    if (!isObj(defs)) return error(fr`${where} : un objet est attendu`);
     for (const [name, def] of Object.entries(defs)) {
       const at = `${where}.${name}`;
       if (!isObj(def)) {
-        error(`${at} : définition d’agrégation attendue`);
+        error(fr`${at} : définition d’agrégation attendue`);
         continue;
       }
       const types = Object.keys(def).filter(k => !AGG_CONTAINER.has(k));
       if (types.length !== 1) {
         error(
-          types.length ? `${at} : deux types d’agrégation (${types.join(', ')})` : `${at} : type d’agrégation absent`
+          types.length
+            ? fr`${at} : deux types d’agrégation (${types.join(', ')})`
+            : fr`${at} : type d’agrégation absent`
         );
         continue;
       }
-      if (def.aggs && def.aggregations) error(`${at} : aggs et aggregations ensemble`);
+      if (def.aggs && def.aggregations) error(fr`${at} : aggs et aggregations ensemble`);
       const type = types[0];
       const body = def[type];
       const spec = AGG_SPECS[type];
@@ -599,11 +600,11 @@ export function checkDSL(dsl) {
           for (const [srcName, srcDef] of Object.entries(src)) {
             const st = isObj(srcDef) ? Object.keys(srcDef) : [];
             if (st.length !== 1) {
-              error(`${at}.sources.${srcName} : un type de source attendu`);
+              error(fr`${at}.sources.${srcName} : un type de source attendu`);
               continue;
             }
             if (COMPOSITE_SOURCES[st[0]])
-              params(srcDef[st[0]], { params: COMPOSITE_SOURCES[st[0]] }, `source ${srcName} de ${at}`, []);
+              params(srcDef[st[0]], { params: COMPOSITE_SOURCES[st[0]] }, fr`source ${srcName} de ${at}`, []);
           }
         });
       }
@@ -615,13 +616,13 @@ export function checkDSL(dsl) {
   // Formes qui ne sont pas une requête de recherche : le message dit quoi en extraire
   if (isObj(dsl.attributes) && typeof dsl.type === 'string') {
     error(
-      `objet sauvegardé Kibana (${dsl.type}), pas une requête de recherche. Importez l’export .ndjson dans l’inventaire Kibana (passerelle kibana), ou copiez la requête depuis Inspect > Request dans Kibana`
+      fr`objet sauvegardé Kibana (${dsl.type}), pas une requête de recherche. Importez l’export .ndjson dans l’inventaire Kibana (passerelle kibana), ou copiez la requête depuis Inspect > Request dans Kibana`
     );
     return out;
   }
   if (isObj(dsl.query) && typeof dsl.query.query === 'string' && typeof dsl.query.language === 'string') {
     error(
-      `requête Kibana en ${dsl.query.language === 'kuery' ? 'KQL' : dsl.query.language} (searchSource), pas une requête DSL. Importez l’export .ndjson dans l’inventaire Kibana (passerelle kibana), ou copiez la requête depuis Inspect > Request dans Kibana`
+      fr`requête Kibana en ${dsl.query.language === 'kuery' ? 'KQL' : dsl.query.language} (searchSource), pas une requête DSL. Importez l’export .ndjson dans l’inventaire Kibana (passerelle kibana), ou copiez la requête depuis Inspect > Request dans Kibana`
     );
     return out;
   }
@@ -629,22 +630,22 @@ export function checkDSL(dsl) {
   for (const k of Object.keys(dsl)) {
     if (BODY_TRANSLATED.has(k)) continue;
     if (BODY_NO_EFFECT.has(k)) noEffect.push(k);
-    else if (BODY_TODO[k]) issue('todo', `option « ${k} »`, BODY_TODO[k]);
-    else error(`clé « ${k} » inconnue dans le corps de la recherche`);
+    else if (BODY_TODO[k]) issue('todo', fr`option « ${k} »`, BODY_TODO[k]);
+    else error(fr`clé « ${k} » inconnue dans le corps de la recherche`);
   }
-  if (dsl.aggs && dsl.aggregations) error('aggs et aggregations ensemble');
+  if (dsl.aggs && dsl.aggregations) error(fr`aggs et aggregations ensemble`);
   if (noEffect.length) out.issues.push({ kind: 'noEffect', label: noEffect.join(', '), detail: '' });
   if (isObj(dsl.collapse) && dsl.collapse.inner_hits !== undefined)
     issue(
       'review',
-      'option « inner_hits » de collapse',
-      'Les documents internes de chaque groupe ne sont pas reproduits : un seul document par valeur.'
+      fr`option « inner_hits » de collapse`,
+      fr`Les documents internes de chaque groupe ne sont pas reproduits : un seul document par valeur.`
     );
   if (![undefined, null].includes(dsl.sort) && !/^(?:string|object)$/.test(typeof dsl.sort))
-    error(`sort : un champ, un objet ou une liste est attendu, pas ${shown(dsl.sort)}`);
+    error(fr`sort : un champ, un objet ou une liste est attendu, pas ${shown(dsl.sort)}`);
   const rtm = dsl.runtime_mappings;
   if (rtm !== undefined && rtm !== null && !(isObj(rtm) && Object.values(rtm).every(isObj)))
-    error('runtime_mappings : un objet est attendu, avec une définition par champ');
+    error(fr`runtime_mappings : un objet est attendu, avec une définition par champ`);
   query(dsl.query, 'query');
   query(dsl.post_filter, 'post_filter');
   aggs(dsl.aggs || dsl.aggregations, 'aggs');
@@ -657,8 +658,8 @@ export function applyStrictIssues(ctx, issues) {
   for (const it of issues) {
     if (it.kind === 'todo') {
       ctx.stats.ko++;
-      ctx.notes.add('err', `${it.label[0].toUpperCase()}${it.label.slice(1)} : à reprendre`, it.detail);
-      const stop = `throwIf(1, ${chStr(`Passerelle : ${it.label} à reprendre`)})`;
+      ctx.notes.add('err', fr`${it.label[0].toUpperCase()}${it.label.slice(1)} : à reprendre`, it.detail);
+      const stop = `throwIf(1, ${chStr(fr`Passerelle : ${it.label} à reprendre`)})`;
       // AI help : une option ou un modèle hors de portée se règle dans la requête elle-même ; le modèle ne peut que l’expliquer
       guards.push(
         ctx.holes
@@ -675,12 +676,12 @@ export function applyStrictIssues(ctx, issues) {
       );
     } else if (it.kind === 'review') {
       ctx.stats.approx++;
-      ctx.notes.add('warn', `${it.label[0].toUpperCase()}${it.label.slice(1)} non appliquée`, it.detail);
+      ctx.notes.add('warn', fr`${it.label[0].toUpperCase()}${it.label.slice(1)} non appliquée`, it.detail);
     } else
       ctx.notes.add(
         'info',
-        'Options sans effet sur le résultat',
-        `${it.label} : ignorées, elles ne changent ni les documents renvoyés ni les agrégats.`
+        fr`Options sans effet sur le résultat`,
+        fr`${it.label} : ignorées, elles ne changent ni les documents renvoyés ni les agrégats.`
       );
   }
   return guards;

@@ -1,5 +1,6 @@
 /* Passerelle — moteur : rejeu d’un échantillon dans Logstash et Vector, comparaison des événements */
 import { isObj } from './base.js';
+import { fr } from '../i18n/index.js';
 
 /*
  * Le comparateur du banc d’équivalence des pipelines (tests/pipelines) et celui de « passerelle verify pipelines » :
@@ -33,7 +34,7 @@ export function eqNormalizeEvent(event, window, exact) {
   const ts = e['@timestamp'];
   if (typeof ts === 'string' && Date.parse(ts) >= window[0] && Date.parse(ts) <= window[1]) {
     const digits = (/\.(\d+)Z$/.exec(ts) || ['', ''])[1].length;
-    e['@timestamp'] = (exact || []).includes('horodatage') ? `<ingestion, ${digits} décimales>` : '<ingestion>';
+    e['@timestamp'] = (exact || []).includes('horodatage') ? fr`<ingestion, ${digits} décimales>` : '<ingestion>';
   }
   return e;
 }
@@ -95,7 +96,7 @@ export function eqEventDiffs(ln, vn, where, labels) {
   const w = where || '';
   const diffs = [];
   if (ln.length !== vn.length) {
-    const t = `${w}${ln.length} événement(s) côté ${L.ref}, ${vn.length} côté ${L.vec}`;
+    const t = fr`${w}${ln.length} événement(s) côté ${L.ref}, ${vn.length} côté ${L.vec}`;
     diffs.push({ kind: 'count', text: t, safe: t });
   }
   for (const gap of eqAlign(ln.map(eqCanon), vn.map(eqCanon))) {
@@ -104,8 +105,8 @@ export function eqEventDiffs(ln, vn, where, labels) {
         diffs.push({
           kind: 'missing',
           event: i + 1,
-          text: `${w}[événement ${i + 1}] sans équivalent côté ${L.vec} : ${eqShortText(eqCanon(ln[i]))}`,
-          safe: `${w}[événement ${i + 1}] sans équivalent côté ${L.vec}`
+          text: fr`${w}[événement ${i + 1}] sans équivalent côté ${L.vec} : ${eqShortText(eqCanon(ln[i]))}`,
+          safe: fr`${w}[événement ${i + 1}] sans équivalent côté ${L.vec}`
         });
         return;
       }
@@ -117,16 +118,16 @@ export function eqEventDiffs(ln, vn, where, labels) {
             kind: 'field',
             event: i + 1,
             field: key,
-            text: `${w}[événement ${i + 1}] ${key} : ${L.ref} ${a.has(key) ? eqShortText(a.get(key)) : 'absent'} / ${L.vec} ${b.has(key) ? eqShortText(b.get(key)) : 'absent'}`,
-            safe: `${w}[événement ${i + 1}] ${key} : valeurs différentes`
+            text: fr`${w}[événement ${i + 1}] ${key} : ${L.ref} ${a.has(key) ? eqShortText(a.get(key)) : fr`absent`} / ${L.vec} ${b.has(key) ? eqShortText(b.get(key)) : fr`absent`}`,
+            safe: fr`${w}[événement ${i + 1}] ${key} : valeurs différentes`
           });
       }
     });
     for (const j of gap.b.slice(gap.a.length))
       diffs.push({
         kind: 'extra',
-        text: `${w}[${L.vec} seul] ${eqShortText(eqCanon(vn[j]))}`,
-        safe: `${w}[${L.vec} seul]`
+        text: fr`${w}[${L.vec} seul] ${eqShortText(eqCanon(vn[j]))}`,
+        safe: fr`${w}[${L.vec} seul]`
       });
   }
   return diffs;
@@ -146,7 +147,7 @@ function eqBlockEnd(text, open) {
     else if (ch === '{') depth++;
     else if (ch === '}' && --depth === 0) return i;
   }
-  throw new Error('accolade non fermée');
+  throw new Error(fr`accolade non fermée`);
 }
 function eqBlockBody(text, opening) {
   const m = opening.exec(text);
@@ -178,23 +179,22 @@ export function eqPipelineParts(text) {
     sinks = eqBlockBody(text, /(^|\n|\})[ \t]*output\s*\{/);
     filter = eqBlockBody(text, /(^|\n|\})[ \t]*filter\s*\{/);
   } catch (e) {
-    return { error: `pipeline illisible : ${e.message}` };
+    return { error: fr`pipeline illisible : ${e.message}` };
   }
-  if (input === null) return { error: 'aucun bloc input' };
-  if (sinks === null) return { error: 'aucun bloc output' };
+  if (input === null) return { error: fr`aucun bloc input` };
+  if (sinks === null) return { error: fr`aucun bloc output` };
   if (/\bpipeline\s*\{[^}]*send_to/.test(sinks) || /\bpipeline\s*\{[^}]*address/.test(input))
     return {
-      error:
-        'pipeline relié à d’autres pipelines (send_to, address) : à rejouer avec l’ensemble, ce que cette commande ne fait pas encore'
+      error: fr`pipeline relié à d’autres pipelines (send_to, address) : à rejouer avec l’ensemble, ce que cette commande ne fait pas encore`
     };
   const caveats = [];
   if (/decorate_events\s*=>\s*(true|"(true|basic|extended)")/.test(input) || /\[@metadata\]\[kafka\]/.test(text))
     caveats.push(
-      'Les métadonnées Kafka ([@metadata][kafka], decorate_events) ne sont pas rejouées : un filtre qui s’en sert ne voit rien.'
+      fr`Les métadonnées Kafka ([@metadata][kafka], decorate_events) ne sont pas rejouées : un filtre qui s’en sert ne voit rien.`
     );
   if (/\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(filter || ''))
     caveats.push(
-      'Le filtre cite des variables d’environnement ${…} : elles doivent avoir la même valeur pour Logstash et pour Vector.'
+      fr`Le filtre cite des variables d’environnement \${…} : elles doivent avoir la même valeur pour Logstash et pour Vector.`
     );
   const options = [];
   const type = /\btype\s*=>\s*("[^"]*"|'[^']*')/.exec(input);
@@ -238,7 +238,7 @@ export function eqPipelineParts(text) {
     names.push(name);
     return '';
   });
-  if (!names.length) return { error: 'aucune sortie reconnue dans le bloc output' };
+  if (!names.length) return { error: fr`aucune sortie reconnue dans le bloc output` };
   return {
     filter: filter === null ? '' : filter,
     json: /codec\s*=>\s*"?json/.test(input),
@@ -307,7 +307,7 @@ export function eqComparePipelineOutputs(ref, vec, names, window, opts) {
   let events = 0;
   let identical = 0;
   for (const name of names) {
-    const where = name ? `[sortie ${name}] ` : '';
+    const where = name ? fr`[sortie ${name}] ` : '';
     const ln = (ref[name] || []).map(e => eqNormalizeEvent(e, window, o.exact));
     const vn = (vec[name] || []).map(e => eqNormalizeEvent(e, window, o.exact));
     const d = eqEventDiffs(ln, vn, where, o.labels);

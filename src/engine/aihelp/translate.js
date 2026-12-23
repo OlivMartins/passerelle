@@ -18,6 +18,7 @@ import { schemaFromElastic } from '../schema.js';
 import { anReport } from '../analysis.js';
 import { assistTriage } from '../assist.js';
 import { aihInputHole } from './holes.js';
+import { fr } from '../../i18n/index.js';
 
 // Clés de la configuration du moteur qu’un client peut fournir : ce qui change la traduction, rien qui se connecte
 const AIH_ENGINE_KEYS = {
@@ -77,7 +78,7 @@ export function aihTranslate(domain, input, options, cfg) {
     return out;
   };
   const one = (r, body) => {
-    if (r.empty) return unreadable('entrée vide');
+    if (r.empty) return unreadable(fr`entrée vide`);
     if (r.error) return unreadable(r.error);
     out.verdict = verdictOf(r);
     out.holes = r.holes || [];
@@ -102,7 +103,7 @@ export function aihTranslate(domain, input, options, cfg) {
         let list;
         try {
           list = pipelinesFromYML(text, Object.keys(files), f => {
-            if (typeof files[f] !== 'string') throw new Error(`fichier absent : ${f}`);
+            if (typeof files[f] !== 'string') throw new Error(fr`fichier absent : ${f}`);
             return files[f];
           });
         } catch (e) {
@@ -157,19 +158,19 @@ export function aihTranslate(domain, input, options, cfg) {
           timeZone: o.timezone || null,
           names: inputs ? inputs.map(x => x.name) : undefined
         });
-        if (!rep.summary.objects) return unreadable('aucun objet sauvegardé lisible');
+        if (!rep.summary.objects) return unreadable(fr`aucun objet sauvegardé lisible`);
         entries = rep.entries;
         out.verdict = worst(rep.summary.byVerdict);
       } else if (domain === 'watcher') {
         rep = watcherTranslate(inputs ? inputs.map(x => x.text) : text, cfg, {
           names: inputs ? inputs.map(x => x.name) : undefined
         });
-        if (!rep.entries.length) return unreadable('aucune watch lisible');
+        if (!rep.entries.length) return unreadable(fr`aucune watch lisible`);
         entries = rep.entries;
         out.verdict = worst(rep.summary.byVerdict);
       } else {
         rep = grafanaDashboard(text, cfg, { index: o.index || '' });
-        if (rep.error || rep.empty) return unreadable(rep.error || 'aucune requête Elasticsearch');
+        if (rep.error || rep.empty) return unreadable(rep.error || fr`aucune requête Elasticsearch`);
         entries = rep.report.panels.flatMap(p =>
           p.targets.map(t => ({ key: `${p.id}:${t.refId}`, queries: [{ sql: t.sql, notes: t.notes }] }))
         );
@@ -191,7 +192,7 @@ export function aihTranslate(domain, input, options, cfg) {
       return out;
     }
     default:
-      out.error = `domaine inconnu : ${domain}`;
+      out.error = fr`domaine inconnu : ${domain}`;
       return out;
   }
 }

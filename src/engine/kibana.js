@@ -4,6 +4,7 @@ import { fieldType, indent, makeDslCtx, parseDateMath, rawAlias, resolveTable, t
 import { frDuration } from './schema.js';
 import { kqlTranslate } from './kql.js';
 import { aihEntryHoles } from './aihelp/collect.js';
+import { fr, french, lang, lazy } from '../i18n/index.js';
 
 /*
  * Un export de Kibana (Gestion de la suite > Objets sauvegardés > Exporter) contient les vues de données, les recherches
@@ -59,7 +60,7 @@ export function kibanaObjects(text) {
       try {
         list.push(JSON.parse(line));
       } catch (e) {
-        errors.push(`ligne ${i + 1} : JSON invalide (${e.message})`);
+        errors.push(fr`ligne ${i + 1} : JSON invalide (${e.message})`);
       }
     });
     // Objets indentés les uns à la suite des autres (format des archives de Kibana) : lus comme une suite de valeurs JSON
@@ -81,7 +82,7 @@ export function kibanaObjects(text) {
     // Règles de détection exportées depuis Security : une ligne par règle, sans enveloppe d’objet sauvegardé
     if (o.rule_id && !isObj(o.attributes)) o = { type: 'security-rule', id: o.rule_id, attributes: o };
     if (!o.type || !isObj(o.attributes)) {
-      out.errors.push(`objet sans type ni attributs${o.id ? ` (${o.id})` : ''}`);
+      out.errors.push(fr`objet sans type ni attributs${o.id ? ` (${o.id})` : ''}`);
       continue;
     }
     out.objects.push(o);
@@ -228,8 +229,8 @@ function filterDSL(f, issues) {
     if (!key) {
       issues.push({
         kind: 'todo',
-        label: `filtre ${meta.type || 'inconnu'}${meta.key ? ` sur ${meta.key}` : ''}`,
-        detail: 'Forme de filtre non reconnue : à reprendre à la main.'
+        label: fr`filtre ${meta.type || fr`inconnu`}${meta.key ? fr` sur ${meta.key}` : ''}`,
+        detail: fr`Forme de filtre non reconnue : à reprendre à la main.`
       });
       return null;
     }
@@ -243,9 +244,8 @@ function filterDSL(f, issues) {
   if (meta.type === 'spatial_filter' || q.geo_shape || q.geo_polygon || q.geo_bounding_box)
     issues.push({
       kind: 'review',
-      label: 'filtre géographique',
-      detail:
-        'Les filtres de carte (forme, polygone, rectangle) supposent une colonne géographique : vérifiez leur traduction.'
+      label: fr`filtre géographique`,
+      detail: fr`Les filtres de carte (forme, polygone, rectangle) supposent une colonne géographique : vérifiez leur traduction.`
     });
   return meta.negate ? { bool: { must_not: q } } : q;
 }
@@ -263,8 +263,8 @@ function queryDSL(query, env, issues) {
   if (lang !== 'kuery') {
     issues.push({
       kind: 'todo',
-      label: `requête en ${lang}`,
-      detail: 'Seuls KQL et Lucene se traduisent ; une requête ES|QL ou SQL se réécrit en SQL ClickHouse.'
+      label: fr`requête en ${lang}`,
+      detail: fr`Seuls KQL et Lucene se traduisent ; une requête ES|QL ou SQL se réécrit en SQL ClickHouse.`
     });
     return null;
   }
@@ -274,7 +274,7 @@ function queryDSL(query, env, issues) {
       Object.assign({ fieldType: env.fieldType, fields: env.fields, issues }, env.tz ? { timeZone: env.tz } : {})
     );
   } catch (e) {
-    issues.push({ kind: 'todo', label: 'requête KQL', detail: `${e.message} — requête : ${text}` });
+    issues.push({ kind: 'todo', label: fr`requête KQL`, detail: fr`${e.message} — requête : ${text}` });
     return { match_none: {} };
   }
 }
@@ -411,9 +411,9 @@ function dateInterval(iv, defaultRange) {
   const unit = { ms: '1ms', s: '1s', m: '1m', h: '1h', d: '1d', w: '1w', M: '1M', y: '1y' }[v];
   const x = unit || v;
   const m = /^(\d+)(ms|s|m|h|d|w|M|q|y)$/.exec(x);
-  if (!m) return { error: `intervalle « ${v} »` };
+  if (!m) return { error: fr`intervalle « ${v} »` };
   if (m[1] === '1' && 'mhdwMqy'.includes(m[2])) return { calendar: x };
-  if ('wMqy'.includes(m[2])) return { error: `intervalle « ${v} » (multiple d’une unité calendaire)` };
+  if ('wMqy'.includes(m[2])) return { error: fr`intervalle « ${v} » (multiple d’une unité calendaire)` };
   return { fixed: x };
 }
 const intervalSeconds = v => {
@@ -427,7 +427,7 @@ function histogramDSL(field, iv, env, extra) {
     env.issues.push({
       kind: 'todo',
       label: d.error,
-      detail: 'Elasticsearch n’accepte pas un multiple de semaine, de mois ou d’année : intervalle à choisir à la main.'
+      detail: fr`Elasticsearch n’accepte pas un multiple de semaine, de mois ou d’année : intervalle à choisir à la main.`
     });
     out.fixed_interval = '1h';
   } else if (d.calendar) out.calendar_interval = d.calendar;
@@ -437,15 +437,14 @@ function histogramDSL(field, iv, env, extra) {
   else if (d.calendar ? /^1[dwMqy]$/.test(d.calendar) : intervalSeconds(d.fixed) >= 86400)
     env.issues.push({
       kind: 'review',
-      label: 'fuseau des tranches de jours',
-      detail:
-        'Kibana découpe les jours dans le fuseau de son paramètre dateFormat:tz, celui du navigateur par défaut ; la traduction les découpe en UTC. Indiquez le fuseau (option --timezone, ou le paramètre exporté avec les objets) pour des tranches identiques.'
+      label: fr`fuseau des tranches de jours`,
+      detail: fr`Kibana découpe les jours dans le fuseau de son paramètre dateFormat:tz, celui du navigateur par défaut ; la traduction les découpe en UTC. Indiquez le fuseau (option --timezone, ou le paramètre exporté avec les objets) pour des tranches identiques.`
     });
   if (d.auto)
     env.issues.push({
       kind: 'review',
-      label: 'intervalle automatique',
-      detail: `Kibana calcule l’intervalle d’après la période affichée. La traduction retient ${d.fixed}, l’intervalle de la période par défaut du tableau de bord (${frDuration(Math.round(env.defaultRange))}) ; dans Grafana, $__interval le recalcule à chaque affichage.`
+      label: fr`intervalle automatique`,
+      detail: fr`Kibana calcule l’intervalle d’après la période affichée. La traduction retient ${d.fixed}, l’intervalle de la période par défaut du tableau de bord (${frDuration(Math.round(env.defaultRange))}) ; dans Grafana, $__interval le recalcule à chaque affichage.`
     });
   return Object.assign(out, extra || {});
 }
@@ -473,22 +472,21 @@ const VIS_BUCKETS = new Set([
   'time_series'
 ]);
 // Nom de colonne d’un regroupement qui n’a pas de champ (ou dont le champ ne le nomme pas)
-const VIS_BUCKET_NAMES = {
+const VIS_BUCKET_NAMES = lazy(() => ({
   date_histogram: 'periode',
-  filters: 'filtres',
-  filter: 'filtre',
+  filters: fr`filtres`,
+  filter: fr`filtre`,
   sampler: 'echantillon',
   diversified_sampler: 'echantillon'
-};
+}));
 // Corps d’une agrégation filter : la requête de Kibana ({ query, language }) et le rectangle géographique, ou tous les documents
 function visFilterDef(p, env) {
   const geo = isObj(p.geo_bounding_box) ? { geo_bounding_box: p.geo_bounding_box } : null;
   if (geo)
     env.issues.push({
       kind: 'review',
-      label: 'filtre géographique',
-      detail:
-        'Un rectangle de carte suppose une colonne géographique : vérifiez la traduction de la condition sur les coordonnées.'
+      label: fr`filtre géographique`,
+      detail: fr`Un rectangle de carte suppose une colonne géographique : vérifiez la traduction de la condition sur les coordonnées.`
     });
   const parts = [queryDSL(p.filter, env, env.issues), geo].filter(Boolean);
   if (!parts.length) return { match_all: {} };
@@ -557,8 +555,8 @@ function visMetric(a, env, used) {
       if (!Number.isFinite(v)) {
         env.issues.push({
           kind: 'todo',
-          label: 'mesure single_percentile_rank sans valeur',
-          detail: `Le rang de centile de ${field || 'la mesure'} n’a pas de valeur lisible : la mesure est à recréer.`
+          label: fr`mesure single_percentile_rank sans valeur`,
+          detail: fr`Le rang de centile de ${field || fr`la mesure`} n’a pas de valeur lisible : la mesure est à recréer.`
         });
         return null;
       }
@@ -571,9 +569,8 @@ function visMetric(a, env, used) {
       if (!cb || !isObj(p.customMetric)) {
         env.issues.push({
           kind: 'todo',
-          label: 'mesure filtered_metric illisible',
-          detail:
-            'La mesure filtrée n’a pas son filtre ou sa mesure (customBucket, customMetric) : elle est à recréer avec une agrégation conditionnelle (avgIf, countIf…).'
+          label: fr`mesure filtered_metric illisible`,
+          detail: fr`La mesure filtrée n’a pas son filtre ou sa mesure (customBucket, customMetric) : elle est à recréer avec une agrégation conditionnelle (avgIf, countIf…).`
         });
         return null;
       }
@@ -581,7 +578,7 @@ function visMetric(a, env, used) {
       if (!inner) return null;
       const def = { filter: visFilterDef(isObj(cb.params) ? cb.params : {}, env) };
       if (!inner.count) def.aggs = { [inner.name]: inner.def };
-      const name = aggName(used, p.customLabel || 'filtre');
+      const name = aggName(used, p.customLabel || fr`filtre`);
       const inside = inner.count ? null : `${name}>${inner.order || inner.name}`;
       // Un tri lit le nombre de documents d’un filtre sous le nom du filtre, un pipeline sous filtre>_count
       return { name, def, order: inside || name, bucketsPath: inside || `${name}>_count` };
@@ -592,8 +589,8 @@ function visMetric(a, env, used) {
       if (p.aggregate && p.aggregate !== 'concat' && /^(min|max|sum|average)$/.test(p.aggregate))
         env.issues.push({
           kind: 'review',
-          label: `top_hits agrégé (${p.aggregate})`,
-          detail: 'Kibana combine les valeurs des documents retenus ; la traduction renvoie les documents.'
+          label: fr`top_hits agrégé (${p.aggregate})`,
+          detail: fr`Kibana combine les valeurs des documents retenus ; la traduction renvoie les documents.`
         });
       return {
         name: aggName(used, label),
@@ -626,16 +623,15 @@ function visMetric(a, env, used) {
     case 'geo_centroid':
       env.issues.push({
         kind: 'todo',
-        label: `mesure ${a.type}`,
-        detail:
-          'Les mesures géographiques se réécrivent avec les fonctions de ClickHouse (min et max des coordonnées, moyenne).'
+        label: fr`mesure ${a.type}`,
+        detail: fr`Les mesures géographiques se réécrivent avec les fonctions de ClickHouse (min et max des coordonnées, moyenne).`
       });
       return null;
     default:
       env.issues.push({
         kind: 'todo',
-        label: `mesure ${a.type}`,
-        detail: `La mesure « ${a.type} » de Kibana n’a pas de traduction automatique.`
+        label: fr`mesure ${a.type}`,
+        detail: fr`La mesure « ${a.type} » de Kibana n’a pas de traduction automatique.`
       });
       return null;
   }
@@ -679,9 +675,8 @@ function visBucket(a, env, used, metricsById) {
         if (p.otherBucket)
           env.issues.push({
             kind: 'review',
-            label: 'groupe « Autres »',
-            detail:
-              'Kibana ajoute le groupe des valeurs hors du top par une seconde requête (filters) ; la traduction renvoie le top seul.'
+            label: fr`groupe « Autres »`,
+            detail: fr`Kibana ajoute le groupe des valeurs hors du top par une seconde requête (filters) ; la traduction renvoie le top seul.`
           });
       }
       if (p.include)
@@ -705,8 +700,8 @@ function visBucket(a, env, used, metricsById) {
       if (p.interval === 'auto' || p.interval === undefined || p.maxBars)
         env.issues.push({
           kind: 'review',
-          label: 'histogramme à pas automatique',
-          detail: 'Kibana règle le pas selon les valeurs ; la traduction retient un pas fixe, à ajuster.'
+          label: fr`histogramme à pas automatique`,
+          detail: fr`Kibana règle le pas selon les valeurs ; la traduction retient un pas fixe, à ajuster.`
         });
       body.min_doc_count = p.min_doc_count ? 0 : 1;
       if (isObj(p.extended_bounds) && p.has_extended_bounds) body.extended_bounds = p.extended_bounds;
@@ -754,16 +749,15 @@ function visBucket(a, env, used, metricsById) {
     case 'ip_prefix':
       env.issues.push({
         kind: 'todo',
-        label: 'regroupement ip_prefix',
-        detail: `Le regroupement par préfixe d’adresse IP${field ? ` (${field})` : ''} n’a pas de traduction automatique : la clé se calcule avec IPv4CIDRToRange (ou IPv6CIDRToRange) et la longueur de préfixe. Le niveau est absent du SQL produit.`
+        label: fr`regroupement ip_prefix`,
+        detail: fr`Le regroupement par préfixe d’adresse IP${field ? ` (${field})` : ''} n’a pas de traduction automatique : la clé se calcule avec IPv4CIDRToRange (ou IPv6CIDRToRange) et la longueur de préfixe. Le niveau est absent du SQL produit.`
       });
       return null;
     case 'time_series':
       env.issues.push({
         kind: 'todo',
-        label: 'regroupement time_series',
-        detail:
-          'Le regroupement par série temporelle (identifiant _tsid d’un index en mode time series) n’a pas de traduction automatique : sur ClickHouse, regroupez par les colonnes qui identifient une série (les dimensions de la clé de tri). Le niveau est absent du SQL produit.'
+        label: fr`regroupement time_series`,
+        detail: fr`Le regroupement par série temporelle (identifiant _tsid d’un index en mode time series) n’a pas de traduction automatique : sur ClickHouse, regroupez par les colonnes qui identifient une série (les dimensions de la clé de tri). Le niveau est absent du SQL produit.`
       });
       return null;
   }
@@ -827,7 +821,7 @@ function visAggsDSL(aggs, env) {
       env.issues.push({
         kind: 'todo',
         label: `pipeline ${pa.type}`,
-        detail: 'Le calcul porte sur un histogramme : la visualisation n’en a pas au dernier niveau.'
+        detail: fr`Le calcul porte sur un histogramme : la visualisation n’en a pas au dernier niveau.`
       });
       continue;
     }
@@ -852,7 +846,7 @@ function visAggsDSL(aggs, env) {
         env.issues.push({
           kind: 'todo',
           label: `pipeline ${sp.type}`,
-          detail: `Le ${sp.type} n’a pas de regroupement ou de mesure lisible (customBucket, customMetric) : à réécrire par une sous-requête sur les groupes.`
+          detail: fr`Le ${sp.type} n’a pas de regroupement ou de mesure lisible (customBucket, customMetric) : à réécrire par une sous-requête sur les groupes.`
         });
       continue;
     }
@@ -869,9 +863,8 @@ function visAggsDSL(aggs, env) {
     if (cur !== root)
       env.issues.push({
         kind: 'todo',
-        label: `pipeline ${sp.type} sous un regroupement`,
-        detail:
-          'Le moteur calcule la moyenne, la somme, le minimum ou le maximum des groupes à la racine seulement ; ici le pipeline est sous un autre regroupement. Le SQL des groupes est produit, le résultat du pipeline s’obtient par une sous-requête dessus.'
+        label: fr`pipeline ${sp.type} sous un regroupement`,
+        detail: fr`Le moteur calcule la moyenne, la somme, le minimum ou le maximum des groupes à la racine seulement ; ici le pipeline est sous un autre regroupement. Le SQL des groupes est produit, le résultat du pipeline s’obtient par une sous-requête dessus.`
       });
   }
   for (const a of metricAggs) {
@@ -933,48 +926,48 @@ function shapeDim(name, def, label, role) {
   if (type === 'multi_terms') dim.fields = (body.terms || []).map(t => t.field);
   return dim;
 }
-const METRIC_LABEL = {
-  count: 'Nombre',
-  value_count: 'Nombre de',
-  avg: 'Moyenne de',
-  sum: 'Somme de',
-  min: 'Minimum de',
-  max: 'Maximum de',
-  cardinality: 'Valeurs distinctes de',
-  median: 'Médiane de',
-  rate: 'Taux de',
-  std_dev: 'Écart type de',
-  top_metrics: 'Dernière valeur de'
-};
+const METRIC_LABEL = lazy(() => ({
+  count: fr`Nombre`,
+  value_count: fr`Nombre de`,
+  avg: fr`Moyenne de`,
+  sum: fr`Somme de`,
+  min: fr`Minimum de`,
+  max: fr`Maximum de`,
+  cardinality: fr`Valeurs distinctes de`,
+  median: fr`Médiane de`,
+  rate: fr`Taux de`,
+  std_dev: fr`Écart type de`,
+  top_metrics: fr`Dernière valeur de`
+}));
 const metricLabel = (type, field) =>
-  field ? `${METRIC_LABEL[type] || type} ${field}` : (METRIC_LABEL[type] || type).replace(/ de$/, '');
-const VIS_TYPE_LABEL = {
-  area: 'aires',
-  line: 'courbes',
-  histogram: 'barres verticales',
-  horizontal_bar: 'barres horizontales',
-  pie: 'secteurs',
-  table: 'tableau',
-  metric: 'métrique',
-  gauge: 'jauge',
-  goal: 'objectif',
-  heatmap: 'carte de chaleur',
-  tagcloud: 'nuage de mots',
-  region_map: 'carte de régions',
-  tile_map: 'carte de tuiles',
+  field ? `${METRIC_LABEL[type] || type} ${field}` : (METRIC_LABEL[type] || type).replace(/ (?:de|of)$/, '');
+const VIS_TYPE_LABEL = lazy(() => ({
+  area: fr`aires`,
+  line: fr`courbes`,
+  histogram: fr`barres verticales`,
+  horizontal_bar: fr`barres horizontales`,
+  pie: fr`secteurs`,
+  table: fr`tableau`,
+  metric: fr`métrique`,
+  gauge: fr`jauge`,
+  goal: fr`objectif`,
+  heatmap: fr`carte de chaleur`,
+  tagcloud: fr`nuage de mots`,
+  region_map: fr`carte de régions`,
+  tile_map: fr`carte de tuiles`,
   metrics: 'TSVB',
   timelion: 'Timelion',
   vega: 'Vega',
   markdown: 'Markdown',
-  input_control_vis: 'contrôles',
-  enhanced_tilemap: 'carte'
-};
+  input_control_vis: fr`contrôles`,
+  enhanced_tilemap: fr`carte`
+}));
 
 /* ---------- TSVB ---------- */
 const missingView = id => ({
   kind: 'review',
-  label: 'vue de données absente de l’export',
-  detail: `L’objet lit la vue de données ${id || '?'}, qui n’est pas dans le fichier : la table est devinée et les types des champs sont inconnus. Exportez les objets avec leurs objets liés.`
+  label: fr`vue de données absente de l’export`,
+  detail: fr`L’objet lit la vue de données ${id || '?'}, qui n’est pas dans le fichier : la table est devinée et les types des champs sont inconnus. Exportez les objets avec leurs objets liés.`
 });
 // Environnement d’une autre vue de données, qui garde la liste des remarques et la période de l’objet
 const envFor = (base, view) =>
@@ -1012,8 +1005,8 @@ function tsvbMetrics(series, env, used) {
   const todoMetric = (type, why) =>
     env.issues.push({
       kind: 'todo',
-      label: `mesure TSVB ${type}`,
-      detail: why || `La mesure « ${type} » de TSVB se réécrit à la main.`
+      label: fr`mesure TSVB ${type}`,
+      detail: why || fr`La mesure « ${type} » de TSVB se réécrit à la main.`
     });
   for (const m of series.metrics || []) {
     const name = aggName(used, m.type);
@@ -1041,7 +1034,7 @@ function tsvbMetrics(series, env, used) {
       if (m.mode && m.mode !== 'raw')
         todoMetric(
           `${m.type} (${m.mode})`,
-          'Les bornes de l’écart type (upper, lower, band) se calculent à partir de la moyenne et de l’écart type.'
+          fr`Les bornes de l’écart type (upper, lower, band) se calculent à partir de la moyenne et de l’écart type.`
         );
       metrics[name] = { extended_stats: { field: f } };
       byId.set(m.id, `${name}.${m.type}`);
@@ -1053,8 +1046,8 @@ function tsvbMetrics(series, env, used) {
       if (m.type === 'derivative' && m.unit)
         env.issues.push({
           kind: 'review',
-          label: `dérivée par ${m.unit} (TSVB)`,
-          detail: `TSVB ramène la dérivée à ${m.unit} ; la traduction donne la différence par tranche : divisez par la durée de la tranche exprimée en ${m.unit}.`
+          label: fr`dérivée par ${m.unit} (TSVB)`,
+          detail: fr`TSVB ramène la dérivée à ${m.unit} ; la traduction donne la différence par tranche : divisez par la durée de la tranche exprimée en ${m.unit}.`
         });
     } else if (m.type === 'moving_average') {
       metrics[name] = {
@@ -1068,8 +1061,8 @@ function tsvbMetrics(series, env, used) {
       if (m.model_type && m.model_type !== 'simple')
         env.issues.push({
           kind: 'review',
-          label: `moyenne mobile ${m.model_type} (TSVB)`,
-          detail: 'La traduction calcule une moyenne mobile simple.'
+          label: fr`moyenne mobile ${m.model_type} (TSVB)`,
+          detail: fr`La traduction calcule une moyenne mobile simple.`
         });
     } else if (m.type === 'positive_only') {
       metrics[name] = {
@@ -1089,14 +1082,14 @@ function tsvbMetrics(series, env, used) {
       if (m.unit)
         env.issues.push({
           kind: 'review',
-          label: `taux par ${m.unit} (TSVB)`,
-          detail: `TSVB ramène le taux à ${m.unit} ; la traduction donne l’accroissement par tranche : divisez par la durée de la tranche exprimée en ${m.unit}.`
+          label: fr`taux par ${m.unit} (TSVB)`,
+          detail: fr`TSVB ramène le taux à ${m.unit} ; la traduction donne l’accroissement par tranche : divisez par la durée de la tranche exprimée en ${m.unit}.`
         });
     } else if (m.type === 'filter_ratio') {
       if (m.metric_agg && m.metric_agg !== 'count') {
         todoMetric(
           `filter_ratio (${m.metric_agg})`,
-          `Le rapport porte sur ${m.metric_agg} de ${m.field || '?'} sous deux filtres : à écrire avec ${m.metric_agg}If.`
+          fr`Le rapport porte sur ${m.metric_agg} de ${m.field || '?'} sous deux filtres : à écrire avec ${m.metric_agg}If.`
         );
         continue;
       }
@@ -1122,7 +1115,7 @@ function tsvbMetrics(series, env, used) {
       if (m.type === 'math' && !TSVB_MATH.test(script)) {
         todoMetric(
           'math',
-          `Formule TinyMath « ${script} » : seules les quatre opérations sur params.x se traduisent automatiquement.`
+          fr`Formule TinyMath « ${script} » : seules les quatre opérations sur params.x se traduisent automatiquement.`
         );
         continue;
       }
@@ -1132,8 +1125,8 @@ function tsvbMetrics(series, env, used) {
       if (m.agg_with && m.agg_with !== 'noop' && (m.size || 1) > 1)
         env.issues.push({
           kind: 'review',
-          label: `top_hit combiné (${m.agg_with})`,
-          detail: 'TSVB combine les valeurs des documents retenus ; la traduction renvoie le premier.'
+          label: fr`top_hit combiné (${m.agg_with})`,
+          detail: fr`TSVB combine les valeurs des documents retenus ; la traduction renvoie le premier.`
         });
       metrics[name] = {
         top_metrics: {
@@ -1147,7 +1140,7 @@ function tsvbMetrics(series, env, used) {
       todoMetric(
         m.type,
         m.type === 'series_agg'
-          ? 'L’agrégation entre séries se calcule sur le résultat de chaque série : à reprendre.'
+          ? fr`L’agrégation entre séries se calcule sur le résultat de chaque série : à reprendre.`
           : undefined
       );
   }
@@ -1160,13 +1153,13 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
     base.issues.push({
       kind: 'review',
       label: 'TSVB Markdown',
-      detail: 'Le texte et ses variables se recréent dans un panneau texte ; les séries sont traduites ci-dessous.'
+      detail: fr`Le texte et ses variables se recréent dans un panneau texte ; les séries sont traduites ci-dessous.`
     });
   if ((params.annotations || []).length)
     base.issues.push({
       kind: 'review',
       label: 'annotations TSVB',
-      detail: `${params.annotations.length} annotation(s) à recréer (requête d’annotations de Grafana).`
+      detail: fr`${params.annotations.length} annotation(s) à recréer (requête d’annotations de Grafana).`
     });
   let panelView = tsvbView(params.index_pattern, params.index_pattern_ref_name, obj, prefix, views, base.issues);
   if (!panelView && !params.index_pattern_ref_name && !(isObj(params.index_pattern) && params.index_pattern.id)) {
@@ -1176,14 +1169,13 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
       panelView
         ? {
             kind: views.defaultFromConfig ? 'info' : 'review',
-            label: 'TSVB sur la vue de données par défaut',
-            detail: `Le panneau ne nomme pas d’index : Kibana lit la vue de données par défaut de l’espace, ${views.defaultFromConfig ? `${panelView.title} d’après les paramètres exportés` : `supposée être ${panelView.title}, la seule vue de l’export`}.`
+            label: fr`TSVB sur la vue de données par défaut`,
+            detail: fr`Le panneau ne nomme pas d’index : Kibana lit la vue de données par défaut de l’espace, ${views.defaultFromConfig ? fr`${panelView.title} d’après les paramètres exportés` : fr`supposée être ${panelView.title}, la seule vue de l’export`}.`
           }
         : {
             kind: 'review',
-            label: 'TSVB sur la vue de données par défaut',
-            detail:
-              'Le panneau ne nomme pas d’index : Kibana lit la vue de données par défaut de l’espace, inconnue ici. La table par défaut est utilisée.'
+            label: fr`TSVB sur la vue de données par défaut`,
+            detail: fr`Le panneau ne nomme pas d’index : Kibana lit la vue de données par défaut de l’espace, inconnue ici. La table par défaut est utilisée.`
           }
     );
   }
@@ -1193,15 +1185,14 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
   if (lastValue && type !== 'markdown')
     base.issues.push({
       kind: 'review',
-      label: 'valeur de la dernière tranche (TSVB)',
-      detail:
-        'Le panneau affiche la valeur de la dernière tranche de temps : le SQL renvoie toutes les tranches, retenez la dernière (ORDER BY … DESC LIMIT 1).'
+      label: fr`valeur de la dernière tranche (TSVB)`,
+      detail: fr`Le panneau affiche la valeur de la dernière tranche de temps : le SQL renvoie toutes les tranches, retenez la dernière (ORDER BY … DESC LIMIT 1).`
     });
   if (params.ignore_global_filter)
     base.issues.push({
       kind: 'review',
-      label: 'filtres globaux ignorés (TSVB)',
-      detail: 'Le panneau ignore la requête et les filtres du tableau de bord.'
+      label: fr`filtres globaux ignorés (TSVB)`,
+      detail: fr`Le panneau ignore la requête et les filtres du tableau de bord.`
     });
   const panelFilter = queryDSL(params.filter || {}, penv, base.issues);
   let dropped = false;
@@ -1218,8 +1209,8 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
     if (!tf && (type === 'timeseries' || lastValue))
       base.issues.push({
         kind: 'todo',
-        label: 'TSVB sans champ de temps',
-        detail: 'Ni le panneau ni la vue de données ne nomment le champ de temps des tranches.'
+        label: fr`TSVB sans champ de temps`,
+        detail: fr`Ni le panneau ni la vue de données ne nomment le champ de temps des tranches.`
       });
     const used = new Set();
     const { metrics, byId } = tsvbMetrics(s, senv, used);
@@ -1238,8 +1229,8 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
       if (/^>=/.test(iv)) {
         base.issues.push({
           kind: 'review',
-          label: `intervalle minimal ${iv} (TSVB)`,
-          detail: 'TSVB choisit l’intervalle d’après la période, sans descendre sous ce minimum.'
+          label: fr`intervalle minimal ${iv} (TSVB)`,
+          detail: fr`TSVB choisit l’intervalle d’après la période, sans descendre sous ce minimum.`
         });
         iv = 'auto';
       }
@@ -1274,8 +1265,8 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
       if (om && !simple && om.type !== 'count')
         base.issues.push({
           kind: 'review',
-          label: 'tri des groupes TSVB',
-          detail: `Les groupes sont triés par la mesure ${om.type}, recalculée sur la période : la traduction les trie par nombre de documents.`
+          label: fr`tri des groupes TSVB`,
+          detail: fr`Les groupes sont triés par la mesure ${om.type}, recalculée sur la période : la traduction les trie par nombre de documents.`
         });
       const ordName = simple ? aggName(used, `ordre_${om.type}`) : null;
       const order = { [ordName || (s.terms_order_by === '_key' ? '_key' : '_count')]: s.terms_direction || 'desc' };
@@ -1301,15 +1292,15 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
         filters[f.label || (f.filter && f.filter.query) || f.id] = queryDSL(f.filter || {}, senv, base.issues) || {
           match_all: {}
         };
-      wrap('filtres', { filters: { filters } });
+      wrap(fr`filtres`, { filters: { filters } });
     }
     if (type === 'table' && params.pivot_id)
       wrap(String(params.pivot_id), { terms: { field: params.pivot_id, size: +params.pivot_rows || 10 } });
     if (lastMetric && lastMetric.type === 'static')
       base.issues.push({
         kind: 'review',
-        label: 'valeur fixe (TSVB)',
-        detail: `La série « ${s.label || s.id} » affiche la valeur ${lastMetric.value} : une constante à recréer dans le panneau.`
+        label: fr`valeur fixe (TSVB)`,
+        detail: fr`La série « ${s.label || s.id} » affiche la valeur ${lastMetric.value} : une constante à recréer dans le panneau.`
       });
     const queries = [panelFilter, queryDSL(s.filter || {}, senv, base.issues)].concat(extra.queries || []);
     const body = searchBody(Object.assign({}, senv, { timeField: tf }), {
@@ -1321,12 +1312,12 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
       dropped = true;
       base.issues.push({
         kind: 'review',
-        label: 'dernière tranche écartée (TSVB)',
-        detail: 'TSVB masque par défaut la dernière tranche, incomplète ; le SQL la renvoie.'
+        label: fr`dernière tranche écartée (TSVB)`,
+        detail: fr`TSVB masque par défaut la dernière tranche, incomplète ; le SQL la renvoie.`
       });
     }
     out.push({
-      title: s.label || `Série ${out.length + 1}`,
+      title: s.label || fr`Série ${out.length + 1}`,
       pattern: senv.pattern,
       dsl: body,
       shape: Object.assign(shape, { mark: s.chart_type === 'bar' ? 'bar' : 'line', last: lastValue })
@@ -1352,20 +1343,20 @@ const LENS_METRIC = {
   last_value: 'top_metrics',
   count: 'value_count'
 };
-const LENS_KIND = {
-  lnsXY: 'graphique XY',
-  lnsPie: 'secteurs',
-  lnsDatatable: 'tableau',
-  lnsMetric: 'métrique',
-  lnsLegacyMetric: 'métrique',
-  lnsHeatmap: 'carte de chaleur',
-  lnsGauge: 'jauge',
-  lnsTagcloud: 'nuage de mots',
-  lnsChoropleth: 'carte choroplèthe',
-  lnsMosaic: 'mosaïque',
-  lnsWaffle: 'gaufre',
+const LENS_KIND = lazy(() => ({
+  lnsXY: fr`graphique XY`,
+  lnsPie: fr`secteurs`,
+  lnsDatatable: fr`tableau`,
+  lnsMetric: fr`métrique`,
+  lnsLegacyMetric: fr`métrique`,
+  lnsHeatmap: fr`carte de chaleur`,
+  lnsGauge: fr`jauge`,
+  lnsTagcloud: fr`nuage de mots`,
+  lnsChoropleth: fr`carte choroplèthe`,
+  lnsMosaic: fr`mosaïque`,
+  lnsWaffle: fr`gaufre`,
   lnsTreemap: 'treemap'
-};
+}));
 const TINYMATH = { add: '+', subtract: '-', multiply: '*', divide: '/' };
 const TIME_SCALE = { s: 'second', m: 'minute', h: 'hour', d: 'day' };
 const isRecords = f => !f || f === '___records___' || f === 'Records';
@@ -1390,7 +1381,7 @@ function tinymathScript(ast, pathOf) {
       return `Math.round(${m(n.args[0])})`;
     if (isObj(n) && n.type === 'function' && n.name === 'pow' && n.args.length === 2)
       return `Math.pow(${m(n.args[0])}, ${m(n.args[1])})`;
-    throw new Error(`fonction de formule « ${isObj(n) ? n.name : n} » sans traduction automatique`);
+    throw new Error(fr`fonction de formule « ${isObj(n) ? n.name : n} » sans traduction automatique`);
   };
   return { script: m(ast), paths };
 }
@@ -1443,8 +1434,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       Object.assign(
         {
           kind: 'todo',
-          label: 'Lens en ES|QL',
-          detail: `Une visualisation ES|QL se réécrit en SQL ClickHouse : la traduction automatique lit KQL, Lucene et le DSL.${q ? ` Requête : ${q}` : ''}`
+          label: fr`Lens en ES|QL`,
+          detail: fr`Une visualisation ES|QL se réécrit en SQL ClickHouse : la traduction automatique lit KQL, Lucene et le DSL.${q ? fr` Requête : ${q}` : ''}`
         },
         q ? textQuery(base, 'esql', q, '') : {}
       )
@@ -1454,8 +1445,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
   if (!formBased || !isObj(formBased.layers) || !Object.keys(formBased.layers).length) {
     base.issues.push({
       kind: 'todo',
-      label: 'Lens sans couche de données',
-      detail: 'L’état de la visualisation ne contient aucune couche formBased ou indexpattern.'
+      label: fr`Lens sans couche de données`,
+      detail: fr`L’état de la visualisation ne contient aucune couche formBased ou indexpattern.`
     });
     return out;
   }
@@ -1499,7 +1490,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       try {
         metricColumn(id, cols[id]);
       } catch (e) {
-        env.issues.push({ kind: 'todo', label: `colonne Lens « ${cols[id].label || id} »`, detail: e.message });
+        env.issues.push({ kind: 'todo', label: fr`colonne Lens « ${cols[id].label || id} »`, detail: e.message });
       }
     }
     function metricColumn(id, c) {
@@ -1540,8 +1531,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
           if (p.showArrayValues)
             env.issues.push({
               kind: 'review',
-              label: 'dernière valeur multivaluée',
-              detail: 'Lens affiche toutes les valeurs du dernier document ; la traduction en garde une.'
+              label: fr`dernière valeur multivaluée`,
+              detail: fr`Lens affiche toutes les valeurs du dernier document ; la traduction en garde une.`
             });
         } else if (t === 'extended_stats') {
           def = { extended_stats: { field: c.sourceField } };
@@ -1557,13 +1548,12 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         if (t === 'cardinality')
           env.issues.push({
             kind: 'review',
-            label: 'nombre de valeurs distinctes',
-            detail:
-              'Elasticsearch l’estime (HyperLogLog++, exact jusqu’à 3 000 valeurs) ; ClickHouse le calcule selon la configuration (uniqExact exact, uniq approché).'
+            label: fr`nombre de valeurs distinctes`,
+            detail: fr`Elasticsearch l’estime (HyperLogLog++, exact jusqu’à 3 000 valeurs) ; ClickHouse le calcule selon la configuration (uniqExact exact, uniq approché).`
           });
       } else if (/^(cumulative_sum|differences|moving_average|counter_rate)$/.test(c.operationType)) {
         if (!hasHistogram && c.operationType !== 'cumulative_sum')
-          throw new Error(`« ${c.label || c.operationType} » demande un histogramme de dates`);
+          throw new Error(fr`« ${c.label || c.operationType} » demande un histogramme de dates`);
         const src = pathOf((c.references || [])[0]);
         if (c.operationType === 'cumulative_sum') def = { cumulative_sum: { buckets_path: src } };
         else if (c.operationType === 'differences') def = { derivative: { buckets_path: src } };
@@ -1578,7 +1568,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
           def = { bucket_script: { buckets_path: { d: dv }, script: 'params.d > 0 ? params.d : 0' } };
         }
       } else if (c.operationType === 'math') {
-        if (p.tinymathAst === undefined) throw new Error('formule sans arbre de calcul (tinymathAst)');
+        if (p.tinymathAst === undefined) throw new Error(fr`formule sans arbre de calcul (tinymathAst)`);
         if (typeof p.tinymathAst === 'string' || typeof p.tinymathAst === 'number') {
           ids.set(id, typeof p.tinymathAst === 'string' ? pathOf(p.tinymathAst) : null);
           return;
@@ -1587,26 +1577,26 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         def = { bucket_script: { buckets_path: t.paths, script: t.script } };
       } else if (/^overall_(sum|min|max|average)$/.test(c.operationType))
         throw new Error(
-          `${c.operationType} : la valeur sur l’ensemble des groupes se calcule par une fonction de fenêtre sur tout le résultat`
+          fr`${c.operationType} : la valeur sur l’ensemble des groupes se calcule par une fonction de fenêtre sur tout le résultat`
         );
-      else throw new Error(`opération « ${c.operationType} » sans traduction automatique`);
+      else throw new Error(fr`opération « ${c.operationType} » sans traduction automatique`);
       if (c.timeShift)
         env.issues.push({
           kind: 'todo',
-          label: 'décalage temporel (time shift)',
-          detail: `« ${c.label || name} » compare à la période décalée de ${c.timeShift} : une seconde requête sur cette période est nécessaire.`
+          label: fr`décalage temporel (time shift)`,
+          detail: fr`« ${c.label || name} » compare à la période décalée de ${c.timeShift} : une seconde requête sur cette période est nécessaire.`
         });
       if (c.reducedTimeRange)
         env.issues.push({
           kind: 'todo',
-          label: 'plage de temps réduite',
-          detail: `« ${c.label || name} » ne lit que les dernières ${c.reducedTimeRange} de la période : à reprendre.`
+          label: fr`plage de temps réduite`,
+          detail: fr`« ${c.label || name} » ne lit que les dernières ${c.reducedTimeRange} de la période : à reprendre.`
         });
       if (c.timeScale && !(def && def.rate))
         env.issues.push({
           kind: 'review',
-          label: `mesure par ${{ s: 'seconde', m: 'minute', h: 'heure', d: 'jour' }[c.timeScale] || c.timeScale}`,
-          detail: `Lens ramène « ${c.label || name} » à l’unité de temps : ${hasHistogram ? 'divisez la valeur par la durée de la tranche' : 'divisez la valeur par la durée de la période affichée'}.`
+          label: fr`mesure par ${{ s: fr`seconde`, m: 'minute', h: fr`heure`, d: fr`jour` }[c.timeScale] || c.timeScale}`,
+          detail: fr`Lens ramène « ${c.label || name} » à l’unité de temps : ${hasHistogram ? fr`divisez la valeur par la durée de la tranche` : fr`divisez la valeur par la durée de la période affichée`}.`
         });
       if (c.filter && c.filter.query) {
         const q = queryDSL(c.filter, env, env.issues) || { match_all: {} };
@@ -1626,16 +1616,15 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     if (hasHistogram && Object.values(metrics).some(d => d && d.rate))
       env.issues.push({
         kind: 'review',
-        label: 'taux par unité de temps aux bords',
-        detail:
-          'Lens ramène les deux tranches des bords de la période à leur partie affichée ; rate divise par la tranche entière : seules ces deux tranches diffèrent.'
+        label: fr`taux par unité de temps aux bords`,
+        detail: fr`Lens ramène les deux tranches des bords de la période à leur partie affichée ; rate divise par la tranche entière : seules ces deux tranches diffèrent.`
       });
     // Regroupements, dans l’ordre des colonnes : le premier est le plus extérieur
     let aggs = metrics;
     // Formule sans regroupement : Lens la calcule sur la ligne unique du résultat ; un groupe unique la porte en SQL
     if (!bucketIds.length && Object.values(metrics).some(d => d && d.bucket_script))
       aggs = { tout: { filters: { filters: { tout: { match_all: {} } } }, aggs: metrics } };
-    if (aggs !== metrics) shape.dims.push({ name: 'tout', kind: 'category', label: '', hidden: true });
+    if (aggs !== metrics) shape.dims.push({ name: fr`tout`, kind: 'category', label: '', hidden: true });
     for (const id of look.values(order)) {
       const c = cols[id];
       const path = ids.get(id);
@@ -1676,8 +1665,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         else if (ob.type === 'custom' && p.orderAgg) {
           env.issues.push({
             kind: 'review',
-            label: 'tri des groupes personnalisé',
-            detail: `« ${c.label} » est trié par une mesure qui n’est pas affichée ; la traduction trie par nombre de documents.`
+            label: fr`tri des groupes personnalisé`,
+            detail: fr`« ${c.label} » est trié par une mesure qui n’est pas affichée ; la traduction trie par nombre de documents.`
           });
           order = { _count: dir };
         } else order = { _count: dir };
@@ -1689,7 +1678,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
               : {
                   terms: Object.assign(
                     { field: c.sourceField, size: p.size || 5, order },
-                    p.missingBucket ? { missing: '(vide)' } : {},
+                    p.missingBucket ? { missing: fr`(vide)` } : {},
                     p.include && p.include.length
                       ? { include: p.includeIsRegex ? String(list(p.include)) : p.include }
                       : {},
@@ -1702,9 +1691,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         if (p.otherBucket)
           env.issues.push({
             kind: 'review',
-            label: 'groupe « Autres »',
-            detail:
-              'Lens ajoute le groupe des valeurs hors du top par une seconde requête ; la traduction renvoie le top seul.'
+            label: fr`groupe « Autres »`,
+            detail: fr`Lens ajoute le groupe des valeurs hors du top par une seconde requête ; la traduction renvoie le top seul.`
           });
       } else if (c.operationType === 'date_histogram') {
         def = {
@@ -1720,8 +1708,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         if (p.dropPartials)
           env.issues.push({
             kind: 'review',
-            label: 'tranches partielles écartées',
-            detail: 'Lens masque les tranches incomplètes aux bords de la période ; le SQL les renvoie.'
+            label: fr`tranches partielles écartées`,
+            detail: fr`Lens masque les tranches incomplètes aux bords de la période ; le SQL les renvoie.`
           });
       } else if (c.operationType === 'range') {
         if (p.type === 'range')
@@ -1744,8 +1732,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
           };
           env.issues.push({
             kind: 'review',
-            label: 'pas de l’histogramme Lens',
-            detail: `Lens choisit le pas pour obtenir au plus ${p.maxBars || 'une centaine de'} barres ; la traduction retient un pas fixe, à ajuster.`
+            label: fr`pas de l’histogramme Lens`,
+            detail: fr`Lens choisit le pas pour obtenir au plus ${p.maxBars || fr`une centaine de`} barres ; la traduction retient un pas fixe, à ajuster.`
           });
         }
       } else if (c.operationType === 'filters') {
@@ -1759,8 +1747,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       } else {
         env.issues.push({
           kind: 'todo',
-          label: `regroupement Lens ${c.operationType}`,
-          detail: `« ${c.label || c.operationType} » n’a pas de traduction automatique.`
+          label: fr`regroupement Lens ${c.operationType}`,
+          detail: fr`« ${c.label || c.operationType} » n’a pas de traduction automatique.`
         });
         continue;
       }
@@ -1774,7 +1762,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       extra: Object.assign({ size: 0 }, Object.keys(aggs).length ? { aggs } : {})
     });
     out.push({
-      title: Object.keys(formBased.layers).length > 1 ? `Couche ${out.length + 1}` : 'Requête',
+      title: Object.keys(formBased.layers).length > 1 ? fr`Couche ${out.length + 1}` : fr`Requête`,
       pattern: env.pattern,
       dsl: body,
       shape
@@ -1859,8 +1847,8 @@ function ruleQuery(a, base, views, obj) {
   if ([].concat(p.termField || []).length > 1)
     issues.push({
       kind: 'review',
-      label: 'regroupement sur plusieurs champs',
-      detail: 'La règle groupe par plusieurs champs ; la traduction groupe par le premier.'
+      label: fr`regroupement sur plusieurs champs`,
+      detail: fr`La règle groupe par plusieurs champs ; la traduction groupe par le premier.`
     });
   const finish = (pattern, env, queries, filters, aggs, tf) => {
     const win = windowOf(p.timeWindowSize, p.timeWindowUnit);
@@ -1877,8 +1865,8 @@ function ruleQuery(a, base, views, obj) {
     if (p.searchType === 'esqlQuery') {
       issues.push({
         kind: 'todo',
-        label: 'règle ES|QL',
-        detail: `La requête ES|QL de la règle se réécrit en SQL ClickHouse.${p.esqlQuery && p.esqlQuery.esql ? ` Requête : ${p.esqlQuery.esql}` : ''}`
+        label: fr`règle ES|QL`,
+        detail: fr`La requête ES|QL de la règle se réécrit en SQL ClickHouse.${p.esqlQuery && p.esqlQuery.esql ? fr` Requête : ${p.esqlQuery.esql}` : ''}`
       });
       return null;
     }
@@ -1900,7 +1888,7 @@ function ruleQuery(a, base, views, obj) {
     }
     const q = jsonAttr(p.esQuery);
     if (!isObj(q)) {
-      issues.push({ kind: 'todo', label: 'requête de la règle', detail: 'esQuery n’est pas un JSON lisible.' });
+      issues.push({ kind: 'todo', label: fr`requête de la règle`, detail: fr`esQuery n’est pas un JSON lisible.` });
       return null;
     }
     const pattern = [].concat(p.index || []).join(',');
@@ -1910,9 +1898,8 @@ function ruleQuery(a, base, views, obj) {
     if (q.aggs || q.aggregations)
       issues.push({
         kind: 'review',
-        label: 'agrégations de la requête de la règle',
-        detail:
-          'La règle évalue le nombre de documents (ou la mesure choisie) ; les agrégations écrites dans esQuery ne servent qu’au contexte des actions.'
+        label: fr`agrégations de la requête de la règle`,
+        detail: fr`La règle évalue le nombre de documents (ou la mesure choisie) ; les agrégations écrites dans esQuery ne servent qu’au contexte des actions.`
       });
     return r;
   }
@@ -1933,8 +1920,8 @@ function ruleQuery(a, base, views, obj) {
     const pattern = 'logs-*,filebeat-*';
     issues.push({
       kind: 'review',
-      label: 'index de la règle de logs',
-      detail: `La règle lit la source de l’application Logs, configurée hors de la règle : ${pattern} (valeur par défaut de Kibana) est supposé.`
+      label: fr`index de la règle de logs`,
+      detail: fr`La règle lit la source de l’application Logs, configurée hors de la règle : ${pattern} (valeur par défaut de Kibana) est supposé.`
     });
     const env = envFor(base, { id: null, title: pattern, timeField: '@timestamp', runtime: {}, fields: new Map() });
     const crit = (p.criteria || [])
@@ -1943,8 +1930,8 @@ function ruleQuery(a, base, views, obj) {
         if (!x)
           issues.push({
             kind: 'todo',
-            label: `critère ${c.comparator}`,
-            detail: `Critère sur ${c.field} sans traduction automatique.`
+            label: fr`critère ${c.comparator}`,
+            detail: fr`Critère sur ${c.field} sans traduction automatique.`
           });
         return x;
       })
@@ -1952,15 +1939,15 @@ function ruleQuery(a, base, views, obj) {
     if (Array.isArray(p.criteria) && Array.isArray(p.criteria[0]))
       issues.push({
         kind: 'todo',
-        label: 'règle de logs par rapport',
-        detail: 'Le rapport de deux requêtes (ratio) se calcule par countIf : à reprendre.'
+        label: fr`règle de logs par rapport`,
+        detail: fr`Le rapport de deux requêtes (ratio) se calcule par countIf : à reprendre.`
       });
     const group = (p.groupBy || []).length ? { groupe: { terms: { field: p.groupBy[0], size: 100 } } } : null;
     if ((p.groupBy || []).length > 1)
       issues.push({
         kind: 'review',
-        label: 'regroupement sur plusieurs champs',
-        detail: 'La règle groupe par plusieurs champs ; la traduction groupe par le premier.'
+        label: fr`regroupement sur plusieurs champs`,
+        detail: fr`La règle groupe par plusieurs champs ; la traduction groupe par le premier.`
       });
     const win = windowOf(p.timeSize, p.timeUnit);
     const body = searchBody(Object.assign({}, env, { timeField: null }), {
@@ -1986,8 +1973,8 @@ function ruleQuery(a, base, views, obj) {
     if ((p.criteria || []).length !== 1 || ms.length !== 1 || (cr.equation && cr.equation !== ms[0].name)) {
       issues.push({
         kind: 'todo',
-        label: 'seuil personnalisé à plusieurs mesures',
-        detail: 'Les critères multiples et les équations entre mesures (A / B…) se réécrivent en SQL : à reprendre.'
+        label: fr`seuil personnalisé à plusieurs mesures`,
+        detail: fr`Les critères multiples et les équations entre mesures (A / B…) se réécrivent en SQL : à reprendre.`
       });
       return null;
     }
@@ -2024,15 +2011,15 @@ function ruleQuery(a, base, views, obj) {
   if (/^siem\./.test(type)) {
     issues.push({
       kind: 'todo',
-      label: 'logique de détection (Security)',
-      detail: `La règle ${type.replace(/^siem\./, '')} (seuils, séquences, suppression des doublons, signaux) se recrée dans l’outil cible ; seule sa requête est traduite.`
+      label: fr`logique de détection (Security)`,
+      detail: fr`La règle ${type.replace(/^siem\./, '')} (seuils, séquences, suppression des doublons, signaux) se recrée dans l’outil cible ; seule sa requête est traduite.`
     });
     return securityQuery(p, base);
   }
   issues.push({
     kind: 'todo',
-    label: `règle ${type || 'de type inconnu'}`,
-    detail: 'Type de règle sans traduction automatique : ses critères se recréent dans l’outil d’alerte cible.'
+    label: fr`règle ${type || fr`de type inconnu`}`,
+    detail: fr`Type de règle sans traduction automatique : ses critères se recréent dans l’outil d’alerte cible.`
   });
   return null;
 }
@@ -2071,7 +2058,7 @@ function securityQuery(p, base) {
 function ruleDecision(sql, rule) {
   if (!rule.comparator || !rule.threshold.length) return null;
   const value = /\bAS valeur\b/.test(sql)
-    ? 'valeur'
+    ? fr`valeur`
     : /\bAS count\b/.test(sql)
       ? 'count'
       : /\bAS doc_count\b/.test(sql)
@@ -2091,22 +2078,22 @@ export function decisionWrap(sql, select) {
 }
 
 /* ---------- Inventaire ---------- */
-export const KB_TYPES = {
-  'index-pattern': 'Vue de données',
-  search: 'Recherche',
-  query: 'Requête enregistrée',
-  visualization: 'Visualisation',
+export const KB_TYPES = lazy(() => ({
+  'index-pattern': fr`Vue de données`,
+  search: fr`Recherche`,
+  query: fr`Requête enregistrée`,
+  visualization: fr`Visualisation`,
   lens: 'Lens',
-  map: 'Carte',
-  links: 'Liens',
-  dashboard: 'Tableau de bord',
-  alert: 'Règle d’alerte',
-  'security-rule': 'Règle de détection',
-  action: 'Connecteur',
+  map: fr`Carte`,
+  links: fr`Liens`,
+  dashboard: fr`Tableau de bord`,
+  alert: fr`Règle d’alerte`,
+  'security-rule': fr`Règle de détection`,
+  action: fr`Connecteur`,
   'canvas-workpad': 'Canvas',
-  'graph-workspace': 'Graph',
-  other: 'Autre'
-};
+  'graph-workspace': fr`Graph`,
+  other: fr`Autre`
+}));
 const KB_ORDER = [
   'index-pattern',
   'search',
@@ -2197,7 +2184,7 @@ function makeEntry(type, id, title, extra) {
       type: KB_TYPES[type] ? type : 'other',
       rawType: type,
       id,
-      title: String(title || '').trim() || '(sans titre)',
+      title: String(title || '').trim() || fr`(sans titre)`,
       kind: '',
       parent: null,
       byValue: false,
@@ -2219,7 +2206,7 @@ export function addQuery(entry, src, cfg, decorate, board) {
   const text = JSON.stringify(src.dsl, null, 2);
   const r = translateDSL(text, cfg, { index: src.pattern });
   const q = {
-    title: src.title || 'Requête',
+    title: src.title || fr`Requête`,
     pattern: src.pattern || '',
     table: r.table || null,
     matched: r.matched || null,
@@ -2237,12 +2224,12 @@ export function addQuery(entry, src, cfg, decorate, board) {
   if (r.error)
     entry.issues.push({
       kind: 'todo',
-      label: 'requête refusée par la traduction',
-      detail: `${src.title || 'Requête'} : ${r.error}`
+      label: fr`requête refusée par la traduction`,
+      detail: fr`${src.title || fr`Requête`} : ${r.error}`
     });
   if (decorate && r.statements && r.statements.length === 1) {
     const d = decorate(r.statements[0].sql);
-    if (d) q.sql = `-- ${chComment(r.statements[0].title)}, avec la décision de la règle\n${d};`;
+    if (d) q.sql = fr`-- ${chComment(r.statements[0].title)}, avec la décision de la règle\n${d};`;
   }
   if (board) Object.assign(q, { shape: src.shape || null, statements: r.statements || [] });
   dslFields(src.dsl, entry.fields);
@@ -2273,20 +2260,20 @@ function searchSourceOf(o, a, prefix, views, issues) {
 function controlQueries(entry, controls, o, base, views, cfg) {
   for (const c of controls) {
     const field = c.fieldName;
-    const title = c.title || c.label || field || 'contrôle';
+    const title = c.title || c.label || field || fr`contrôle`;
     if (c.type === 'timeSlider' || c.type === 'timeSliderControl') {
       entry.issues.push({
         kind: 'review',
-        label: 'curseur de temps',
-        detail: 'Le curseur de temps se remplace par le sélecteur de période de l’outil cible.'
+        label: fr`curseur de temps`,
+        detail: fr`Le curseur de temps se remplace par le sélecteur de période de l’outil cible.`
       });
       continue;
     }
     if (c.type === 'esqlControl') {
       entry.issues.push({
         kind: 'todo',
-        label: `contrôle ES|QL « ${title} »`,
-        detail: `Les valeurs d’un contrôle ES|QL viennent d’une requête ES|QL à réécrire en SQL.${c.variable ? ` Variable : ${c.variable}.` : ''}${c.esqlQuery ? ` Requête : ${c.esqlQuery.slice(0, 300)}` : ''}`
+        label: fr`contrôle ES|QL « ${title} »`,
+        detail: fr`Les valeurs d’un contrôle ES|QL viennent d’une requête ES|QL à réécrire en SQL.${c.variable ? fr` Variable : ${c.variable}.` : ''}${c.esqlQuery ? fr` Requête : ${c.esqlQuery.slice(0, 300)}` : ''}`
       });
       continue;
     }
@@ -2294,17 +2281,16 @@ function controlQueries(entry, controls, o, base, views, cfg) {
     if (!['optionsListControl', 'rangeSliderControl', 'list', 'range'].includes(c.type)) {
       entry.issues.push({
         kind: 'todo',
-        label: `contrôle ${c.rawType || c.type || 'sans type'}`,
-        detail: `Type de contrôle sans traduction automatique${c.fieldName ? ` (champ ${c.fieldName})` : ''} : à recréer avec une variable de l’outil cible.`
+        label: fr`contrôle ${c.rawType || c.type || fr`sans type`}`,
+        detail: fr`Type de contrôle sans traduction automatique${c.fieldName ? fr` (champ ${c.fieldName})` : ''} : à recréer avec une variable de l’outil cible.`
       });
       continue;
     }
     if (!field) {
       entry.issues.push({
         kind: 'review',
-        label: `contrôle « ${title} » sans champ lisible`,
-        detail:
-          'Le contrôle ne dit pas quel champ il filtre (champ absent ou écrit dans un format que Passerelle ne lit pas) : sa liste de valeurs n’est pas traduite.'
+        label: fr`contrôle « ${title} » sans champ lisible`,
+        detail: fr`Le contrôle ne dit pas quel champ il filtre (champ absent ou écrit dans un format que Passerelle ne lit pas) : sa liste de valeurs n’est pas traduite.`
       });
       continue;
     }
@@ -2320,7 +2306,7 @@ function controlQueries(entry, controls, o, base, views, cfg) {
     addQuery(
       entry,
       {
-        title: `Contrôle « ${title} »`,
+        title: fr`Contrôle « ${title} »`,
         pattern: env.pattern,
         dsl: searchBody(env, { queries: [], filters: [], extra: { size: 0, aggs } })
       },
@@ -2329,8 +2315,8 @@ function controlQueries(entry, controls, o, base, views, cfg) {
     if ((c.selectedOptions || []).length || (Array.isArray(c.value) && c.value.some(v => v !== '' && v !== null)))
       entry.issues.push({
         kind: 'review',
-        label: `valeur enregistrée du contrôle « ${title} »`,
-        detail: `Le contrôle filtre le tableau de bord sur ${(c.selectedOptions || c.value).join(', ')} : valeur par défaut de la variable à recréer.`
+        label: fr`valeur enregistrée du contrôle « ${title} »`,
+        detail: fr`Le contrôle filtre le tableau de bord sur ${(c.selectedOptions || c.value).join(', ')} : valeur par défaut de la variable à recréer.`
       });
   }
 }
@@ -2347,7 +2333,7 @@ function kbEnv(ctx, view, defaultRange) {
 function analyzeDataView(o, ctx) {
   const v = ctx.views.get(o.id);
   const e = makeEntry('index-pattern', o.id, v.title, {
-    kind: v.timeField ? `champ de temps ${v.timeField}` : 'sans champ de temps'
+    kind: v.timeField ? fr`champ de temps ${v.timeField}` : fr`sans champ de temps`
   });
   const env = kbEnv(ctx, v);
   e.views.push(v.title);
@@ -2357,14 +2343,14 @@ function analyzeDataView(o, ctx) {
     addQuery(
       e,
       {
-        title: `Champs calculés (${rt.length})`,
+        title: fr`Champs calculés (${rt.length})`,
         pattern: v.title,
         dsl: { size: 10, _source: false, fields: rt, runtime_mappings: clone(v.runtime) }
       },
       ctx.cfg
     );
   }
-  if (v.fields.size) e.kind += `, ${v.fields.size} champs`;
+  if (v.fields.size) e.kind += fr`, ${v.fields.size} champs`;
   e.issues.push(...env.issues);
   return [e];
 }
@@ -2377,7 +2363,7 @@ function analyzeSearch(o, ctx, opts) {
     byValue: !!opts.parent
   });
   const tabs = Array.isArray(a.tabs) && a.tabs.length ? a.tabs : [{ id: null, label: null, attributes: a }];
-  if (tabs.length > 1) e.kind = `Discover, ${tabs.length} onglets`;
+  if (tabs.length > 1) e.kind = fr`Discover, ${tabs.length} onglets`;
   for (const tab of tabs) {
     const ta = tab.attributes || {};
     const base = kbEnv(ctx, null, opts.defaultRange);
@@ -2389,8 +2375,8 @@ function analyzeSearch(o, ctx, opts) {
         Object.assign(
           {
             kind: 'todo',
-            label: 'recherche ES|QL',
-            detail: `Une recherche ES|QL se réécrit en SQL ClickHouse.${q ? ` Requête : ${q}` : ''}`
+            label: fr`recherche ES|QL`,
+            detail: fr`Une recherche ES|QL se réécrit en SQL ClickHouse.${q ? fr` Requête : ${q}` : ''}`
           },
           q ? textQuery(ctx, 'esql', q, '') : {}
         )
@@ -2417,7 +2403,7 @@ function analyzeSearch(o, ctx, opts) {
     addQuery(
       e,
       {
-        title: tab.label ? `Onglet « ${tab.label} »` : 'Documents',
+        title: tab.label ? fr`Onglet « ${tab.label} »` : 'Documents',
         pattern: env.pattern,
         dsl: body,
         shape: { docs: extra._source || [] }
@@ -2441,16 +2427,15 @@ function analyzeSavedQuery(o, ctx) {
   base.issues = e.issues;
   e.issues.push({
     kind: 'review',
-    label: 'requête sans vue de données',
-    detail:
-      'Une requête enregistrée s’applique à la vue de données de l’écran qui la charge : la table par défaut est utilisée pour la vérifier.'
+    label: fr`requête sans vue de données`,
+    detail: fr`Une requête enregistrée s’applique à la vue de données de l’écran qui la charge : la table par défaut est utilisée pour la vérifier.`
   });
   const body = searchBody(Object.assign({}, base, { timeField: null }), {
     queries: [queryDSL(a.query, base, e.issues)],
     filters: (a.filters || []).map(f => filterDSL(f, e.issues)),
     extra: { size: 0 }
   });
-  addQuery(e, { title: 'Condition', pattern: '', dsl: body }, ctx.cfg);
+  addQuery(e, { title: fr`Condition`, pattern: '', dsl: body }, ctx.cfg);
   return [e];
 }
 function analyzeVisualization(o, ctx, opts) {
@@ -2472,9 +2457,8 @@ function analyzeVisualization(o, ctx, opts) {
   if (type === 'vega') {
     e.issues.push({
       kind: 'todo',
-      label: 'visualisation Vega',
-      detail:
-        'Une spécification Vega embarque ses propres requêtes Elasticsearch : le graphique se recrée dans l’outil cible et ses requêtes se réécrivent en SQL.'
+      label: fr`visualisation Vega`,
+      detail: fr`Une spécification Vega embarque ses propres requêtes Elasticsearch : le graphique se recrée dans l’outil cible et ses requêtes se réécrivent en SQL.`
     });
     return [e];
   }
@@ -2482,12 +2466,12 @@ function analyzeVisualization(o, ctx, opts) {
     e.issues.push({
       kind: 'todo',
       label: 'expression Timelion',
-      detail: `L’expression se réécrit en SQL (une requête par série) : ${String(params.expression || '').slice(0, 300)}`
+      detail: fr`L’expression se réécrit en SQL (une requête par série) : ${String(params.expression || '').slice(0, 300)}`
     });
     return [e];
   }
   if (type === 'input_control_vis') {
-    e.kind = 'contrôles';
+    e.kind = fr`contrôles`;
     const controls = (params.controls || []).map(c => ({
       fieldName: c.fieldName,
       title: c.label,
@@ -2520,8 +2504,8 @@ function analyzeVisualization(o, ctx, opts) {
     if (!ss)
       e.issues.push({
         kind: 'review',
-        label: 'recherche enregistrée absente de l’export',
-        detail: `La visualisation part de la recherche ${ssRef.id}, absente du fichier : sa requête et ses filtres manquent. Exportez les objets avec leurs objets liés.`
+        label: fr`recherche enregistrée absente de l’export`,
+        detail: fr`La visualisation part de la recherche ${ssRef.id}, absente du fichier : sa requête et ses filtres manquent. Exportez les objets avec leurs objets liés.`
       });
     else {
       const sa =
@@ -2532,7 +2516,7 @@ function analyzeVisualization(o, ctx, opts) {
       if (!src.view) src = Object.assign({}, src, { view: s2.view });
       queries.push(s2.query);
       filters.push(...s2.filters);
-      e.kind += ', depuis une recherche';
+      e.kind += fr`, depuis une recherche`;
     }
   }
   const env = envFor(base, src.view);
@@ -2545,14 +2529,13 @@ function analyzeVisualization(o, ctx, opts) {
   if (/^(region_map|tile_map|enhanced_tilemap)$/.test(type))
     e.issues.push({
       kind: 'review',
-      label: `carte ${VIS_TYPE_LABEL[type] || type}`,
-      detail:
-        'La carte se recrée dans l’outil cible (Geomap de Grafana) à partir des coordonnées ou des codes de région renvoyés.'
+      label: fr`carte ${VIS_TYPE_LABEL[type] || type}`,
+      detail: fr`La carte se recrée dans l’outil cible (Geomap de Grafana) à partir des coordonnées ou des codes de région renvoyés.`
     });
   addQuery(
     e,
     {
-      title: 'Requête',
+      title: fr`Requête`,
       pattern: env.pattern,
       dsl: searchBody(env, { queries: qs, filters: fs, extra: Object.assign({ size: 0 }, aggs ? { aggs } : {}) }),
       shape: env.shape
@@ -2576,8 +2559,8 @@ function analyzeLens(o, ctx, opts) {
   if (a.visualizationType === 'lnsChoropleth')
     e.issues.push({
       kind: 'review',
-      label: 'carte choroplèthe',
-      detail: 'La carte se recrée dans l’outil cible (Geomap de Grafana) à partir des codes de région renvoyés.'
+      label: fr`carte choroplèthe`,
+      detail: fr`La carte se recrée dans l’outil cible (Geomap de Grafana) à partir des codes de région renvoyés.`
     });
   const st = a.state || {};
   const viz = st.visualization || {};
@@ -2585,13 +2568,13 @@ function analyzeLens(o, ctx, opts) {
     e.issues.push({
       kind: 'review',
       label: 'annotations Lens',
-      detail: 'Les annotations se recréent avec les annotations de Grafana.'
+      detail: fr`Les annotations se recréent avec les annotations de Grafana.`
     });
   if (Array.isArray(viz.layers) && viz.layers.some(l => l && l.layerType === 'referenceLine'))
     e.issues.push({
       kind: 'review',
-      label: 'lignes de référence',
-      detail: 'Les lignes de référence se recréent en seuils du panneau.'
+      label: fr`lignes de référence`,
+      detail: fr`Les lignes de référence se recréent en seuils du panneau.`
     });
   for (const q of lensLayers(a, o, opts.prefix, ctx.views, base, {
     queries: opts.queries || [],
@@ -2606,24 +2589,26 @@ function analyzeRule(o, ctx) {
   const e = makeEntry('alert', o.id, a.name || a.title, { kind: type });
   const base = kbEnv(ctx, null);
   base.issues = e.issues;
-  if (a.enabled === false) e.kind += ', désactivée';
+  if (a.enabled === false) e.kind += fr`, désactivée`;
   const rule = ruleQuery(a, base, ctx.views, o);
   if (rule)
-    addQuery(e, { title: 'Condition', pattern: rule.pattern, dsl: rule.body }, ctx.cfg, sql => ruleDecision(sql, rule));
+    addQuery(e, { title: fr`Condition`, pattern: rule.pattern, dsl: rule.body }, ctx.cfg, sql =>
+      ruleDecision(sql, rule)
+    );
   const iv = a.schedule && a.schedule.interval;
   const actions = a.actions || [];
   if (actions.length) {
     const kinds = [...new Set(actions.map(x => x.actionTypeId || x.action_type_id || '?'))];
     e.issues.push({
       kind: 'info',
-      label: `${actions.length} action${actions.length > 1 ? 's' : ''} à recréer`,
-      detail: `Notifications (${kinds.join(', ')}) à recréer dans l’outil d’alerte cible${iv ? `, avec la planification « toutes les ${iv} »` : ''}.`
+      label: fr`${actions.length} action${actions.length > 1 ? 's' : ''} à recréer`,
+      detail: fr`Notifications (${kinds.join(', ')}) à recréer dans l’outil d’alerte cible${iv ? fr`, avec la planification « toutes les ${iv} »` : ''}.`
     });
   } else if (iv)
     e.issues.push({
       kind: 'info',
-      label: 'planification',
-      detail: `La règle s’évalue toutes les ${iv} : à reproduire dans l’outil cible.`
+      label: fr`planification`,
+      detail: fr`La règle s’évalue toutes les ${iv} : à reproduire dans l’outil cible.`
     });
   return [e];
 }
@@ -2632,42 +2617,42 @@ function analyzeSecurityRule(o, ctx) {
   const e = makeEntry('security-rule', o.id, a.name, { kind: a.type || 'query' });
   const base = kbEnv(ctx, null);
   base.issues = e.issues;
-  if (a.enabled === false) e.kind += ', désactivée';
+  if (a.enabled === false) e.kind += fr`, désactivée`;
   const t = a.type || 'query';
   if (t === 'query' || t === 'saved_query' || t === 'threshold') {
     e.issues.push({
       kind: t === 'threshold' ? 'review' : 'review',
-      label: 'logique de détection à recréer',
-      detail: `Planification (${a.interval || '5m'}), gravité, suppression des doublons et création des signaux se recréent dans l’outil cible ; la requête est traduite.`
+      label: fr`logique de détection à recréer`,
+      detail: fr`Planification (${a.interval || '5m'}), gravité, suppression des doublons et création des signaux se recréent dans l’outil cible ; la requête est traduite.`
     });
     if (t === 'saved_query' && !a.query)
       e.issues.push({
         kind: 'todo',
-        label: 'requête enregistrée de la règle',
-        detail: `La règle lit la requête enregistrée ${a.saved_id || '?'} : exportez-la.`
+        label: fr`requête enregistrée de la règle`,
+        detail: fr`La règle lit la requête enregistrée ${a.saved_id || '?'} : exportez-la.`
       });
     const rule = securityQuery(a, base);
     if (rule)
-      addQuery(e, { title: 'Détection', pattern: rule.pattern, dsl: rule.body }, ctx.cfg, sql =>
+      addQuery(e, { title: fr`Détection`, pattern: rule.pattern, dsl: rule.body }, ctx.cfg, sql =>
         ruleDecision(sql, rule)
       );
     if (t === 'threshold' && isObj(a.threshold) && [].concat(a.threshold.field || []).length > 1)
       e.issues.push({
         kind: 'review',
-        label: 'seuil sur plusieurs champs',
-        detail: 'La traduction groupe par le premier champ.'
+        label: fr`seuil sur plusieurs champs`,
+        detail: fr`La traduction groupe par le premier champ.`
       });
     if (isObj(a.threshold) && Array.isArray(a.threshold.cardinality) && a.threshold.cardinality.length)
       e.issues.push({
         kind: 'todo',
-        label: 'seuil de cardinalité',
-        detail: 'Le seuil porte sur un nombre de valeurs distinctes : HAVING uniqExact(…) à écrire.'
+        label: fr`seuil de cardinalité`,
+        detail: fr`Le seuil porte sur un nombre de valeurs distinctes : HAVING uniqExact(…) à écrire.`
       });
   } else {
     const issue = {
       kind: 'todo',
-      label: `règle de détection ${t}`,
-      detail: `${{ eql: 'Une séquence EQL', esql: 'Une requête ES|QL', machine_learning: 'Une détection par apprentissage automatique', threat_match: 'Une correspondance avec des indicateurs de menace', new_terms: 'Une détection de nouvelles valeurs' }[t] || 'Ce type de règle'} se réécrit dans l’outil cible.${a.query ? ` Requête : ${String(a.query).slice(0, 300)}` : ''}`
+      label: fr`règle de détection ${t}`,
+      detail: fr`${{ eql: fr`Une séquence EQL`, esql: fr`Une requête ES|QL`, machine_learning: fr`Une détection par apprentissage automatique`, threat_match: fr`Une correspondance avec des indicateurs de menace`, new_terms: fr`Une détection de nouvelles valeurs` }[t] || fr`Ce type de règle`} se réécrit dans l’outil cible.${a.query ? fr` Requête : ${String(a.query).slice(0, 300)}` : ''}`
     };
     // AI help : une requête ES|QL ou EQL devient un trou ch.statement, sur la table de ses index (un SELECT sur base)
     if ((t === 'eql' || t === 'esql') && a.query)
@@ -2724,7 +2709,7 @@ const PANEL_TYPES = new Map(Object.entries(KB_PANEL_ALIASES));
 export const kbPanelType = t => (typeof t === 'string' && PANEL_TYPES.has(t) ? PANEL_TYPES.get(t) : t);
 // Panneaux dont Passerelle lit le contenu quand il est écrit dans le tableau de bord, et clé de configuration attendue
 const PANEL_CONTENT = new Map([
-  ['visualization', { kind: 'Visualisation', label: 'Visualize', expect: 'savedVis' }],
+  ['visualization', { kind: fr`Visualisation`, label: 'Visualize', expect: 'savedVis' }],
   ['lens', { kind: 'Lens', label: 'Lens', expect: 'attributes' }],
   ['search', { kind: 'Discover', label: 'Discover', expect: 'attributes' }]
 ]);
@@ -2841,9 +2826,11 @@ function analyzeDashboard(o, ctx) {
   const a = o.attributes;
   const views = ctx.views;
   const panels = flattenPanels(jsonAttr(a.panelsJSON) || a.panels);
-  const e = makeEntry('dashboard', o.id, a.title, { kind: `${panels.length} panneau${panels.length > 1 ? 'x' : ''}` });
+  const e = makeEntry('dashboard', o.id, a.title, {
+    kind: fr`${panels.length} panneau${panels.length > 1 ? 'x' : ''}`
+  });
   const range = a.timeRestore ? rangeSeconds(a.timeFrom, a.timeTo) : 900;
-  if (a.timeRestore) e.kind += `, période ${a.timeFrom || '?'} → ${a.timeTo || 'now'}`;
+  if (a.timeRestore) e.kind += fr`, période ${a.timeFrom || '?'} → ${a.timeTo || 'now'}`;
   // Requête et filtres du tableau de bord : appliqués à chaque panneau
   const src = searchSourceOf(o, a, null, ctx.views, e.issues);
   const base = kbEnv(ctx, null, range);
@@ -2864,8 +2851,8 @@ function analyzeDashboard(o, ctx) {
       } else
         e.issues.push({
           kind: 'review',
-          label: 'panneau absent de l’export',
-          detail: `Le panneau${ptitle ? ` « ${ptitle} »` : ''} (${ref.type || type} ${ref.id}) n’est pas dans le fichier. Exportez les objets avec leurs objets liés.`
+          label: fr`panneau absent de l’export`,
+          detail: fr`Le panneau${ptitle ? fr` « ${ptitle} »` : ''} (${ref.type || type} ${ref.id}) n’est pas dans le fichier. Exportez les objets avec leurs objets liés.`
         });
       return;
     }
@@ -2892,22 +2879,22 @@ function analyzeDashboard(o, ctx) {
       entries = analyzeVisualization(
         synth('visualization', attrs),
         ctx,
-        Object.assign(opts, { title: ptitle || sv.title || `Panneau ${i + 1}` })
+        Object.assign(opts, { title: ptitle || sv.title || fr`Panneau ${i + 1}` })
       );
     } else if (type === 'lens' && isObj(cfgP.attributes))
       entries = analyzeLens(
         synth('lens', cfgP.attributes, cfgP.attributes.references),
         ctx,
-        Object.assign(opts, { title: ptitle || cfgP.attributes.title || `Panneau ${i + 1}` })
+        Object.assign(opts, { title: ptitle || cfgP.attributes.title || fr`Panneau ${i + 1}` })
       );
     else if (type === 'search' && isObj(cfgP.attributes))
       entries = analyzeSearch(
         synth('search', cfgP.attributes, cfgP.attributes.references),
         ctx,
-        Object.assign(opts, { title: ptitle || cfgP.attributes.title || `Panneau ${i + 1}` })
+        Object.assign(opts, { title: ptitle || cfgP.attributes.title || fr`Panneau ${i + 1}` })
       );
     else if (type === 'map') {
-      const m = makeEntry('map', key, ptitle || (cfgP.attributes && cfgP.attributes.title) || `Panneau ${i + 1}`, {
+      const m = makeEntry('map', key, ptitle || (cfgP.attributes && cfgP.attributes.title) || fr`Panneau ${i + 1}`, {
         kind: 'Maps',
         parent: e.key,
         byValue: true
@@ -2917,31 +2904,31 @@ function analyzeDashboard(o, ctx) {
     } else if (type === 'links' || type === 'image' || type === 'DASHBOARD_MARKDOWN') {
       e.issues.push({
         kind: 'review',
-        label: `panneau ${p.type}`,
-        detail: 'Contenu statique (texte, image, liens) à recréer.'
+        label: fr`panneau ${p.type}`,
+        detail: fr`Contenu statique (texte, image, liens) à recréer.`
       });
       return;
     } else if (PANEL_CONTENT.has(type)) {
       // Type connu, mais sans le contenu qu’un export d’objets sauvegardés y écrit : à reprendre, pas « non reconnu »
       const spec = PANEL_CONTENT.get(type);
-      const m = makeEntry(type, key, ptitle || `Panneau ${i + 1}`, { kind: spec.kind, parent: e.key, byValue: true });
+      const m = makeEntry(type, key, ptitle || fr`Panneau ${i + 1}`, { kind: spec.kind, parent: e.key, byValue: true });
       m.issues.push({
         kind: 'todo',
-        label: `panneau ${spec.label} au format non lu`,
-        detail: `La configuration du panneau (${p.type}) n’a pas l’objet « ${spec.expect} » d’un export d’objets sauvegardés : elle est écrite dans le format aplati de l’API (« as code ») ou dans un format que Passerelle ne lit pas encore, et sa requête n’est pas lue. Le panneau est à recréer.`
+        label: fr`panneau ${spec.label} au format non lu`,
+        detail: fr`La configuration du panneau (${p.type}) n’a pas l’objet « ${spec.expect} » d’un export d’objets sauvegardés : elle est écrite dans le format aplati de l’API (« as code ») ou dans un format que Passerelle ne lit pas encore, et sa requête n’est pas lue. Le panneau est à recréer.`
       });
       entries = [m];
     } else {
-      const m = makeEntry('other', key, ptitle || `Panneau ${i + 1}`, {
-        kind: p.type || 'panneau',
+      const m = makeEntry('other', key, ptitle || fr`Panneau ${i + 1}`, {
+        kind: p.type || fr`panneau`,
         parent: e.key,
         byValue: true
       });
       m.verdict = 'unrecognized';
       m.issues.push({
         kind: 'todo',
-        label: `panneau ${p.type || 'inconnu'}`,
-        detail: 'Type de panneau sans traduction automatique : à recréer.'
+        label: fr`panneau ${p.type || fr`inconnu`}`,
+        detail: fr`Type de panneau sans traduction automatique : à recréer.`
       });
       entries = [m];
     }
@@ -2953,9 +2940,8 @@ function analyzeDashboard(o, ctx) {
   if ((dq || df.length) && byRef) {
     e.issues.push({
       kind: 'review',
-      label: 'filtre commun du tableau de bord',
-      detail:
-        'Le tableau de bord ajoute sa requête et ses filtres à chaque panneau. Ils sont inclus dans le SQL des panneaux par valeur ; pour les panneaux par référence, ajoutez la condition ci-dessous à leur requête (ou recréez-la en variable).'
+      label: fr`filtre commun du tableau de bord`,
+      detail: fr`Le tableau de bord ajoute sa requête et ses filtres à chaque panneau. Ils sont inclus dans le SQL des panneaux par valeur ; pour les panneaux par référence, ajoutez la condition ci-dessous à leur requête (ou recréez-la en variable).`
     });
     // Vue de données du filtre : celle d’une pastille (meta.index), sinon celle du premier panneau qui en cite une
     const filterView = src.filters
@@ -2970,7 +2956,7 @@ function analyzeDashboard(o, ctx) {
     addQuery(
       e,
       {
-        title: 'Filtre commun',
+        title: fr`Filtre commun`,
         pattern: env.pattern,
         dsl: searchBody(Object.assign({}, env, { timeField: null }), { queries: [dq], filters: df, extra: { size: 0 } })
       },
@@ -2988,9 +2974,8 @@ function analyzeDashboard(o, ctx) {
 }
 const mapIssue = () => ({
   kind: 'todo',
-  label: 'carte (Maps)',
-  detail:
-    'Une carte de l’application Maps (couches, documents, grilles, jointures) se recrée dans l’outil cible (Geomap de Grafana) ; ses requêtes se réécrivent en SQL.'
+  label: fr`carte (Maps)`,
+  detail: fr`Une carte de l’application Maps (couches, documents, grilles, jointures) se recrée dans l’outil cible (Geomap de Grafana) ; ses requêtes se réécrivent en SQL.`
 });
 
 /* ---------- Inventaire du parc ---------- */
@@ -2998,7 +2983,7 @@ const mapIssue = () => ({
 function kbContext(text, cfg, opts) {
   // Un ou plusieurs exports (un par espace, par exemple) : les objets s’ajoutent, un objet présent deux fois compte une fois
   const texts = Array.isArray(text) ? text : [text];
-  const names = opts.names || texts.map((t, i) => `fichier ${i + 1}`);
+  const names = opts.names || texts.map((t, i) => fr`fichier ${i + 1}`);
   const parts = texts.map(kibanaObjects);
   const seen = new Set();
   const read = {
@@ -3088,26 +3073,28 @@ export function kibanaInventory(text, cfg, opts) {
         });
         m.issues.push({
           kind: 'todo',
-          label: 'classeur Canvas',
-          detail: 'Les éléments Canvas (expressions, requêtes essql et esdocs) se recréent dans l’outil cible.'
+          label: fr`classeur Canvas`,
+          detail: fr`Les éléments Canvas (expressions, requêtes essql et esdocs) se recréent dans l’outil cible.`
         });
         list = [m];
       } else if (t === 'graph-workspace') {
-        const m = makeEntry('graph-workspace', o.id, o.attributes.title, { kind: 'Graph' });
+        const m = makeEntry('graph-workspace', o.id, o.attributes.title, { kind: fr`Graph` });
         m.issues.push({
           kind: 'todo',
-          label: 'espace Graph',
-          detail: 'L’exploration de relations (significant_terms en cascade) n’a pas d’équivalent direct.'
+          label: fr`espace Graph`,
+          detail: fr`L’exploration de relations (significant_terms en cascade) n’a pas d’équivalent direct.`
         });
         list = [m];
       } else if (t === 'links') {
-        list = [makeEntry('links', o.id, o.attributes.title, { kind: `${(o.attributes.links || []).length} lien(s)` })];
+        list = [
+          makeEntry('links', o.id, o.attributes.title, { kind: fr`${(o.attributes.links || []).length} lien(s)` })
+        ];
       } else if (t === 'action') {
         const m = makeEntry('action', o.id, o.attributes.name, { kind: o.attributes.actionTypeId || '' });
         m.issues.push({
           kind: 'info',
-          label: 'connecteur à recréer',
-          detail: `Le connecteur ${o.attributes.actionTypeId || ''} (destination des notifications) se recrée dans l’outil d’alerte cible ; ses secrets ne sont pas exportés.`
+          label: fr`connecteur à recréer`,
+          detail: fr`Le connecteur ${o.attributes.actionTypeId || ''} (destination des notifications) se recrée dans l’outil d’alerte cible ; ses secrets ne sont pas exportés.`
         });
         list = [m];
       } else if (KB_IGNORED.has(t)) {
@@ -3118,8 +3105,8 @@ export function kibanaInventory(text, cfg, opts) {
         m.verdict = 'unrecognized';
         m.issues.push({
           kind: 'todo',
-          label: `type d’objet ${t}`,
-          detail: 'Type d’objet que Passerelle ne lit pas : à examiner.'
+          label: fr`type d’objet ${t}`,
+          detail: fr`Type d’objet que Passerelle ne lit pas : à examiner.`
         });
         list = [m];
       }
@@ -3128,8 +3115,8 @@ export function kibanaInventory(text, cfg, opts) {
       m.verdict = 'unrecognized';
       m.issues.push({
         kind: 'todo',
-        label: 'objet illisible',
-        detail: `L’objet n’a pas pu être analysé : ${err.message}`
+        label: fr`objet illisible`,
+        detail: fr`L’objet n’a pas pu être analysé : ${err.message}`
       });
       list = [m];
     }
@@ -3178,7 +3165,7 @@ export function kibanaBoard(text, cfg, opts) {
   const seconds = opts.seconds || (dash && a.timeRestore ? rangeSeconds(a.timeFrom, a.timeTo) : 900);
   const board = {
     key: opts.key,
-    title: a.title || '(sans titre)',
+    title: a.title || fr`(sans titre)`,
     from: (dash && a.timeRestore && a.timeFrom) || 'now-15m',
     to: (dash && a.timeRestore && a.timeTo) || 'now',
     seconds,
@@ -3206,12 +3193,12 @@ export function kibanaBoard(text, cfg, opts) {
       e = run ? run(src, ctx, Object.assign({ defaultRange: seconds }, extra))[0] : null;
     } catch (err) {
       e = makeEntry('other', obj.id, obj.attributes.title);
-      e.issues.push({ kind: 'todo', label: 'objet illisible', detail: err.message });
+      e.issues.push({ kind: 'todo', label: fr`objet illisible`, detail: err.message });
     }
     if (!e) {
       e = makeEntry(obj.type, obj.id, obj.attributes.title);
       e.issues.push(
-        obj.type === 'map' ? mapIssue() : { kind: 'todo', label: `panneau ${obj.type}`, detail: 'Type à recréer.' }
+        obj.type === 'map' ? mapIssue() : { kind: 'todo', label: fr`panneau ${obj.type}`, detail: fr`Type à recréer.` }
       );
     }
     scoreEntry(e);
@@ -3246,8 +3233,8 @@ export function kibanaBoard(text, cfg, opts) {
   if (readControls(o).some(c => (c.selectedOptions || []).length || (Array.isArray(c.value) && c.value.some(Boolean))))
     board.notes.push({
       kind: 'review',
-      label: 'sélection des contrôles',
-      detail: 'La valeur enregistrée dans les contrôles du tableau de bord n’est pas appliquée aux panneaux.'
+      label: fr`sélection des contrôles`,
+      detail: fr`La valeur enregistrée dans les contrôles du tableau de bord n’est pas appliquée aux panneaux.`
     });
   // Sections : écrites à part (sections, gridData.sectionId) ou portant leurs panneaux (forme de l’API)
   const raw = [].concat(jsonAttr(a.panelsJSON) || a.panels || []).filter(isObj);
@@ -3276,11 +3263,11 @@ export function kibanaBoard(text, cfg, opts) {
       if (ref && !target)
         return {
           key: `${o.id}/${prefix}`,
-          title: title || `Panneau ${i + 1}`,
+          title: title || fr`Panneau ${i + 1}`,
           grid,
           chart: 'none',
           verdict: 'todo',
-          issues: [{ kind: 'todo', label: 'panneau absent de l’export', detail: 'Exportez les objets liés.' }],
+          issues: [{ kind: 'todo', label: fr`panneau absent de l’export`, detail: fr`Exportez les objets liés.` }],
           queries: []
         };
       let obj = target;
@@ -3307,7 +3294,7 @@ export function kibanaBoard(text, cfg, opts) {
       // Un texte sans titre n’en reçoit pas : Kibana l’affiche nu
       const plain = type === 'markdown' || (isObj(cp.savedVis) && cp.savedVis.type === 'markdown');
       const d = draw(obj, {
-        title: title || obj.attributes.title || (plain ? ' ' : `Panneau ${i + 1}`),
+        title: title || obj.attributes.title || (plain ? ' ' : fr`Panneau ${i + 1}`),
         prefix: target ? undefined : prefix,
         queries: dq ? [dq] : [],
         filters: df
@@ -3401,6 +3388,7 @@ function scoreEntry(x) {
 export const blockerLabel = s =>
   String(s)
     .replace(/«[^»]*»/g, '«…»')
+    .replace(/“[^”]*”/g, '“…”')
     .replace(/\s+/g, ' ')
     .trim();
 function summarize(read, entries, ignored, cfg, opts) {
@@ -3433,9 +3421,9 @@ function summarize(read, entries, ignored, cfg, opts) {
     for (const i of x.issues) if (i.kind === 'todo') bump(i.label, 'todo', x.key);
     for (const q of x.queries)
       for (const n of q.notes) {
-        if (KB_PREREQ.test(n.title)) {
-          if (!KB_PREREQ_SHOWN.test(n.title)) continue;
-          const k = n.title.replace(/ «.*$/, '');
+        if (KB_PREREQ.test(french(n.title))) {
+          if (!KB_PREREQ_SHOWN.test(french(n.title))) continue;
+          const k = n.title.replace(/ [«“].*$/, '');
           if (!prereq.has(k)) prereq.set(k, { label: k, detail: n.detail, objects: new Set() });
           prereq.get(k).objects.add(x.key);
         } else if (n.level === 'err') bump(n.title, 'todo', x.key);
@@ -3445,11 +3433,11 @@ function summarize(read, entries, ignored, cfg, opts) {
   const guessed = new Map();
   for (const x of entries)
     for (const q of x.queries) if (q.pattern && !q.matched && q.table) guessed.set(q.pattern, q.table);
-  const missing = entries.filter(x => x.issues.some(i => /absente? de l’export/.test(i.label))).length;
+  const missing = entries.filter(x => x.issues.some(i => /absente? de l’export/.test(french(i.label)))).length;
   // Champs cités, par vue de données : les candidats de la clé de tri et des index
   const fieldsByView = new Map();
   for (const x of entries) {
-    const v = x.views[0] || '(table par défaut)';
+    const v = x.views[0] || fr`(table par défaut)`;
     if (!fieldsByView.has(v)) fieldsByView.set(v, new Map());
     const m = fieldsByView.get(v);
     for (const f of x.fields) m.set(f, (m.get(f) || 0) + 1);
@@ -3489,8 +3477,8 @@ function summarize(read, entries, ignored, cfg, opts) {
         guessed.size
           ? [
               {
-                label: 'Tables à déclarer',
-                detail: `${[...guessed.keys()].join(', ')} : aucune correspondance dans clickhouse.index_mapping, la table est devinée. Déclarez-les dans la configuration (passerelle schema ddl génère tables et profils depuis les mappings).`,
+                label: fr`Tables à déclarer`,
+                detail: fr`${[...guessed.keys()].join(', ')} : aucune correspondance dans clickhouse.index_mapping, la table est devinée. Déclarez-les dans la configuration (passerelle schema ddl génère tables et profils depuis les mappings).`,
                 objects: guessed.size
               }
             ]
@@ -3500,9 +3488,8 @@ function summarize(read, entries, ignored, cfg, opts) {
         missing
           ? [
               {
-                label: 'Objets liés absents',
-                detail:
-                  'Des objets citent une vue de données, une recherche ou un panneau absents du fichier : réexportez avec « Inclure les objets liés ».',
+                label: fr`Objets liés absents`,
+                detail: fr`Des objets citent une vue de données, une recherche ou un panneau absents du fichier : réexportez avec « Inclure les objets liés ».`,
                 objects: missing
               }
             ]
@@ -3530,22 +3517,22 @@ export function inventoryMarkdown(inv) {
   const L = [];
   const s = inv.summary;
   const cell = v => kbFlat(v).replace(/\|/g, '\\|');
-  L.push('# Inventaire de migration Kibana vers ClickHouse', '');
+  L.push(fr`# Inventaire de migration Kibana vers ClickHouse`, '');
   L.push(
-    `${s.objects} objet${s.objects > 1 ? 's' : ''} à migrer, ${s.queries} requête${s.queries > 1 ? 's' : ''} traduite${s.queries > 1 ? 's' : ''}.`,
+    fr`${s.objects} objet${s.objects > 1 ? 's' : ''} à migrer, ${s.queries} requête${s.queries > 1 ? 's' : ''} traduite${s.queries > 1 ? 's' : ''}.`,
     ''
   );
   const ign = Object.entries(inv.source.ignored);
-  if (ign.length) L.push(`Non comptés (sans requête à migrer) : ${ign.map(([t, n]) => `${n} ${t}`).join(', ')}.`, '');
+  if (ign.length) L.push(fr`Non comptés (sans requête à migrer) : ${ign.map(([t, n]) => `${n} ${t}`).join(', ')}.`, '');
   if (inv.source.errors.length)
     L.push(
-      `Lignes illisibles : ${inv.source.errors.length} (${inv.source.errors.slice(0, 3).join(' ; ')}${inv.source.errors.length > 3 ? ' ; …' : ''}).`,
+      fr`Lignes illisibles : ${inv.source.errors.length} (${inv.source.errors.slice(0, 3).join(fr` ; `)}${inv.source.errors.length > 3 ? fr` ; …` : ''}).`,
       ''
     );
   L.push(
-    '## Synthèse',
+    fr`## Synthèse`,
     '',
-    '| Type | Objets | Prêts | À vérifier | À reprendre | Non reconnus |',
+    fr`| Type | Objets | Prêts | À vérifier | À reprendre | Non reconnus |`,
     '|---|---:|---:|---:|---:|---:|'
   );
   for (const t of KB_ORDER) {
@@ -3557,27 +3544,27 @@ export function inventoryMarkdown(inv) {
     ''
   );
   L.push(
-    '*Prête* : traduction directe. *À vérifier* : traduite, avec un écart de comportement à confirmer. *À reprendre* : une partie ne se traduit pas et s’écrit à la main. *Non reconnue* : objet que Passerelle ne lit pas.',
+    fr`*Prête* : traduction directe. *À vérifier* : traduite, avec un écart de comportement à confirmer. *À reprendre* : une partie ne se traduit pas et s’écrit à la main. *Non reconnue* : objet que Passerelle ne lit pas.`,
     ''
   );
   if (inv.prerequisites.length) {
-    L.push('## Prérequis', '');
+    L.push(fr`## Prérequis`, '');
     for (const p of inv.prerequisites)
-      L.push(`- **${p.label}** (${p.objects} objet${p.objects > 1 ? 's' : ''}) : ${kbFlat(p.detail)}`);
+      L.push(fr`- **${p.label}** (${p.objects} objet${p.objects > 1 ? 's' : ''}) : ${kbFlat(p.detail)}`);
     L.push('');
   }
   if (inv.blockers.length) {
-    L.push('## Principaux points à reprendre', '', '| Point | Objets |', '|---|---:|');
+    L.push(fr`## Principaux points à reprendre`, '', fr`| Point | Objets |`, '|---|---:|');
     for (const b of inv.blockers) L.push(`| ${cell(b.label)} | ${b.objects} |`);
     L.push('');
   }
   const dashes = inv.entries.filter(x => x.type === 'dashboard');
   if (dashes.length) {
-    L.push('## Tableaux de bord', '', '| Tableau de bord | Panneaux | Verdict |', '|---|---:|---|');
+    L.push(fr`## Tableaux de bord`, '', fr`| Tableau de bord | Panneaux | Verdict |`, '|---|---:|---|');
     for (const d of dashes) L.push(`| ${cell(d.title)} | ${d.panels || 0} | ${kbVerdict(d.verdict)} |`);
     L.push('');
   }
-  L.push('## Objets', '', '| Type | Objet | Nature | Verdict |', '|---|---|---|---|');
+  L.push(fr`## Objets`, '', fr`| Type | Objet | Nature | Verdict |`, '|---|---|---|---|');
   const byKey = new Map(inv.entries.map(x => [x.key, x]));
   for (const x of inv.entries)
     L.push(
@@ -3585,47 +3572,49 @@ export function inventoryMarkdown(inv) {
     );
   L.push('');
   if (inv.dataViews.length) {
-    L.push('## Champs cités, par vue de données', '');
+    L.push(fr`## Champs cités, par vue de données`, '');
     for (const d of inv.dataViews) {
       L.push(
-        `- **${d.title}** → ${d.table || '?'}${d.matched ? '' : ' (table devinée)'} : ${d.objects} objet${d.objects > 1 ? 's' : ''}. ${d.fields
+        fr`- **${d.title}** → ${d.table || '?'}${d.matched ? '' : fr` (table devinée)`} : ${d.objects} objet${d.objects > 1 ? 's' : ''}. ${d.fields
           .slice(0, 15)
           .map(f => `${f.field} (${f.uses})`)
-          .join(', ')}${d.fields.length > 15 ? `, et ${d.fields.length - 15} autres` : ''}.`
+          .join(', ')}${d.fields.length > 15 ? fr`, et ${d.fields.length - 15} autres` : ''}.`
       );
     }
     L.push('');
   }
-  L.push('## Détail par objet', '');
+  L.push(fr`## Détail par objet`, '');
   for (const x of inv.entries) {
     L.push(
-      `### ${KB_TYPES[x.type]} : ${kbFlat(x.parent ? `${byKey.get(x.parent) ? byKey.get(x.parent).title : '?'} › ${x.title}` : x.title)}`,
+      fr`### ${KB_TYPES[x.type]} : ${kbFlat(x.parent ? `${byKey.get(x.parent) ? byKey.get(x.parent).title : '?'} › ${x.title}` : x.title)}`,
       ''
     );
     L.push(
-      `${kbVerdict(x.verdict).replace(/^./, c => c.toUpperCase())}. ${kbFlat(x.kind)}. Identifiant : \`${x.id}\`.${x.views.length ? ` Vue de données : ${x.views.join(', ')}.` : ''}${x.tables.length ? ` Table : ${x.tables.join(', ')}.` : ''}${x.usedBy.length ? ` Utilisé par ${x.usedBy.length} tableau${x.usedBy.length > 1 ? 'x' : ''} de bord.` : ''}`,
+      fr`${kbVerdict(x.verdict).replace(/^./, c => c.toUpperCase())}. ${kbFlat(x.kind)}. Identifiant : \`${x.id}\`.${x.views.length ? fr` Vue de données : ${x.views.join(', ')}.` : ''}${x.tables.length ? fr` Table : ${x.tables.join(', ')}.` : ''}${x.usedBy.length ? fr` Utilisé par ${x.usedBy.length} tableau${x.usedBy.length > 1 ? 'x' : ''} de bord.` : ''}`,
       ''
     );
     for (const [kind, head] of [
-      ['todo', 'À reprendre'],
-      ['review', 'À vérifier'],
-      ['info', 'À noter']
+      ['todo', fr`À reprendre`],
+      ['review', fr`À vérifier`],
+      ['info', fr`À noter`]
     ]) {
       const list = x.issues.filter(i => i.kind === kind);
       if (list.length) {
-        L.push(`${head} :`);
-        for (const i of list) L.push(`- **${kbFlat(i.label)}** : ${kbFlat(i.detail)}`);
+        L.push(fr`${head} :`);
+        for (const i of list) L.push(fr`- **${kbFlat(i.label)}** : ${kbFlat(i.detail)}`);
         L.push('');
       }
     }
     for (const q of x.queries) {
       L.push(
-        `**${kbFlat(q.title)}** — ${kbVerdict(q.verdict)}${q.coverage ? `, couverture ${q.coverage.percent} %` : ''}. ${kbFlat(q.sentence)}`,
+        `**${kbFlat(q.title)}** — ${kbVerdict(q.verdict)}${q.coverage ? fr`, couverture ${q.coverage.percent} %` : ''}. ${kbFlat(q.sentence)}`,
         ''
       );
       const notes = q.notes.filter(n => n.level === 'err' || n.level === 'warn');
       for (const n of notes)
-        L.push(`- ${n.level === 'err' ? 'À reprendre' : 'À vérifier'} : **${kbFlat(n.title)}** — ${kbFlat(n.detail)}`);
+        L.push(
+          fr`- ${n.level === 'err' ? fr`À reprendre` : fr`À vérifier`} : **${kbFlat(n.title)}** — ${kbFlat(n.detail)}`
+        );
       if (notes.length) L.push('');
       if (q.sql) L.push('```sql', q.sql, '```', '');
       else if (q.error) L.push(`> ${kbFlat(q.error)}`, '');
@@ -3638,16 +3627,16 @@ export function inventoryCSV(inv) {
   const rows = [
     [
       'Type',
-      'Identifiant',
-      'Titre',
-      'Tableau de bord',
-      'Nature',
-      'Vue de données',
+      fr`Identifiant`,
+      fr`Titre`,
+      fr`Tableau de bord`,
+      fr`Nature`,
+      fr`Vue de données`,
       'Table',
       'Verdict',
-      'Requêtes',
-      'Points à reprendre',
-      'Points à vérifier'
+      fr`Requêtes`,
+      fr`Points à reprendre`,
+      fr`Points à vérifier`
     ]
   ];
   for (const x of inv.entries) {
@@ -3666,12 +3655,12 @@ export function inventoryCSV(inv) {
         .filter(i => i.kind === 'todo')
         .map(i => i.label)
         .concat(notesOf('err'))
-        .join(' ; '),
+        .join(fr` ; `),
       x.issues
         .filter(i => i.kind === 'review')
         .map(i => i.label)
         .concat(notesOf('warn'))
-        .join(' ; ')
+        .join(fr` ; `)
     ]);
   }
   // Point-virgule et BOM : le fichier s’ouvre tel quel dans un tableur réglé en français
@@ -3712,7 +3701,7 @@ export function inventoryHTML(inv, title) {
     .filter(v => s.byVerdict[v])
     .map(
       v =>
-        `<span class="seg v-${v}" style="flex:${s.byVerdict[v]}" title="${h(kbVerdict(v))} : ${s.byVerdict[v]}"></span>`
+        `<span class="seg v-${v}" style="flex:${s.byVerdict[v]}" title="${fr`${h(kbVerdict(v))} : ${s.byVerdict[v]}`}"></span>`
     )
     .join('');
   const typeRows = KB_ORDER.filter(t => s.byType[t])
@@ -3729,17 +3718,17 @@ export function inventoryHTML(inv, title) {
     .join('');
   const issueList = (list, cls) =>
     list.length
-      ? `<ul class="${cls}">${list.map(i => `<li><b>${h(i.label)}</b> : ${h(i.detail)}</li>`).join('')}</ul>`
+      ? `<ul class="${cls}">${list.map(i => `<li>${fr`<b>${h(i.label)}</b> : ${h(i.detail)}`}</li>`).join('')}</ul>`
       : '';
   const details = inv.entries
     .map(x => {
       const qs = x.queries
         .map(q => {
           const notes = q.notes.filter(n => n.level === 'err' || n.level === 'warn');
-          return `<div class="q"><div class="qh"><b>${h(q.title)}</b> ${badge(q.verdict)}${q.coverage ? ` <span class="muted">couverture ${q.coverage.percent} %</span>` : ''}</div>${q.sentence ? `<p class="muted">${h(q.sentence)}</p>` : ''}${notes.length ? `<ul>${notes.map(n => `<li class="${n.level}"><b>${h(n.title)}</b> : ${h(n.detail)}</li>`).join('')}</ul>` : ''}${q.sql ? `<pre><code>${h(q.sql)}</code></pre>` : q.error ? `<p class="err">${h(q.error)}</p>` : ''}</div>`;
+          return `<div class="q"><div class="qh"><b>${h(q.title)}</b> ${badge(q.verdict)}${q.coverage ? ` <span class="muted">${fr`couverture ${q.coverage.percent} %`}</span>` : ''}</div>${q.sentence ? `<p class="muted">${h(q.sentence)}</p>` : ''}${notes.length ? `<ul>${notes.map(n => `<li class="${n.level}">${fr`<b>${h(n.title)}</b> : ${h(n.detail)}`}</li>`).join('')}</ul>` : ''}${q.sql ? `<pre><code>${h(q.sql)}</code></pre>` : q.error ? `<p class="err">${h(q.error)}</p>` : ''}</div>`;
         })
         .join('');
-      return `<section class="obj" id="o-${h(x.key.replace(/[^A-Za-z0-9_-]/g, '-'))}"><h3>${h(KB_TYPES[x.type])} · ${h(name(x))} ${badge(x.verdict)}</h3><p class="muted">${h(x.kind)} — <code>${h(x.id)}</code>${x.views.length ? ` — vue de données ${h(x.views.join(', '))}` : ''}${x.tables.length ? ` → ${h(x.tables.join(', '))}` : ''}</p>${issueList(
+      return `<section class="obj" id="o-${h(x.key.replace(/[^A-Za-z0-9_-]/g, '-'))}"><h3>${h(KB_TYPES[x.type])} · ${h(name(x))} ${badge(x.verdict)}</h3><p class="muted">${h(x.kind)} — <code>${h(x.id)}</code>${x.views.length ? fr` — vue de données ${h(x.views.join(', '))}` : ''}${x.tables.length ? ` → ${h(x.tables.join(', '))}` : ''}</p>${issueList(
         x.issues.filter(i => i.kind === 'todo'),
         'todo'
       )}${issueList(
@@ -3752,38 +3741,38 @@ export function inventoryHTML(inv, title) {
     })
     .join('');
   const prereq = inv.prerequisites.length
-    ? `<h2>Prérequis</h2><ul>${inv.prerequisites.map(p => `<li><b>${h(p.label)}</b> (${p.objects}) : ${h(p.detail)}</li>`).join('')}</ul>`
+    ? `<h2>${fr`Prérequis`}</h2><ul>${inv.prerequisites.map(p => `<li>${fr`<b>${h(p.label)}</b> (${p.objects}) : ${h(p.detail)}`}</li>`).join('')}</ul>`
     : '';
   const blockers = inv.blockers.length
-    ? `<h2>Principaux points à reprendre</h2><div class="tw"><table><thead><tr><th>Point</th><th class="n">Objets</th></tr></thead><tbody>${inv.blockers.map(b => `<tr><td>${h(b.label)}</td><td class="n">${b.objects}</td></tr>`).join('')}</tbody></table></div>`
+    ? `<h2>${fr`Principaux points à reprendre`}</h2><div class="tw"><table><thead><tr><th>${fr`Point`}</th><th class="n">${fr`Objets`}</th></tr></thead><tbody>${inv.blockers.map(b => `<tr><td>${h(b.label)}</td><td class="n">${b.objects}</td></tr>`).join('')}</tbody></table></div>`
     : '';
   const dashes = inv.entries.filter(x => x.type === 'dashboard');
   const dashTable = dashes.length
-    ? `<h2>Tableaux de bord</h2><div class="tw"><table><thead><tr><th>Tableau de bord</th><th class="n">Panneaux</th><th>Verdict</th></tr></thead><tbody>${dashes.map(d => `<tr><td><a href="#o-${h(d.key.replace(/[^A-Za-z0-9_-]/g, '-'))}">${h(d.title)}</a></td><td class="n">${d.panels || 0}</td><td>${badge(d.verdict)}</td></tr>`).join('')}</tbody></table></div>`
+    ? `<h2>${fr`Tableaux de bord`}</h2><div class="tw"><table><thead><tr><th>${fr`Tableau de bord`}</th><th class="n">${fr`Panneaux`}</th><th>${fr`Verdict`}</th></tr></thead><tbody>${dashes.map(d => `<tr><td><a href="#o-${h(d.key.replace(/[^A-Za-z0-9_-]/g, '-'))}">${h(d.title)}</a></td><td class="n">${d.panels || 0}</td><td>${badge(d.verdict)}</td></tr>`).join('')}</tbody></table></div>`
     : '';
   return `<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${h(title || 'Inventaire Kibana')}</title>
+<html lang="${lang()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${h(title || fr`Inventaire Kibana`)}</title>
 <style>
 ${KB_CSS}
 </style></head><body><main>
-<h1>Inventaire de migration Kibana vers ClickHouse</h1>
-<p class="muted">${s.objects} objets à migrer, ${s.queries} requêtes traduites.${
+<h1>${fr`Inventaire de migration Kibana vers ClickHouse`}</h1>
+<p class="muted">${fr`${s.objects} objets à migrer, ${s.queries} requêtes traduites.${
     Object.keys(inv.source.ignored).length
-      ? ` Non comptés (sans requête) : ${h(
+      ? fr` Non comptés (sans requête) : ${h(
           Object.entries(inv.source.ignored)
             .map(([t, n]) => `${n} ${t}`)
             .join(', ')
         )}.`
       : ''
-  }</p>
-<div class="tiles"><div class="tile"><b class="v-ready">${s.byVerdict.ready}</b><span class="muted">prêts</span></div><div class="tile"><b class="v-review">${s.byVerdict.review}</b><span class="muted">à vérifier</span></div><div class="tile"><b class="v-todo">${s.byVerdict.todo}</b><span class="muted">à reprendre</span></div>${s.byVerdict.unrecognized ? `<div class="tile"><b class="v-unrecognized">${s.byVerdict.unrecognized}</b><span class="muted">non reconnus</span></div>` : ''}</div>
-<div class="bar" aria-label="Répartition des verdicts sur ${total} objets">${bar}</div>
-<h2>Synthèse par type</h2><div class="tw"><table><thead><tr><th>Type</th><th class="n">Objets</th><th class="n">Prêts</th><th class="n">À vérifier</th><th class="n">À reprendre</th><th class="n">Non reconnus</th></tr></thead><tbody>${typeRows}</tbody></table></div>
+  }`}</p>
+<div class="tiles"><div class="tile"><b class="v-ready">${s.byVerdict.ready}</b><span class="muted">${fr`prêts`}</span></div><div class="tile"><b class="v-review">${s.byVerdict.review}</b><span class="muted">${fr`à vérifier`}</span></div><div class="tile"><b class="v-todo">${s.byVerdict.todo}</b><span class="muted">${fr`à reprendre`}</span></div>${s.byVerdict.unrecognized ? `<div class="tile"><b class="v-unrecognized">${s.byVerdict.unrecognized}</b><span class="muted">${fr`non reconnus`}</span></div>` : ''}</div>
+<div class="bar" aria-label="${fr`Répartition des verdicts sur ${total} objets`}">${bar}</div>
+<h2>${fr`Synthèse par type`}</h2><div class="tw"><table><thead><tr><th>Type</th><th class="n">${fr`Objets`}</th><th class="n">${fr`Prêts`}</th><th class="n">${fr`À vérifier`}</th><th class="n">${fr`À reprendre`}</th><th class="n">${fr`Non reconnus`}</th></tr></thead><tbody>${typeRows}</tbody></table></div>
 ${prereq}${blockers}${dashTable}
-<h2>Objets</h2><div class="filters" role="group" aria-label="Filtrer par verdict"><button data-f="all" aria-pressed="true">Tous</button><button data-f="ready" aria-pressed="false">Prêts</button><button data-f="review" aria-pressed="false">À vérifier</button><button data-f="todo" aria-pressed="false">À reprendre</button></div>
-<div class="tw"><table id="objs"><thead><tr><th>Type</th><th>Objet</th><th>Nature</th><th>Verdict</th></tr></thead><tbody>${objRows}</tbody></table></div>
-<h2>Détail par objet</h2>${details}
+<h2>${fr`Objets`}</h2><div class="filters" role="group" aria-label="${fr`Filtrer par verdict`}"><button data-f="all" aria-pressed="true">${fr`Tous`}</button><button data-f="ready" aria-pressed="false">${fr`Prêts`}</button><button data-f="review" aria-pressed="false">${fr`À vérifier`}</button><button data-f="todo" aria-pressed="false">${fr`À reprendre`}</button></div>
+<div class="tw"><table id="objs"><thead><tr><th>Type</th><th>${fr`Objet`}</th><th>${fr`Nature`}</th><th>${fr`Verdict`}</th></tr></thead><tbody>${objRows}</tbody></table></div>
+<h2>${fr`Détail par objet`}</h2>${details}
 </main><script>
 document.querySelectorAll('.filters button').forEach(function(b){b.addEventListener('click',function(){var f=b.getAttribute('data-f');document.querySelectorAll('.filters button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});document.querySelectorAll('#objs tbody tr').forEach(function(r){r.style.display=f==='all'||r.getAttribute('data-v')===f?'':'none'})})});
 </script></body></html>
@@ -3800,7 +3789,7 @@ export function inventorySQLFiles(inv) {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 60) || 'objet';
+      .slice(0, 60) || fr`objet`;
   for (const x of inv.entries) {
     if (!x.queries.some(q => q.sql)) continue;
     let base = `${x.type}-${slugOf(x.title)}`;
@@ -3808,7 +3797,7 @@ export function inventorySQLFiles(inv) {
     let i = 2;
     while (used.has(name)) name = `${base}-${i++}`;
     used.add(name);
-    const head = `-- ${KB_TYPES[x.type]} : ${kbFlat(x.title)} (${kbFlat(x.id)})\n-- Verdict : ${kbVerdict(x.verdict)}\n`;
+    const head = fr`-- ${KB_TYPES[x.type]} : ${kbFlat(x.title)} (${kbFlat(x.id)})\n-- Verdict : ${kbVerdict(x.verdict)}\n`;
     files.push({
       name: `${name}.sql`,
       content:

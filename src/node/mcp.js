@@ -24,52 +24,51 @@ import {
 } from '../engine/index.js';
 import { aihProve } from './aihelp/jobs.js';
 import { VERSION } from './common.js';
+import { fr, lazy } from '../i18n/index.js';
 
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const INPUT = {
-  domain: { type: 'string', enum: AIH_DOMAINS, description: 'banc de traduction (dsl, logstash, ingest, kibana…)' },
-  input: { type: 'string', description: 'l’entrée à traduire : requête DSL, pipeline, export…' },
+const INPUT = lazy(() => ({
+  domain: { type: 'string', enum: AIH_DOMAINS, description: fr`banc de traduction (dsl, logstash, ingest, kibana…)` },
+  input: { type: 'string', description: fr`l’entrée à traduire : requête DSL, pipeline, export…` },
   options: {
     type: 'object',
-    description: 'options du banc, par exemple { "index": "logs-*" } pour une requête DSL',
+    description: fr`options du banc, par exemple { "index": "logs-*" } pour une requête DSL`,
     additionalProperties: true
   }
-};
-export const MCP_TOOLS = [
+}));
+export const MCP_TOOLS = lazy(() => [
   {
     name: 'passerelle_holes',
-    title: 'Trous d’une traduction Passerelle',
-    description:
-      'Traduit une entrée (Elasticsearch DSL, Logstash, ingestion, Kibana, Watcher, Grafana, schéma, journaux) et rend les éléments que le moteur n’a pas su produire : pour chacun, l’emplacement à remplir et son contrat, la table et ses colonnes, la source (et sa forme masquée, avec des paramètres {pN:String}), l’empreinte. remarks dit ce qui empêche la traduction d’être prête, chaque cause avec un code stable (SCHEMA_MISSING, IP_ASSUMED…). Aucun modèle n’est appelé.',
+    title: fr`Trous d’une traduction Passerelle`,
+    description: fr`Traduit une entrée (Elasticsearch DSL, Logstash, ingestion, Kibana, Watcher, Grafana, schéma, journaux) et rend les éléments que le moteur n’a pas su produire : pour chacun, l’emplacement à remplir et son contrat, la table et ses colonnes, la source (et sa forme masquée, avec des paramètres {pN:String}), l’empreinte. remarks dit ce qui empêche la traduction d’être prête, chaque cause avec un code stable (SCHEMA_MISSING, IP_ASSUMED…). Aucun modèle n’est appelé.`,
     inputSchema: { type: 'object', properties: INPUT, required: ['domain', 'input'] },
     annotations: { readOnlyHint: true, openWorldHint: false }
   },
   {
     name: 'passerelle_check_proposal',
-    title: 'Éprouver une proposition pour un trou',
-    description:
-      'Éprouve un code proposé pour un trou (son identifiant, rendu par passerelle_holes) comme Passerelle juge une proposition d’AI help : garde (fonctions, tables, colonnes autorisées), puis compilation et exécution par clickhouse local ou vector validate quand ils sont installés. Le code peut employer les paramètres {pN:String} de la source masquée. Rend l’état (gardée, compilée, exécutée ou refusée), les épreuves, le texte traduit avec la proposition et, si elle passe, l’acceptation YAML à écrire dans ai-help/ (rejouée sans modèle par passerelle … --ai-help ai-help/). Une proposition n’est jamais une traduction : au mieux « à vérifier ».',
+    title: fr`Éprouver une proposition pour un trou`,
+    description: fr`Éprouve un code proposé pour un trou (son identifiant, rendu par passerelle_holes) comme Passerelle juge une proposition d’AI help : garde (fonctions, tables, colonnes autorisées), puis compilation et exécution par clickhouse local ou vector validate quand ils sont installés. Le code peut employer les paramètres {pN:String} de la source masquée. Rend l’état (gardée, compilée, exécutée ou refusée), les épreuves, le texte traduit avec la proposition et, si elle passe, l’acceptation YAML à écrire dans ai-help/ (rejouée sans modèle par passerelle … --ai-help ai-help/). Une proposition n’est jamais une traduction : au mieux « à vérifier ».`,
     inputSchema: {
       type: 'object',
       properties: Object.assign({}, INPUT, {
-        hole: { type: 'string', description: 'identifiant du trou (h1, h2…)' },
-        code: { type: 'string', description: 'le code proposé, selon le contrat de l’emplacement' },
+        hole: { type: 'string', description: fr`identifiant du trou (h1, h2…)` },
+        code: { type: 'string', description: fr`le code proposé, selon le contrat de l’emplacement` },
         source: {
           type: 'string',
-          description: 'facultatif : chemin de l’entrée dans le dépôt (hole.source de l’acceptation)'
+          description: fr`facultatif : chemin de l’entrée dans le dépôt (hole.source de l’acceptation)`
         }
       }),
       required: ['domain', 'input', 'hole', 'code']
     },
     annotations: { readOnlyHint: true, openWorldHint: false }
   }
-];
+]);
 
 const text = v => (typeof v === 'string' ? v : JSON.stringify(v));
 function argsOf(a) {
-  if (!a || typeof a !== 'object') throw new Error('arguments attendus');
-  if (!AIH_DOMAINS.includes(a.domain)) throw new Error(`domain attendu : ${AIH_DOMAINS.join(', ')}`);
-  if (typeof a.input !== 'string' || !a.input.trim()) throw new Error('input attendu : l’entrée à traduire');
+  if (!a || typeof a !== 'object') throw new Error(fr`arguments attendus`);
+  if (!AIH_DOMAINS.includes(a.domain)) throw new Error(fr`domain attendu : ${AIH_DOMAINS.join(', ')}`);
+  if (typeof a.input !== 'string' || !a.input.trim()) throw new Error(fr`input attendu : l’entrée à traduire`);
   const options = a.options && typeof a.options === 'object' && !Array.isArray(a.options) ? a.options : {};
   return { domain: a.domain, input: a.input, options };
 }
@@ -105,7 +104,7 @@ export async function mcpCall(name, args, cfg) {
   }
   if (name === 'passerelle_check_proposal') {
     const a = argsOf(args);
-    if (typeof args.hole !== 'string' || typeof args.code !== 'string') throw new Error('hole et code attendus');
+    if (typeof args.hole !== 'string' || typeof args.code !== 'string') throw new Error(fr`hole et code attendus`);
     const r = await aihProve(Object.assign({}, a, { hole: args.hole, code: args.code }), cfg);
     const good = !!r.proposal && r.status !== 'refusée';
     const acc = good
@@ -124,7 +123,7 @@ export async function mcpCall(name, args, cfg) {
       acceptance: acc ? { path: `ai-help/${aihAcceptancePath(acc)}`, yaml: aihAcceptanceYAML(acc) } : undefined
     };
   }
-  throw Object.assign(new Error(`outil inconnu : ${name}`), { rpc: -32602 });
+  throw Object.assign(new Error(fr`outil inconnu : ${name}`), { rpc: -32602 });
 }
 
 export function mcpServe(cfg, io) {
@@ -140,10 +139,10 @@ export function mcpServe(cfg, io) {
     try {
       m = JSON.parse(line);
     } catch {
-      return error(null, -32700, 'JSON illisible');
+      return error(null, -32700, fr`JSON illisible`);
     }
     if (!m || m.jsonrpc !== '2.0' || typeof m.method !== 'string')
-      return error(m && m.id, -32600, 'requête JSON-RPC 2.0 attendue');
+      return error(m && m.id, -32600, fr`requête JSON-RPC 2.0 attendue`);
     const notification = m.id === undefined;
     try {
       switch (m.method) {
@@ -153,8 +152,7 @@ export function mcpServe(cfg, io) {
             protocolVersion: PROTOCOLS.includes(asked) ? asked : PROTOCOLS[0],
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: 'passerelle', title: 'Passerelle', version: VERSION },
-            instructions:
-              'Passerelle traduit Elasticsearch/Logstash vers ClickHouse/Vector. passerelle_holes liste ce que le moteur n’a pas su traduire ; proposez un code selon le contrat de l’emplacement, puis éprouvez-le avec passerelle_check_proposal. Une proposition n’est jamais une traduction : au mieux « à vérifier ».'
+            instructions: fr`Passerelle traduit Elasticsearch/Logstash vers ClickHouse/Vector. passerelle_holes liste ce que le moteur n’a pas su traduire ; proposez un code selon le contrat de l’emplacement, puis éprouvez-le avec passerelle_check_proposal. Une proposition n’est jamais une traduction : au mieux « à vérifier ».`
           });
         }
         case 'notifications/initialized':
@@ -180,7 +178,7 @@ export function mcpServe(cfg, io) {
           }
         }
         default:
-          if (!notification) return error(m.id, -32601, `méthode inconnue : ${m.method}`);
+          if (!notification) return error(m.id, -32601, fr`méthode inconnue : ${m.method}`);
       }
     } catch (e) {
       if (!notification) error(m.id, -32603, e.message);

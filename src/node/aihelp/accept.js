@@ -20,6 +20,7 @@ import {
   yamlLoad
 } from '../../engine/index.js';
 import { fail } from '../common.js';
+import { fr } from '../../i18n/index.js';
 
 const rel = f => path.relative(process.cwd(), path.resolve(f)).split(path.sep).join('/') || '.';
 const posix = p => String(p || '').replace(/\\/g, '/');
@@ -37,7 +38,7 @@ export function aihLoadAcceptances(dir) {
     try {
       st = fs.statSync(p);
     } catch {
-      return errors.push({ file: rel(p), error: 'introuvable' });
+      return errors.push({ file: rel(p), error: fr`introuvable` });
     }
     if (st.isDirectory())
       for (const n of fs.readdirSync(p).sort()) {
@@ -67,17 +68,17 @@ export function aihLoadAcceptances(dir) {
  * périmé (une acceptation d’une source traduite dont l’empreinte ne correspond plus à aucun trou).
  */
 export function aihCliSession(o) {
-  if (o['fail-on'] === 'orphan') fail('--fail-on orphan s’emploie avec passerelle ai-help check');
+  if (o['fail-on'] === 'orphan') fail(fr`--fail-on orphan s’emploie avec passerelle ai-help check`);
   if (!o['ai-help']) {
     if (o['fail-on'] === 'stale')
-      fail('--fail-on stale s’emploie avec --ai-help DOSSIER (les acceptations d’AI help à rejouer)');
+      fail(fr`--fail-on stale s’emploie avec --ai-help DOSSIER (les acceptations d’AI help à rejouer)`);
     return null;
   }
   const dir = Array.isArray(o['ai-help']) ? o['ai-help'][0] : o['ai-help'];
   const loaded = aihLoadAcceptances(dir);
   if (loaded.errors.length)
     fail(
-      `--ai-help ${dir} : fichier${loaded.errors.length > 1 ? 's' : ''} refusé${loaded.errors.length > 1 ? 's' : ''}\n  - ${loaded.errors.map(e => `${e.file} : ${e.error}`).join('\n  - ')}`
+      fr`--ai-help ${dir} : fichier${loaded.errors.length > 1 ? 's' : ''} refusé${loaded.errors.length > 1 ? 's' : ''}\n  - ${loaded.errors.map(e => fr`${e.file} : ${e.error}`).join('\n  - ')}`
     );
   return { dir, list: loaded.list, filled: 0, stale: [], refused: [] };
 }
@@ -105,11 +106,11 @@ export function aihCliApply(session, domain, r, files) {
   session.filled += res.filled.length;
   session.stale.push(...stale);
   session.refused.push(...res.refused);
-  for (const f of res.filled) process.stderr.write(`  ✦ AI help : ${f.id} rempli (${f.state}) par ${f.file}\n`);
-  for (const f of res.refused) process.stderr.write(`  ✗ AI help : ${f.id} non rempli (${f.file}) : ${f.why}\n`);
+  for (const f of res.filled) process.stderr.write(fr`  ✦ AI help : ${f.id} rempli (${f.state}) par ${f.file}\n`);
+  for (const f of res.refused) process.stderr.write(fr`  ✗ AI help : ${f.id} non rempli (${f.file}) : ${f.why}\n`);
   for (const a of stale)
     process.stderr.write(
-      `  ! AI help : ${a.file} périmée : la source ${a.hole.source} ne porte plus ce trou (${a.hole.kind}, ${a.hole.fingerprint.slice(0, 19)}…)\n`
+      fr`  ! AI help : ${a.file} périmée : la source ${a.hole.source} ne porte plus ce trou (${a.hole.kind}, ${a.hole.fingerprint.slice(0, 19)}…)\n`
     );
   return Object.assign(res, { stale });
 }
@@ -117,7 +118,7 @@ export function aihCliApply(session, domain, r, files) {
 export function aihCliEnd(session, o) {
   if (!session) return;
   process.stderr.write(
-    `AI help : ${session.filled} proposition${session.filled > 1 ? 's' : ''} appliquée${session.filled > 1 ? 's' : ''} depuis ${session.dir}${session.stale.length ? `, ${session.stale.length} périmée${session.stale.length > 1 ? 's' : ''}` : ''}${session.refused.length ? `, ${session.refused.length} refusée${session.refused.length > 1 ? 's' : ''}` : ''}\n`
+    fr`AI help : ${session.filled} proposition${session.filled > 1 ? 's' : ''} appliquée${session.filled > 1 ? 's' : ''} depuis ${session.dir}${session.stale.length ? fr`, ${session.stale.length} périmée${session.stale.length > 1 ? 's' : ''}` : ''}${session.refused.length ? fr`, ${session.refused.length} refusée${session.refused.length > 1 ? 's' : ''}` : ''}\n`
   );
   if (o['fail-on'] === 'stale' && (session.stale.length || session.refused.length)) process.exitCode = 1;
 }
@@ -126,12 +127,12 @@ export function aihCliEnd(session, o) {
 const RANK = Object.fromEntries(AIH_GOOD_STATES.map((s, i) => [s, i]));
 const ONLY = { guarded: 'gardée', compiled: 'compilée', executed: 'exécutée', confirmed: 'confirmée' };
 export function aihAcceptCommand(o) {
-  if (!o._.length) fail('aucun rapport. Exemple : passerelle ai-help accept propositions/ --into ai-help/');
+  if (!o._.length) fail(fr`aucun rapport. Exemple : passerelle ai-help accept propositions/ --into ai-help/`);
   const into = o.into;
-  if (!into) fail('--into attendu : le dossier des acceptations (ai-help/)');
+  if (!into) fail(fr`--into attendu : le dossier des acceptations (ai-help/)`);
   const only = o.only ? ONLY[o.only] || o.only : 'gardée';
   if (RANK[only] === undefined)
-    fail(`--only attend ${AIH_GOOD_STATES.join(', ')} (ou guarded, compiled, executed, confirmed)`);
+    fail(fr`--only attend ${AIH_GOOD_STATES.join(', ')} (ou guarded, compiled, executed, confirmed)`);
   const reports = [];
   const walk = p => {
     const st = fs.statSync(p);
@@ -139,10 +140,10 @@ export function aihAcceptCommand(o) {
     else if (/\.ai-help\.json$/i.test(p) || (o._.includes(p) && /\.json$/i.test(p))) reports.push(p);
   };
   for (const p of o._) {
-    if (!fs.existsSync(p)) fail(`introuvable : ${p}`);
+    if (!fs.existsSync(p)) fail(fr`introuvable : ${p}`);
     walk(p);
   }
-  if (!reports.length) fail('aucun rapport .ai-help.json (passerelle ai-help propose … --out DOSSIER)');
+  if (!reports.length) fail(fr`aucun rapport .ai-help.json (passerelle ai-help propose … --out DOSSIER)`);
   let written = 0;
   let skipped = 0;
   for (const f of reports) {
@@ -150,10 +151,10 @@ export function aihAcceptCommand(o) {
     try {
       view = JSON.parse(fs.readFileSync(f, 'utf8'));
     } catch (e) {
-      fail(`${f} : JSON illisible (${e.message})`);
+      fail(fr`${f} : JSON illisible (${e.message})`);
     }
     if (!view || !Array.isArray(view.holes) || !view.domain)
-      fail(`${f} : rapport de passerelle ai-help propose attendu`);
+      fail(fr`${f} : rapport de passerelle ai-help propose attendu`);
     for (const h of view.holes) {
       const p = h.proposal;
       if (!p || RANK[h.status] === undefined || RANK[h.status] < RANK[only] || h.slot === 'input.fix') {
@@ -173,7 +174,7 @@ export function aihAcceptCommand(o) {
     }
   }
   process.stderr.write(
-    `${written} acceptation${written > 1 ? 's' : ''} écrite${written > 1 ? 's' : ''} dans ${into}${skipped ? ` ; ${skipped} trou${skipped > 1 ? 's' : ''} sans proposition ${only} ou mieux, laissé${skipped > 1 ? 's' : ''} de côté` : ''}\n`
+    fr`${written} acceptation${written > 1 ? 's' : ''} écrite${written > 1 ? 's' : ''} dans ${into}${skipped ? fr` ; ${skipped} trou${skipped > 1 ? 's' : ''} sans proposition ${only} ou mieux, laissé${skipped > 1 ? 's' : ''} de côté` : ''}\n`
   );
 }
 
@@ -185,12 +186,12 @@ export function aihAcceptCommand(o) {
  */
 export function aihCheckCommand(o, cfg, units) {
   const dir = o._[0];
-  if (!dir) fail('dossier attendu. Exemple : passerelle ai-help check ai-help/ --fail-on stale');
+  if (!dir) fail(fr`dossier attendu. Exemple : passerelle ai-help check ai-help/ --fail-on stale`);
   const failOn = o['fail-on'] ? String(o['fail-on']).split(',') : [];
   for (const f of failOn)
-    if (!['stale', 'orphan'].includes(f)) fail(`--fail-on attend stale ou orphan pour ai-help check, pas « ${f} »`);
+    if (!['stale', 'orphan'].includes(f)) fail(fr`--fail-on attend stale ou orphan pour ai-help check, pas « ${f} »`);
   const { list, errors } = aihLoadAcceptances(dir);
-  for (const e of errors) process.stderr.write(`✗ ${e.file} : ${e.error}\n`);
+  for (const e of errors) process.stderr.write(fr`✗ ${e.file} : ${e.error}\n`);
   const counts = { applicable: 0, stale: 0, orphan: 0, refused: 0, nosource: 0 };
   const cache = new Map();
   const results = [];
@@ -231,7 +232,7 @@ export function aihCheckCommand(o, cfg, units) {
         if (res.filled.length) state = 'applicable';
         else {
           state = 'refused';
-          why = res.refused.map(x => x.why).join(' ; ') || 'non appliquée';
+          why = res.refused.map(x => x.why).join(fr` ; `) || fr`non appliquée`;
         }
       }
     }
@@ -239,17 +240,17 @@ export function aihCheckCommand(o, cfg, units) {
     results.push({ file: a.file, state, why });
     const label = {
       applicable: '✓ applicable',
-      stale: '! périmée',
-      orphan: '! orpheline',
-      refused: '✗ refusée',
-      nosource: '~ sans source'
+      stale: fr`! périmée`,
+      orphan: fr`! orpheline`,
+      refused: fr`✗ refusée`,
+      nosource: fr`~ sans source`
     }[state];
     process.stderr.write(
-      `${label.padEnd(15)} ${a.file}${state === 'stale' ? ` (${src} ne porte plus ce trou)` : state === 'orphan' ? ` (${src} introuvable)` : why ? ` : ${why}` : ''}\n`
+      `${label.padEnd(15)} ${a.file}${state === 'stale' ? fr` (${src} ne porte plus ce trou)` : state === 'orphan' ? fr` (${src} introuvable)` : why ? fr` : ${why}` : ''}\n`
     );
   }
   process.stderr.write(
-    `${list.length} acceptation${list.length > 1 ? 's' : ''} : ${counts.applicable} applicable${counts.applicable > 1 ? 's' : ''}, ${counts.stale} périmée${counts.stale > 1 ? 's' : ''}, ${counts.orphan} orpheline${counts.orphan > 1 ? 's' : ''}, ${counts.refused} refusée${counts.refused > 1 ? 's' : ''}${counts.nosource ? `, ${counts.nosource} sans source` : ''}${errors.length ? ` ; ${errors.length} fichier${errors.length > 1 ? 's' : ''} illisible${errors.length > 1 ? 's' : ''}` : ''}\n`
+    fr`${list.length} acceptation${list.length > 1 ? 's' : ''} : ${counts.applicable} applicable${counts.applicable > 1 ? 's' : ''}, ${counts.stale} périmée${counts.stale > 1 ? 's' : ''}, ${counts.orphan} orpheline${counts.orphan > 1 ? 's' : ''}, ${counts.refused} refusée${counts.refused > 1 ? 's' : ''}${counts.nosource ? fr`, ${counts.nosource} sans source` : ''}${errors.length ? fr` ; ${errors.length} fichier${errors.length > 1 ? 's' : ''} illisible${errors.length > 1 ? 's' : ''}` : ''}\n`
   );
   if (o.format === 'json') process.stdout.write(`${JSON.stringify({ counts, results, errors }, null, 2)}\n`);
   if (

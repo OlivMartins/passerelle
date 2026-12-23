@@ -2,6 +2,7 @@
 import { csvCell, segName, vq, vraw } from './base.js';
 import { fieldSegs, rubyRe, vPathOf } from './logstash.js';
 import { eqFrDate, eqHtml, eqMd } from './equivalence.js';
+import { fr, lang, lazy, tr } from '../i18n/index.js';
 
 /*
  * Une traduction qui ne sait pas faire laisse un commentaire « À TRADUIRE » / « À REPRENDRE » et le code d’origine.
@@ -181,7 +182,7 @@ function assistRubyTokens(src) {
         w += src[i];
         i++;
       }
-      if (ASSIST_RUBY_NOPE.has(w)) assistFail(`construction Ruby non reprise : ${w}`);
+      if (ASSIST_RUBY_NOPE.has(w)) assistFail(fr`construction Ruby non reprise : ${w}`);
       toks.push(ASSIST_RUBY_KW.has(w) ? { t: 'kw', v: w } : { t: 'id', v: w });
       continue;
     }
@@ -194,7 +195,7 @@ function assistRubyTokens(src) {
           i += 2;
         } else s += src[i++];
       }
-      if (i >= n) assistFail('chaîne non terminée');
+      if (i >= n) assistFail(fr`chaîne non terminée`);
       i++;
       toks.push({ t: 'str', parts: [s] });
       continue;
@@ -216,14 +217,14 @@ function assistRubyTokens(src) {
             else if (src[j] === '}') depth--;
             j++;
           }
-          if (depth) assistFail('interpolation non terminée');
+          if (depth) assistFail(fr`interpolation non terminée`);
           if (s) parts.push(s);
           s = '';
           parts.push({ code: src.slice(i + 2, j - 1) });
           i = j;
         } else s += src[i++];
       }
-      if (i >= n) assistFail('chaîne non terminée');
+      if (i >= n) assistFail(fr`chaîne non terminée`);
       i++;
       if (s || !parts.length) parts.push(s);
       toks.push({ t: 'str', parts });
@@ -233,26 +234,26 @@ function assistRubyTokens(src) {
       let j = i + 1;
       let re = '';
       while (j < n && src[j] !== '/') {
-        if (src[j] === '\n') assistFail('expression régulière non terminée');
+        if (src[j] === '\n') assistFail(fr`expression régulière non terminée`);
         if (src[j] === '\\') {
           re += src[j] + (src[j + 1] || '');
           j += 2;
         } else re += src[j++];
       }
-      if (j >= n) assistFail('expression régulière non terminée');
+      if (j >= n) assistFail(fr`expression régulière non terminée`);
       j++;
       let flags = '';
       while (/[imxounse]/.test(src[j] || '')) flags += src[j++];
-      if (/#\{/.test(re)) assistFail('expression régulière interpolée');
+      if (/#\{/.test(re)) assistFail(fr`expression régulière interpolée`);
       toks.push({ t: 're', src: re, flags });
       i = j;
       continue;
     }
     if (c === ':' && /[A-Za-z_"']/.test(src[i + 1] || '') && src[i + 1] !== ':' && valueExpected())
-      assistFail('symbole Ruby non repris');
-    if (c === '@' || c === '$') assistFail('variable d’instance ou globale non reprise (une capture $1 non plus)');
+      assistFail(fr`symbole Ruby non repris`);
+    if (c === '@' || c === '$') assistFail(fr`variable d’instance ou globale non reprise (une capture $1 non plus)`);
     const op = ASSIST_RUBY_OPS.find(o => src.startsWith(o, i));
-    if (!op) assistFail(`caractère non reconnu : ${c}`);
+    if (!op) assistFail(fr`caractère non reconnu : ${c}`);
     toks.push({ t: 'op', v: op });
     i += op.length;
   }
@@ -272,7 +273,7 @@ export function assistRubyParse(src) {
   const eatOp = v => (isOp(v) ? (p++, true) : false);
   const eatKw = v => (isKw(v) ? (p++, true) : false);
   const expectOp = v => {
-    if (!eatOp(v)) assistFail(`« ${v} » attendu`);
+    if (!eatOp(v)) assistFail(fr`« ${v} » attendu`);
   };
   const skipNl = () => {
     while (peek().t === 'nl') p++;
@@ -300,7 +301,7 @@ export function assistRubyParse(src) {
       st = { k: 'if', branches: [{ cond: neg ? { k: 'un', op: '!', e: cond } : cond, body: [st] }], other: null };
     }
     if (peek().t !== 'nl' && peek().t !== 'eof' && !isOp('}'))
-      assistFail(`syntaxe Ruby non reprise près de « ${tokText(peek())} »`);
+      assistFail(fr`syntaxe Ruby non reprise près de « ${tokText(peek())} »`);
     return st;
   }
   function ifStmt(neg) {
@@ -317,7 +318,7 @@ export function assistRubyParse(src) {
       branches.push({ cond: c, body: block(['elsif', 'else', 'end']) });
     }
     if (eatKw('else')) other = block(['end']);
-    if (!eatKw('end')) assistFail('« end » attendu');
+    if (!eatKw('end')) assistFail(fr`« end » attendu`);
     return { k: 'if', branches, other };
   }
   function simple() {
@@ -326,7 +327,7 @@ export function assistRubyParse(src) {
     if (peek().t === 'op' && ['=', '+=', '-=', '*=', '/=', '%=', '||=', '&&='].includes(peek().v)) {
       const op = peek().v;
       p++;
-      if (e.k !== 'var') assistFail('affectation à autre chose qu’une variable locale');
+      if (e.k !== 'var') assistFail(fr`affectation à autre chose qu’une variable locale`);
       return { k: 'asgn', name: e.name, op, e: expr() };
     }
     return { k: 'expr', e };
@@ -480,7 +481,7 @@ export function assistRubyParse(src) {
       if (isOp('.') || isOp('&.')) {
         const safe = peek().v === '&.';
         p++;
-        if (peek().t !== 'id' && peek().t !== 'kw') assistFail('nom de méthode attendu');
+        if (peek().t !== 'id' && peek().t !== 'kw') assistFail(fr`nom de méthode attendu`);
         const name = peek().v;
         p++;
         let a = [];
@@ -494,7 +495,7 @@ export function assistRubyParse(src) {
           const params = [];
           if (eatOp('|')) {
             while (!isOp('|')) {
-              if (peek().t !== 'id') assistFail('paramètre de bloc attendu');
+              if (peek().t !== 'id') assistFail(fr`paramètre de bloc attendu`);
               params.push(peek().v);
               p++;
               if (!eatOp(',')) break;
@@ -503,7 +504,7 @@ export function assistRubyParse(src) {
           }
           const body = brace ? block([], true) : block(['end']);
           if (brace) expectOp('}');
-          else if (!eatKw('end')) assistFail('« end » attendu');
+          else if (!eatKw('end')) assistFail(fr`« end » attendu`);
           call.block = { params, body };
         }
         e = call;
@@ -548,7 +549,7 @@ export function assistRubyParse(src) {
     if (t.t === 'id') {
       p++;
       // Appel de fonction sans receveur : non repris (sauf event, variables)
-      if (isOp('(')) assistFail(`appel de fonction Ruby non repris : ${t.v}(…)`);
+      if (isOp('(')) assistFail(fr`appel de fonction Ruby non repris : ${t.v}(…)`);
       return { k: 'var', name: t.v };
     }
     if (t.t === 'op' && t.v === '(') {
@@ -573,8 +574,8 @@ export function assistRubyParse(src) {
       expectOp(']');
       return { k: 'arr', items };
     }
-    if (t.t === 'op' && t.v === '{') assistFail('table (hash) Ruby non reprise');
-    assistFail(`syntaxe Ruby non reprise près de « ${tokText(t)} »`);
+    if (t.t === 'op' && t.v === '{') assistFail(fr`table (hash) Ruby non reprise`);
+    assistFail(fr`syntaxe Ruby non reprise près de « ${tokText(t)} »`);
   }
   function parseSub(code) {
     const sub = assistRubyParse('x = (' + code + ')');
@@ -582,7 +583,7 @@ export function assistRubyParse(src) {
   }
 
   const prog = block([]);
-  if (peek().t !== 'eof') assistFail(`syntaxe Ruby non reprise près de « ${tokText(peek())} »`);
+  if (peek().t !== 'eof') assistFail(fr`syntaxe Ruby non reprise près de « ${tokText(peek())} »`);
   return prog;
 }
 
@@ -623,12 +624,12 @@ class AssistRuby {
   }
   nilNote() {
     this.note(
-      'Ruby lève une exception (étiquette _rubyexception) quand une méthode s’applique à nil ; la proposition prend alors une valeur neutre ("" ou 0) et continue.'
+      fr`Ruby lève une exception (étiquette _rubyexception) quand une méthode s’applique à nil ; la proposition prend alors une valeur neutre ("" ou 0) et continue.`
     );
   }
   path(key) {
     if (key.k !== 'lit' || key.t !== 'str')
-      assistFail('nom de champ calculé : seul un texte fixe est repris dans event.get / event.set');
+      assistFail(fr`nom de champ calculé : seul un texte fixe est repris dans event.get / event.set`);
     return vPathOf(fieldSegs(key.v), this.ns);
   }
   hoist(code, t) {
@@ -664,7 +665,7 @@ class AssistRuby {
   }
   num(e) {
     if (e.t === 'int' || e.t === 'float' || e.t === 'num') return e;
-    if (e.t !== 'any') assistFail('un texte, une liste ou un booléen est employé comme un nombre');
+    if (e.t !== 'any') assistFail(fr`un texte, une liste ou un booléen est employé comme un nombre`);
     const x = this.simple(e).c;
     this.nilNote();
     return this.hoist(`if is_integer(${x}) { int!(${x}) } else if is_float(${x}) { float!(${x}) } else { 0 }`, 'num');
@@ -673,7 +674,7 @@ class AssistRuby {
   toInt(e) {
     if (e.t === 'int') return e;
     if (e.t === 'float' || e.t === 'num') return { c: `to_int(${e.c})`, t: 'int' };
-    if (e.t !== 'any' && e.t !== 'str') assistFail('to_i sur autre chose qu’un texte ou un nombre');
+    if (e.t !== 'any' && e.t !== 'str') assistFail(fr`to_i sur autre chose qu’un texte ou un nombre`);
     const x = this.simple(e).c;
     this.nilNote();
     const out = this.fresh();
@@ -702,7 +703,7 @@ class AssistRuby {
   toFloat(e) {
     if (e.t === 'float') return e;
     if (e.t === 'int' || e.t === 'num') return { c: `to_float(${e.c})`, t: 'float' };
-    if (e.t !== 'any' && e.t !== 'str') assistFail('to_f sur autre chose qu’un texte ou un nombre');
+    if (e.t !== 'any' && e.t !== 'str') assistFail(fr`to_f sur autre chose qu’un texte ou un nombre`);
     const x = this.simple(e).c;
     this.nilNote();
     const out = this.fresh();
@@ -724,7 +725,7 @@ class AssistRuby {
   }
   list(e) {
     if (e.t === 'list') return e;
-    if (e.t !== 'any') assistFail('un texte ou un nombre est employé comme une liste');
+    if (e.t !== 'any') assistFail(fr`un texte ou un nombre est employé comme une liste`);
     const x = this.simple(e).c;
     const v = this.fresh();
     this.emit(`${v} = []`);
@@ -750,7 +751,7 @@ class AssistRuby {
   regex(n) {
     if (/\(\?[=!<]/.test(n.src) || /\\[GZzAkg1-9]/.test(n.src))
       assistFail(
-        'expression régulière sans équivalent dans VRL (anticipation, rétrospection, référence arrière ou ancre propre à Ruby)'
+        fr`expression régulière sans équivalent dans VRL (anticipation, rétrospection, référence arrière ou ancre propre à Ruby)`
       );
     const flags = n.flags.replace(/[^imx]/g, '');
     return vraw(rubyRe((flags ? `(?${flags})` : '') + n.src), 'r');
@@ -768,7 +769,7 @@ class AssistRuby {
       case 'arr':
         return { c: `[${n.items.map(x => this.expr(x).c).join(', ')}]`, t: 'list' };
       case 'var': {
-        if (!this.locals.has(n.name)) assistFail(`variable ou constante inconnue : ${n.name}`);
+        if (!this.locals.has(n.name)) assistFail(fr`variable ou constante inconnue : ${n.name}`);
         return { c: this.varName(n.name), t: this.locals.get(n.name) };
       }
       case 'un': {
@@ -789,11 +790,11 @@ class AssistRuby {
       case 'call':
         return this.call(n);
       case 're':
-        return assistFail('expression régulière hors d’une comparaison (=~, match?, sub, gsub, split)');
+        return assistFail(fr`expression régulière hors d’une comparaison (=~, match?, sub, gsub, split)`);
       case 'range':
-        return assistFail('intervalle hors d’un index');
+        return assistFail(fr`intervalle hors d’un index`);
       default:
-        assistFail('expression non reprise');
+        assistFail(fr`expression non reprise`);
     }
   }
   cond(n) {
@@ -819,7 +820,7 @@ class AssistRuby {
       let l = n.l;
       let r = n.r;
       if (l.k === 're') [l, r] = [r, l];
-      if (r.k !== 're') assistFail('=~ avec autre chose qu’une expression régulière littérale');
+      if (r.k !== 're') assistFail(fr`=~ avec autre chose qu’une expression régulière littérale`);
       const m = `match(${this.str(this.expr(l))}, ${this.regex(r)})`;
       return { c: op === '=~' ? m : `!${m}`, t: 'bool' };
     }
@@ -829,21 +830,23 @@ class AssistRuby {
     if (op === '+') {
       if (l.t === 'str' || r.t === 'str') {
         if (l.t !== 'str' && l.t !== 'any' && r.t === 'str')
-          assistFail('texte + autre chose qu’un texte : Ruby lève une exception');
+          assistFail(fr`texte + autre chose qu’un texte : Ruby lève une exception`);
         return { c: `(${this.str(l)} + ${this.str(r)})`, t: 'str' };
       }
       if (l.t === 'list' && r.t === 'list') return { c: `append(${l.c}, ${r.c})`, t: 'list' };
       if (l.t === 'any' && r.t === 'any')
-        assistFail('« + » entre deux champs de type inconnu : texte ou nombre ? Précisez avec .to_s ou .to_i / .to_f');
-      if (l.t === 'list' || r.t === 'list') assistFail('« + » entre une liste et autre chose');
+        assistFail(
+          fr`« + » entre deux champs de type inconnu : texte ou nombre ? Précisez avec .to_s ou .to_i / .to_f`
+        );
+      if (l.t === 'list' || r.t === 'list') assistFail(fr`« + » entre une liste et autre chose`);
       return this.arith(op, l, r);
     }
     if (['-', '*', '/', '%'].includes(op)) return this.arith(op, l, r);
     if (['<', '>', '<=', '>='].includes(op)) {
-      if (l.t === 'str' || r.t === 'str') assistFail('comparaison de textes non reprise');
+      if (l.t === 'str' || r.t === 'str') assistFail(fr`comparaison de textes non reprise`);
       return { c: `(${this.num(l).c} ${op} ${this.num(r).c})`, t: 'bool' };
     }
-    assistFail(`opérateur « ${op} » non repris`);
+    assistFail(fr`opérateur « ${op} » non repris`);
   }
   arith(op, l, r) {
     const a = this.num(l);
@@ -854,7 +857,7 @@ class AssistRuby {
     const divisor = x => (nonzero(x) ? x : this.hoist(`if ${x.c} == 0 { null } else { ${x.c} }`, 'any'));
     if (op === '/') {
       if (a.t === 'int' && b.t === 'int') {
-        this.note('Division entière de Ruby : le résultat est arrondi vers le bas.');
+        this.note(fr`Division entière de Ruby : le résultat est arrondi vers le bas.`);
         const d = divisor(b);
         return {
           c: nonzero(b) ? `to_int(floor(${a.c} / ${d.c}))` : `(to_int(floor((${a.c} / ${d.c}) ?? 0)) )`,
@@ -863,13 +866,13 @@ class AssistRuby {
       }
       if (a.t !== 'float' && b.t !== 'float')
         assistFail(
-          'division dont on ne sait pas si elle est entière ou décimale (Ruby : 7 / 2 vaut 3) : précisez avec .to_f ou .to_i'
+          fr`division dont on ne sait pas si elle est entière ou décimale (Ruby : 7 / 2 vaut 3) : précisez avec .to_f ou .to_i`
         );
       const d = divisor(b);
       return { c: nonzero(b) ? `(${a.c} / ${d.c})` : `((${a.c} / ${d.c}) ?? 0.0)`, t: 'float' };
     }
     if (op === '%') {
-      if (a.t !== 'int' || b.t !== 'int') assistFail('« % » hors de deux entiers connus');
+      if (a.t !== 'int' || b.t !== 'int') assistFail(fr`« % » hors de deux entiers connus`);
       // Ruby donne au reste le signe du diviseur, VRL celui du dividende : on corrige quand ils diffèrent
       const bs = lit(b) ? b : this.simple(b);
       const d = divisor(bs);
@@ -885,27 +888,27 @@ class AssistRuby {
   idx(n) {
     const r = this.expr(n.recv);
     if (n.index.k === 'range') {
-      if (r.t === 'list' || r.t === 'int') assistFail('tranche de liste non reprise');
+      if (r.t === 'list' || r.t === 'int') assistFail(fr`tranche de liste non reprise`);
       const lit = x => (x.k === 'lit' && x.t === 'int' ? x.v : null);
       const a = lit(n.index.a);
       const b = lit(n.index.b);
-      if (a === null || b === null) assistFail('tranche dont les bornes ne sont pas des entiers littéraux');
+      if (a === null || b === null) assistFail(fr`tranche dont les bornes ne sont pas des entiers littéraux`);
       // a..b comprend b ; a...b l’exclut. Une borne de fin à 0 après ce calcul (s[1..-1]) signifie « jusqu’à la fin »
       const end = n.index.excl ? b : b + 1;
-      this.note('Tranche de texte : nil en Ruby (null ici) quand le début dépasse la fin du texte.');
+      this.note(fr`Tranche de texte : nil en Ruby (null ici) quand le début dépasse la fin du texte.`);
       return { c: `(slice(${this.str(r)}, start: ${a}${end === 0 ? '' : `, end: ${end}`}) ?? null)`, t: 'any' };
     }
     if (n.index.k === 'lit' && n.index.t === 'str') {
       if (!/^(\.|rb_|%)[A-Za-z0-9_."@%-]*$/.test(r.c))
-        assistFail('clé d’une table calculée : seul un champ ou une variable est repris');
+        assistFail(fr`clé d’une table calculée : seul un champ ou une variable est repris`);
       return { c: `${r.c}.${segName(n.index.v)}`, t: 'any' };
     }
     const i = this.expr(n.index);
     if (i.t === 'int' && /^-?\d+$/.test(i.c)) {
-      if (r.t === 'str') assistFail('caractère d’un texte non repris (utilisez une tranche)');
+      if (r.t === 'str') assistFail(fr`caractère d’un texte non repris (utilisez une tranche)`);
       return { c: `${r.c}[${i.c}]`, t: 'any' };
     }
-    assistFail('index qui n’est pas un entier littéral');
+    assistFail(fr`index qui n’est pas un entier littéral`);
   }
 
   call(n) {
@@ -914,11 +917,11 @@ class AssistRuby {
     const a = n.args;
     const r = this.expr(n.recv);
     const arg = i => {
-      if (!a[i]) assistFail(`${m} sans argument`);
+      if (!a[i]) assistFail(fr`${m} sans argument`);
       return this.expr(a[i]);
     };
     if (n.block) return this.blockCall(n, r);
-    if (a.length > 2) assistFail(`${m} avec trop d’arguments`);
+    if (a.length > 2) assistFail(fr`${m} avec trop d’arguments`);
     switch (m) {
       case 'to_s':
       case 'to_str':
@@ -934,7 +937,7 @@ class AssistRuby {
         const x = this.num(r);
         if (m === 'round' && a.length === 1) {
           const d = this.expr(a[0]);
-          if (d.t !== 'int') assistFail('round avec une précision qui n’est pas un entier');
+          if (d.t !== 'int') assistFail(fr`round avec une précision qui n’est pas un entier`);
           return { c: `round(${x.c}, precision: ${d.c})`, t: 'float' };
         }
         if (x.t === 'int') return x;
@@ -991,18 +994,18 @@ class AssistRuby {
       }
       case 'start_with?':
       case 'end_with?': {
-        if (a.length !== 1) assistFail(`${m} avec plusieurs préfixes ou suffixes`);
+        if (a.length !== 1) assistFail(fr`${m} avec plusieurs préfixes ou suffixes`);
         return {
           c: `${m === 'start_with?' ? 'starts_with' : 'ends_with'}(${this.str(r)}, ${this.str(arg(0))})`,
           t: 'bool'
         };
       }
       case 'match?': {
-        if (!a[0] || a[0].k !== 're') assistFail('match? avec autre chose qu’une expression régulière littérale');
+        if (!a[0] || a[0].k !== 're') assistFail(fr`match? avec autre chose qu’une expression régulière littérale`);
         return { c: `match(${this.str(r)}, ${this.regex(a[0])})`, t: 'bool' };
       }
       case 'split': {
-        if (a.length !== 1) assistFail('split sans séparateur (espaces) ou avec limite');
+        if (a.length !== 1) assistFail(fr`split sans séparateur (espaces) ou avec limite`);
         const sep = a[0].k === 're' ? this.regex(a[0]) : this.str(arg(0));
         // Ruby retire les éléments vides de fin de liste, VRL les garde : on coupe après le dernier élément non vide
         const v = this.fresh();
@@ -1015,17 +1018,17 @@ class AssistRuby {
       }
       case 'join': {
         const sep = a.length ? this.str(arg(0)) : '""';
-        if (r.t === 'str') assistFail('join sur un texte');
+        if (r.t === 'str') assistFail(fr`join sur un texte`);
         const l = this.list(r);
         const v = this.fresh();
         this.emit(`${v} = join!(map_values(${l.c}) -> |rb__e| { to_string(rb__e) ?? encode_json(rb__e) }, ${sep})`);
         return { c: v, t: 'str' };
       }
       case 'first':
-        if (a.length) assistFail('first(n) non repris');
+        if (a.length) assistFail(fr`first(n) non repris`);
         return { c: `${r.c}[0]`, t: 'any' };
       case 'last':
-        if (a.length) assistFail('last(n) non repris');
+        if (a.length) assistFail(fr`last(n) non repris`);
         return { c: `${r.c}[-1]`, t: 'any' };
       case 'uniq':
         return { c: `unique(${this.list(r).c})`, t: 'list' };
@@ -1038,9 +1041,9 @@ class AssistRuby {
         return { c: `flatten(${this.list(r).c})`, t: 'list' };
       case 'sub':
       case 'gsub': {
-        if (a.length !== 2) assistFail(`${m} avec un bloc ou une table de remplacement`);
+        if (a.length !== 2) assistFail(fr`${m} avec un bloc ou une table de remplacement`);
         const pat = a[0].k === 're' ? this.regex(a[0]) : this.str(arg(0));
-        if (a[1].k !== 'lit' || a[1].t !== 'str') assistFail(`${m} dont le remplacement n’est pas un texte fixe`);
+        if (a[1].k !== 'lit' || a[1].t !== 'str') assistFail(fr`${m} dont le remplacement n’est pas un texte fixe`);
         const rep = String(a[1].v)
           .replace(/\$/g, '$$$$')
           .replace(/\\(\d)/g, '$${$1}');
@@ -1051,17 +1054,17 @@ class AssistRuby {
       case 'freeze':
         return r;
       default:
-        assistFail(`méthode Ruby non reprise : ${m}`);
+        assistFail(fr`méthode Ruby non reprise : ${m}`);
     }
   }
   // map / select / reject : la fermeture est écrite dans une variable, ses éventuelles lignes préalables restent dans son corps
   blockCall(n, r) {
     const m = n.name;
     const bp = n.block.params;
-    if (!['map', 'select', 'reject', 'filter'].includes(m)) assistFail(`bloc sur ${m} non repris`);
-    if (bp.length !== 1) assistFail(`${m} avec ${bp.length} paramètres de bloc`);
+    if (!['map', 'select', 'reject', 'filter'].includes(m)) assistFail(fr`bloc sur ${m} non repris`);
+    if (bp.length !== 1) assistFail(fr`${m} avec ${bp.length} paramètres de bloc`);
     if (n.block.body.length !== 1 || n.block.body[0].k !== 'expr')
-      assistFail(`le bloc de ${m} doit tenir en une expression`);
+      assistFail(fr`le bloc de ${m} doit tenir en une expression`);
     const l = this.list(r);
     const v = this.fresh();
     const x = this.varName(bp[0]);
@@ -1089,10 +1092,10 @@ class AssistRuby {
     const a = n.args;
     switch (m) {
       case 'get':
-        if (a.length !== 1) assistFail('event.get attend un nom de champ');
+        if (a.length !== 1) assistFail(fr`event.get attend un nom de champ`);
         return { c: this.path(a[0]), t: 'any' };
       case 'include?':
-        if (a.length !== 1) assistFail('event.include? attend un nom de champ');
+        if (a.length !== 1) assistFail(fr`event.include? attend un nom de champ`);
         {
           const p = this.path(a[0]);
           return { c: `(exists(${p}) && ${p} != null)`, t: 'bool' };
@@ -1101,9 +1104,9 @@ class AssistRuby {
       case 'remove':
       case 'tag':
       case 'cancel':
-        return assistFail(`event.${m} employé comme une valeur`);
+        return assistFail(fr`event.${m} employé comme une valeur`);
       default:
-        assistFail(`event.${m} non repris`);
+        assistFail(fr`event.${m} non repris`);
     }
   }
 
@@ -1119,62 +1122,62 @@ class AssistRuby {
     if (e.k === 'call' && e.recv.k === 'var' && e.recv.name === 'event') return this.eventStmt(e);
     if (e.k === 'call' && e.block && (e.name === 'each' || e.name === 'each_with_index')) return this.eachStmt(e);
     assistFail(
-      'instruction sans effet sur l’événement (seuls event.set, remove, tag, cancel et les affectations locales sont repris)'
+      fr`instruction sans effet sur l’événement (seuls event.set, remove, tag, cancel et les affectations locales sont repris)`
     );
   }
   // liste << valeur, texte << texte : la variable locale prend la valeur allongée
   append(e) {
     const name = e.l.name;
-    if (!this.locals.has(name)) assistFail(`variable ou constante inconnue : ${name}`);
+    if (!this.locals.has(name)) assistFail(fr`variable ou constante inconnue : ${name}`);
     const t = this.locals.get(name);
     const v = this.expr(e.r);
     if (t === 'list') this.emit(`${this.varName(name)} = push(${this.varName(name)}, ${v.c})`);
     else if (t === 'str') this.emit(`${this.varName(name)} = ${this.varName(name)} + ${this.str(v)}`);
-    else assistFail('« << » sur une variable dont le type (liste ou texte) n’est pas connu');
+    else assistFail(fr`« << » sur une variable dont le type (liste ou texte) n’est pas connu`);
   }
   eventStmt(e) {
     const m = e.name;
     const a = e.args;
     if (m === 'set') {
-      if (a.length !== 2) assistFail('event.set attend un champ et une valeur');
+      if (a.length !== 2) assistFail(fr`event.set attend un champ et une valeur`);
       const p = this.path(a[0]);
       const v = this.expr(a[1]);
       this.emit(`${p} = ${v.c}`);
       return;
     }
     if (m === 'remove') {
-      if (a.length !== 1) assistFail('event.remove attend un champ');
+      if (a.length !== 1) assistFail(fr`event.remove attend un champ`);
       this.emit(`del(${this.path(a[0])})`);
       return;
     }
     if (m === 'cancel') {
       this.emit('abort');
-      this.note('event.cancel : l’événement est écarté (abort), comme Logstash le fait.');
+      this.note(fr`event.cancel : l’événement est écarté (abort), comme Logstash le fait.`);
       return;
     }
     if (m === 'tag') {
-      if (a.length !== 1) assistFail('event.tag attend un texte');
+      if (a.length !== 1) assistFail(fr`event.tag attend un texte`);
       const t = this.expr(a[0]);
-      if (t.t !== 'str') assistFail('event.tag avec un texte calculé');
+      if (t.t !== 'str') assistFail(fr`event.tag avec un texte calculé`);
       this.emit(
         `.tags = unique(compact(flatten([.tags, ${t.c}]), recursive: false, string: false, array: false, object: false))`
       );
       return;
     }
-    assistFail(`event.${m} non repris`);
+    assistFail(fr`event.${m} non repris`);
   }
   assign(s) {
     const name = this.varName(s.name);
     let e;
     if (s.op === '=') e = this.expr(s.e);
     else if (s.op === '||=') {
-      if (!this.locals.has(s.name)) assistFail(`${s.name} ||= sans valeur de départ`);
+      if (!this.locals.has(s.name)) assistFail(fr`${s.name} ||= sans valeur de départ`);
       const cur = { c: name, t: this.locals.get(s.name) };
       const val = this.expr(s.e);
       e = this.hoist(`if ${this.truthy(cur)} { ${cur.c} } else { ${val.c} }`, cur.t === val.t ? cur.t : 'any');
-    } else if (s.op === '&&=') assistFail('&&= non repris');
+    } else if (s.op === '&&=') assistFail(fr`&&= non repris`);
     else {
-      if (!this.locals.has(s.name)) assistFail(`${s.name} ${s.op} sans valeur de départ`);
+      if (!this.locals.has(s.name)) assistFail(fr`${s.name} ${s.op} sans valeur de départ`);
       e = this.bin({ k: 'bin', op: s.op.slice(0, -1), l: { k: 'var', name: s.name }, r: s.e });
     }
     this.locals.set(s.name, e.t);
@@ -1232,7 +1235,7 @@ class AssistRuby {
     const r = this.expr(e.recv);
     let head;
     if (e.name === 'each_with_index') {
-      if (bp.length !== 2) assistFail('each_with_index attend deux paramètres de bloc');
+      if (bp.length !== 2) assistFail(fr`each_with_index attend deux paramètres de bloc`);
       head = `for_each(${this.list(r).c}) -> |${this.varName(bp[1])}, ${this.varName(bp[0])}|`;
     } else if (bp.length === 1) head = `for_each(${this.list(r).c}) -> |_i, ${this.varName(bp[0])}|`;
     else if (bp.length === 2) {
@@ -1241,7 +1244,7 @@ class AssistRuby {
       this.emit(`${o} = {}`);
       this.emit(`if is_object(${x}) { ${o} = object!(${x}) }`);
       head = `for_each(${o}) -> |${this.varName(bp[0])}, ${this.varName(bp[1])}|`;
-    } else assistFail('each sans paramètre de bloc');
+    } else assistFail(fr`each sans paramètre de bloc`);
     const pre = new Map(this.locals);
     for (const x of bp) this.locals.set(x, 'any');
     this.emit(head + ' {');
@@ -1276,7 +1279,7 @@ function assistRubyNested(list, depth, out) {
 export function assistRuby(code, opts) {
   try {
     const ast = assistRubyParse(String(code));
-    if (!ast.length) return { error: 'le filtre ne contient aucune instruction' };
+    if (!ast.length) return { error: fr`le filtre ne contient aucune instruction` };
     const g = new AssistRuby(opts);
     // Déclarations préalables des variables posées dans un bloc
     for (const name of assistRubyNested(ast, 0, new Set())) {
@@ -1295,9 +1298,10 @@ export function assistRuby(code, opts) {
 /* Les cas : ce qu’une traduction laisse « à reprendre »                  */
 /* ====================================================================== */
 // L’ancre d’AI help (« · ✦ AI help h3 ») peut suivre l’en-tête : elle ne fait pas partie de la raison
+// Écrit par la traduction dans la langue de la personne : les deux se lisent
 const ASSIST_HEAD_RUBY =
-  /^(\s*)# À TRADUIRE : filtre (\w+), ligne (\d+) du pipeline Logstash(?: · ✦ AI help [\w-]*h\d+)?$/;
-const ASSIST_HEAD_SCRIPT = /^(\s*)# À REPRENDRE : (.*?)(?: · ✦ AI help [\w-]*h\d+)?$/;
+  /^(\s*)# (?:À TRADUIRE : filtre|TO TRANSLATE: filter) (\w+), (?:ligne|line) (\d+) (?:du pipeline|of the) Logstash(?: pipeline)?(?: · ✦ AI help [\w-]*h\d+)?$/;
+const ASSIST_HEAD_SCRIPT = /^(\s*)# (?:À REPRENDRE :|TO REWORK:) (.*?)(?: · ✦ AI help [\w-]*h\d+)?$/;
 const ASSIST_CODE_LINE = /^\s*#   (.*)$/;
 // Vector interpole $VAR dans tout le fichier : la traduction écrit chaque $ du VRL (et de ses commentaires) $$
 const assistUndollar = x => String(x).replace(/\$\$/g, '$');
@@ -1322,11 +1326,11 @@ export function assistCases(config) {
       if (m) {
         if (m[2] !== 'ruby') continue;
         kind = 'ruby';
-        label = `filtre ruby, ligne ${m[3]}`;
+        label = fr`filtre ruby, ligne ${m[3]}`;
       } else if ((m = ASSIST_HEAD_SCRIPT.exec(text))) {
         kind = 'painless';
         why = m[2];
-        label = 'script Painless';
+        label = fr`script Painless`;
       } else continue;
       let j = i + 1;
       const code = [];
@@ -1378,8 +1382,8 @@ export function assistApply(config, cases, proposals) {
       const pr = proposals[c.id];
       const pad = c.indent;
       const block = [
-        `${pad}# PROPOSITION À VÉRIFIER (${pr.origin || 'Passerelle'}) — ${c.label}`,
-        `${pad}# Elle n’est pas une traduction : à relire, puis à confirmer par « passerelle assist » sur un échantillon. Code d’origine :`,
+        fr`${pad}# PROPOSITION À VÉRIFIER (${pr.origin || 'Passerelle'}) — ${c.label}`,
+        fr`${pad}# Elle n’est pas une traduction : à relire, puis à confirmer par « passerelle assist » sur un échantillon. Code d’origine :`,
         ...c.code.split('\n').map(l => assistDollar(`${pad}#   ${l}`.replace(/\s+$/, ''))),
         ...pr.vrl.split('\n').map(l => (l.trim() ? assistDollar(pad + l) : ''))
       ];
@@ -1405,11 +1409,10 @@ const ASSIST_RULES_VRL = [
   '- Never read the environment or secrets and never call out: get_env_var, get_secret, http_request and similar functions are forbidden.',
   '- Keep the behaviour of the original on the normal path; do not add behaviour.'
 ].join('\n');
-const ASSIST_KIND_VRL = {
+const ASSIST_KIND_VRL = lazy(() => ({
   ruby: 'The code is the body of a Logstash `ruby` filter. event.get("[a][b]") reads the field, event.set("[a][b]", v) writes it, event.remove("f") deletes it, event.tag("t") appends a tag to `tags`, event.cancel drops the event.',
-  painless:
-    'The code is an Elasticsearch ingest `script` processor in Painless. `ctx` is the document: ctx.a.b is `.a.b`; ctx.remove("x") deletes a field. Loops over lists become `for_each(...) -> |_i, item| { ... }` in VRL.'
-};
+  painless: fr`The code is an Elasticsearch ingest \`script\` processor in Painless. \`ctx\` is the document: ctx.a.b is \`.a.b\`; ctx.remove("x") deletes a field. Loops over lists become \`for_each(...) -> |_i, item| { ... }\` in VRL.`
+}));
 /*
  * La demande faite à un modèle local : le code du cas et la raison donnée par le traducteur, rien d’autre. Ni événement,
  * ni échantillon, ni configuration, ni nom de machine ne sont dans la demande.
@@ -1437,33 +1440,33 @@ export function assistFromModel(text) {
   if (!m)
     return {
       error: /\bIMPOSSIBLE\b/.test(t)
-        ? 'le modèle annonce qu’il ne peut pas garder le comportement'
-        : 'la réponse du modèle ne contient pas de bloc de code'
+        ? fr`le modèle annonce qu’il ne peut pas garder le comportement`
+        : fr`la réponse du modèle ne contient pas de bloc de code`
     };
   const vrl = m[1].replace(/\s+$/, '').replace(/^\s*\n/, '');
-  if (!vrl.trim()) return { error: 'bloc de code vide' };
-  if (vrl.length > 20000 || vrl.split('\n').length > 400) return { error: 'proposition trop longue pour être relue' };
+  if (!vrl.trim()) return { error: fr`bloc de code vide` };
+  if (vrl.length > 20000 || vrl.split('\n').length > 400) return { error: fr`proposition trop longue pour être relue` };
   const bad = ASSIST_FORBIDDEN.exec(vrl);
-  if (bad) return { error: `proposition refusée : ${bad[1]}() lit hors de l’événement` };
+  if (bad) return { error: fr`proposition refusée : ${bad[1]}() lit hors de l’événement` };
   return { vrl };
 }
 
 /* ====================================================================== */
 /* Le rapport                                                             */
 /* ====================================================================== */
-export const ASSIST_STATES = {
-  confirmed: 'confirmée sur l’échantillon',
-  different: 'différente',
-  inconclusive: 'non concluante',
-  not_replayed: 'non rejouée',
-  refused: 'sans proposition',
-  none: 'rien à reprendre',
-  error: 'en erreur'
-};
+export const ASSIST_STATES = lazy(() => ({
+  confirmed: fr`confirmée sur l’échantillon`,
+  different: fr`différente`,
+  inconclusive: fr`non concluante`,
+  not_replayed: fr`non rejouée`,
+  refused: fr`sans proposition`,
+  none: fr`rien à reprendre`,
+  error: fr`en erreur`
+}));
 const ASSIST_STATE_ORDER = ['different', 'error', 'inconclusive', 'not_replayed', 'refused', 'confirmed', 'none'];
-const ASSIST_CASE_STATUS = { proposed: 'proposée', refused: 'sans proposition' };
-const ASSIST_BANNER =
-  'Une proposition n’est pas une traduction : elle est à relire. « Confirmée » veut dire identique à la référence sur l’échantillon rejoué, pas sur toutes les données.';
+const ASSIST_CASE_STATUS = lazy(() => ({ proposed: fr`proposée`, refused: fr`sans proposition` }));
+const assistBanner = () =>
+  fr`Une proposition n’est pas une traduction : elle est à relire. « Confirmée » veut dire identique à la référence sur l’échantillon rejoué, pas sur toutes les données.`;
 
 export function assistSummarize(items) {
   const by = Object.fromEntries(ASSIST_STATE_ORDER.map(k => [k, 0]));
@@ -1472,43 +1475,43 @@ export function assistSummarize(items) {
 }
 export function assistSentence(sum, what) {
   const s = sum.byState;
-  if (!sum.total) return `Aucun ${what} lu.`;
+  if (!sum.total) return fr`Aucun ${what} lu.`;
   const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
   const parts = [];
-  if (s.confirmed) parts.push(`${s.confirmed} confirmé${s.confirmed > 1 ? 's' : ''}`);
-  if (s.different) parts.push(`${s.different} différent${s.different > 1 ? 's' : ''}`);
-  if (s.error) parts.push(`${s.error} en erreur`);
-  if (s.inconclusive) parts.push(`${s.inconclusive} non concluant${s.inconclusive > 1 ? 's' : ''}`);
-  if (s.not_replayed) parts.push(`${s.not_replayed} non rejoué${s.not_replayed > 1 ? 's' : ''}`);
-  if (s.refused) parts.push(`${s.refused} sans proposition`);
-  if (s.none) parts.push(`${s.none} sans cas à reprendre`);
-  return `${plural(sum.total, what)} : ${parts.join(', ')}.`;
+  if (s.confirmed) parts.push(fr`${s.confirmed} confirmé${s.confirmed > 1 ? 's' : ''}`);
+  if (s.different) parts.push(fr`${s.different} différent${s.different > 1 ? 's' : ''}`);
+  if (s.error) parts.push(fr`${s.error} en erreur`);
+  if (s.inconclusive) parts.push(fr`${s.inconclusive} non concluant${s.inconclusive > 1 ? 's' : ''}`);
+  if (s.not_replayed) parts.push(fr`${s.not_replayed} non rejoué${s.not_replayed > 1 ? 's' : ''}`);
+  if (s.refused) parts.push(fr`${s.refused} sans proposition`);
+  if (s.none) parts.push(fr`${s.none} sans cas à reprendre`);
+  return fr`${plural(sum.total, what)} : ${parts.join(', ')}.`;
 }
 const assistSorted = items =>
   items
     .map((it, i) => [it, i])
     .sort((a, b) => ASSIST_STATE_ORDER.indexOf(a[0].state) - ASSIST_STATE_ORDER.indexOf(b[0].state) || a[1] - b[1])
     .map(x => x[0]);
-const assistTitle = rep => (rep.kind === 'painless' ? 'scripts Painless' : 'filtres ruby de Logstash');
+const assistTitle = rep => (rep.kind === 'painless' ? 'scripts Painless' : fr`filtres ruby de Logstash`);
 
 export function assistReportMarkdown(rep) {
   const L = [];
-  const what = rep.kind === 'painless' ? 'pipeline d’ingestion' : 'pipeline';
-  L.push(`# Aide aux cas « à reprendre » — ${assistTitle(rep)}`, '');
-  L.push(`**Daté du ${eqFrDate(rep.generated_at)}** · Passerelle ${rep.passerelle}`, '');
-  L.push(`> ${ASSIST_BANNER}`, '', `> ${assistSentence(rep.summary, what)}`, '');
+  const what = rep.kind === 'painless' ? fr`pipeline d’ingestion` : 'pipeline';
+  L.push(fr`# Aide aux cas « à reprendre » — ${assistTitle(rep)}`, '');
+  L.push(fr`**Daté du ${eqFrDate(rep.generated_at)}** · Passerelle ${rep.passerelle}`, '');
+  L.push(`> ${assistBanner()}`, '', `> ${assistSentence(rep.summary, what)}`, '');
   L.push('## Conditions', '');
-  for (const [name, v] of Object.entries(rep.conditions.engines || {})) L.push(`- ${name} : ${eqMd(v)}`);
-  if (rep.conditions.sample) L.push(`- Échantillon : ${eqMd(rep.conditions.sample)}`);
-  L.push(`- Modèle local : ${eqMd(rep.conditions.model)}`);
+  for (const [name, v] of Object.entries(rep.conditions.engines || {})) L.push(fr`- ${tr(name)} : ${eqMd(v)}`);
+  if (rep.conditions.sample) L.push(fr`- Échantillon : ${eqMd(rep.conditions.sample)}`);
+  L.push(fr`- Modèle local : ${eqMd(rep.conditions.model)}`);
   for (const line of rep.conditions.notes || []) L.push(`- ${eqMd(line)}`);
-  L.push('', '## Bilan', '', '| État | Nombre |', '|---|---:|');
+  L.push('', fr`## Bilan`, '', fr`| État | Nombre |`, '|---|---:|');
   for (const k of ASSIST_STATE_ORDER) L.push(`| ${ASSIST_STATES[k]} | ${rep.summary.byState[k]} |`);
   L.push(
     '',
-    `## Détail par ${what}`,
+    fr`## Détail par ${what}`,
     '',
-    `| ${what[0].toUpperCase()}${what.slice(1)} | Cas | Propositions | État | Événements |`,
+    fr`| ${what[0].toUpperCase()}${what.slice(1)} | Cas | Propositions | État | Événements |`,
     '|---|---:|---:|---|---:|'
   );
   for (const it of assistSorted(rep.items)) {
@@ -1520,10 +1523,10 @@ export function assistReportMarkdown(rep) {
   L.push('');
   const detailed = assistSorted(rep.items).filter(it => it.state !== 'confirmed' && it.state !== 'none');
   if (detailed.length) {
-    L.push('## À lire', '');
+    L.push(fr`## À lire`, '');
     for (const it of detailed) {
       L.push(`### ${eqMd(it.title)} — ${ASSIST_STATES[it.state]}`, '');
-      if (it.source) L.push(`Source : \`${eqMd(it.source)}\``, '');
+      if (it.source) L.push(fr`Source : \`${eqMd(it.source)}\``, '');
       if (it.reason) L.push(it.reason, '');
       for (const d of it.diffs || []) L.push(`- ${d}`);
       if ((it.diffs || []).length) L.push('');
@@ -1531,12 +1534,12 @@ export function assistReportMarkdown(rep) {
   }
   const withCases = assistSorted(rep.items).filter(it => (it.cases || []).length);
   if (withCases.length) {
-    L.push('## Propositions', '');
+    L.push(fr`## Propositions`, '');
     for (const it of withCases) {
       L.push(`### ${eqMd(it.title)}`, '');
       for (const c of it.cases) {
         L.push(
-          `#### ${eqMd(c.label)} — ${ASSIST_CASE_STATUS[c.status]}${c.origin ? ` (${eqMd(c.origin)}, **à vérifier**)` : ''}`,
+          `#### ${eqMd(c.label)} — ${ASSIST_CASE_STATUS[c.status]}${c.origin ? fr` (${eqMd(c.origin)}, **à vérifier**)` : ''}`,
           ''
         );
         if (c.reason) L.push(c.reason, '');
@@ -1550,8 +1553,8 @@ export function assistReportMarkdown(rep) {
     '---',
     '',
     rep.values_hidden
-      ? 'Les valeurs des données sont masquées : le rapport ne contient que des comptes et le code des propositions.'
-      : 'Ce rapport peut citer des valeurs des données comparées. Relancez avec --no-values avant de le partager hors de l’organisation.'
+      ? fr`Les valeurs des données sont masquées : le rapport ne contient que des comptes et le code des propositions.`
+      : fr`Ce rapport peut citer des valeurs des données comparées. Relancez avec --no-values avant de le partager hors de l’organisation.`
   );
   return L.join('\n') + '\n';
 }
@@ -1579,7 +1582,7 @@ export function assistReportCSV(rep) {
 }
 export function assistReportHTML(rep) {
   const h = eqHtml;
-  const what = rep.kind === 'painless' ? 'pipeline d’ingestion' : 'pipeline';
+  const what = rep.kind === 'painless' ? fr`pipeline d’ingestion` : 'pipeline';
   const badge = st => `<span class="v v-${st}">${h(ASSIST_STATES[st])}</span>`;
   const rows = assistSorted(rep.items)
     .map(
@@ -1598,16 +1601,16 @@ export function assistReportHTML(rep) {
     .filter(it => (it.cases || []).length)
     .map(
       it =>
-        `<section class="obj"><h3>${h(it.title)}</h3>${it.cases.map(c => `<h4>${h(c.label)} — ${h(ASSIST_CASE_STATUS[c.status])}${c.origin ? ` <span class="muted">(${h(c.origin)}, à vérifier)</span>` : ''}</h4>${c.reason ? `<p>${h(c.reason)}</p>` : ''}${(c.notes || []).length ? `<ul>${c.notes.map(n => `<li>${h(n)}</li>`).join('')}</ul>` : ''}${c.vrl ? `<pre>${h(c.vrl)}</pre>` : ''}`).join('')}</section>`
+        `<section class="obj"><h3>${h(it.title)}</h3>${it.cases.map(c => `<h4>${h(c.label)} — ${h(ASSIST_CASE_STATUS[c.status])}${c.origin ? ` <span class="muted">${fr`(${h(c.origin)}, à vérifier)`}</span>` : ''}</h4>${c.reason ? `<p>${h(c.reason)}</p>` : ''}${(c.notes || []).length ? `<ul>${c.notes.map(n => `<li>${h(n)}</li>`).join('')}</ul>` : ''}${c.vrl ? `<pre>${h(c.vrl)}</pre>` : ''}`).join('')}</section>`
     )
     .join('');
-  const lines = Object.entries(rep.conditions.engines || {}).map(([n, v]) => `${h(n)} : ${h(v)}`);
-  if (rep.conditions.sample) lines.push(`Échantillon : ${h(rep.conditions.sample)}`);
-  lines.push(`Modèle local : ${h(rep.conditions.model)}`);
+  const lines = Object.entries(rep.conditions.engines || {}).map(([n, v]) => fr`${h(tr(n))} : ${h(v)}`);
+  if (rep.conditions.sample) lines.push(fr`Échantillon : ${h(rep.conditions.sample)}`);
+  lines.push(fr`Modèle local : ${h(rep.conditions.model)}`);
   for (const l of rep.conditions.notes || []) lines.push(h(l));
   return `<!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Aide aux cas à reprendre</title>
+<html lang="${lang()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${fr`Aide aux cas à reprendre`}</title>
 <style>
 :root{--bg:#fbfbf9;--fg:#1d1d1b;--muted:#6b6b66;--line:#e3e2dc;--card:#fff;--ok:#2f7d4f;--warn:#b7791f;--bad:#c0392b;--none:#7a7a7a;--code:#f3f2ee}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#161615;--fg:#ecebe6;--muted:#a3a29b;--line:#34332f;--card:#1f1f1d;--ok:#5fbf86;--warn:#e0a84a;--bad:#ec7063;--none:#a0a0a0;--code:#262624}}
@@ -1621,16 +1624,16 @@ th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;verti
 .obj{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin:12px 0}.obj ul{margin:6px 0 0;padding-left:20px}
 code,pre{background:var(--code);border-radius:4px;font-size:13px}code{padding:0 4px}pre{padding:10px;overflow-x:auto;margin:6px 0}
 </style></head><body><main>
-<h1>Aide aux cas « à reprendre » — ${h(assistTitle(rep))}</h1>
-<p class="muted">Daté du ${h(eqFrDate(rep.generated_at))} · Passerelle ${h(rep.passerelle)}</p>
-<p class="banner">${h(ASSIST_BANNER)}</p>
+<h1>${fr`Aide aux cas « à reprendre » — ${h(assistTitle(rep))}`}</h1>
+<p class="muted">${fr`Daté du ${h(eqFrDate(rep.generated_at))} · Passerelle ${h(rep.passerelle)}`}</p>
+<p class="banner">${h(assistBanner())}</p>
 <p><b>${h(assistSentence(rep.summary, what))}</b></p>
 <h2>Conditions</h2><ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul>
-<h2>Détail par ${h(what)}</h2>
-<div class="tw"><table><thead><tr><th>${h(what[0].toUpperCase() + what.slice(1))}</th><th class="n">Cas</th><th class="n">Propositions</th><th>État</th><th class="n">Événements</th></tr></thead><tbody>${rows}</tbody></table></div>
-${details ? `<h2>À lire</h2>${details}` : ''}
-${props ? `<h2>Propositions</h2>${props}` : ''}
-<p class="muted">${rep.values_hidden ? 'Les valeurs des données sont masquées : le rapport ne contient que des comptes et le code des propositions.' : 'Ce rapport peut citer des valeurs des données comparées. Relancez avec --no-values avant de le partager hors de l’organisation.'}</p>
+<h2>${fr`Détail par ${h(what)}`}</h2>
+<div class="tw"><table><thead><tr><th>${h(what[0].toUpperCase() + what.slice(1))}</th><th class="n">${fr`Cas`}</th><th class="n">${fr`Propositions`}</th><th>${fr`État`}</th><th class="n">${fr`Événements`}</th></tr></thead><tbody>${rows}</tbody></table></div>
+${details ? `<h2>${fr`À lire`}</h2>${details}` : ''}
+${props ? `<h2>${fr`Propositions`}</h2>${props}` : ''}
+<p class="muted">${rep.values_hidden ? fr`Les valeurs des données sont masquées : le rapport ne contient que des comptes et le code des propositions.` : fr`Ce rapport peut citer des valeurs des données comparées. Relancez avec --no-values avant de le partager hors de l’organisation.`}</p>
 </main></body></html>
 `;
 }

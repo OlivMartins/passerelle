@@ -15,6 +15,8 @@ import { spawn } from 'node:child_process';
 import sea from 'node:sea';
 import { HttpError, log } from './common.js';
 import { heavyReply } from './routes.js';
+import { inLang } from './langue.js';
+import { fr, lang, setLang } from '../i18n/index.js';
 
 const isSea = (() => {
   try {
@@ -33,6 +35,7 @@ export function calculMain() {
     if (m.read) return read && read();
     try {
       const { path, search, cfg, accepted } = m;
+      setLang(m.lang); // un seul calcul à la fois dans ce processus
       const input = Buffer.from(m.body).toString('utf8');
       m.body = null; // les octets ne servent plus : trente Mio de moins pendant le calcul
       const r = heavyReply(path, search, input, cfg, accepted);
@@ -117,7 +120,7 @@ export function calculPool({ size = 1, memoryMb = 512, timeoutMs = 100000, queue
     if (!child.ready) {
       // Il n’a jamais démarré : cet environnement ne le permet pas. Le calcul se fait sur place, comme avant
       if (!broken)
-        log('warn', 'calcul des gros corps : le processus ne démarre pas, le service calcule lui-même', { why });
+        log('warn', fr`calcul des gros corps : le processus ne démarre pas, le service calcule lui-même`, { why });
       broken = true;
     } else
       settle(
@@ -126,9 +129,9 @@ export function calculPool({ size = 1, memoryMb = 512, timeoutMs = 100000, queue
         /^SIG(ABRT|KILL|TRAP|ILL)$|^code 134$/.test(why)
           ? new HttpError(
               413,
-              `contenu trop volumineux pour la mémoire du calcul (${memoryMb} Mio, PASSERELLE_CALCUL_MEMORY_MB) : découpez-le, ou augmentez cette limite et MemoryMax`
+              fr`contenu trop volumineux pour la mémoire du calcul (${memoryMb} Mio, PASSERELLE_CALCUL_MEMORY_MB) : découpez-le, ou augmentez cette limite et MemoryMax`
             )
-          : new Error(`calcul interrompu (${why})`)
+          : new Error(fr`calcul interrompu (${why})`)
       );
     next();
   }
@@ -150,7 +153,7 @@ export function calculPool({ size = 1, memoryMb = 512, timeoutMs = 100000, queue
     child.job = job;
     clearTimeout(child.idle);
     job.timer = setTimeout(() => {
-      settle(child, 'reject', new HttpError(503, `calcul interrompu après ${Math.round(timeoutMs / 1000)} s`));
+      settle(child, 'reject', new HttpError(503, fr`calcul interrompu après ${Math.round(timeoutMs / 1000)} s`));
       stop(child);
       next();
     }, timeoutMs);
@@ -158,7 +161,7 @@ export function calculPool({ size = 1, memoryMb = 512, timeoutMs = 100000, queue
     job.task = null; // le corps est parti : le service ne le garde pas en mémoire
   }
   function inPlace(job) {
-    setImmediate(async () => {
+    const compute = async () => {
       try {
         const { path, search, body, cfg, accepted } = job.task;
         const r = heavyReply(path, search, body.toString('utf8'), cfg, accepted);
@@ -168,17 +171,27 @@ export function calculPool({ size = 1, memoryMb = 512, timeoutMs = 100000, queue
       } catch (e) {
         job.reject(e);
       }
-    });
+    };
+    setImmediate(() => inLang(job.task.lang, compute));
   }
 
   return {
     // task : { path, search, body (Buffer), cfg, accepted } ; sink : { head(réponse), write(morceau) }
     run(task, sink) {
-      if (closed) return Promise.reject(new HttpError(503, 'le service s’arrête'));
+      if (closed) return Promise.reject(new HttpError(503, fr`le service s’arrête`));
       if (waiting.length >= queueMax)
-        return Promise.reject(new HttpError(429, 'trop de gros calculs en attente, réessayez dans quelques secondes'));
+        return Promise.reject(
+          new HttpError(429, fr`trop de gros calculs en attente, réessayez dans quelques secondes`)
+        );
       return new Promise((resolve, reject) => {
-        const job = { task, sink, resolve, reject, timer: null, large: task.body.length > LARGE };
+        const job = {
+          task: Object.assign({ lang: lang() }, task),
+          sink,
+          resolve,
+          reject,
+          timer: null,
+          large: task.body.length > LARGE
+        };
         // Le client est parti : inutile de finir
         sink.onGone(() => {
           const i = waiting.indexOf(job);
@@ -205,7 +218,7 @@ export function calculPool({ size = 1, memoryMb = 512, timeoutMs = 100000, queue
     close() {
       closed = true;
       for (const c of [...children]) {
-        settle(c, 'reject', new HttpError(503, 'le service s’arrête'));
+        settle(c, 'reject', new HttpError(503, fr`le service s’arrête`));
         stop(c);
       }
     }

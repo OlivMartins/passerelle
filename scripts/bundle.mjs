@@ -7,12 +7,14 @@
  *                   CommonJS (celui du binaire autonome et de l'image conteneur). Les tests des commandes le construisent
  *                   de la même façon, pour éprouver ce qui est livré.
  *
- * Le moteur (src/engine) n'importe rien d'autre que ses propres modules : il tourne dans l'un comme dans l'autre.
+ * Le moteur (src/engine) n'importe rien d'autre que ses propres modules et les textes des deux langues (src/i18n) : il
+ * tourne dans l'un comme dans l'autre.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { textHash } from '../src/i18n/index.js';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const rd = p => readFileSync(join(ROOT, p), 'utf8');
@@ -24,10 +26,32 @@ function examples() {
   for (const [kind, list] of Object.entries(index)) {
     out[kind] = list.map(e => ({ title: e.title, file: basename(e.file), text: rd(join('examples', e.file)) }));
   }
+  // Le même exemple en anglais : les noms et les textes à remplacer, par section (src/ui/exemples.js)
+  out.en = JSON.parse(rd('examples/en.json'));
   return out;
 }
 
-async function bundle(options) {
+/*
+ * Les catalogues anglais (src/i18n/en/) ont pour clé le texte français, déjà présent dans le code : le fichier livré
+ * n’en garde qu’une empreinte (textHash), quatre fois plus courte.
+ */
+const catalogPlugin = {
+  name: 'passerelle-catalogues',
+  setup(b) {
+    b.onLoad({ filter: /src[\\/]i18n[\\/]en[\\/][\w-]+\.js$/ }, async args => {
+      const texts = Object.entries((await import(pathToFileURL(args.path).href)).default);
+      const short = Object.fromEntries(texts.map(([k, v]) => [textHash(k), v]));
+      if (Object.keys(short).length !== texts.length)
+        throw new Error(`${args.path} : deux textes ont la même empreinte`);
+      return {
+        contents: `import { catalogue } from '../index.js';\nexport default catalogue(${JSON.stringify(short)}, true);`,
+        loader: 'js'
+      };
+    });
+  }
+};
+
+async function bundle({ plugins = [], ...options }) {
   const result = await build({
     absWorkingDir: ROOT,
     bundle: true,
@@ -35,6 +59,7 @@ async function bundle(options) {
     charset: 'utf8',
     legalComments: 'none',
     logLevel: 'silent',
+    plugins: [catalogPlugin, ...plugins],
     ...options
   });
   return result.outputFiles[0].text;

@@ -10,6 +10,7 @@
  * Linux seulement (openssl pour l’autorité de test).
  *   node tests/aihelp/run.mjs
  */
+import '../francais.mjs';
 import { spawn } from 'node:child_process';
 import {
   chmodSync,
@@ -1180,6 +1181,18 @@ section('G. Acceptations versionnées : propose → accept → rejouées sans mo
       calls === 1,
     'dsl2sql --ai-help : rejouée sans modèle ni réseau, « à vérifier », même SQL que l’application du moteur (interface)',
     `${r.code} ${r.stderr.slice(0, 300)}`
+  );
+  // L’acceptation, écrite en français, se rejoue dans une traduction anglaise : même empreinte, même SQL
+  r = await at([
+    ...['dsl2sql', 'requetes/', '--config', 'ci.yaml', '--ai-help', 'ai-help/', '--fail-on', 'todo'],
+    ...['--lang', 'en']
+  ]);
+  check(
+    r.code === 0 &&
+      r.stdout.includes('-- Verdict: to review') &&
+      r.stdout.includes("positionCaseInsensitive(message, 'jeton-de-session-9f2c admin@acme.fr') > 0)"),
+    'dsl2sql --ai-help --lang en : l’acceptation écrite en français s’applique',
+    `${r.code} ${r.stderr.slice(0, 300)} ${r.stdout.slice(0, 300)}`
   );
   r = await at(['ai-help', 'check', 'ai-help/', '--config', 'ci.yaml', '--fail-on', 'stale']);
   check(r.code === 0 && /1 applicable/.test(r.stderr), 'check : applicable', r.stderr);

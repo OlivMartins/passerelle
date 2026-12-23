@@ -16,6 +16,7 @@ import { remark } from './remarques.js';
 import { globToRe, makeDslCtx, mayBeNull, preprocessDSL } from './dsl.js';
 import { toYAML } from './logstash.js';
 import { aihHolesFromNotes } from './aihelp/holes.js';
+import { fr, french } from '../i18n/index.js';
 
 /*
  * Une table ClickHouse bien faite décide de la vitesse de toutes les requêtes traduites. Elle se déduit en grande
@@ -59,11 +60,11 @@ function esDocsFrom(text) {
     try {
       json = JSON.parse(preprocessDSL(b.body));
     } catch (e) {
-      errors.push(`${b.path || 'document'} : JSON invalide (${e.message})`);
+      errors.push(fr`${b.path || 'document'} : JSON invalide (${e.message})`);
       continue;
     }
     if (!isObj(json)) {
-      errors.push(`${b.path || 'document'} : objet JSON attendu`);
+      errors.push(fr`${b.path || 'document'} : objet JSON attendu`);
       continue;
     }
     docs.push(...classifyEsDoc(b.path, json));
@@ -202,7 +203,7 @@ function ilmRetention(policy) {
   const maxAge = rollover ? durationSeconds(rollover.max_age) : 0;
   if (rollover && !rollover.max_age)
     out.notes.push(
-      'Rollover sans max_age (taille ou nombre de documents) : la durée réelle de conservation dépend du volume ; le TTL compte depuis l’horodatage du document.'
+      fr`Rollover sans max_age (taille ou nombre de documents) : la durée réelle de conservation dépend du volume ; le TTL compte depuis l’horodatage du document.`
     );
   for (const name of ['warm', 'cold', 'frozen']) {
     const ph = phases[name];
@@ -216,11 +217,11 @@ function ilmRetention(policy) {
     if (s !== null) out.deleteSeconds = s + (maxAge || 0);
     if (maxAge)
       out.notes.push(
-        `Rollover à ${frDuration(maxAge)} : Elasticsearch efface un document entre ${frDuration(s)} et ${frDuration(s + maxAge)} après sa date. Le TTL retient ${frDuration(s + maxAge)}, pour ne rien effacer plus tôt.`
+        fr`Rollover à ${frDuration(maxAge)} : Elasticsearch efface un document entre ${frDuration(s)} et ${frDuration(s + maxAge)} après sa date. Le TTL retient ${frDuration(s + maxAge)}, pour ne rien effacer plus tôt.`
       );
     if (del.actions.wait_for_snapshot)
       out.notes.push(
-        'wait_for_snapshot : la suppression attendait une sauvegarde ; planifiez les sauvegardes ClickHouse (BACKUP) avant l’échéance du TTL.'
+        fr`wait_for_snapshot : la suppression attendait une sauvegarde ; planifiez les sauvegardes ClickHouse (BACKUP) avant l’échéance du TTL.`
       );
   }
   for (const [name, ph] of Object.entries(phases)) {
@@ -242,10 +243,10 @@ function ilmRetention(policy) {
         ].includes(a)
     );
     if (acts.length)
-      out.notes.push(`Phase ${name} : action${acts.length > 1 ? 's' : ''} ${acts.join(', ')} sans équivalent.`);
+      out.notes.push(fr`Phase ${name} : action${acts.length > 1 ? 's' : ''} ${acts.join(', ')} sans équivalent.`);
     if (ph && ph.actions && ph.actions.downsample)
       out.notes.push(
-        `Phase ${name} : le sous-échantillonnage (downsample) se reproduit par une vue matérialisée d’agrégats (AggregatingMergeTree), avec son propre TTL.`
+        fr`Phase ${name} : le sous-échantillonnage (downsample) se reproduit par une vue matérialisée d’agrégats (AggregatingMergeTree), avec son propre TTL.`
       );
   }
   return out;
@@ -357,8 +358,8 @@ function mappingColumns(mapping, opts) {
         add(path, { type: opts.json ? 'JSON' : 'Map(LowCardinality(String), String)', esType: type, map: true });
         note(
           'info',
-          `${path} : objet ${type === 'flattened' ? 'flattened' : 'sans propriétés déclarées'}`,
-          `Ses sous-champs, inconnus à l’avance, sont rangés dans une colonne ${opts.json ? 'JSON' : 'Map de chaînes'} et se lisent par leur nom complet. Déclarez la colonne dans clickhouse.attributes pour que la traduction y cherche ces champs.`
+          fr`${path} : objet ${type === 'flattened' ? 'flattened' : fr`sans propriétés déclarées`}`,
+          fr`Ses sous-champs, inconnus à l’avance, sont rangés dans une colonne ${opts.json ? 'JSON' : fr`Map de chaînes`} et se lisent par leur nom complet. Déclarez la colonne dans clickhouse.attributes pour que la traduction y cherche ces champs.`
         );
         stats.ok++;
         continue;
@@ -377,13 +378,13 @@ function mappingColumns(mapping, opts) {
             else
               note(
                 'warn',
-                `${path}.${sp} : sous-champ nested ignoré`,
-                `Type ${isObj(p2) ? p2.type || 'object' : '?'} imbriqué dans un champ nested : à décrire à la main.`
+                fr`${path}.${sp} : sous-champ nested ignoré`,
+                fr`Type ${isObj(p2) ? p2.type || 'object' : '?'} imbriqué dans un champ nested : à décrire à la main.`
               );
           }
         })(p.properties, '');
         if (!subs.length) {
-          note('warn', `${path} : champ nested vide`, 'Aucun sous-champ exploitable.');
+          note('warn', fr`${path} : champ nested vide`, fr`Aucun sous-champ exploitable.`);
           continue;
         }
         add(path, {
@@ -393,8 +394,8 @@ function mappingColumns(mapping, opts) {
         });
         note(
           'warn',
-          `${path} : champ nested`,
-          `Les objets deviennent des tableaux parallèles (${subs.map(s => `${path}.${s.name}`).join(', ')}). Une requête nested qui exige que deux conditions portent sur le même objet se réécrit avec arrayExists((a, b) -> …, ${path}.a, ${path}.b).`
+          fr`${path} : champ nested`,
+          fr`Les objets deviennent des tableaux parallèles (${subs.map(s => `${path}.${s.name}`).join(', ')}). Une requête nested qui exige que deux conditions portent sur le même objet se réécrit avec arrayExists((a, b) -> …, ${path}.a, ${path}.b).`
         );
         continue;
       }
@@ -410,8 +411,8 @@ function mappingColumns(mapping, opts) {
         add(path, { type: `Tuple(gte Nullable(${inner}), lte Nullable(${inner}))`, esType: type });
         note(
           'warn',
-          `${path} : champ ${type}`,
-          'Rangé en Tuple(gte, lte). Les requêtes range sur un champ d’intervalle (relation intersects, contains, within) se réécrivent à la main.'
+          fr`${path} : champ ${type}`,
+          fr`Rangé en Tuple(gte, lte). Les requêtes range sur un champ d’intervalle (relation intersects, contains, within) se réécrivent à la main.`
         );
         continue;
       }
@@ -419,8 +420,8 @@ function mappingColumns(mapping, opts) {
         add(path, { type: 'Point', esType: type });
         note(
           'info',
-          `${path} : geo_point`,
-          'Colonne Point, rangée (longitude, latitude) comme le suppose la traduction de geo_distance. Un point écrit en chaîne « lat,lon » ou en geohash est à convertir à l’ingestion.'
+          fr`${path} : geo_point`,
+          fr`Colonne Point, rangée (longitude, latitude) comme le suppose la traduction de geo_distance. Un point écrit en chaîne « lat,lon » ou en geohash est à convertir à l’ingestion.`
         );
         stats.ok++;
         continue;
@@ -429,8 +430,8 @@ function mappingColumns(mapping, opts) {
         add(path, { type: 'String', esType: type });
         note(
           'warn',
-          `${path} : ${type}`,
-          'Rangé en texte (GeoJSON ou WKT). Les requêtes géométriques se réécrivent avec les fonctions de ClickHouse (pointInPolygon, polygonsIntersection…).'
+          fr`${path} : ${type}`,
+          fr`Rangé en texte (GeoJSON ou WKT). Les requêtes géométriques se réécrivent avec les fonctions de ClickHouse (pointInPolygon, polygonsIntersection…).`
         );
         continue;
       }
@@ -438,8 +439,8 @@ function mappingColumns(mapping, opts) {
         add(path, { type: 'Array(Float32)', esType: type, vector: p.dims });
         note(
           'info',
-          `${path} : dense_vector`,
-          `Colonne Array(Float32)${p.dims ? ` de ${p.dims} dimensions` : ''}. La recherche kNN se réécrit avec L2Distance ou cosineDistance, accélérée par un index vector_similarity.`
+          fr`${path} : dense_vector`,
+          fr`Colonne Array(Float32)${p.dims ? fr` de ${p.dims} dimensions` : ''}. La recherche kNN se réécrit avec L2Distance ou cosineDistance, accélérée par un index vector_similarity.`
         );
         stats.ok++;
         continue;
@@ -453,8 +454,8 @@ function mappingColumns(mapping, opts) {
         add(path, { type: 'Tuple(values Array(Float64), counts Array(UInt64))', esType: type });
         note(
           'warn',
-          `${path} : histogram`,
-          'Rangé en Tuple(values, counts) ; les agrégations qui le lisent (percentiles pré-agrégés) se réécrivent à la main.'
+          fr`${path} : histogram`,
+          fr`Rangé en Tuple(values, counts) ; les agrégations qui le lisent (percentiles pré-agrégés) se réécrivent à la main.`
         );
         continue;
       }
@@ -465,18 +466,22 @@ function mappingColumns(mapping, opts) {
         });
         note(
           'warn',
-          `${path} : aggregate_metric_double`,
-          'Rangé en Tuple ; une table AggregatingMergeTree est souvent le meilleur équivalent.'
+          fr`${path} : aggregate_metric_double`,
+          fr`Rangé en Tuple ; une table AggregatingMergeTree est souvent le meilleur équivalent.`
         );
         continue;
       }
       if (['percolator', 'join', 'semantic_text', 'passthrough'].includes(type)) {
-        note('err', `${path} : type ${type} non traduit`, 'Pas d’équivalent automatique dans une colonne ClickHouse.');
+        note(
+          'err',
+          fr`${path} : type ${type} non traduit`,
+          fr`Pas d’équivalent automatique dans une colonne ClickHouse.`
+        );
         continue;
       }
       const st = scalarType(path, p, false);
       if (!st) {
-        note('err', `${path} : type ${type} inconnu`, 'Type de champ non reconnu : colonne à décrire à la main.');
+        note('err', fr`${path} : type ${type} inconnu`, fr`Type de champ non reconnu : colonne à décrire à la main.`);
         continue;
       }
       const col = { type: st.ch, esType: type, kind: st.kind, low: !!st.low };
@@ -510,8 +515,8 @@ function mappingColumns(mapping, opts) {
     if (!c || (c.kind !== 'text' && c.kind !== 'keyword')) {
       note(
         'warn',
-        `copy_to vers ${target}`,
-        `Le champ cible n’est pas un champ texte ou keyword du mapping : ${sources.join(', ')} y sont copiés par Elasticsearch, à reproduire à la main.`
+        fr`copy_to vers ${target}`,
+        fr`Le champ cible n’est pas un champ texte ou keyword du mapping : ${sources.join(', ')} y sont copiés par Elasticsearch, à reproduire à la main.`
       );
       continue;
     }
@@ -524,22 +529,22 @@ function mappingColumns(mapping, opts) {
       .join(', ')})`;
     note(
       'info',
-      `copy_to vers ${target}`,
-      `La colonne ${c.name} est calculée à l’insertion (MATERIALIZED) depuis ${sources.join(', ')}, comme Elasticsearch la remplit à l’indexation.`
+      fr`copy_to vers ${target}`,
+      fr`La colonne ${c.name} est calculée à l’insertion (MATERIALIZED) depuis ${sources.join(', ')}, comme Elasticsearch la remplit à l’indexation.`
     );
   }
   if (isObj(m.dynamic_templates) || (Array.isArray(m.dynamic_templates) && m.dynamic_templates.length)) {
     note(
       'info',
-      'Modèles dynamiques (dynamic_templates)',
-      `Ils typent les champs inconnus à leur arrivée ; ClickHouse n’ajoute pas de colonne en route. Les champs qui ne sont pas des colonnes peuvent être rangés dans une Map ou une colonne JSON${opts.json ? '' : ' (option --json)'} déclarée dans clickhouse.attributes.`
+      fr`Modèles dynamiques (dynamic_templates)`,
+      fr`Ils typent les champs inconnus à leur arrivée ; ClickHouse n’ajoute pas de colonne en route. Les champs qui ne sont pas des colonnes peuvent être rangés dans une Map ou une colonne JSON${opts.json ? '' : ' (option --json)'} déclarée dans clickhouse.attributes.`
     );
   }
   if (m.dynamic === 'strict')
     note(
       'info',
       'dynamic: strict',
-      'Elasticsearch refusait un champ inconnu ; ClickHouse refuse lui aussi une colonne inconnue, sauf input_format_skip_unknown_fields.'
+      fr`Elasticsearch refusait un champ inconnu ; ClickHouse refuse lui aussi une colonne inconnue, sauf input_format_skip_unknown_fields.`
     );
   return { cols, fieldMap, text, notes, stats, types, runtime: m.runtime || {} };
 }
@@ -550,7 +555,9 @@ function runtimeColumns(mc, cfg, table) {
     const sc = isObj(def) ? def.script : null;
     const src = typeof sc === 'string' ? sc : sc && sc.source;
     if (!src) {
-      mc.notes.push(remark('info', `${name} : champ runtime sans script`, 'Il ne fait que relire un champ existant.'));
+      mc.notes.push(
+        remark('info', fr`${name} : champ runtime sans script`, fr`Il ne fait que relire un champ existant.`)
+      );
       continue;
     }
     try {
@@ -589,7 +596,7 @@ function runtimeColumns(mc, cfg, table) {
       });
       mc.stats.ok++;
     } catch (e) {
-      mc.notes.push(remark('err', `${name} : champ runtime non traduit`, `Painless : ${e.message}.`));
+      mc.notes.push(remark('err', fr`${name} : champ runtime non traduit`, fr`Painless : ${e.message}.`));
       mc.stats.ko++;
     }
   }
@@ -649,7 +656,7 @@ function buildTable(cfg, src, opts) {
   mc.notes.forEach(n => notes.push(n));
   Object.keys(stats).forEach(k => (stats[k] += mc.stats[k]));
   const cols = mc.cols;
-  if (!cols.length) return { table, error: 'aucun champ dans le mapping', notes, stats };
+  if (!cols.length) return { table, error: fr`aucun champ dans le mapping`, notes, stats };
   const settings = flatSettings(src.settings);
   // Colonne temporelle : @timestamp, sinon le premier champ date au nom évocateur
   const dates = cols.filter(c => c.kind === 'date' && !c.runtime);
@@ -661,8 +668,8 @@ function buildTable(cfg, src, opts) {
   if (!time)
     note(
       'warn',
-      'Aucune colonne de date',
-      'Le mapping n’a pas de champ date : la table n’est ni partitionnée ni conservée par date, et la traduction n’a pas de colonne temporelle par défaut.'
+      fr`Aucune colonne de date`,
+      fr`Le mapping n’a pas de champ date : la table n’est ni partitionnée ni conservée par date, et la traduction n’a pas de colonne temporelle par défaut.`
     );
   // Types finaux : tableaux, Nullable, LowCardinality, codecs
   for (const c of cols) {
@@ -678,10 +685,10 @@ function buildTable(cfg, src, opts) {
     c.finalType = t;
     if (c === time) c.codec = 'Delta(8), ZSTD(1)';
     else if (c.kind === 'text' || c.field === 'event.original') c.codec = 'ZSTD(1)';
-    c.comment = `Elasticsearch : ${c.field} (${c.esType})`;
+    c.comment = fr`Elasticsearch : ${c.field} (${c.esType})`;
   }
   for (const rc of runtimeColumns(mc, cfg, table)) {
-    rc.comment = `champ runtime Elasticsearch ${rc.field}`;
+    rc.comment = fr`champ runtime Elasticsearch ${rc.field}`;
     cols.push(rc);
   }
   // Clé de tri
@@ -692,8 +699,8 @@ function buildTable(cfg, src, opts) {
     sortCols = indexSort.map(byField).filter(c => c && !c.array && !c.map && !c.nested);
     note(
       'info',
-      'Clé de tri reprise du tri de l’index',
-      `index.sort.field (${indexSort.join(', ')}) devient la clé de tri, sens compris : ClickHouse trie en croissant et lit à rebours pour un tri décroissant.`
+      fr`Clé de tri reprise du tri de l’index`,
+      fr`index.sort.field (${indexSort.join(', ')}) devient la clé de tri, sens compris : ClickHouse trie en croissant et lit à rebours pour un tri décroissant.`
     );
   } else {
     const prefer = [
@@ -724,12 +731,12 @@ function buildTable(cfg, src, opts) {
       daily = ret.deleteSeconds <= 90 * 86400;
       stats.ok++;
     }
-    ret.notes.forEach(n => note('info', `Politique ILM ${src.ilmName || ''}`.trim(), n));
+    ret.notes.forEach(n => note('info', fr`Politique ILM ${src.ilmName || ''}`.trim(), n));
     if (ret.moves.length)
       note(
         'opt',
-        'Phases warm et cold',
-        `Les phases ${ret.moves.map(x => `${x.phase} (${frDuration(x.seconds)})`).join(', ')} peuvent déplacer les parties anciennes vers un stockage moins cher. Déclarez une politique de stockage (storage_policy) avec ces volumes, puis ajoutez au TTL :`,
+        fr`Phases warm et cold`,
+        fr`Les phases ${ret.moves.map(x => `${x.phase} (${frDuration(x.seconds)})`).join(', ')} peuvent déplacer les parties anciennes vers un stockage moins cher. Déclarez une politique de stockage (storage_policy) avec ces volumes, puis ajoutez au TTL :`,
         ret.moves
           .map(x => {
             const iv = intervalOf(x.seconds);
@@ -740,14 +747,14 @@ function buildTable(cfg, src, opts) {
   } else if (src.ilmName && !src.ilm)
     note(
       'warn',
-      `Politique ILM ${src.ilmName} non fournie`,
-      'Ajoutez sa définition (GET _ilm/policy/' + src.ilmName + ') aux fichiers lus pour en tirer le TTL.'
+      fr`Politique ILM ${src.ilmName} non fournie`,
+      fr`Ajoutez sa définition (GET _ilm/policy/` + src.ilmName + fr`) aux fichiers lus pour en tirer le TTL.`
     );
   if (settings['lifecycle.name'] === undefined && !ret && time)
     note(
       'info',
-      'Aucune politique ILM',
-      'Sans durée de conservation connue, la table n’a pas de TTL et la partition est mensuelle. Ajoutez TTL timestamp + INTERVAL n DAY DELETE si les données expirent.'
+      fr`Aucune politique ILM`,
+      fr`Sans durée de conservation connue, la table n’a pas de TTL et la partition est mensuelle. Ajoutez TTL timestamp + INTERVAL n DAY DELETE si les données expirent.`
     );
   // Index de saut
   const indexes = [];
@@ -770,14 +777,14 @@ function buildTable(cfg, src, opts) {
   if (cols.some(c => c.kind === 'text'))
     note(
       'opt',
-      'Index text sur les champs plein texte',
-      'Chaque champ text reçoit un index text construit sur lowerUTF8(colonne), l’expression qu’emploie la traduction de match et query_string : un bloc sans le mot cherché est sauté sans être lu.'
+      fr`Index text sur les champs plein texte`,
+      fr`Chaque champ text reçoit un index text construit sur lowerUTF8(colonne), l’expression qu’emploie la traduction de match et query_string : un bloc sans le mot cherché est sauté sans être lu.`
     );
   if (cols.some(c => c.kind === 'wildcard'))
     note(
       'opt',
-      'Champs wildcard',
-      "Un index text à trigrammes (ngrams(3)) accélère LIKE '%motif%', l’équivalent des requêtes wildcard que ce type de champ servait."
+      fr`Champs wildcard`,
+      fr`Un index text à trigrammes (ngrams(3)) accélère LIKE '%motif%', l’équivalent des requêtes wildcard que ce type de champ servait.`
     );
   const lows = cols
     .filter(c => /LowCardinality/.test(c.finalType) && c.esType !== 'constant_keyword' && !c.map && !c.array)
@@ -785,8 +792,8 @@ function buildTable(cfg, src, opts) {
   if (lows.length)
     note(
       'warn',
-      'LowCardinality supposé',
-      `${lows.join(', ')} : leur nom suggère peu de valeurs distinctes. Au-delà de quelques dizaines de milliers, String convient mieux ; vérifiez avec l’agrégation cardinality ci-dessous.`,
+      fr`LowCardinality supposé`,
+      fr`${lows.join(', ')} : leur nom suggère peu de valeurs distinctes. Au-delà de quelques dizaines de milliers, String convient mieux ; vérifiez avec l’agrégation cardinality ci-dessous.`,
       `GET ${src.patterns[0] || src.name}/_search\n{ "size": 0, "aggs": { ${lows
         .slice(0, 6)
         .map(f => `"${f}": { "cardinality": { "field": "${f}" } }`)
@@ -796,20 +803,20 @@ function buildTable(cfg, src, opts) {
   if (arrays.length)
     note(
       'info',
-      'Champs multivalués',
-      `${arrays.join(', ')} : la convention ECS les déclare multivalués, ils deviennent des colonnes Array. Un autre champ qui reçoit des tableaux doit être déclaré Array(…) à la main : un mapping Elasticsearch ne le dit pas.`
+      fr`Champs multivalués`,
+      fr`${arrays.join(', ')} : la convention ECS les déclare multivalués, ils deviennent des colonnes Array. Un autre champ qui reçoit des tableaux doit être déclaré Array(…) à la main : un mapping Elasticsearch ne le dit pas.`
     );
   else
     note(
       'info',
-      'Champs multivalués',
-      'Un mapping Elasticsearch ne dit pas quels champs reçoivent des tableaux. Ceux qui en reçoivent doivent être déclarés Array(…) à la main, dans la table et dans le profil.'
+      fr`Champs multivalués`,
+      fr`Un mapping Elasticsearch ne dit pas quels champs reçoivent des tableaux. Ceux qui en reçoivent doivent être déclarés Array(…) à la main, dans la table et dans le profil.`
     );
   if (!opts.compact && cols.some(c => /Nullable/.test(c.finalType)))
     note(
       'info',
-      'Colonnes Nullable',
-      'Un champ facultatif reste NULL quand il est absent, comme dans Elasticsearch : exists, must_not et les moyennes gardent leur sens. L’option --compact retire Nullable des chaînes (la chaîne vide vaut alors absence) pour un stockage plus léger.'
+      fr`Colonnes Nullable`,
+      fr`Un champ facultatif reste NULL quand il est absent, comme dans Elasticsearch : exists, must_not et les moyennes gardent leur sens. L’option --compact retire Nullable des chaînes (la chaîne vide vaut alors absence) pour un stockage plus léger.`
     );
   // Moteur, partition, TTL
   const cluster = cfg.clickhouse.cluster ? ` ON CLUSTER ${chIdent(cfg.clickhouse.cluster)}` : '';
@@ -826,8 +833,8 @@ function buildTable(cfg, src, opts) {
     settingsSQL.push('allow_nullable_key = 1');
     note(
       'info',
-      'Clé de tri Nullable',
-      `${sortCols
+      fr`Clé de tri Nullable`,
+      fr`${sortCols
         .filter(c => /Nullable/.test(c.finalType))
         .map(c => c.name)
         .join(
@@ -840,12 +847,12 @@ function buildTable(cfg, src, opts) {
     note(
       'info',
       'index.codec: best_compression',
-      'Les codecs ZSTD des colonnes de texte jouent ce rôle ; ZSTD(3) compresse davantage, au prix du temps d’insertion.'
+      fr`Les codecs ZSTD des colonnes de texte jouent ce rôle ; ZSTD(3) compresse davantage, au prix du temps d’insertion.`
     );
   const lines = cols.map(columnSQL).concat(indexes);
   const sql =
     [
-      `-- ${chComment(`Table tirée ${src.kind === 'index_template' ? 'du modèle d’index' : src.kind === 'legacy' ? 'du modèle d’index hérité' : 'de l’index'} ${src.name || src.patterns.join(', ')}${src.patterns.length && src.patterns.join(', ') !== src.name ? ` (${src.patterns.join(', ')})` : ''}`)}`,
+      `-- ${chComment(fr`Table tirée ${src.kind === 'index_template' ? fr`du modèle d’index` : src.kind === 'legacy' ? fr`du modèle d’index hérité` : fr`de l’index`} ${src.name || src.patterns.join(', ')}${src.patterns.length && src.patterns.join(', ') !== src.name ? ` (${src.patterns.join(', ')})` : ''}`)}`,
       `CREATE TABLE IF NOT EXISTS ${table}${cluster}`,
       '(',
       lines.map((l, i) => `    ${l}${i < lines.length - 1 ? ',' : ''}`).join('\n'),
@@ -988,7 +995,7 @@ function buildOtelTable(cfg, src, opts) {
   ];
   const sql =
     [
-      `-- Table OpenTelemetry (${preset}) pour ${chComment(src.name || src.patterns.join(', '))}`,
+      fr`-- Table OpenTelemetry (${preset}) pour ${chComment(src.name || src.patterns.join(', '))}`,
       `CREATE TABLE IF NOT EXISTS ${table}${cluster}`,
       '(',
       lines.map((l, i) => `    ${l}${i < lines.length - 1 ? ',' : ''}`).join('\n'),
@@ -1004,28 +1011,28 @@ function buildOtelTable(cfg, src, opts) {
   notes.push(
     remark(
       'info',
-      'Schéma de l’exportateur OpenTelemetry',
-      `Colonnes, clé de tri et partition de l’exportateur ClickHouse d’OpenTelemetry (ClickStack). L’index de Body est construit sur lowerUTF8(Body), l’expression qu’emploie la traduction : l’index idx_lower_body de l’exportateur, sur lower(Body), ne la sert pas.`
+      fr`Schéma de l’exportateur OpenTelemetry`,
+      fr`Colonnes, clé de tri et partition de l’exportateur ClickHouse d’OpenTelemetry (ClickStack). L’index de Body est construit sur lowerUTF8(Body), l’expression qu’emploie la traduction : l’index idx_lower_body de l’exportateur, sur lower(Body), ne la sert pas.`
     )
   );
   if (typed.length)
     notes.push(
       remark(
         'info',
-        json ? 'Chemins JSON typés' : 'Types des attributs',
+        json ? fr`Chemins JSON typés` : fr`Types des attributs`,
         json
-          ? `${typed.length} champ${typed.length > 1 ? 's' : ''} numérique${typed.length > 1 ? 's' : ''}, booléen${typed.length > 1 ? 's' : ''} ou date${typed.length > 1 ? 's' : ''} du mapping deviennent des chemins typés de LogAttributes, Nullable pour qu’un champ absent reste absent.`
-          : `Les attributs numériques, booléens et dates du mapping sont déclarés dans attribute_types : la traduction les convertit à la lecture, la Map ne gardant que des chaînes.`
+          ? fr`${typed.length} champ${typed.length > 1 ? 's' : ''} numérique${typed.length > 1 ? 's' : ''}, booléen${typed.length > 1 ? 's' : ''} ou date${typed.length > 1 ? 's' : ''} du mapping deviennent des chemins typés de LogAttributes, Nullable pour qu’un champ absent reste absent.`
+          : fr`Les attributs numériques, booléens et dates du mapping sont déclarés dans attribute_types : la traduction les convertit à la lecture, la Map ne gardant que des chaînes.`
       )
     );
   mc.notes.filter(n => n.level !== 'info').forEach(n => notes.push(n));
-  if (ret) ret.notes.forEach(n => notes.push(remark('info', `Politique ILM ${src.ilmName || ''}`.trim(), n)));
+  if (ret) ret.notes.forEach(n => notes.push(remark('info', fr`Politique ILM ${src.ilmName || ''}`.trim(), n)));
   if (arrays.length)
     notes.push(
       remark(
         'info',
-        'Champs multivalués en colonnes',
-        `${arrays.map(c => c.field).join(', ')} : la convention ECS les déclare multivalués. Une Map de chaînes ne garde pas un tableau : ils deviennent des colonnes Array à côté du schéma OpenTelemetry, déclarées dans le profil.`
+        fr`Champs multivalués en colonnes`,
+        fr`${arrays.map(c => c.field).join(', ')} : la convention ECS les déclare multivalués. Une Map de chaînes ne garde pas un tableau : ils deviennent des colonnes Array à côté du schéma OpenTelemetry, déclarées dans le profil.`
       )
     );
   const profile = { preset };
@@ -1050,13 +1057,13 @@ function buildOtelTable(cfg, src, opts) {
 export function schemaFromElastic(text, cfg, opts) {
   opts = opts || {};
   if (opts.preset && !PRESETS[opts.preset])
-    return { error: `préréglage inconnu : ${opts.preset} (${Object.keys(PRESETS).join(' ou ')})` };
+    return { error: fr`préréglage inconnu : ${opts.preset} (${Object.keys(PRESETS).join(fr` ou `)})` };
   const { docs, errors } = esDocsFrom(text);
   if (!docs.length) return errors && errors.length ? { error: errors[0] } : { empty: true };
   const components = new Map(docs.filter(d => d.kind === 'component').map(d => [d.name, d.body]));
   const policies = new Map(docs.filter(d => d.kind === 'ilm').map(d => [d.name, d.body]));
   const notes = makeNotes();
-  (errors || []).forEach(e => notes.add('err', 'Document illisible', e));
+  (errors || []).forEach(e => notes.add('err', fr`Document illisible`, e));
   // Sources de table : modèles d’index (avec leurs composants), modèles hérités, index
   const sources = [];
   for (const d of docs) {
@@ -1070,8 +1077,8 @@ export function schemaFromElastic(text, cfg, opts) {
           if (!/@(custom|settings|package)$|^ecs@mappings$/.test(name))
             notes.add(
               'warn',
-              `Composant ${name} non fourni`,
-              `Le modèle ${d.name || ''} le compose ; ajoutez-le (GET _component_template/${name}) pour que ses champs deviennent des colonnes.`
+              fr`Composant ${name} non fourni`,
+              fr`Le modèle ${d.name || ''} le compose ; ajoutez-le (GET _component_template/${name}) pour que ses champs deviennent des colonnes.`
             );
           continue;
         }
@@ -1082,7 +1089,7 @@ export function schemaFromElastic(text, cfg, opts) {
           notes.add(
             'info',
             'ecs@mappings',
-            'Ce composant type les champs ECS par des modèles dynamiques : seuls les champs déclarés dans le mapping deviennent des colonnes.'
+            fr`Ce composant type les champs ECS par des modèles dynamiques : seuls les champs déclarés dans le mapping deviennent des colonnes.`
           );
       }
       const own = b.template || {};
@@ -1116,9 +1123,9 @@ export function schemaFromElastic(text, cfg, opts) {
   if (!sources.length) {
     if (policies.size)
       return {
-        error: 'Une politique ILM seule ne décrit pas de table : ajoutez le modèle d’index ou le mapping qui l’emploie.'
+        error: fr`Une politique ILM seule ne décrit pas de table : ajoutez le modèle d’index ou le mapping qui l’emploie.`
       };
-    return { error: 'Aucun mapping ni modèle d’index dans les documents fournis.' };
+    return { error: fr`Aucun mapping ni modèle d’index dans les documents fournis.` };
   }
   const tables = [];
   for (const src of sources) {
@@ -1130,8 +1137,8 @@ export function schemaFromElastic(text, cfg, opts) {
     if (src.ilm && !lifecycle)
       notes.add(
         'info',
-        'Politique ILM associée d’office',
-        `Le modèle ne nomme pas de politique (index.lifecycle.name) : la seule politique fournie, ${src.ilmName || 'sans nom'}, lui est appliquée.`
+        fr`Politique ILM associée d’office`,
+        fr`Le modèle ne nomme pas de politique (index.lifecycle.name) : la seule politique fournie, ${src.ilmName || fr`sans nom`}, lui est appliquée.`
       );
     const t = opts.preset ? buildOtelTable(cfg, src, opts) : buildTable(cfg, src, opts);
     tables.push(t);
@@ -1147,15 +1154,15 @@ export function schemaFromElastic(text, cfg, opts) {
     profiles.clickhouse.tables[t.table] = t.profile;
   }
   if (!Object.keys(profiles.clickhouse.index_mapping).length) delete profiles.clickhouse.index_mapping;
-  const yaml = `# Profils de table générés par Passerelle : à reporter dans passerelle.yaml (section clickhouse)\n${toYAML(profiles)}\n`;
+  const yaml = fr`# Profils de table générés par Passerelle : à reporter dans passerelle.yaml (section clickhouse)\n${toYAML(profiles)}\n`;
   const allNotes = notes.list.concat(...tables.map(t => t.notes));
   const order = { err: 0, warn: 1, opt: 2, info: 3 };
   allNotes.sort((a, b) => order[a.level] - order[b.level]);
   // AI help : un type de mapping sans équivalent direct devient un trou ch.type (type et codec de colonne)
   const holes = aihHolesFromNotes('schema', allNotes, {
     slot: 'ch.type',
-    kind: n => (/type (\S+) (non traduit|inconnu)/.exec(n.title) || [null, n.title])[1],
-    assist: n => (/type \S+ (non traduit|inconnu)/.test(n.title) ? 'model' : 'none')
+    kind: n => (/type (\S+) (non traduit|inconnu)/.exec(french(n.title)) || [null, french(n.title)])[1],
+    assist: n => (/type \S+ (non traduit|inconnu)/.test(french(n.title)) ? 'model' : 'none')
   });
   return { tables, sql: ok.map(t => t.sql).join('\n\n') + '\n', yaml, profiles, notes: allNotes, stats, holes };
 }
@@ -1195,7 +1202,7 @@ export function profilesFromSystem(rows, tableRows, indexRows, wanted, cfg) {
       : [cfg.clickhouse.database || 'default', String(t)];
     const cols = rows.filter(r => r.database === db && r.table === tb);
     if (!cols.length) {
-      notes.push(`${db}.${tb} : table introuvable, ou sans droit de lecture sur system.columns`);
+      notes.push(fr`${db}.${tb} : table introuvable, ou sans droit de lecture sur system.columns`);
       continue;
     }
     const profile = {};
@@ -1239,15 +1246,15 @@ export function profilesFromSystem(rows, tableRows, indexRows, wanted, cfg) {
       const maps = cols.filter(c => /^(Map\(|JSON)/.test(c.type)).map(c => c.name);
       if (maps.length)
         notes.push(
-          `${db}.${tb} : colonne${maps.length > 1 ? 's' : ''} ${maps.join(', ')} de type Map ou JSON : déclarez dans clickhouse.attributes les champs qu’elle${maps.length > 1 ? 's' : ''} range${maps.length > 1 ? 'nt' : ''}.`
+          fr`${db}.${tb} : colonne${maps.length > 1 ? 's' : ''} ${maps.join(', ')} de type Map ou JSON : déclarez dans clickhouse.attributes les champs qu’elle${maps.length > 1 ? 's' : ''} range${maps.length > 1 ? 'nt' : ''}.`
         );
     }
-    if (!time && !isOtel) notes.push(`${db}.${tb} : aucune colonne de date, time_field reste à définir`);
+    if (!time && !isOtel) notes.push(fr`${db}.${tb} : aucune colonne de date, time_field reste à définir`);
     out[`${db}.${tb}`] = profile;
   }
   return {
     profiles: out,
     notes,
-    yaml: `# Profils lus dans ClickHouse (system.columns) : à reporter dans passerelle.yaml (section clickhouse)\n${toYAML({ clickhouse: { tables: out } })}\n`
+    yaml: fr`# Profils lus dans ClickHouse (system.columns) : à reporter dans passerelle.yaml (section clickhouse)\n${toYAML({ clickhouse: { tables: out } })}\n`
   };
 }

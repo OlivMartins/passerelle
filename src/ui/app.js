@@ -57,7 +57,9 @@ import {
 } from '../engine/index.js';
 // Les exemples (examples/) sont lus à la construction, par scripts/bundle.mjs
 import { inventoryAsync, inventoryStop, inventoryWorker, isLarge } from './inventaire.js';
-import EXAMPLES from 'passerelle:examples';
+import { examplesOf, sameExample } from './exemples.js';
+import { fr, isLang, lang, lazy, locale, pickLang, readBack, setLang, tr } from '../i18n/index.js';
+import '../i18n/en/ui.js';
 
 // Ce script sert aussi de travailleur pour les gros exports : sans document, il s’arrête ici
 if (typeof document === 'undefined') inventoryWorker();
@@ -66,7 +68,7 @@ const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const verdictLabel = v =>
-  v === 'pending' ? 'Calcul en cours' : VERDICTS[v].charAt(0).toUpperCase() + VERDICTS[v].slice(1);
+  v === 'pending' ? fr`Calcul en cours` : VERDICTS[v].charAt(0).toUpperCase() + VERDICTS[v].slice(1);
 /*
  * AI help : les trous d’une traduction (moteur, aihelp/holes.js). La ligne d’un trou est soulignée dans le code produit,
  * avec la raison du traducteur au survol ; le bandeau du verdict compte les trous.
@@ -99,7 +101,7 @@ const aihBtn = (holes, where, unrec) => {
   const done = (holes || []).filter(h => h.accepted).length;
   if (!n && !unrec) return '';
   const all = n && done === n;
-  return `<button class="aih-btn${all ? ' done' : ''}" type="button" data-aih="${where}"><b>✦</b> ${unrec ? 'AI help : expliquer / corriger l’entrée' : all ? 'AI help · acceptée' : `AI help <span class="n">${n - done}</span>`}<i class="dot ${AIH.health || (SERVER_CFG ? 'pending' : 'grey')}"></i></button>`;
+  return `<button class="aih-btn${all ? ' done' : ''}" type="button" data-aih="${where}"><b>✦</b> ${unrec ? fr`AI help : expliquer / corriger l’entrée` : all ? fr`AI help · acceptée` : `AI help <span class="n">${n - done}</span>`}<i class="dot ${AIH.health || (SERVER_CFG ? 'pending' : 'grey')}"></i></button>`;
 };
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-aih],[data-act="aih-test"]');
@@ -121,7 +123,7 @@ document.addEventListener('click', async e => {
     }
     AIH.mod.open(b);
   } catch (err) {
-    b.title = `AI help indisponible : ${err.message}`;
+    b.title = fr`AI help indisponible : ${err.message}`;
   }
 });
 const ICON_COPY =
@@ -143,6 +145,53 @@ const store = {
     }
   }
 };
+
+/* ---------- Langue ---------- */
+// ?lang= dans l’adresse (gardé), sinon le choix gardé, sinon la langue du navigateur ; l’anglais pour toute autre langue
+function pageLang() {
+  const asked = /[?&]lang=(\w+)/.exec(location.search);
+  if (asked && isLang(asked[1])) store.set('lang', asked[1]);
+  const saved = store.get('lang', null);
+  if (isLang(saved)) return saved;
+  return pickLang((navigator.languages || [navigator.language]).join(',')) || 'en';
+}
+// Ce qui ne se redessine pas tout seul : appelé tout de suite, puis à chaque changement de langue
+const LABELS = [];
+function onLang(paint) {
+  LABELS.push(paint);
+  paint();
+}
+function relabel() {
+  document.documentElement.lang = lang();
+  for (const paint of LABELS) paint();
+}
+// Les textes écrits dans index.html : relevés une fois, en français, avant tout rendu
+function staticTexts() {
+  const found = [];
+  const add = (text, write) => {
+    const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
+    if (/\p{L}{2}/u.test(m[2])) found.push(() => write(m[1] + tr(m[2]) + m[3]));
+  };
+  add(document.title, t => {
+    document.title = t;
+  });
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (n.nodeType === Node.TEXT_NODE) {
+      if (!n.parentElement.closest('script, style, svg'))
+        add(n.data, t => {
+          n.data = t;
+        });
+      continue;
+    }
+    for (const a of ['title', 'aria-label', 'placeholder'])
+      if (n.hasAttribute(a)) add(n.getAttribute(a), t => n.setAttribute(a, t));
+  }
+  onLang(() => found.forEach(write => write()));
+}
+setLang(pageLang());
+document.documentElement.lang = lang();
+staticTexts();
 
 /* ---------- Coloration syntaxique ---------- */
 const LANGS = {
@@ -284,15 +333,19 @@ function hl(text, lang) {
 /* ---------- Éditeur ---------- */
 // Un fichier ouvert : deux boutons voisins, le choisir et le fermer (un bouton dans un bouton n’a pas de touche)
 const fileChip = (f, i, active) =>
-  `<span class="file-chip${i === active ? ' on' : ''}"><button type="button" data-file="${i}" aria-pressed="${i === active}"><i class="${f.status || 'ok'}"></i>${esc(f.name)}</button><button class="x" type="button" data-close="${i}" aria-label="Fermer ${esc(f.name)}">×</button></span>`;
-function makeEditor(host, lang, label, placeholder, onInput) {
+  `<span class="file-chip${i === active ? ' on' : ''}"><button type="button" data-file="${i}" aria-pressed="${i === active}"><i class="${f.status || 'ok'}"></i>${esc(f.name)}</button><button class="x" type="button" data-close="${i}" aria-label="${fr`Fermer ${esc(f.name)}`}">×</button></span>`;
+// texts() : { label, placeholder }, relus quand la langue change
+function makeEditor(host, lang, texts, onInput) {
   host.innerHTML =
     '<pre aria-hidden="true"><code></code></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>';
   const pre = host.querySelector('pre');
   const code = pre.firstChild;
   const ta = host.querySelector('textarea');
-  ta.setAttribute('aria-label', label);
-  ta.placeholder = placeholder;
+  let why = '';
+  onLang(() => {
+    ta.setAttribute('aria-label', texts().label);
+    ta.placeholder = why || texts().placeholder;
+  });
   let tabTraps = true;
   const sync = () => {
     pre.scrollTop = ta.scrollTop;
@@ -338,9 +391,10 @@ function makeEditor(host, lang, label, placeholder, onInput) {
       ta.focus();
     },
     // Champ en lecture seule, avec la raison ; '' le rend modifiable
-    lock(why) {
+    lock(reason) {
+      why = reason || '';
       ta.readOnly = !!why;
-      ta.placeholder = why || placeholder;
+      ta.placeholder = why || texts().placeholder;
     }
   };
 }
@@ -358,10 +412,12 @@ const SERVER_CFG = (() => {
 let BASE_CFG = SERVER_CFG ? mergeConfig(DEFAULT_CONFIG, SERVER_CFG) : DEFAULT_CONFIG;
 let cfg = mergeConfig(BASE_CFG, store.get(SERVER_CFG ? 'config-srv' : 'config', {}));
 const CFG_KEY = SERVER_CFG ? 'config-srv' : 'config';
+const exampleFile = e => ({ name: e.file, text: e.text, example: true });
+const firstExample = kind => exampleFile(examplesOf(kind)[0]);
 const S = {
   view: store.get('view', 'dsl'),
   dsl: {
-    files: [{ name: EXAMPLES.dsl[0].file, text: EXAMPLES.dsl[0].text, example: true }],
+    files: [firstExample('dsl')],
     active: 0,
     index: 'logs-*',
     tab: 'sql',
@@ -370,7 +426,7 @@ const S = {
     lang: 'json'
   },
   ls: {
-    files: [{ name: EXAMPLES.ls[0].file, text: EXAMPLES.ls[0].text, example: true }],
+    files: [firstExample('ls')],
     active: 0,
     tab: 'config',
     res: null,
@@ -378,7 +434,7 @@ const S = {
     lang: 'logstash'
   },
   ingest: {
-    files: EXAMPLES.ingest.map(e => ({ name: e.file, text: e.text, example: true })),
+    files: examplesOf('ingest').map(exampleFile),
     active: 0,
     tab: 'config',
     res: null,
@@ -387,7 +443,7 @@ const S = {
   },
   // Log vers Vector : un échantillon de journal par onglet, ses options (convention, fuseau, format imposé)
   logs: {
-    files: [{ name: EXAMPLES.logs[0].file, text: EXAMPLES.logs[0].text, example: true }],
+    files: [firstExample('logs')],
     active: 0,
     tab: 'vrl',
     res: null,
@@ -406,53 +462,50 @@ if (!INGEST_TOOLS.some(([k]) => k === S.ingestTool)) S.ingestTool = 'ingest';
 // La racine d’un banc : Requêtes et Log vers Vector ont leur vue, les deux bancs d’Ingestion se partagent la leur
 const benchRoot = kind => $(kind === 'dsl' || kind === 'logs' ? `#view-${kind}` : `#bench-${kind}`);
 // Libellés propres à chaque banc de traduction
-const BENCH = {
+const BENCH = lazy(() => ({
   dsl: {
     file: 'requete.json',
-    label: 'Requête DSL Elasticsearch',
-    placeholder:
-      'Collez ici une requête DSL, par exemple { "query": { "match_all": {} } }, ou une requête de la console Kibana (GET index/_search).',
-    empty: 'Aucune requête à traduire',
-    emptyHint: 'Collez une requête DSL à gauche ou déposez des fichiers .json.',
-    error: 'Vérifiez les virgules et accolades du JSON, ou la ligne « GET index/_search » en tête.',
+    label: fr`Requête DSL Elasticsearch`,
+    placeholder: fr`Collez ici une requête DSL, par exemple { "query": { "match_all": {} } }, ou une requête de la console Kibana (GET index/_search).`,
+    empty: fr`Aucune requête à traduire`,
+    emptyHint: fr`Collez une requête DSL à gauche ou déposez des fichiers .json.`,
+    error: fr`Vérifiez les virgules et accolades du JSON, ou la ligne « GET index/_search » en tête.`,
     zip: 'passerelle-sql.zip',
     copy: 'SQL'
   },
   ls: {
     file: 'pipeline.conf',
-    label: 'Pipeline Logstash',
-    placeholder: 'Collez ici un pipeline Logstash : input { kafka { … } } filter { … } output { kafka { … } }',
-    empty: 'Aucun pipeline à traduire',
-    emptyHint: 'Collez un pipeline Logstash à gauche ou déposez des fichiers .conf.',
-    error: 'Vérifiez l’équilibre des accolades et la syntaxe des blocs input, filter et output.',
+    label: fr`Pipeline Logstash`,
+    placeholder: fr`Collez ici un pipeline Logstash : input { kafka { … } } filter { … } output { kafka { … } }`,
+    empty: fr`Aucun pipeline à traduire`,
+    emptyHint: fr`Collez un pipeline Logstash à gauche ou déposez des fichiers .conf.`,
+    error: fr`Vérifiez l’équilibre des accolades et la syntaxe des blocs input, filter et output.`,
     zip: 'passerelle-vector.zip',
     copy: 'Configuration'
   },
   ingest: {
     file: 'pipeline.yml',
-    label: 'Pipeline d’ingestion Elasticsearch',
-    placeholder:
-      'Collez ici un pipeline d’ingestion : processors: [ { set: { field: …, value: … } } ], en YAML ou en JSON, ou la requête PUT _ingest/pipeline de la console Kibana.',
-    empty: 'Aucun pipeline d’ingestion à traduire',
-    emptyHint: 'Collez un pipeline d’ingestion à gauche ou déposez des fichiers .yml ou .json.',
-    error: 'Vérifiez l’indentation du YAML (ou les accolades du JSON) et la liste processors.',
+    label: fr`Pipeline d’ingestion Elasticsearch`,
+    placeholder: fr`Collez ici un pipeline d’ingestion : processors: [ { set: { field: …, value: … } } ], en YAML ou en JSON, ou la requête PUT _ingest/pipeline de la console Kibana.`,
+    empty: fr`Aucun pipeline d’ingestion à traduire`,
+    emptyHint: fr`Collez un pipeline d’ingestion à gauche ou déposez des fichiers .yml ou .json.`,
+    error: fr`Vérifiez l’indentation du YAML (ou les accolades du JSON) et la liste processors.`,
     zip: 'passerelle-ingest.zip',
     copy: 'Configuration'
   },
   logs: {
     file: 'journal.log',
-    label: 'Échantillon de journal',
-    placeholder:
-      'Collez ici quelques lignes d’un journal : accès nginx ou Apache, Java, Python, Go, Kafka, ClickHouse, Nomad, Vault, syslog, journald, JSON ou logfmt. Plus les lignes sont variées, plus le pipeline est juste.',
-    empty: 'Aucune ligne à analyser',
-    emptyHint: 'Collez des lignes de journal à gauche ou déposez des fichiers .log.',
-    error: 'Vérifiez les options : convention, fuseau (nom IANA, par exemple Europe/Paris) et format imposé.',
+    label: fr`Échantillon de journal`,
+    placeholder: fr`Collez ici quelques lignes d’un journal : accès nginx ou Apache, Java, Python, Go, Kafka, ClickHouse, Nomad, Vault, syslog, journald, JSON ou logfmt. Plus les lignes sont variées, plus le pipeline est juste.`,
+    empty: fr`Aucune ligne à analyser`,
+    emptyHint: fr`Collez des lignes de journal à gauche ou déposez des fichiers .log.`,
+    error: fr`Vérifiez les options : convention, fuseau (nom IANA, par exemple Europe/Paris) et format imposé.`,
     zip: 'passerelle-log-vector.zip',
     copy: 'VRL',
-    score: 'des événements reconnus',
-    ok: ['reconnu', 'reconnus']
+    score: fr`des événements reconnus`,
+    ok: [fr`reconnu`, fr`reconnus`]
   }
-};
+}));
 let downloads = null;
 
 function toast(msg, ms = 2600) {
@@ -483,20 +536,20 @@ async function copyText(text, what) {
   }
   toast(
     ok
-      ? `${what} copié${/configuration|requête/i.test(what) ? 'e' : ''} dans le presse-papiers`
-      : 'La copie a été bloquée par le navigateur : sélectionnez le texte à la main.'
+      ? fr`${what} copié${/configuration|requête/i.test(what) ? 'e' : ''} dans le presse-papiers`
+      : fr`La copie a été bloquée par le navigateur : sélectionnez le texte à la main.`
   );
 }
 async function saveFile(filename, data) {
   if (!downloads) {
-    toast('Téléchargement indisponible dans cette vue : utilisez la copie.');
+    toast(fr`Téléchargement indisponible dans cette vue : utilisez la copie.`);
     return;
   }
   try {
     await downloads.save({ filename, data });
-    toast(`${filename} prêt`);
+    toast(fr`${filename} prêt`);
   } catch {
-    toast('Le téléchargement n’a pas abouti. Utilisez la copie.');
+    toast(fr`Le téléchargement n’a pas abouti. Utilisez la copie.`);
   }
 }
 
@@ -527,7 +580,7 @@ function translate(kind, file) {
     if (kind === 'logs') return logToVRL(file.text, cfg, Object.assign({ name: file.name }, S.logs.opts));
     return kind === 'dsl' ? translateDSL(file.text, cfg, { index: S.dsl.index }) : translateLogstash(file.text, cfg);
   } catch (e) {
-    return { error: `Erreur interne du traducteur : ${e.message}` };
+    return { error: fr`Erreur interne du traducteur : ${e.message}` };
   }
 }
 function run(kind, pulse) {
@@ -556,34 +609,34 @@ function pulseSeam(kind) {
 }
 
 /* ---------- Rendu des vues de traduction ---------- */
-const TABS = {
+const TABS = lazy(() => ({
   dsl: [
     ['sql', 'SQL'],
-    ['notes', 'Remarques'],
-    ['anatomy', 'Lecture'],
-    ['validate', 'Valider']
+    ['notes', fr`Remarques`],
+    ['anatomy', fr`Lecture`],
+    ['validate', fr`Valider`]
   ],
   ls: [
     ['config', 'Configuration'],
-    ['flow', 'Topologie'],
-    ['notes', 'Remarques'],
-    ['validate', 'Valider']
+    ['flow', fr`Topologie`],
+    ['notes', fr`Remarques`],
+    ['validate', fr`Valider`]
   ],
   ingest: [
     ['config', 'Configuration'],
-    ['flow', 'Topologie'],
-    ['notes', 'Remarques'],
-    ['validate', 'Valider']
+    ['flow', fr`Topologie`],
+    ['notes', fr`Remarques`],
+    ['validate', fr`Valider`]
   ],
   logs: [
     ['vrl', 'VRL'],
-    ['fields', 'Champs'],
-    ['preview', 'Aperçu'],
+    ['fields', fr`Champs`],
+    ['preview', fr`Aperçu`],
     ['config', 'Configuration'],
-    ['notes', 'Remarques'],
-    ['validate', 'Valider']
+    ['notes', fr`Remarques`],
+    ['validate', fr`Valider`]
   ]
-};
+}));
 function render(kind) {
   const view = benchRoot(kind);
   const st = S[kind];
@@ -598,8 +651,8 @@ function render(kind) {
     $('[data-role="table"]', view).textContent = table;
     const known = knownColumns(table);
     $('[data-role="schema"]', view).innerHTML = known.all
-      ? `<span>${known.all} colonne${known.all > 1 ? 's' : ''} connue${known.all > 1 ? 's' : ''}</span>${known.own ? '<button class="icon-btn" type="button" data-act="map-drop" title="Oublier ce mapping" aria-label="Oublier ce mapping">×</button>' : ''}`
-      : '<button class="btn quiet small" type="button" data-act="map-open">Ajouter le mapping</button>';
+      ? `<span>${fr`${known.all} colonne${known.all > 1 ? 's' : ''} connue${known.all > 1 ? 's' : ''}`}</span>${known.own ? `<button class="icon-btn" type="button" data-act="map-drop" title="${fr`Oublier ce mapping`}" aria-label="${fr`Oublier ce mapping`}">×</button>` : ''}`
+      : `<button class="btn quiet small" type="button" data-act="map-open">${fr`Ajouter le mapping`}</button>`;
   }
   // verdict
   const v = $('[data-role="verdict"]', view);
@@ -613,11 +666,11 @@ function render(kind) {
     const { ok, approx, ko } = r.stats;
     const verdict = verdictOf(r);
     // Le verdict, puis sa raison. Le compte des éléments vient en petit : « 97 % » à côté de « À vérifier » ne disait rien
-    const okWord = BENCH[kind].ok || ['élément traduit', 'éléments traduits'];
+    const okWord = BENCH[kind].ok || [fr`élément traduit`, fr`éléments traduits`];
     const count = (n, words, cls) => (n ? `<span><i class="c-${cls}"></i>${n} ${words[n > 1 ? 1 : 0]}</span>` : '');
-    const byAI = r.aihAccepted ? `, dont ${r.aihAccepted} par AI help` : '';
+    const byAI = r.aihAccepted ? fr`, dont ${r.aihAccepted} par AI help` : '';
     v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${verdict}"><i></i>${verdictLabel(verdict)}</span>
-      <span class="counts">${BENCH[kind].score ? `<span>${coverage(r.stats).percent} % ${BENCH[kind].score}</span>` : ''}${count(ok, okWord, 'ok')}${count(approx, [`à vérifier${byAI}`, `à vérifier${byAI}`], 'approx')}${count(ko, ['à reprendre', 'à reprendre'], 'ko')}</span>${aihBtn(r.holes, kind)}</div>
+      <span class="counts">${BENCH[kind].score ? `<span>${fr`${coverage(r.stats).percent} % ${BENCH[kind].score}`}</span>` : ''}${count(ok, okWord, 'ok')}${count(approx, [fr`à vérifier${byAI}`, fr`à vérifier${byAI}`], 'approx')}${count(ko, [fr`à reprendre`, fr`à reprendre`], 'ko')}</span>${aihBtn(r.holes, kind)}</div>
       ${whyHTML(verdict, r.notes, kind)}${kind === 'dsl' ? mappingHTML() : ''}
       <p class="sentence">${esc(r.sentence || '')}</p>`;
   }
@@ -642,7 +695,7 @@ function render(kind) {
     return;
   }
   if (r.error) {
-    out.innerHTML = `<div class="empty"><strong>La saisie n’est pas encore analysable</strong><span>${esc(BENCH[kind].error)}</span></div>`;
+    out.innerHTML = `<div class="empty">${fr`<strong>La saisie n’est pas encore analysable</strong>`}<span>${esc(BENCH[kind].error)}</span></div>`;
     return;
   }
   const tab = st.tab;
@@ -650,14 +703,14 @@ function render(kind) {
     out.innerHTML = r.statements
       .map(
         (s, i) =>
-          `<div class="stmt"><div class="stmt-head"><span>${esc(s.title)}</span><button class="icon-btn" type="button" data-copy-stmt="${i}" title="Copier cette requête" aria-label="Copier cette requête">${ICON_COPY}</button></div><pre class="code">${holeLines(hl(s.sql + ';', 'sql'), r.holes)}</pre></div>`
+          `<div class="stmt"><div class="stmt-head"><span>${esc(s.title)}</span><button class="icon-btn" type="button" data-copy-stmt="${i}" title="${fr`Copier cette requête`}" aria-label="${fr`Copier cette requête`}">${ICON_COPY}</button></div><pre class="code">${holeLines(hl(s.sql + ';', 'sql'), r.holes)}</pre></div>`
       )
       .join('');
   else if (tab === 'config')
     out.innerHTML = `<div class="stmt"><div class="stmt-head"><span>vector.${cfg.vector.format}</span><div class="seg" role="group" aria-label="Format">${['yaml', 'toml'].map(f => `<button type="button" data-format="${f}" aria-pressed="${cfg.vector.format === f}">${f.toUpperCase()}</button>`).join('')}</div></div><pre class="code">${holeLines(hl(r[cfg.vector.format], cfg.vector.format), r.holes)}</pre></div>`;
   else if (tab === 'notes') out.innerHTML = notesHTML(r.notes);
   else if (tab === 'vrl')
-    out.innerHTML = `<div class="stmt"><div class="stmt-head"><span>${esc(r.transform)}.vrl</span><button class="icon-btn" type="button" data-copy-raw="${esc(r.vrl)}" title="Copier le VRL" aria-label="Copier le VRL">${ICON_COPY}</button></div><pre class="code">${hl(r.vrl, 'vrl')}</pre></div>`;
+    out.innerHTML = `<div class="stmt"><div class="stmt-head"><span>${esc(r.transform)}.vrl</span><button class="icon-btn" type="button" data-copy-raw="${esc(r.vrl)}" title="${fr`Copier le VRL`}" aria-label="${fr`Copier le VRL`}">${ICON_COPY}</button></div><pre class="code">${hl(r.vrl, 'vrl')}</pre></div>`;
   else if (tab === 'fields') out.innerHTML = logFieldsHTML(r);
   else if (tab === 'preview') out.innerHTML = logPreviewHTML(r);
   else if (tab === 'anatomy') out.innerHTML = anatomyHTML(r);
@@ -679,14 +732,14 @@ const firstSentence = s =>
   (/^[\s\S]*?[.:!?](?=\s|$)/.exec(String(s || '')) || [String(s || '')])[0].replace(/ ?:$/, '.');
 function whyHTML(verdict, notes, kind) {
   const list = actionsOf(notes);
-  if (verdict === 'ready') return '<p class="why-ok">Traduction directe, sans approximation.</p>';
+  if (verdict === 'ready') return `<p class="why-ok">${fr`Traduction directe, sans approximation.`}</p>`;
   if (!list.length) return '';
   const item = n => {
     const why = n.where && n.where.length ? n.where.slice(0, 2).join(', ') : firstSentence(n.detail);
-    return `<li class="${n.level}"><button type="button" data-tab="notes" title="Lire la remarque">${esc(n.title)}</button>${n.id === 'SCHEMA_MISSING' && kind === 'dsl' ? '<button class="btn small" type="button" data-act="map-open">Ajouter le mapping</button>' : why ? `<small>${esc(why)}</small>` : ''}</li>`;
+    return `<li class="${n.level}"><button type="button" data-tab="notes" title="${fr`Lire la remarque`}">${esc(n.title)}</button>${n.id === 'SCHEMA_MISSING' && kind === 'dsl' ? `<button class="btn small" type="button" data-act="map-open">${fr`Ajouter le mapping`}</button>` : why ? `<small>${esc(why)}</small>` : ''}</li>`;
   };
   const left = list.length - WHY_SHOWN;
-  return `<ul class="why">${list.slice(0, WHY_SHOWN).map(item).join('')}${left > 0 ? `<li><button type="button" data-tab="notes">${left} autre${left > 1 ? 's' : ''}</button></li>` : ''}</ul>`;
+  return `<ul class="why">${list.slice(0, WHY_SHOWN).map(item).join('')}${left > 0 ? `<li><button type="button" data-tab="notes">${fr`${left} autre${left > 1 ? 's' : ''}`}</button></li>` : ''}</ul>`;
 }
 
 /* ---------- Le mapping de l’index, ajouté depuis Requêtes ---------- */
@@ -700,10 +753,10 @@ function mappingHTML() {
   const m = S.dsl.mapping;
   if (!m) return '';
   const cmd = `GET ${S.dsl.index || 'logs-*'}/_mapping`;
-  return `<form class="map-add" data-role="map-add"><p>Dans Kibana, Dev Tools, lancez <code>${esc(cmd)}</code> <button class="icon-btn" type="button" data-copy-raw="${esc(cmd)}" title="Copier" aria-label="Copier la commande">${ICON_COPY}</button> et collez la réponse ici. Elle reste dans votre navigateur.</p>
-    <textarea rows="3" spellcheck="false" aria-label="Mapping de l’index" placeholder='{ "logs-000001": { "mappings": { "properties": { … } } } }'>${esc(m.text.length > 20000 ? '' : m.text)}</textarea>
+  return `<form class="map-add" data-role="map-add"><p>${fr`Dans Kibana, Dev Tools, lancez <code>${esc(cmd)}</code>`} <button class="icon-btn" type="button" data-copy-raw="${esc(cmd)}" title="${fr`Copier`}" aria-label="${fr`Copier la commande`}">${ICON_COPY}</button> ${fr`et collez la réponse ici. Elle reste dans votre navigateur.`}</p>
+    <textarea rows="3" spellcheck="false" aria-label="${fr`Mapping de l’index`}" placeholder='{ "logs-000001": { "mappings": { "properties": { … } } } }'>${esc(m.text.length > 20000 ? '' : m.text)}</textarea>
     ${m.error ? `<p class="bad" role="alert">${esc(m.error)}</p>` : ''}
-    <div><button class="btn primary" type="submit">Appliquer</button><button class="btn" type="button" data-act="map-file">Ouvrir un fichier</button><button class="btn quiet" type="button" data-act="map-close">Annuler</button></div></form>`;
+    <div><button class="btn primary" type="submit">${fr`Appliquer`}</button><button class="btn" type="button" data-act="map-file">${fr`Ouvrir un fichier`}</button><button class="btn quiet" type="button" data-act="map-close">${fr`Annuler`}</button></div></form>`;
 }
 function openMapping() {
   S.dsl.mapping = { text: '', error: '' };
@@ -720,8 +773,8 @@ function applyMapping(text) {
     st.mapping = {
       text,
       error: r.error
-        ? `Mapping illisible : ${r.error}`
-        : 'Aucun champ trouvé. La réponse attendue contient "mappings" et "properties".'
+        ? fr`Mapping illisible : ${r.error}`
+        : fr`Aucun champ trouvé. La réponse attendue contient "mappings" et "properties".`
     };
     render('dsl');
     return;
@@ -732,7 +785,7 @@ function applyMapping(text) {
   store.set(CFG_KEY, next);
   useConfig(next);
   const n = Object.keys(made.columns).length;
-  toast(`${table} : ${n} colonne${n > 1 ? 's' : ''} connue${n > 1 ? 's' : ''}`);
+  toast(fr`${table} : ${n} colonne${n > 1 ? 's' : ''} connue${n > 1 ? 's' : ''}`);
 }
 function dropMapping() {
   const table = (S.dsl.res && S.dsl.res.table) || cfg.clickhouse.default_table;
@@ -776,43 +829,48 @@ function setupMapping() {
   });
 }
 function emptyState(kind) {
-  const ex = EXAMPLES[kind];
+  const ex = examplesOf(kind);
   return `<div class="empty"><strong>${BENCH[kind].empty}</strong>
     <span>${BENCH[kind].emptyHint}</span>
     <div class="row">${ex.map((e, i) => `<button class="btn" type="button" data-load-example="${i}">${esc(e.title)}</button>`).join('')}</div></div>`;
 }
-const LEVEL = { err: 'À reprendre', warn: 'À vérifier', opt: 'Optimisation', info: 'Information' };
+const LEVEL = lazy(() => ({
+  err: fr`À reprendre`,
+  warn: fr`À vérifier`,
+  opt: fr`Optimisation`,
+  info: fr`Information`
+}));
 const noteItem = n =>
-  `<li class="note ${n.level}"><span class="note-kind">${LEVEL[n.level]}</span><h2>${esc(n.title)}</h2>${n.detail ? `<p>${esc(n.detail)}</p>` : ''}${n.where && n.where.length ? `<p class="kb-where">${n.where.length > 1 || /›/.test(n.where[0]) || !/\d/.test(n.where[0]) ? 'Concerne : ' : ''}${esc(n.where.join(' ; '))}</p>` : ''}${n.code ? `<pre class="code boxed">${hl(n.code, /^(ALTER|--|PARTITION)/.test(n.code) ? 'sql' : 'vrl')}</pre>` : ''}</li>`;
+  `<li class="note ${n.level}"><span class="note-kind">${LEVEL[n.level]}</span><h2>${esc(n.title)}</h2>${n.detail ? `<p>${esc(n.detail)}</p>` : ''}${n.where && n.where.length ? `<p class="kb-where">${n.where.length > 1 || /›/.test(n.where[0]) || !/\d/.test(n.where[0]) ? fr`Concerne : ` : ''}${esc(n.where.join(fr` ; `))}</p>` : ''}${n.code ? `<pre class="code boxed">${hl(n.code, /^(ALTER|--|PARTITION)/.test(n.code) ? 'sql' : 'vrl')}</pre>` : ''}</li>`;
 // Ce qui demande une action d’abord ; informations et conseils repliés, sauf s’il n’y a qu’eux
 function notesHTML(notes) {
   if (!notes.length)
-    return '<div class="empty"><strong>Aucune remarque</strong><span>Traduction directe, sans approximation.</span></div>';
+    return `<div class="empty">${fr`<strong>Aucune remarque</strong>`}<span>${fr`Traduction directe, sans approximation.`}</span></div>`;
   const todo = actionsOf(notes);
   const rest = notes.filter(n => !todo.includes(n));
   const list = l => `<ul class="notes">${l.map(noteItem).join('')}</ul>`;
-  if (!todo.length) return `<p class="notes-none">Rien à vérifier. Pour information :</p>${list(rest)}`;
-  return `${list(todo)}${rest.length ? `<details class="notes-more"><summary>${rest.length} information${rest.length > 1 ? 's' : ''} et conseil${rest.length > 1 ? 's' : ''}</summary>${list(rest)}</details>` : ''}`;
+  if (!todo.length) return `<p class="notes-none">${fr`Rien à vérifier. Pour information :`}</p>${list(rest)}`;
+  return `${list(todo)}${rest.length ? `<details class="notes-more"><summary>${fr`${rest.length} information${rest.length > 1 ? 's' : ''} et conseil${rest.length > 1 ? 's' : ''}`}</summary>${list(rest)}</details>` : ''}`;
 }
 function anatomyHTML(r) {
   const h = r.human;
   const rows = [
-    ['Table ClickHouse', [r.table + (r.matched ? ` (index ${r.matched})` : '')]],
-    ['Période', h.period ? [h.period] : []],
-    ['Filtres', h.filters],
-    ['Exclusions', h.excludes],
-    ['Recherche de texte', h.text],
-    ['Regroupements', h.groups],
-    ['Mesures', h.metrics],
-    ['Documents renvoyés', h.hits ? [h.hits] : []],
-    ['Champs calculés', h.runtime]
+    [fr`Table ClickHouse`, [r.table + (r.matched ? ` (index ${r.matched})` : '')]],
+    [fr`Période`, h.period ? [h.period] : []],
+    [fr`Filtres`, h.filters],
+    [fr`Exclusions`, h.excludes],
+    [fr`Recherche de texte`, h.text],
+    [fr`Regroupements`, h.groups],
+    [fr`Mesures`, h.metrics],
+    [fr`Documents renvoyés`, h.hits ? [h.hits] : []],
+    [fr`Champs calculés`, h.runtime]
   ].filter(([, v]) => v && v.length);
   return `<dl class="anatomy">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</dd>`).join('')}</dl>`;
 }
 function validateDSL(r) {
   const ep = (cfg.clickhouse.endpoint || 'https://clickhouse:8443').replace(/\/+$/, '');
   const first = r.statements[0];
-  const cmd = `# 1. Contrôle syntaxique hors ligne, sans connexion
+  const cmd = fr`# 1. Contrôle syntaxique hors ligne, sans connexion
 clickhouse format --multiquery < requete.sql
 
 # 2. Plan d’exécution et index réellement utilisés, sur une base de recette
@@ -822,16 +880,14 @@ curl -sS -u "$CLICKHOUSE_USER:$CLICKHOUSE_PASSWORD" \\
 EXPLAIN indexes = 1
 ${first.sql}
 SQL`;
-  return `<div class="prose"><p>Vérifiez chaque requête contre un ClickHouse de recette avant la mise en service. La sortie d’EXPLAIN indique les parts et granules écartés par la clé de tri et les index de saut.</p>
+  return `<div class="prose"><p>${fr`Vérifiez chaque requête contre un ClickHouse de recette avant la mise en service. La sortie d’EXPLAIN indique les parts et granules écartés par la clé de tri et les index de saut.`}</p>
     <pre class="code boxed">${hl(cmd, 'bash')}</pre>
-    <p>${r.statements.length > 1 ? `La commande porte sur la première des ${r.statements.length} requêtes ; répétez-la pour les suivantes.` : 'Comparez ensuite quelques résultats avec Elasticsearch sur la même période : c’est le meilleur test de non-régression.'}</p></div>`;
+    <p>${r.statements.length > 1 ? fr`La commande porte sur la première des ${r.statements.length} requêtes ; répétez-la pour les suivantes.` : fr`Comparez ensuite quelques résultats avec Elasticsearch sur la même période : c’est le meilleur test de non-régression.`}</p></div>`;
 }
 function validateLS(r, kind) {
   const f = `vector.${cfg.vector.format}`;
   // Vector 0.57 et suivants ne remplacent ${VAR} (et $$) qu’avec cette option, que demande l’en-tête du fichier
-  const interp = /^# Vector 0\.57 et suivants : lancer avec --dangerously-allow-env-var-interpolation/m.test(
-    r.yaml || ''
-  );
+  const interp = /^# Vector 0\.57 .*--dangerously-allow-env-var-interpolation/m.test(r.yaml || '');
   const env = (r.env || [])
     .map(e => `${e}=…`)
     .concat(interp ? ['VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true'] : [])
@@ -840,65 +896,60 @@ function validateLS(r, kind) {
   const mmdb =
     r.config && r.config.enrichment_tables && r.config.enrichment_tables.geoip && r.config.enrichment_tables.geoip.path;
   const base = mmdb ? mmdb.split('/').pop() : '';
-  const cmd = `# 1. Contrôle complet : syntaxe, topologie et compilation du VRL
-#    (--no-environment ne compile pas le VRL : préférez --skip-healthchecks)${mmdb ? `\n#    La base geoip doit exister à ${mmdb}` : ''}
+  const cmd = fr`# 1. Contrôle complet : syntaxe, topologie et compilation du VRL
+#    (--no-environment ne compile pas le VRL : préférez --skip-healthchecks)${mmdb ? fr`\n#    La base geoip doit exister à ${mmdb}` : ''}
 ${env ? env + ' ' : ''}vector validate --skip-healthchecks ${f}
 
 # 2. Rejouer une étape sur un événement réel extrait du topic source
 vector vrl --input evenement.json --program etape.vrl --print-object
 
-${kind === 'ingest' ? '# 3. Lancer : Elastic Agent ou Beats envoient leurs documents au port 5044 (sortie Logstash)' : '# 3. Lancer en parallèle de Logstash (mode shadow conseillé dans la configuration)'}
+${kind === 'ingest' ? fr`# 3. Lancer : Elastic Agent ou Beats envoient leurs documents au port 5044 (sortie Logstash)` : fr`# 3. Lancer en parallèle de Logstash (mode shadow conseillé dans la configuration)`}
 docker run --rm -v "$PWD/${f}:/etc/vector/vector.${cfg.vector.format}:ro" \\
   ${mmdb ? `-v "$PWD/${base}:${mmdb}:ro" \\\n  ` : ''}${(r.env || []).map(e => `-e ${e} `).join('')}${interp ? '-e VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true ' : ''}timberio/vector:0.59.0-debian --config /etc/vector/vector.${cfg.vector.format}`;
-  return `<div class="prose"><p>Cette configuration a été générée pour Vector 0.59 et suit ses règles de typage VRL : chaque appel faillible est traité explicitement.</p>
+  return `<div class="prose"><p>${fr`Cette configuration a été générée pour Vector 0.59 et suit ses règles de typage VRL : chaque appel faillible est traité explicitement.`}</p>
     <pre class="code boxed">${hl(cmd, 'bash')}</pre>
-    <p>L’archive téléchargée contient aussi un squelette de test unitaire, exécutable avec vector test, à compléter avec un message réel.</p></div>`;
+    <p>${fr`L’archive téléchargée contient aussi un squelette de test unitaire, exécutable avec vector test, à compléter avec un message réel.`}</p></div>`;
 }
 /* ---------- Log vers Vector : champs, aperçu, validation ---------- */
-const LOG_TYPES = {
-  texte: 'texte',
-  entier: 'entier',
-  flottant: 'flottant',
-  horodatage: 'horodatage',
-  booléen: 'booléen'
-};
+// Le type d’un champ, une valeur du moteur. « tableau » a deux sens : ici, une liste de valeurs, pas une table
+const logType = t => (t === 'tableau' && lang() === 'en' ? 'array' : tr(t));
 function logFieldsHTML(r) {
   if (!r.fields.length)
-    return '<div class="empty"><strong>Aucun champ</strong><span>Aucune ligne n’est reconnue : le pipeline garde le message tel quel.</span></div>';
+    return `<div class="empty">${fr`<strong>Aucun champ</strong>`}<span>${fr`Aucune ligne n’est reconnue : le pipeline garde le message tel quel.`}</span></div>`;
   const n = r.events.filter(e => e.recognized).length;
   const rows = r.fields
     .map(
       f =>
-        `<tr><td>${logFieldName(f.name)}</td><td>${esc(LOG_TYPES[f.type] || f.type)}</td><td class="ex">${esc(typeof f.example === 'string' ? f.example : JSON.stringify(f.example))}</td><td class="n">${f.count}/${n}</td></tr>`
+        `<tr><td>${logFieldName(f.name)}</td><td>${esc(logType(f.type))}</td><td class="ex">${esc(typeof f.example === 'string' ? f.example : JSON.stringify(f.example))}</td><td class="n">${f.count}/${n}</td></tr>`
     )
     .join('');
-  return `<div class="prose md"><p>Les champs que le pipeline écrit, nommés selon ${r.convention === 'otel' ? 'les conventions sémantiques d’OpenTelemetry (attributs et ressources à clés pointées, comme LogAttributes et ResourceAttributes de ClickStack)' : 'ECS (Elastic Common Schema), en objets imbriqués'}. L’exemple est la valeur lue dans la première ligne qui porte le champ.</p><div class="tw"><table><thead><tr><th>Champ</th><th>Type</th><th>Exemple</th><th class="n">Événements</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  return `<div class="prose md"><p>${fr`Les champs que le pipeline écrit, nommés selon ${r.convention === 'otel' ? fr`les conventions sémantiques d’OpenTelemetry (attributs et ressources à clés pointées, comme LogAttributes et ResourceAttributes de ClickStack)` : fr`ECS (Elastic Common Schema), en objets imbriqués`}. L’exemple est la valeur lue dans la première ligne qui porte le champ.`}</p><div class="tw"><table><thead><tr><th>${fr`Champ`}</th><th>Type</th><th>${fr`Exemple`}</th><th class="n">${fr`Événements`}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 // attributes["http.request.method"] s’affiche http.request.method, avec sa nature (attribut, ressource)
 function logFieldName(name) {
   const m = /^(attributes|resources)\["(.*)"\]$/.exec(name);
   return m
-    ? `<code>${esc(m[2])}</code> <small class="kind">${m[1] === 'attributes' ? 'attribut' : 'ressource'}</small>`
+    ? `<code>${esc(m[2])}</code> <small class="kind">${m[1] === 'attributes' ? fr`attribut` : fr`ressource`}</small>`
     : `<code>${esc(name)}</code>`;
 }
 function logPreviewHTML(r) {
   const shown = r.events.slice(0, 20);
-  return `<div class="prose md"><p>Ce que Vector produira pour ${shown.length < r.events.length ? `les ${shown.length} premiers des ${r.events.length} événements` : r.events.length > 1 ? `les ${r.events.length} événements` : 'l’événement'} de l’échantillon. Les tests unitaires de la configuration vérifient ces valeurs dans Vector (vector test).</p>${shown
+  return `<div class="prose md"><p>${fr`Ce que Vector produira pour ${shown.length < r.events.length ? fr`les ${shown.length} premiers des ${r.events.length} événements` : r.events.length > 1 ? fr`les ${r.events.length} événements` : fr`l’événement`} de l’échantillon. Les tests unitaires de la configuration vérifient ces valeurs dans Vector (vector test).`}</p>${shown
     .map(
       (e, i) =>
-        `<div class="stmt"><div class="stmt-head"><span><span class="verdict-chip v-${e.recognized ? 'ready' : 'review'}"><i></i>${e.recognized ? 'reconnu' : 'non reconnu'}</span>Événement ${i + 1}</span></div><pre class="code wrap">${hl(e.text, 'log')}</pre><pre class="code wrap">${hl(e.preview, 'json')}</pre></div>`
+        `<div class="stmt"><div class="stmt-head"><span><span class="verdict-chip v-${e.recognized ? 'ready' : 'review'}"><i></i>${e.recognized ? 'reconnu' : fr`non reconnu`}</span>${fr`Événement ${i + 1}`}</span></div><pre class="code wrap">${hl(e.text, 'log')}</pre><pre class="code wrap">${hl(e.preview, 'json')}</pre></div>`
     )
     .join('')}</div>`;
 }
 function validateLogs(r) {
   const f = `vector.${cfg.vector.format}`;
-  const cmd = `# 1. Rejouer l’échantillon : les tests unitaires du fichier vérifient chaque champ (sans source ni réseau)
+  const cmd = fr`# 1. Rejouer l’échantillon : les tests unitaires du fichier vérifient chaque champ (sans source ni réseau)
 vector test ${f}
 
 # 2. Essayer le VRL seul sur des événements, une ligne JSON { "message": "…" } par événement
 vector vrl --input evenements.ndjson --program ${r.transform}.vrl --print-object
 
-# 3. Lancer sur le fichier : ${r.multiline ? 'la source file regroupe les traces de pile (multiline)' : 'chaque ligne de l’entrée standard est un événement'}
+# 3. Lancer sur le fichier : ${r.multiline ? fr`la source file regroupe les traces de pile (multiline)` : fr`chaque ligne de l’entrée standard est un événement`}
 ${
   r.multiline
     ? `mkdir -p /var/lib/vector && cp journal.log echantillon.log
@@ -909,18 +960,18 @@ vector --config ${f}`
 # 4. Dans un conteneur
 docker run --rm -i -v "$PWD/${f}:/etc/vector/${f}:ro" \\
   timberio/vector:0.59.0-debian test /etc/vector/${f}`;
-  return `<div class="prose"><p>Le VRL suit les règles de typage de Vector 0.59 : chaque appel faillible est traité, une ligne d’un autre format passe sans être perdue, marquée ${r.convention === 'otel' ? 'par l’attribut log.parse.error' : 'par l’étiquette _vrl_parse_failure'}.</p>
+  return `<div class="prose"><p>${fr`Le VRL suit les règles de typage de Vector 0.59 : chaque appel faillible est traité, une ligne d’un autre format passe sans être perdue, marquée ${r.convention === 'otel' ? fr`par l’attribut log.parse.error` : fr`par l’étiquette _vrl_parse_failure`}.`}</p>
     <pre class="code boxed">${hl(cmd, 'bash')}</pre>
-    <p>L’archive téléchargée contient la configuration, le programme VRL, l’échantillon et ses événements au format attendu par vector vrl. En production, remplacez la source « journaux » (file, kafka, journald, opentelemetry…) et la sortie « sortie ».</p></div>`;
+    <p>${fr`L’archive téléchargée contient la configuration, le programme VRL, l’échantillon et ses événements au format attendu par vector vrl. En production, remplacez la source « journaux » (file, kafka, journald, opentelemetry…) et la sortie « sortie ».`}</p></div>`;
 }
 const KIND_LABEL = n =>
   n.kind === 'source'
-    ? `Source ${n.type === 'kafka' ? 'Kafka' : n.type}`
+    ? fr`Source ${n.type === 'kafka' ? 'Kafka' : n.type}`
     : n.kind === 'sink'
-      ? `Destination ${n.type === 'kafka' ? 'Kafka' : n.type}`
+      ? fr`Destination ${n.type === 'kafka' ? 'Kafka' : n.type}`
       : n.type === 'route'
-        ? 'Aiguillage'
-        : 'Étape VRL';
+        ? fr`Aiguillage`
+        : fr`Étape VRL`;
 function flowHTML(g) {
   const incoming = {};
   g.edges.forEach(([a, b]) => (incoming[b] = incoming[b] || []).push(a));
@@ -935,7 +986,7 @@ function flowHTML(g) {
   g.nodes.forEach(n => lv(n.id));
   const rows = [];
   g.nodes.forEach(n => (rows[lvl[n.id]] = rows[lvl[n.id]] || []).push(n));
-  return `<div class="flow"><svg class="edges" aria-hidden="true"></svg>${rows.map(row => `<div class="flow-row">${row.map(n => `<div class="node ${n.kind}${n.todo ? ' todo' : ''}" data-node="${esc(n.id)}"><small>${KIND_LABEL(n)}</small><b>${esc(n.label || n.id)}</b>${n.todo ? '<span>contient un filtre à reprendre</span>' : n.drop ? '<span>peut écarter des événements</span>' : n.detail ? `<span>${esc(n.detail)}</span>` : ''}</div>`).join('')}</div>`).join('')}</div>`;
+  return `<div class="flow"><svg class="edges" aria-hidden="true"></svg>${rows.map(row => `<div class="flow-row">${row.map(n => `<div class="node ${n.kind}${n.todo ? ' todo' : ''}" data-node="${esc(n.id)}"><small>${KIND_LABEL(n)}</small><b>${esc(n.label || n.id)}</b>${n.todo ? `<span>${fr`contient un filtre à reprendre`}</span>` : n.drop ? `<span>${fr`peut écarter des événements`}</span>` : n.detail ? `<span>${esc(n.detail)}</span>` : ''}</div>`).join('')}</div>`).join('')}</div>`;
 }
 function drawEdges(out, g) {
   const flow = $('.flow', out);
@@ -966,12 +1017,12 @@ function drawEdges(out, g) {
 const base = name =>
   String(name)
     .replace(/\.[^.]+$/, '')
-    .replace(/[^\w.-]+/g, '_') || 'fichier';
+    .replace(/[^\w.-]+/g, '_') || fr`fichier`;
 function notesMD(title, list) {
   return list
     .map(
       ({ name, r }) =>
-        `## ${name}\n\n${r.error ? `Erreur : ${r.error}\n` : r.notes.length ? r.notes.map(n => `- **${LEVEL[n.level]}** — ${n.title}${n.detail ? ` : ${n.detail}` : ''}${n.code ? `\n\n\`\`\`\n${n.code}\n\`\`\`` : ''}`).join('\n') : 'Traduction directe, aucune remarque.'}\n`
+        `## ${name}\n\n${r.error ? fr`Erreur : ${r.error}\n` : r.notes.length ? r.notes.map(n => `- **${LEVEL[n.level]}** — ${n.title}${n.detail ? fr` : ${n.detail}` : ''}${n.code ? `\n\n\`\`\`\n${n.code}\n\`\`\`` : ''}`).join('\n') : fr`Traduction directe, aucune remarque.`}\n`
     )
     .join('\n')
     .replace(/^/, `# ${title}\n\n`);
@@ -993,7 +1044,7 @@ function kindFiles(kind, list) {
         content: r.events.map(e => JSON.stringify({ message: e.text })).join('\n') + '\n'
       });
     });
-    files.push({ name: 'NOTES.md', content: notesMD('Remarques : journaux vers pipelines VRL', results) });
+    files.push({ name: 'NOTES.md', content: notesMD(fr`Remarques : journaux vers pipelines VRL`, results) });
     return files;
   }
   if (kind === 'dsl') {
@@ -1001,10 +1052,10 @@ function kindFiles(kind, list) {
       if (!r.error)
         files.push({
           name: `sql/${base(name)}.sql`,
-          content: `-- Traduit par Passerelle depuis ${name}\n-- Table ClickHouse : ${r.table}\n\n${r.sql}\n`
+          content: fr`-- Traduit par Passerelle depuis ${name}\n-- Table ClickHouse : ${r.table}\n\n${r.sql}\n`
         });
     });
-    files.push({ name: 'NOTES.md', content: notesMD('Remarques de traduction DSL vers SQL', results) });
+    files.push({ name: 'NOTES.md', content: notesMD(fr`Remarques de traduction DSL vers SQL`, results) });
   } else {
     const fmt = cfg.vector.format;
     results.forEach(({ name, r }) => {
@@ -1016,15 +1067,15 @@ function kindFiles(kind, list) {
       if (first && kind === 'ls')
         files.push({
           name: `tests/${base(name)}.test.yaml`,
-          content: `# Test unitaire : vector test vector/${base(name)}.${fmt} tests/${base(name)}.test.yaml\n# Remplacez le message par un événement réel du topic source.\ntests:\n  - name: '${base(name)} : événement de référence'\n    inputs:\n      - insert_at: ${first}\n        type: log\n        log_fields:\n          message: '<message réel>'\n    outputs:\n      - extract_from: ${last}\n        conditions:\n          - type: vrl\n            source: |\n              assert!(exists(."@timestamp"))\n`
+          content: `${fr`# Test unitaire : vector test vector/${base(name)}.${fmt} tests/${base(name)}.test.yaml\n# Remplacez le message par un événement réel du topic source.\ntests:\n  - name: '${base(name)} : événement de référence'\n    inputs:\n      - insert_at: ${first}\n        type: log\n        log_fields:\n          message: '`}${fr`<message réel>`}'\n    outputs:\n      - extract_from: ${last}\n        conditions:\n          - type: vrl\n            source: |\n              assert!(exists(."@timestamp"))\n`
         });
     });
     files.push({
       name: 'NOTES.md',
       content: notesMD(
         kind === 'ingest'
-          ? 'Remarques de traduction des pipelines d’ingestion vers Vector'
-          : 'Remarques de traduction Logstash vers Vector',
+          ? fr`Remarques de traduction des pipelines d’ingestion vers Vector`
+          : fr`Remarques de traduction Logstash vers Vector`,
         results
       )
     });
@@ -1044,11 +1095,11 @@ function exportKind(kind) {
  */
 const readAs = (f, how) =>
   new Promise(res => {
-    const fr = new FileReader();
-    fr.onload = () => res(fr.result);
-    fr.onerror = () => res(null);
-    if (how === 'text') fr.readAsText(f);
-    else fr.readAsArrayBuffer(f.slice(0, 8192));
+    const reader = new FileReader();
+    reader.onload = () => res(reader.result);
+    reader.onerror = () => res(null);
+    if (how === 'text') reader.readAsText(f);
+    else reader.readAsArrayBuffer(f.slice(0, 8192));
   });
 /*
  * Lit des fichiers dans les bornes. items : des File, ou des { file, path } (path : chemin relatif dans un dossier).
@@ -1061,17 +1112,25 @@ async function takeFiles(items, folder) {
   for (const it of [...items]) {
     const file = it.file || it;
     const name = it.path || file.webkitRelativePath || file.name;
-    let reason = files.length >= BATCH_LIMITS.files ? `au-delà de ${BATCH_LIMITS.files} fichiers` : '';
-    reason = reason || batchSkip(name, file.size, folder);
-    if (!reason && total + file.size > BATCH_LIMITS.totalBytes)
-      reason = `au-delà de ${Math.round(BATCH_LIMITS.totalBytes / 1048576)} Mio pour l’ensemble`;
+    // La raison est une fonction : elle se relit si la langue change
+    let reason = null;
+    if (files.length >= BATCH_LIMITS.files) reason = () => fr`au-delà de ${BATCH_LIMITS.files} fichiers`;
+    else if (batchSkip(name, file.size, folder)) reason = () => batchSkip(name, file.size, folder);
+    else if (total + file.size > BATCH_LIMITS.totalBytes)
+      reason = () => fr`au-delà de ${Math.round(BATCH_LIMITS.totalBytes / 1048576)} Mio pour l’ensemble`;
     if (!reason) {
       const head = await readAs(file, 'head');
-      if (!head || batchBinary(new Uint8Array(head))) reason = 'binaire : seuls les fichiers texte sont lus';
+      if (!head || batchBinary(new Uint8Array(head))) reason = () => fr`binaire : seuls les fichiers texte sont lus`;
     }
     const text = reason ? null : await readAs(file, 'text');
-    if (!reason && typeof text !== 'string') reason = 'illisible';
-    if (reason) refused.push({ name, reason });
+    if (!reason && typeof text !== 'string') reason = () => fr`illisible`;
+    if (reason)
+      refused.push({
+        name,
+        get reason() {
+          return reason();
+        }
+      });
     else {
       total += file.size;
       files.push({ name, text });
@@ -1085,8 +1144,8 @@ function sayRefused(refused) {
   const r = refused[0];
   toast(
     refused.length === 1
-      ? `${r.name} écarté : ${r.reason}.`
-      : `${refused.length} fichiers écartés, dont ${r.name} : ${r.reason}.`,
+      ? fr`${r.name} écarté : ${r.reason}.`
+      : fr`${refused.length} fichiers écartés, dont ${r.name} : ${r.reason}.`,
     6500
   );
 }
@@ -1196,7 +1255,7 @@ function handleFiles(files) {
     }
   }
   if (last) show(last);
-  toast(`${files.length} fichier${files.length > 1 ? 's' : ''} ajouté${files.length > 1 ? 's' : ''}`);
+  toast(fr`${files.length} fichier${files.length > 1 ? 's' : ''} ajouté${files.length > 1 ? 's' : ''}`);
 }
 /*
  * Des fichiers lus : un dossier, ou des fichiers de plusieurs sections, forment un lot (une synthèse, une archive) ;
@@ -1205,7 +1264,7 @@ function handleFiles(files) {
 function routeFiles(files, refused, folder) {
   if (!files.length) {
     if (refused.length) sayRefused(refused);
-    else toast('Aucun fichier lu.');
+    else toast(fr`Aucun fichier lu.`);
     return;
   }
   const kinds = new Set(files.filter(f => !isConfigFile(f)).map(fileKind));
@@ -1265,13 +1324,13 @@ document.addEventListener('paste', e => {
   if (!text.trim()) return;
   e.preventDefault();
   if (text.length > BATCH_LIMITS.pasteBytes) {
-    toast(`Contenu trop volumineux pour un collage : déposez plutôt le fichier.`, 5000);
+    toast(fr`Contenu trop volumineux pour un collage : déposez plutôt le fichier.`, 5000);
     return;
   }
   const s = intentSniff(text);
   if (!s) {
     toast(
-      'Contenu non reconnu : rien n’a été ouvert. Déposez le fichier, ou collez-le dans l’éditeur d’une section.',
+      fr`Contenu non reconnu : rien n’a été ouvert. Déposez le fichier, ou collez-le dans l’éditeur d’une section.`,
       6000
     );
     return;
@@ -1308,138 +1367,142 @@ window.addEventListener('drop', e => {
 
 /* ---------- Configuration ---------- */
 // Trois réglages changent vraiment le SQL : la table, le schéma, le fuseau. Le reste est replié.
-const CFG_FORM = [
+const CFG_FORM = lazy(() => [
   {
     essential: true,
-    title: 'L’essentiel',
-    intro: 'La table, ses colonnes et le fuseau : ce qui change le SQL. Le mapping s’ajoute aussi depuis Requêtes.',
+    title: fr`L’essentiel`,
+    intro: fr`La table, ses colonnes et le fuseau : ce qui change le SQL. Le mapping s’ajoute aussi depuis Requêtes.`,
     fields: [
-      ['clickhouse.default_table', 'Table par défaut', 'text'],
-      ['clickhouse.time_field', 'Colonne temporelle', 'text', 'Tri par défaut des documents.'],
+      ['clickhouse.default_table', fr`Table par défaut`, 'text'],
+      ['clickhouse.time_field', fr`Colonne temporelle`, 'text', fr`Tri par défaut des documents.`],
       [
         'clickhouse.timezone',
-        'Fuseau du serveur',
+        fr`Fuseau du serveur`,
         'text',
-        'UTC si le serveur et les colonnes de date sont en UTC. Vide : le SQL précise « UTC » dans chaque calcul de date, comme le fait Elasticsearch.'
+        fr`UTC si le serveur et les colonnes de date sont en UTC. Vide : le SQL précise « UTC » dans chaque calcul de date, comme le fait Elasticsearch.`
       ]
     ],
     maps: [
-      ['clickhouse.index_mapping', 'Index ou motif Elasticsearch', 'Table ClickHouse', 'Correspondance index → table'],
+      [
+        'clickhouse.index_mapping',
+        fr`Index ou motif Elasticsearch`,
+        fr`Table ClickHouse`,
+        fr`Correspondance index → table`
+      ],
       [
         'clickhouse.columns',
-        'Colonne ClickHouse',
-        'Type, par exemple Nullable(String)',
-        'Types des colonnes : champs facultatifs (Nullable), multivalués (Array), entiers et dates'
+        fr`Colonne ClickHouse`,
+        fr`Type, par exemple Nullable(String)`,
+        fr`Types des colonnes : champs facultatifs (Nullable), multivalués (Array), entiers et dates`
       ]
     ]
   },
   {
     title: 'ClickHouse',
-    intro: 'Connexion, écriture par Vector et forme du SQL généré.',
+    intro: fr`Connexion, écriture par Vector et forme du SQL généré.`,
     fields: [
-      ['clickhouse.endpoint', 'Endpoint HTTP(S)', 'text', 'Port 8443 en TLS, 8123 en clair.'],
-      ['clickhouse.database', 'Base de données', 'text'],
-      ['clickhouse.user', 'Utilisateur', 'text', 'Une variable ${…} est résolue au déploiement.'],
-      ['clickhouse.password', 'Mot de passe', 'text', 'Jamais en clair : gardez ${CLICKHOUSE_PASSWORD}.'],
+      ['clickhouse.endpoint', fr`Endpoint HTTP(S)`, 'text', fr`Port 8443 en TLS, 8123 en clair.`],
+      ['clickhouse.database', fr`Base de données`, 'text'],
+      ['clickhouse.user', fr`Utilisateur`, 'text', fr`Une variable \${…} est résolue au déploiement.`],
+      ['clickhouse.password', fr`Mot de passe`, 'text', fr`Jamais en clair : gardez \${CLICKHOUSE_PASSWORD}.`],
       [
         'clickhouse.sink_user',
-        'Utilisateur d’écriture (sortie Vector)',
+        fr`Utilisateur d’écriture (sortie Vector)`,
         'text',
-        'Compte qui a INSERT, pour vector.elasticsearch_output: clickhouse. Vide : l’utilisateur ci-dessus.'
+        fr`Compte qui a INSERT, pour vector.elasticsearch_output: clickhouse. Vide : l’utilisateur ci-dessus.`
       ],
-      ['clickhouse.sink_password', 'Mot de passe d’écriture', 'text', 'Gardez ${CLICKHOUSE_SINK_PASSWORD}.'],
-      ['clickhouse.cluster', 'Cluster (optionnel)', 'text', 'Pour cibler des tables Distributed.'],
+      ['clickhouse.sink_password', fr`Mot de passe d’écriture`, 'text', fr`Gardez \${CLICKHOUSE_SINK_PASSWORD}.`],
+      ['clickhouse.cluster', fr`Cluster (optionnel)`, 'text', fr`Pour cibler des tables Distributed.`],
       [
         'clickhouse.composite_mode',
-        'Agrégations composite',
+        fr`Agrégations composite`,
         'select',
-        'page : une requête par page, avec curseur. stream : une seule requête sans pagination, à lire en flux.',
+        fr`page : une requête par page, avec curseur. stream : une seule requête sans pagination, à lire en flux.`,
         ['page', 'stream']
       ],
       [
         'clickhouse.text_match',
-        'Recherche plein texte',
+        fr`Recherche plein texte`,
         'select',
-        'tokens : hasToken seul pour un mot simple, lisible et indexable. strict : chaque mot est vérifié par une expression régulière, pour le découpage exact d’Elasticsearch.',
+        fr`tokens : hasToken seul pour un mot simple, lisible et indexable. strict : chaque mot est vérifié par une expression régulière, pour le découpage exact d’Elasticsearch.`,
         ['tokens', 'strict']
       ],
       [
         'clickhouse.lists.threshold',
-        'Seuil des listes nommées',
+        fr`Seuil des listes nommées`,
         'text',
-        'Au-delà de ce nombre de valeurs, une liste (terms, should…) quitte le SQL pour une table. 0 : jamais.'
+        fr`Au-delà de ce nombre de valeurs, une liste (terms, should…) quitte le SQL pour une table. 0 : jamais.`
       ],
-      ['clickhouse.lists.table', 'Table des listes', 'text', 'Vide : passerelle_lists dans la base de données.'],
+      ['clickhouse.lists.table', fr`Table des listes`, 'text', fr`Vide : passerelle_lists dans la base de données.`],
       [
         'clickhouse.text_fields',
-        'Champs plein texte',
+        fr`Champs plein texte`,
         'list',
-        'Séparés par des virgules. Recherche par tokens (hasToken).'
+        fr`Séparés par des virgules. Recherche par tokens (hasToken).`
       ]
     ],
-    maps: [['clickhouse.field_mapping', 'Champ Elasticsearch', 'Colonne ClickHouse', 'Renommage des champs']],
+    maps: [['clickhouse.field_mapping', fr`Champ Elasticsearch`, fr`Colonne ClickHouse`, fr`Renommage des champs`]],
     toggles: [
       [
         'clickhouse.empty_as_missing',
-        'Chaîne vide = champ absent',
-        "Dans une colonne String non Nullable, une chaîne vide représente un champ absent : exists devient colonne != '' et les regroupements l’ignorent."
+        fr`Chaîne vide = champ absent`,
+        fr`Dans une colonne String non Nullable, une chaîne vide représente un champ absent : exists devient colonne != '' et les regroupements l’ignorent.`
       ]
     ]
   },
   {
     title: 'Kafka',
-    intro:
-      'Laissez un champ vide pour reprendre la valeur écrite dans le pipeline Logstash. Renseigné, il s’impose à tous les pipelines traduits.',
+    intro: fr`Laissez un champ vide pour reprendre la valeur écrite dans le pipeline Logstash. Renseigné, il s’impose à tous les pipelines traduits.`,
     fields: [
-      ['kafka.bootstrap_servers', 'Bootstrap servers', 'text', 'hôte:port, séparés par des virgules.'],
+      ['kafka.bootstrap_servers', fr`Bootstrap servers`, 'text', fr`hôte:port, séparés par des virgules.`],
       [
         'kafka.security_protocol',
-        'Protocole de sécurité',
+        fr`Protocole de sécurité`,
         'select',
         '',
         ['', 'PLAINTEXT', 'SSL', 'SASL_PLAINTEXT', 'SASL_SSL']
       ],
-      ['kafka.sasl_mechanism', 'Mécanisme SASL', 'select', '', ['PLAIN', 'SCRAM-SHA-256', 'SCRAM-SHA-512']],
-      ['kafka.ca_file', 'Certificat d’autorité (PEM)', 'text'],
-      ['kafka.username', 'Utilisateur SASL', 'text'],
-      ['kafka.password', 'Mot de passe SASL', 'text', 'Gardez ${KAFKA_PASSWORD}.'],
-      ['kafka.consumer_group', 'Groupe de consommateurs', 'text', 'Nom du consumer group lu par Vector.'],
-      ['kafka.input_topics', 'Topics d’entrée', 'list', 'Séparés par des virgules ; ^regex accepté.'],
-      ['kafka.output_topic', 'Topic de sortie', 'text', 'Appliqué quand le pipeline n’a qu’une sortie Kafka.']
+      ['kafka.sasl_mechanism', fr`Mécanisme SASL`, 'select', '', ['PLAIN', 'SCRAM-SHA-256', 'SCRAM-SHA-512']],
+      ['kafka.ca_file', fr`Certificat d’autorité (PEM)`, 'text'],
+      ['kafka.username', fr`Utilisateur SASL`, 'text'],
+      ['kafka.password', fr`Mot de passe SASL`, 'text', fr`Gardez \${KAFKA_PASSWORD}.`],
+      ['kafka.consumer_group', fr`Groupe de consommateurs`, 'text', fr`Nom du consumer group lu par Vector.`],
+      ['kafka.input_topics', fr`Topics d’entrée`, 'list', fr`Séparés par des virgules ; ^regex accepté.`],
+      ['kafka.output_topic', fr`Topic de sortie`, 'text', fr`Appliqué quand le pipeline n’a qu’une sortie Kafka.`]
     ]
   },
   {
     title: 'Vector',
-    intro: 'Options de génération des configurations.',
+    intro: fr`Options de génération des configurations.`,
     toggles: [
       [
         'vector.log_namespace',
-        'Isoler les métadonnées Kafka',
-        'Topic, offset et clé restent hors de la charge utile : les messages écrits sont identiques à ceux de Logstash.'
+        fr`Isoler les métadonnées Kafka`,
+        fr`Topic, offset et clé restent hors de la charge utile : les messages écrits sont identiques à ceux de Logstash.`
       ],
       [
         'vector.logstash_compat',
-        'Compatibilité Logstash',
-        'Ajoute @timestamp et @version et reproduit le format de date de Logstash, pour ne rien changer côté consommateurs.'
+        fr`Compatibilité Logstash`,
+        fr`Ajoute @timestamp et @version et reproduit le format de date de Logstash, pour ne rien changer côté consommateurs.`
       ],
       [
         'vector.acknowledgements',
-        'Accusés de réception de bout en bout',
-        'L’offset Kafka n’est validé qu’une fois l’événement écrit dans le topic de sortie.'
+        fr`Accusés de réception de bout en bout`,
+        fr`L’offset Kafka n’est validé qu’une fois l’événement écrit dans le topic de sortie.`
       ],
       [
         'vector.shadow_mode',
-        'Mode shadow',
-        'Suffixe -shadow sur le groupe et les topics de sortie : Vector tourne à côté de Logstash sans lui prendre de partitions, le temps de comparer.'
+        fr`Mode shadow`,
+        fr`Suffixe -shadow sur le groupe et les topics de sortie : Vector tourne à côté de Logstash sans lui prendre de partitions, le temps de comparer.`
       ]
     ],
     fields: [
-      ['vector.format', 'Format de sortie', 'select', '', ['yaml', 'toml']],
+      ['vector.format', fr`Format de sortie`, 'select', '', ['yaml', 'toml']],
       [
         'vector.ecs_compatibility',
-        'Compatibilité ECS',
+        fr`Compatibilité ECS`,
         'select',
-        'v8 : comme Logstash 8 et suivants ([event][original], noms ECS des motifs grok, cibles de fingerprint et translate). disabled : pipelines d’avant ECS. Un réglage ecs_compatibility écrit dans le pipeline l’emporte.',
+        fr`v8 : comme Logstash 8 et suivants ([event][original], noms ECS des motifs grok, cibles de fingerprint et translate). disabled : pipelines d’avant ECS. Un réglage ecs_compatibility écrit dans le pipeline l’emporte.`,
         ['v8', 'disabled']
       ]
     ]
@@ -1447,13 +1510,12 @@ const CFG_FORM = [
   {
     id: 'aih',
     title: 'AI help',
-    intro:
-      'Un modèle propose ce que le moteur n’a pas su traduire, Passerelle juge la proposition avant que vous ne l’acceptiez. Le service de modèle est joint par passerelle serve, jamais par cette page. mTLS, en-têtes, proxy, profils, routes et masquage se règlent dans passerelle.yaml.',
+    intro: fr`Un modèle propose ce que le moteur n’a pas su traduire, Passerelle juge la proposition avant que vous ne l’acceptiez. Le service de modèle est joint par passerelle serve, jamais par cette page. mTLS, en-têtes, proxy, profils, routes et masquage se règlent dans passerelle.yaml.`,
     toggles: [
       [
         'ai_help.enabled',
-        'Activer AI help',
-        'Chaque onglet de traduction propose AI help dès qu’un élément est à reprendre.'
+        fr`Activer AI help`,
+        fr`Chaque onglet de traduction propose AI help dès qu’un élément est à reprendre.`
       ]
     ],
     fields: [
@@ -1461,56 +1523,56 @@ const CFG_FORM = [
         'ai_help.endpoint',
         'Endpoint',
         'text',
-        'https:// pour un service distant ; http://127.0.0.1:11434 pour un modèle local (tests).'
+        fr`https:// pour un service distant ; http://127.0.0.1:11434 pour un modèle local (tests).`
       ],
       [
         'ai_help.api',
-        'Protocole',
+        fr`Protocole`,
         'select',
-        'openai : vLLM, llama.cpp, LM Studio, LiteLLM. ollama : son API.',
+        fr`openai : vLLM, llama.cpp, LM Studio, LiteLLM. ollama : son API.`,
         ['openai', 'ollama']
       ],
-      ['ai_help.model', 'Modèle', 'text', 'Le nom exact attendu par le service.'],
-      ['ai_help.model_token', 'Jeton', 'secret', 'Jamais en clair : une variable ${…} ou un fichier.'],
-      ['ai_help.tls.ca_file', 'Autorité de certification', 'text', 'PEM de l’autorité privée du service.'],
-      ['ai_help.context', 'Fenêtre de contexte', 'number', 'En jetons.'],
-      ['ai_help.timeout', 'Délai par appel', 'number', 'En secondes.'],
-      ['ai_help.concurrency', 'Appels simultanés', 'number'],
-      ['ai_help.tokens_per_day', 'Budget de jetons par jour', 'number', '0 : sans limite.'],
+      ['ai_help.model', fr`Modèle`, 'text', fr`Le nom exact attendu par le service.`],
+      ['ai_help.model_token', fr`Jeton`, 'secret', fr`Jamais en clair : une variable \${…} ou un fichier.`],
+      ['ai_help.tls.ca_file', fr`Autorité de certification`, 'text', fr`PEM de l’autorité privée du service.`],
+      ['ai_help.context', fr`Fenêtre de contexte`, 'number', fr`En jetons.`],
+      ['ai_help.timeout', fr`Délai par appel`, 'number', fr`En secondes.`],
+      ['ai_help.concurrency', fr`Appels simultanés`, 'number'],
+      ['ai_help.tokens_per_day', fr`Budget de jetons par jour`, 'number', fr`0 : sans limite.`],
       [
         'ai_help.data.literals',
-        'Valeurs des requêtes envoyées',
+        fr`Valeurs des requêtes envoyées`,
         'select',
-        'Masquées : remplacées par des paramètres, remises après contrôle.',
+        fr`Masquées : remplacées par des paramètres, remises après contrôle.`,
         [
-          ['mask', 'masquées'],
-          ['keep', 'telles quelles']
+          ['mask', fr`masquées`],
+          ['keep', fr`telles quelles`]
         ]
       ],
       [
         'ai_help.auto',
-        'Proposer automatiquement',
+        fr`Proposer automatiquement`,
         'select',
         '',
         [
-          ['never', 'jamais'],
-          ['on-open', 'à l’ouverture du panneau'],
-          ['always', 'dès qu’un blocage apparaît']
+          ['never', fr`jamais`],
+          ['on-open', fr`à l’ouverture du panneau`],
+          ['always', fr`dès qu’un blocage apparaît`]
         ]
       ],
       [
         'ai_help.apply',
-        'Appliquer automatiquement',
+        fr`Appliquer automatiquement`,
         'select',
         '',
         [
-          ['manual', 'jamais : un clic par proposition'],
-          ['confirmed', 'les propositions confirmées par le banc']
+          ['manual', fr`jamais : un clic par proposition`],
+          ['confirmed', fr`les propositions confirmées par le banc`]
         ]
       ]
     ]
   }
-];
+]);
 const getPath = (o, p) => p.split('.').reduce((a, k) => (a ? a[k] : undefined), o);
 const setPath = (o, p, v) => {
   const ks = p.split('.');
@@ -1530,10 +1592,10 @@ function renderConfigForm() {
         const input =
           type === 'select'
             ? `<select id="${id}" data-path="${p}">${opts
-                .map(o => (Array.isArray(o) ? o : [o, o || 'repris du pipeline']))
+                .map(o => (Array.isArray(o) ? o : [o, o || fr`repris du pipeline`]))
                 .map(([o, l]) => `<option value="${o}" ${o === val ? 'selected' : ''}>${l}</option>`)
                 .join('')}</select>`
-            : `<input id="${id}" data-path="${p}" data-type="${type}" value="${esc(type === 'list' ? (val || []).join(', ') : type === 'secret' ? val || cfg.ai_help.model_token_file || '' : val === undefined ? '' : val)}" spellcheck="false" ${type === 'number' ? 'inputmode="numeric"' : ''} placeholder="${p.startsWith('kafka.') ? 'repris du pipeline' : type === 'secret' ? '${PASSERELLE_MODEL_TOKEN}' : ''}">`;
+            : `<input id="${id}" data-path="${p}" data-type="${type}" value="${esc(type === 'list' ? (val || []).join(', ') : type === 'secret' ? val || cfg.ai_help.model_token_file || '' : val === undefined ? '' : val)}" spellcheck="false" ${type === 'number' ? 'inputmode="numeric"' : ''} placeholder="${p.startsWith('kafka.') ? fr`repris du pipeline` : type === 'secret' ? '${PASSERELLE_MODEL_TOKEN}' : ''}">`;
         return `<div class="field ${type === 'list' && p.includes('topics') ? 'wide' : ''}"><label for="${id}">${label}</label>${input}${help ? `<span class="help">${esc(help)}</span>` : ''}</div>`;
       })
       .join('')}</div>
@@ -1546,11 +1608,11 @@ function renderConfigForm() {
             .map(([k, v]) => mapRow(k, v, a, b))
             .join(
               ''
-            )}</div><button class="btn quiet" type="button" data-add-map="${p}" data-a="${a}" data-b="${b}" style="justify-self:start">${p === 'clickhouse.columns' ? 'Ajouter une colonne' : 'Ajouter une correspondance'}</button></div>`
+            )}</div><button class="btn quiet" type="button" data-add-map="${p}" data-a="${a}" data-b="${b}" style="justify-self:start">${p === 'clickhouse.columns' ? fr`Ajouter une colonne` : fr`Ajouter une correspondance`}</button></div>`
       )
       .join('')}
     ${sec.id === 'aih' ? aihConfigRow() : ''}
-  ${sec.essential ? '</section><h2 class="cfg-more">Avancé</h2>' : '</details>'}`
+  ${sec.essential ? `</section><h2 class="cfg-more">${fr`Avancé`}</h2>` : '</details>'}`
   ).join('');
   renderConfigPreview();
 }
@@ -1558,8 +1620,8 @@ function renderConfigForm() {
 // du service ; la page ne joint jamais le modèle elle-même
 const aihConfigRow = () =>
   SERVER_CFG
-    ? '<div class="aih-testrow"><button class="btn" type="button" data-act="aih-test">Tester la connexion</button><small data-role="aih-said">Le diagnostic est celui du service : sa configuration, pas celle de cette page.</small></div><pre class="aih-diag" data-role="aih-diag" hidden></pre>'
-    : '<p class="help">Fichier HTML autonome : AI help passe par le service (passerelle serve). Configurez ici la section ai_help à exporter.</p>';
+    ? `<div class="aih-testrow"><button class="btn" type="button" data-act="aih-test">${fr`Tester la connexion`}</button><small data-role="aih-said">${fr`Le diagnostic est celui du service : sa configuration, pas celle de cette page.`}</small></div><pre class="aih-diag" data-role="aih-diag" hidden></pre>`
+    : `<p class="help">${fr`Fichier HTML autonome : AI help passe par le service (passerelle serve). Configurez ici la section ai_help à exporter.`}</p>`;
 // Déplie une section des réglages et y mène
 function openSection(id) {
   const sec = $(`#cfg-${id}`);
@@ -1568,7 +1630,7 @@ function openSection(id) {
   sec.scrollIntoView({ block: 'start' });
 }
 const mapRow = (k, v, a, b) =>
-  `<div class="map-row"><input value="${esc(k)}" aria-label="${a}" placeholder="${a}" spellcheck="false"><span class="arrow" aria-hidden="true">→</span><input value="${esc(v)}" aria-label="${b}" placeholder="${b}" spellcheck="false"><button class="icon-btn" type="button" data-del-map aria-label="Supprimer la correspondance">×</button></div>`;
+  `<div class="map-row"><input value="${esc(k)}" aria-label="${a}" placeholder="${a}" spellcheck="false"><span class="arrow" aria-hidden="true">→</span><input value="${esc(v)}" aria-label="${b}" placeholder="${b}" spellcheck="false"><button class="icon-btn" type="button" data-del-map aria-label="${fr`Supprimer la correspondance`}">×</button></div>`;
 function readMaps() {
   $$('[data-map]').forEach(box => {
     const o = {};
@@ -1617,9 +1679,9 @@ function setupConfigLock() {
       BASE_CFG = mergeConfig(DEFAULT_CONFIG, j);
       form.hidden = true;
       useConfig(mergeConfig(BASE_CFG, {}));
-      toast('Configuration du service chargée');
+      toast(fr`Configuration du service chargée`);
     } catch (err) {
-      toast(`Configuration non chargée : ${err.message}`, 5000);
+      toast(fr`Configuration non chargée : ${err.message}`, 5000);
       field.select();
     }
   });
@@ -1650,9 +1712,9 @@ function importConfig(f) {
     run('ingest');
     run('logs');
     runKibana();
-    toast(`Configuration importée depuis ${f.name}`);
+    toast(fr`Configuration importée depuis ${f.name}`);
   } catch (e) {
-    toast(`${f.name} n’est pas lisible : ${e.message}`);
+    toast(fr`${f.name} n’est pas lisible : ${e.message}`);
   }
 }
 
@@ -1660,7 +1722,7 @@ function importConfig(f) {
 // API et architecture : une seule entrée « Docs », un sélecteur pour passer de l’une à l’autre
 const docSeg = cur =>
   `<div class="head-actions"><div class="seg" role="group" aria-label="Documentation">${[
-    ['api', 'API et IaC'],
+    ['api', fr`API et IaC`],
     ['arch', 'Architecture']
   ]
     .map(([v, l]) => `<button type="button" data-doc="${v}" aria-pressed="${v === cur}">${l}</button>`)
@@ -1668,75 +1730,75 @@ const docSeg = cur =>
 function renderAPI() {
   const ch = (cfg.clickhouse.endpoint || '').replace(/\/+$/, '');
   $('#view-api').innerHTML =
-    `<header class="view-head"><div><h1>API et infrastructure as code</h1></div>${docSeg('api')}</header>
+    `<header class="view-head"><div><h1>${fr`API et infrastructure as code`}</h1></div>${docSeg('api')}</header>
   <div class="doc">
-    <section><h2>Contrat d’API</h2><p>Service sans état, protégé par des jetons à portée. Les réponses reprennent exactement ce qu’affiche l’interface : SQL ou configuration, remarques et taux de couverture.</p>
+    <section><h2>${fr`Contrat d’API`}</h2><p>${fr`Service sans état, protégé par des jetons à portée. Les réponses reprennent exactement ce qu’affiche l’interface : SQL ou configuration, remarques et taux de couverture.`}</p>
       <div class="endpoints">${[
         [
           'POST',
           '/v1/translate/dsl?index=logs-*',
-          'Traduit une requête DSL (JSON brut ou format console Kibana). Renvoie verdict, sql, statements, parameters, notes et coverage.'
+          fr`Traduit une requête DSL (JSON brut ou format console Kibana). Renvoie verdict, sql, statements, parameters, notes et coverage.`
         ],
         [
           'POST',
           '/v1/translate/logstash?format=yaml',
-          'Traduit un pipeline .conf. Renvoie le verdict, la configuration Vector, la topologie et les remarques.'
+          fr`Traduit un pipeline .conf. Renvoie le verdict, la configuration Vector, la topologie et les remarques.`
         ],
         [
           'POST',
           '/v1/translate/logstash/pipelines',
-          'Traduit tout un parc de pipelines : pipelines.yml (ou { pipelines, files }) devient une seule configuration Vector, les sorties pipeline { send_to } reliées entre elles.'
+          fr`Traduit tout un parc de pipelines : pipelines.yml (ou { pipelines, files }) devient une seule configuration Vector, les sorties pipeline { send_to } reliées entre elles.`
         ],
         [
           'POST',
           '/v1/translate/ingest?format=yaml',
-          'Traduit des pipelines d’ingestion Elasticsearch (YAML, JSON ou requête PUT _ingest/pipeline, ou { files }) en VRL, avec verdict par pipeline.'
+          fr`Traduit des pipelines d’ingestion Elasticsearch (YAML, JSON ou requête PUT _ingest/pipeline, ou { files }) en VRL, avec verdict par pipeline.`
         ],
         [
           'POST',
           '/v1/translate/log?convention=otel&timezone=UTC',
-          'Lit quelques lignes d’un journal, reconnaît leur format et renvoie le VRL, la configuration Vector et ses tests unitaires, les champs et les événements prédits. convention : otel ou ecs ; log_format : imposer un format.'
+          fr`Lit quelques lignes d’un journal, reconnaît leur format et renvoie le VRL, la configuration Vector et ses tests unitaires, les champs et les événements prédits. convention : otel ou ecs ; log_format : imposer un format.`
         ],
         [
           'POST',
           '/v1/inventory/kibana?format=json',
-          'Inventaire d’un export Kibana (.ndjson) : objets, requêtes traduites, verdict par objet. Formats json, md, html, csv.'
+          fr`Inventaire d’un export Kibana (.ndjson) : objets, requêtes traduites, verdict par objet. Formats json, md, html, csv.`
         ],
         [
           'POST',
           '/v1/translate/watcher?format=json',
-          'Traduit des watches Elasticsearch (export _query/watches, GET _watcher/watch/<id> ou console) : requête SQL, décision de la condition, planification et actions à recréer, verdict par watch. Formats json, md, html, csv.'
+          `${fr`Traduit des watches Elasticsearch (export _query/watches, GET _watcher/watch/`}<id> ${fr`ou console) : requête SQL, décision de la condition, planification et actions à recréer, verdict par watch. Formats json, md, html, csv.`}`
         ],
         [
           'POST',
           '/v1/translate/grafana?format=md',
-          'Convertit un tableau de bord Grafana de la source Elasticsearch au plugin ClickHouse. Sans format, renvoie le tableau converti et son rapport.'
+          fr`Convertit un tableau de bord Grafana de la source Elasticsearch au plugin ClickHouse. Sans format, renvoie le tableau converti et son rapport.`
         ],
         [
           'POST',
           '/v1/schema/ddl?preset=otel&format=sql',
-          'CREATE TABLE ClickHouse déduit d’un mapping ou d’un modèle d’index (ou { files }). Sans format, renvoie verdict, sql, profils par table et remarques.'
+          fr`CREATE TABLE ClickHouse déduit d’un mapping ou d’un modèle d’index (ou { files }). Sans format, renvoie verdict, sql, profils par table et remarques.`
         ],
         [
           'POST',
           '/v1/schema/analyzers?text=…&field=…',
-          'Plan ClickHouse des analyseurs personnalisés d’un mapping : colonne de mots, index, requêtes, et aperçu des mots pour le texte donné. format=md pour le rapport.'
+          fr`Plan ClickHouse des analyseurs personnalisés d’un mapping : colonne de mots, index, requêtes, et aperçu des mots pour le texte donné. format=md pour le rapport.`
         ],
         [
           'POST',
           '/v1/validate/sql',
-          'Vérifie les tables lues (EXPLAIN AST), puis exécute EXPLAIN indexes = 1 sur le ClickHouse de recette et renvoie le plan. Paramètres : param_nom=… dans l’adresse.'
+          fr`Vérifie les tables lues (EXPLAIN AST), puis exécute EXPLAIN indexes = 1 sur le ClickHouse de recette et renvoie le plan. Paramètres : param_nom=… dans l’adresse.`
         ],
-        ['POST', '/v1/validate/vector', 'Compile la configuration et son VRL avec vector validate.'],
-        ['GET', '/v1/config', 'Configuration active, secrets masqués.'],
-        ['GET', '/metrics', 'Compteurs et durées au format Prometheus (portée metrics).'],
-        ['GET', '/healthz', 'État du service et sa version, sans jeton.']
+        ['POST', '/v1/validate/vector', fr`Compile la configuration et son VRL avec vector validate.`],
+        ['GET', '/v1/config', fr`Configuration active, secrets masqués.`],
+        ['GET', '/metrics', fr`Compteurs et durées au format Prometheus (portée metrics).`],
+        ['GET', '/healthz', fr`État du service et sa version, sans jeton.`]
       ]
         .map(
           ([vb, p, d]) => `<div class="endpoint"><span class="verb">${vb}</span><code>${esc(p)}</code><p>${d}</p></div>`
         )
         .join('')}</div></section>
-    <section><h2>Traduire depuis un script</h2>${codeCard(
+    <section><h2>${fr`Traduire depuis un script`}</h2>${codeCard(
       'curl',
       `curl -sS -X POST "https://passerelle.internal/v1/translate/dsl?index=logs-*" \\
   -H "Authorization: Bearer $PASSERELLE_TOKEN" \\
@@ -1748,9 +1810,9 @@ curl -sS -X POST "https://passerelle.internal/v1/translate/logstash?format=${cfg
   --data-binary @pipelines/nginx.conf | jq -r .config > vector/nginx.${cfg.vector.format}`,
       'bash'
     )}</section>
-    <section><h2>CLI pour les dépôts Git</h2><p>La CLI lit passerelle.yaml, traduit des dossiers entiers et échoue si une traduction contient un élément à reprendre : les régressions sont bloquées avant la fusion.</p>${codeCard(
+    <section><h2>${fr`CLI pour les dépôts Git`}</h2><p>${fr`La CLI lit passerelle.yaml, traduit des dossiers entiers et échoue si une traduction contient un élément à reprendre : les régressions sont bloquées avant la fusion.`}</p>${codeCard(
       'CLI',
-      `passerelle dsl2sql requetes/ --config passerelle.yaml --out build/sql --fail-on todo
+      fr`passerelle dsl2sql requetes/ --config passerelle.yaml --out build/sql --fail-on todo
 passerelle ls2vector pipelines/ --config passerelle.yaml --format ${cfg.vector.format} --out build/vector --fail-on todo
 passerelle ingest ingest_pipelines/ --config passerelle.yaml --out build/ingest --fail-on todo
 passerelle log2vector journaux/ --convention otel --timezone Europe/Paris --out build/journaux --fail-on todo
@@ -1762,9 +1824,9 @@ passerelle schema ddl modeles/ --config passerelle.yaml --out build/schema
 passerelle schema analyzers modeles/catalogue.txt --text "Les téléviseurs d’été" --out build/analyseurs`,
       'bash'
     )}</section>
-    <section><h2>Chaîne d’intégration continue</h2><p>Exemple GitLab CI : traduction, validation avec les vrais moteurs, puis déploiement de la configuration Vector par ConfigMap, repris par Argo CD.</p>${codeCard(
+    <section><h2>${fr`Chaîne d’intégration continue`}</h2><p>${fr`Exemple GitLab CI : traduction, validation avec les vrais moteurs, puis déploiement de la configuration Vector par ConfigMap, repris par Argo CD.`}</p>${codeCard(
       '.gitlab-ci.yml',
-      `stages: [traduire, valider, deployer]
+      fr`stages: [traduire, valider, deployer]
 
 traduire:
   stage: traduire
@@ -1796,11 +1858,11 @@ deployer:
     - git -C gitops commit -am "Pipelines Vector $CI_COMMIT_SHORT_SHA" && git -C gitops push`,
       'yaml'
     )}</section>
-    <section><h2>Configuration de référence</h2><p>Endpoint ClickHouse actuel : ${esc(ch || 'non renseigné')}. Kafka : ${esc(cfg.kafka.bootstrap_servers || 'repris des pipelines')}. Modifiez ces valeurs dans Réglages ; les exemples ci-dessus suivent.</p></section>
+    <section><h2>${fr`Configuration de référence`}</h2><p>${fr`Endpoint ClickHouse actuel : ${esc(ch || fr`non renseigné`)}. Kafka : ${esc(cfg.kafka.bootstrap_servers || fr`repris des pipelines`)}. Modifiez ces valeurs dans Réglages ; les exemples ci-dessus suivent.`}</p></section>
   </div>`;
 }
 function codeCard(title, code, lang) {
-  return `<div class="codecard"><div class="stmt-head"><span>${esc(title)}</span><button class="icon-btn" type="button" data-copy-raw="${esc(code)}" aria-label="Copier">${ICON_COPY}</button></div><pre class="code">${hl(code, lang)}</pre></div>`;
+  return `<div class="codecard"><div class="stmt-head"><span>${esc(title)}</span><button class="icon-btn" type="button" data-copy-raw="${esc(code)}" aria-label="${fr`Copier`}">${ICON_COPY}</button></div><pre class="code">${hl(code, lang)}</pre></div>`;
 }
 function renderArch() {
   const L = (name, sub, boxes, note) =>
@@ -1808,52 +1870,52 @@ function renderArch() {
   $('#view-arch').innerHTML = `<header class="view-head"><div><h1>Architecture</h1></div>${docSeg('arch')}</header>
   <div class="doc">
     <section class="layers">
-      ${L('Entrées', 'qui soumet', [
-        ['Interface web', 'Glisser-déposer, lecture en langage clair, revue des remarques.'],
-        ['API REST', 'Intégration aux outils existants, traductions à la demande.'],
-        ['Dépôt Git', 'Requêtes, pipelines et passerelle.yaml versionnés ensemble.']
+      ${L(fr`Entrées`, fr`qui soumet`, [
+        [fr`Interface web`, fr`Glisser-déposer, lecture en langage clair, revue des remarques.`],
+        ['API REST', fr`Intégration aux outils existants, traductions à la demande.`],
+        [fr`Dépôt Git`, fr`Requêtes, pipelines et passerelle.yaml versionnés ensemble.`]
       ])}
       ${L(
-        'Moteur',
-        'bibliothèque JavaScript',
+        fr`Moteur`,
+        fr`bibliothèque JavaScript`,
         [
-          ['Analyseurs', 'DSL, Lucene, Painless, grammaire Logstash.', 1],
-          ['Règles de traduction', 'Types des colonnes, champs absents, tableaux, fuseaux.', 1],
-          ['Générateurs', 'SQL ClickHouse optimisé, Vector et VRL typé.', 1]
+          [fr`Analyseurs`, fr`DSL, Lucene, Painless, grammaire Logstash.`, 1],
+          [fr`Règles de traduction`, fr`Types des colonnes, champs absents, tableaux, fuseaux.`, 1],
+          [fr`Générateurs`, fr`SQL ClickHouse optimisé, Vector et VRL typé.`, 1]
         ],
-        'Le même code tourne dans le navigateur, l’API et la CLI : un résultat identique partout.'
+        fr`Le même code tourne dans le navigateur, l’API et la CLI : un résultat identique partout.`
       )}
-      ${L('Validation', 'avant déploiement', [
-        ['ClickHouse de recette', 'EXPLAIN AST, puis EXPLAIN indexes = 1.'],
-        ['Vector CLI', 'vector validate compile le VRL ; vector test rejoue des événements.'],
+      ${L('Validation', fr`avant déploiement`, [
+        [fr`ClickHouse de recette`, fr`EXPLAIN AST, puis EXPLAIN indexes = 1.`],
+        [fr`Vector CLI`, fr`vector validate compile le VRL ; vector test rejoue des événements.`],
         [
-          'passerelle verify',
-          'Vos requêtes et vos pipelines rejoués sur les deux moteurs, en lecture seule, résultats comparés.'
+          fr`passerelle verify`,
+          fr`Vos requêtes et vos pipelines rejoués sur les deux moteurs, en lecture seule, résultats comparés.`
         ]
       ])}
-      ${L('Exécution', 'production', [
-        ['ClickHouse', 'MergeTree partitionné par jour, index de tokens pour le texte.'],
-        ['Vector sur Kubernetes', 'Configuration en ConfigMap, déployée par Argo CD.'],
-        ['Kafka', 'Topics source et destination inchangés pour les consommateurs.']
+      ${L(fr`Exécution`, 'production', [
+        ['ClickHouse', fr`MergeTree partitionné par jour, index de tokens pour le texte.`],
+        [fr`Vector sur Kubernetes`, fr`Configuration en ConfigMap, déployée par Argo CD.`],
+        ['Kafka', fr`Topics source et destination inchangés pour les consommateurs.`]
       ])}
     </section>
-    <section><h2>Bascule sans interruption</h2><p>Kafka rend la migration réversible à chaque étape : Logstash et Vector peuvent lire les mêmes topics avec des groupes de consommateurs distincts.</p>
+    <section><h2>${fr`Bascule sans interruption`}</h2><p>${fr`Kafka rend la migration réversible à chaque étape : Logstash et Vector peuvent lire les mêmes topics avec des groupes de consommateurs distincts.`}</p>
       <ol class="steps">
-        <li><b>Traduire</b><span>Requêtes et pipelines passent dans Passerelle ; les éléments à reprendre sont traités en revue de code.</span></li>
-        <li><b>Valider</b><span>La CI compile chaque configuration Vector et vérifie chaque requête SQL.</span></li>
-        <li><b>Lancer en shadow</b><span>Vector lit avec son propre groupe et écrit dans des topics suffixés -shadow.</span></li>
-        <li><b>Comparer</b><span>Les messages de Logstash et de Vector sont comparés champ à champ sur plusieurs jours.</span></li>
-        <li><b>Basculer</b><span>Vector reprend le groupe et les topics de production ; Logstash reste prêt à redémarrer.</span></li>
-        <li><b>Décommissionner</b><span>Logstash et les index Elasticsearch concernés sont arrêtés après la période d’observation.</span></li>
+        <li>${fr`<b>Traduire</b>`}<span>${fr`Requêtes et pipelines passent dans Passerelle ; les éléments à reprendre sont traités en revue de code.`}</span></li>
+        <li>${fr`<b>Valider</b>`}<span>${fr`La CI compile chaque configuration Vector et vérifie chaque requête SQL.`}</span></li>
+        <li><b>${fr`Lancer en shadow`}</b><span>${fr`Vector lit avec son propre groupe et écrit dans des topics suffixés -shadow.`}</span></li>
+        <li><b>${fr`Comparer`}</b><span>${fr`Les messages de Logstash et de Vector sont comparés champ à champ sur plusieurs jours.`}</span></li>
+        <li><b>${fr`Basculer`}</b><span>${fr`Vector reprend le groupe et les topics de production ; Logstash reste prêt à redémarrer.`}</span></li>
+        <li>${fr`<b>Décommissionner</b>`}<span>${fr`Logstash et les index Elasticsearch concernés sont arrêtés après la période d’observation.`}</span></li>
       </ol></section>
-    <section><h2>Choix techniques</h2>
-      <div class="table-wrap"><table class="stack"><thead><tr><th>Domaine</th><th>Choix</th><th>Pourquoi</th></tr></thead><tbody>
-        <tr><td>Interface</td><td>Une page autonome, sans cadriciel</td><td>Elle s’ouvre depuis un fichier, hors ligne ; ce que vous y déposez ne quitte pas le navigateur.</td></tr>
-        <tr><td>Moteur</td><td>Modules JavaScript purs, sans dépendance</td><td>Le même code pour la page, l’API et la ligne de commande.</td></tr>
-        <tr><td>Service</td><td>Node.js 24 et ses seuls modules : binaire autonome, image conteneur ou chart Helm</td><td>Rien à installer à côté, peu à mettre à jour.</td></tr>
-        <tr><td>Preuve</td><td>Bancs rejoués par la CI : Elasticsearch 7.17, 8.19 et 9.5 contre ClickHouse, Logstash contre Vector</td><td>« Prête » veut dire « même résultat », pas « ça compile ».</td></tr>
-        <tr><td>Exploitation</td><td>Métriques Prometheus, traces OpenTelemetry, journal d’audit</td><td>Chaque traduction servie est comptée et attribuée à un jeton.</td></tr>
-        <tr><td>Sécurité</td><td>Jetons à portée, identité transmise par un proxy de confiance, secrets en variables d’environnement</td><td>Aucun mot de passe dans les fichiers générés.</td></tr>
+    <section><h2>${fr`Choix techniques`}</h2>
+      <div class="table-wrap"><table class="stack"><thead><tr><th>${fr`Domaine`}</th><th>${fr`Choix`}</th><th>${fr`Pourquoi`}</th></tr></thead><tbody>
+        <tr><td>${fr`Interface`}</td><td>${fr`Une page autonome, sans cadriciel`}</td><td>${fr`Elle s’ouvre depuis un fichier, hors ligne ; ce que vous y déposez ne quitte pas le navigateur.`}</td></tr>
+        <tr><td>${fr`Moteur`}</td><td>${fr`Modules JavaScript purs, sans dépendance`}</td><td>${fr`Le même code pour la page, l’API et la ligne de commande.`}</td></tr>
+        <tr><td>Service</td><td>${fr`Node.js 24 et ses seuls modules : binaire autonome, image conteneur ou chart Helm`}</td><td>${fr`Rien à installer à côté, peu à mettre à jour.`}</td></tr>
+        <tr><td>${fr`Preuve`}</td><td>${fr`Bancs rejoués par la CI : Elasticsearch 7.17, 8.19 et 9.5 contre ClickHouse, Logstash contre Vector`}</td><td>${fr`« Prête » veut dire « même résultat », pas « ça compile ».`}</td></tr>
+        <tr><td>${fr`Exploitation`}</td><td>${fr`Métriques Prometheus, traces OpenTelemetry, journal d’audit`}</td><td>${fr`Chaque traduction servie est comptée et attribuée à un jeton.`}</td></tr>
+        <tr><td>${fr`Sécurité`}</td><td>${fr`Jetons à portée, identité transmise par un proxy de confiance, secrets en variables d’environnement`}</td><td>${fr`Aucun mot de passe dans les fichiers générés.`}</td></tr>
       </tbody></table></div></section>
   </div>`;
 }
@@ -1985,21 +2047,21 @@ function mdHTML(md) {
 const worstOf = list => ['unrecognized', 'todo', 'review', 'ready'].find(v => list.includes(v)) || 'ready';
 const schemaText = t => (/^\s*(GET|PUT|POST)\s/i.test(t) ? t : `POST _passerelle\n${t}`);
 const notesMDList = notes =>
-  notes.map(n => `- **${LEVEL[n.level] || n.level}** — ${n.title}${n.detail ? ` : ${n.detail}` : ''}`).join('\n');
-const TOOLS = {
+  notes.map(n => `- **${LEVEL[n.level] || n.level}** — ${n.title}${n.detail ? fr` : ${n.detail}` : ''}`).join('\n');
+const TOOLS = lazy(() => ({
   // Kibana n’a pas de rapport générique : son banc (l’arbre des objets à gauche, les requêtes de l’objet choisi à droite)
   // est plus bas, avec le reste de son code (setupKibana, renderKibana)
   kibana: { label: 'Kibana', bench: 'kibana' },
   grafana: {
-    label: 'Tableau Grafana',
-    title: 'Tableau de bord Grafana (JSON)',
+    label: fr`Tableau Grafana`,
+    title: fr`Tableau de bord Grafana (JSON)`,
     file: 'tableau.json',
-    hint: 'Fichiers .json : l’export d’un tableau de bord (schéma classique)',
+    hint: fr`Fichiers .json : l’export d’un tableau de bord (schéma classique)`,
     opts: [['index', 'Index', 'text', 'logs-*']],
     run(text) {
       const r = grafanaDashboard(text, cfg, { index: S.tools.opts.index || '' });
       if (r.error) return { error: r.error };
-      if (r.empty) return { error: 'Aucune requête Elasticsearch dans ce tableau de bord.' };
+      if (r.empty) return { error: fr`Aucune requête Elasticsearch dans ce tableau de bord.` };
       const v = r.summary.byVerdict;
       const md = grafanaReportMarkdown(r);
       const json = JSON.stringify(r.dashboard, null, 2);
@@ -2007,10 +2069,10 @@ const TOOLS = {
         holes: r.holes,
         verdict: r.verdict,
         counts: { ok: v.ready, approx: v.review, ko: v.todo + (v.unrecognized || 0) },
-        sentence: `${r.summary.panels} panneau${r.summary.panels > 1 ? 'x' : ''} converti${r.summary.panels > 1 ? 's' : ''} pour le plugin ClickHouse.`,
+        sentence: fr`${r.summary.panels} panneau${r.summary.panels > 1 ? 'x' : ''} converti${r.summary.panels > 1 ? 's' : ''} pour le plugin ClickHouse.`,
         tabs: [
-          ['rapport', 'Rapport', 'md', md],
-          ['json', 'Tableau converti', 'json', json]
+          ['rapport', fr`Rapport`, 'md', md],
+          ['json', fr`Tableau converti`, 'json', json]
         ],
         files: [
           { name: 'grafana/tableau-clickhouse.json', content: json },
@@ -2022,51 +2084,51 @@ const TOOLS = {
   },
   watcher: {
     label: 'Watcher',
-    title: 'Watches Elasticsearch',
+    title: fr`Watches Elasticsearch`,
     file: 'watches.json',
-    hint: 'Fichiers .json ou .txt : GET _watcher/_query/watches, GET _watcher/watch/<id> ou PUT _watcher/watch/<id> de la console',
+    hint: `${fr`Fichiers .json ou .txt : GET _watcher/_query/watches, GET _watcher/watch/`}<id> ${fr`ou PUT _watcher/watch/`}<id> ${fr`de la console`}`,
     run(text) {
       const rep = watcherTranslate(text, cfg, {});
       if (!rep.entries.length)
-        return { error: `Aucune watch lisible${rep.source.errors.length ? ` (${rep.source.errors[0]})` : ''}.` };
+        return { error: fr`Aucune watch lisible${rep.source.errors.length ? ` (${rep.source.errors[0]})` : ''}.` };
       const s = rep.summary;
       const b = s.byVerdict;
       const md = watcherReportMarkdown(rep);
       const csv = watcherReportCSV(rep);
       const sqlFiles = watcherSQLFiles(rep);
-      const sql = sqlFiles.map(f => f.content).join('\n') || '-- aucune requête traduite';
+      const sql = sqlFiles.map(f => f.content).join('\n') || fr`-- aucune requête traduite`;
       return {
         holes: rep.holes,
         verdict: s.watches ? worstOf(Object.keys(b).filter(k => b[k])) : 'ready',
         counts: { ok: b.ready, approx: b.review, ko: b.todo + b.unrecognized },
-        sentence: `${nb(s.watches, 'watch à migrer', 'watches à migrer')}, ${nb(s.conditions, 'condition traduite', 'conditions traduites')} en décision SQL.${s.skipped ? ` ${nb(s.skipped, 'watch de Stack Monitoring', 'watches de Stack Monitoring')}, sans objet.` : ''}`,
+        sentence: fr`${nb(s.watches, fr`watch à migrer`, fr`watches à migrer`)}, ${nb(s.conditions, fr`condition traduite`, fr`conditions traduites`)} en décision SQL.${s.skipped ? fr` ${nb(s.skipped, fr`watch de Stack Monitoring`, fr`watches de Stack Monitoring`)}, sans objet.` : ''}`,
         tabs: [
-          ['rapport', 'Rapport', 'md', md],
+          ['rapport', fr`Rapport`, 'md', md],
           ['sql', 'SQL', 'sql', sql],
           ['csv', 'CSV', 'text', csv]
         ],
         files: [
           { name: 'watcher/rapport.md', content: md },
           { name: 'watcher/rapport.csv', content: csv },
-          { name: 'watcher/rapport.html', content: watcherReportHTML(rep, 'Watches Elasticsearch') }
+          { name: 'watcher/rapport.html', content: watcherReportHTML(rep, fr`Watches Elasticsearch`) }
         ].concat(sqlFiles.map(f => ({ name: `watcher/sql/${f.name}`, content: f.content }))),
         copy: md
       };
     }
   },
   schema: {
-    label: 'Schéma',
-    title: 'Modèles d’index et mappings',
+    label: fr`Schéma`,
+    title: fr`Modèles d’index et mappings`,
     file: 'modele.txt',
-    hint: 'Fichiers .json ou .txt : PUT _index_template, PUT mon-index, GET _mapping, politique ILM',
+    hint: fr`Fichiers .json ou .txt : PUT _index_template, PUT mon-index, GET _mapping, politique ILM`,
     opts: [
       [
         'preset',
-        'Préréglage',
+        fr`Préréglage`,
         'select',
         '',
         [
-          ['', 'Aucun'],
+          ['', fr`Aucun`],
           ['otel', 'OpenTelemetry'],
           ['otel-json', 'OpenTelemetry (JSON)']
         ]
@@ -2075,16 +2137,16 @@ const TOOLS = {
     run(text) {
       const r = schemaFromElastic(schemaText(text), cfg, { preset: S.tools.opts.preset || undefined });
       if (r.error) return { error: r.error };
-      if (r.empty) return { error: 'Aucun mapping lisible.' };
+      if (r.empty) return { error: fr`Aucun mapping lisible.` };
       return {
         holes: r.holes,
         verdict: verdictOf(r),
         counts: r.stats,
-        sentence: `${r.tables.length} table${r.tables.length > 1 ? 's' : ''} ClickHouse à créer.`,
+        sentence: fr`${r.tables.length} table${r.tables.length > 1 ? 's' : ''} ClickHouse à créer.`,
         tabs: [
           ['ddl', 'CREATE TABLE', 'sql', r.sql],
-          ['profils', 'Profils', 'yaml', r.yaml],
-          ['notes', 'Remarques', 'md', notesMDList(r.notes) || 'Aucune remarque.']
+          [fr`profils`, fr`Profils`, 'yaml', r.yaml],
+          ['notes', fr`Remarques`, 'md', notesMDList(r.notes) || fr`Aucune remarque.`]
         ],
         files: [
           { name: 'schema/schema.sql', content: r.sql },
@@ -2095,24 +2157,24 @@ const TOOLS = {
     }
   },
   analyzers: {
-    label: 'Analyseurs',
-    title: 'Index avec analyseurs personnalisés',
+    label: fr`Analyseurs`,
+    title: fr`Index avec analyseurs personnalisés`,
     file: 'catalogue.txt',
-    hint: 'Fichiers .json ou .txt : la définition de l’index (settings.analysis et mappings)',
+    hint: fr`Fichiers .json ou .txt : la définition de l’index (settings.analysis et mappings)`,
     opts: [
-      ['field', 'Champ', 'text', 'tous'],
-      ['text', 'Texte d’essai', 'text', 'Les téléviseurs d’été']
+      ['field', fr`Champ`, 'text', fr`tous`],
+      ['text', fr`Texte d’essai`, 'text', 'Les téléviseurs d’été']
     ],
     run(text) {
       const r = schemaFromElastic(schemaText(text), cfg, {});
       if (r.error) return { error: r.error };
-      if (r.empty) return { error: 'Aucun mapping lisible.' };
+      if (r.empty) return { error: fr`Aucun mapping lisible.` };
       const o = S.tools.opts;
       const rep = anReport(r.tables, o.text || undefined, o.field || undefined);
       const ps = rep.plans.map(p => p.plan.verdict);
       const sql = rep.plans
         .filter(p => p.plan.ddl)
-        .map(p => `-- ${p.plan.table} · ${p.plan.field} · analyseur ${p.plan.name}\n${p.plan.ddl.join('\n')}`)
+        .map(p => fr`-- ${p.plan.table} · ${p.plan.field} · analyseur ${p.plan.name}\n${p.plan.ddl.join('\n')}`)
         .join('\n\n');
       return {
         holes: rep.holes,
@@ -2123,11 +2185,11 @@ const TOOLS = {
           ko: ps.filter(v => v === 'todo').length
         },
         sentence: rep.plans.length
-          ? `${rep.plans.length} analyseur${rep.plans.length > 1 ? 's' : ''} à traduire en colonne de mots et index de texte.`
-          : 'Aucun analyseur personnalisé : le standard est déjà reproduit par la traduction des requêtes.',
+          ? fr`${rep.plans.length} analyseur${rep.plans.length > 1 ? 's' : ''} à traduire en colonne de mots et index de texte.`
+          : fr`Aucun analyseur personnalisé : le standard est déjà reproduit par la traduction des requêtes.`,
         tabs: [
           ['rapport', 'Plan', 'md', rep.markdown],
-          ['ddl', 'DDL', 'sql', sql || '-- aucun analyseur à traduire']
+          ['ddl', 'DDL', 'sql', sql || fr`-- aucun analyseur à traduire`]
         ],
         files: [
           { name: 'analyseurs/analyseurs.md', content: rep.markdown },
@@ -2137,7 +2199,7 @@ const TOOLS = {
       };
     }
   }
-};
+}));
 S.tools = {
   tool: store.get('tool', 'kibana'),
   texts: {},
@@ -2148,7 +2210,7 @@ S.tools = {
 };
 if (!TOOLS[S.tools.tool]) S.tools.tool = 'kibana';
 Object.keys(TOOLS).forEach(k => {
-  if (!TOOLS[k].bench) S.tools.texts[k] = EXAMPLES[k][0].text;
+  if (!TOOLS[k].bench) S.tools.texts[k] = examplesOf(k)[0].text;
   S.tools.tab[k] = null;
 });
 function runTool() {
@@ -2159,7 +2221,7 @@ function runTool() {
     try {
       st.res = text.trim() ? t.run(text) : { empty: true };
     } catch (e) {
-      st.res = { error: `Erreur interne : ${e.message}` };
+      st.res = { error: fr`Erreur interne : ${e.message}` };
     }
   }
   renderTools();
@@ -2172,16 +2234,18 @@ function renderTools() {
   $$('[data-tool]', view).forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === st.tool));
   // Kibana a son propre banc ; les autres outils se partagent le banc générique
   const kb = t.bench === 'kibana';
-  $('h1', view).textContent = kb ? 'Tableaux de bord Kibana' : 'Grafana, Watcher, schéma et analyseurs';
+  $('h1', view).textContent = kb ? fr`Tableaux de bord Kibana` : fr`Grafana, Watcher, schéma et analyseurs`;
   $('[data-role="tool-seg"]', view).hidden = kb;
   $('#kb', view).hidden = !kb;
   $('#tools-bench', view).hidden = kb;
   $('[data-role="file"]', view).accept = kb ? '.ndjson,.json,.txt' : '';
   // Les exemples proposés suivent l’outil, qu’on l’ait choisi ou qu’un fichier déposé l’ait ouvert
   const sel = $('[data-act="example"]', view);
-  if (sel.dataset.examplesFor !== st.tool) {
-    sel.dataset.examplesFor = st.tool;
-    sel.innerHTML = `<option value="">Charger un exemple</option>${EXAMPLES[st.tool].map((e, i) => `<option value="${i}">${esc(e.title)}</option>`).join('')}`;
+  if (sel.dataset.examplesFor !== `${st.tool} ${lang()}`) {
+    sel.dataset.examplesFor = `${st.tool} ${lang()}`;
+    sel.innerHTML = `<option value="">${fr`Charger un exemple`}</option>${examplesOf(st.tool)
+      .map((e, i) => `<option value="${i}">${esc(e.title)}</option>`)
+      .join('')}`;
   }
   if (kb) {
     renderKibana();
@@ -2197,7 +2261,7 @@ function renderTools() {
           `<label for="tool-${k}">${esc(label)}</label>${kind === 'select' ? `<select id="tool-${k}" data-opt="${k}" class="btn" style="height:30px">${choices.map(([v, l]) => `<option value="${esc(v)}"${st.opts[k] === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>` : `<input id="tool-${k}" data-opt="${k}" value="${esc(st.opts[k] || '')}" placeholder="${esc(ph)}" spellcheck="false">`}`
       )
       .join('') +
-    '<button class="btn quiet" data-act="clear" type="button" style="height:30px;padding:0 9px">Effacer</button>';
+    `<button class="btn quiet" data-act="clear" type="button" style="height:30px;padding:0 9px">${fr`Effacer`}</button>`;
   const r = st.res || { empty: true };
   const v = $('[data-role="verdict"]', bench);
   const tabs = $('[data-role="tabs"]', bench);
@@ -2206,7 +2270,11 @@ function renderTools() {
   if (r.empty) {
     v.hidden = true;
     tabs.hidden = true;
-    out.innerHTML = `<div class="empty"><strong>Rien à analyser</strong><span>${esc(t.hint)}. Collez le contenu à gauche ou chargez un exemple.</span><div class="row">${EXAMPLES[st.tool].map((e, i) => `<button class="btn" type="button" data-load-example="${i}">${esc(e.title)}</button>`).join('')}</div></div>`;
+    out.innerHTML = `<div class="empty">${fr`<strong>Rien à analyser</strong>`}<span>${fr`${esc(t.hint)}. Collez le contenu à gauche ou chargez un exemple.`}</span><div class="row">${examplesOf(
+      st.tool
+    )
+      .map((e, i) => `<button class="btn" type="button" data-load-example="${i}">${esc(e.title)}</button>`)
+      .join('')}</div></div>`;
     return;
   }
   if (r.error) {
@@ -2221,8 +2289,8 @@ function renderTools() {
   const total = ok + approx + ko || 1;
   v.hidden = false;
   v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${r.verdict}"><i></i>${verdictLabel(r.verdict)}</span>
-    <span class="counts"><span><i class="c-ok"></i>${ok} prêt${ok > 1 ? 's' : ''}</span><span><i class="c-approx"></i>${approx} à vérifier</span><span><i class="c-ko"></i>${ko} à reprendre</span></span>${aihBtn(r.holes, `tool:${st.tool}`)}</div>
-    <div class="gauge" role="img" aria-label="${ok} prêts, ${approx} à vérifier, ${ko} à reprendre"><span class="c-ok" style="width:${(100 * ok) / total}%"></span><span class="c-approx" style="width:${(100 * approx) / total}%"></span><span class="c-ko" style="width:${(100 * ko) / total}%"></span></div>
+    <span class="counts"><span><i class="c-ok"></i>${fr`${ok} prêt${ok > 1 ? 's' : ''}`}</span><span><i class="c-approx"></i>${fr`${approx} à vérifier`}</span><span><i class="c-ko"></i>${fr`${ko} à reprendre`}</span></span>${aihBtn(r.holes, `tool:${st.tool}`)}</div>
+    <div class="gauge" role="img" aria-label="${fr`${ok} prêts, ${approx} à vérifier, ${ko} à reprendre`}"><span class="c-ok" style="width:${(100 * ok) / total}%"></span><span class="c-approx" style="width:${(100 * approx) / total}%"></span><span class="c-ko" style="width:${(100 * ko) / total}%"></span></div>
     <p class="sentence">${esc(r.sentence)}</p>`;
   const cur = r.tabs.find(x => x[0] === st.tab[st.tool]) || r.tabs[0];
   st.tab[st.tool] = cur[0];
@@ -2246,18 +2314,24 @@ function setupTools() {
   st.ed = makeEditor(
     $('[data-role="editor"]', bench),
     'json',
-    'Source à analyser',
-    'Collez ici un tableau de bord Grafana, des watches, un modèle d’index ou la définition d’un index.',
+    () => ({
+      label: fr`Source à analyser`,
+      placeholder: fr`Collez ici un tableau de bord Grafana, des watches, un modèle d’index ou la définition d’un index.`
+    }),
     text => {
       st.texts[st.tool] = text;
       clearTimeout(setupTools.h);
       setupTools.h = setTimeout(runTool, 180);
     }
   );
-  $('[data-role="tool-seg"]', view).innerHTML = Object.entries(TOOLS)
-    .filter(([, t]) => !t.bench)
-    .map(([k, t]) => `<button type="button" data-tool="${k}" aria-pressed="false">${esc(t.label)}</button>`)
-    .join('');
+  onLang(() => {
+    $('[data-role="tool-seg"]', view).innerHTML = Object.entries(TOOLS)
+      .filter(([, t]) => !t.bench)
+      .map(
+        ([k, t]) => `<button type="button" data-tool="${k}" aria-pressed="${k === st.tool}">${esc(t.label)}</button>`
+      )
+      .join('');
+  });
   // L’en-tête (exemples, ouverture de fichiers) sert tous les outils : pour Kibana, il alimente le banc Kibana
   const isKb = () => !!TOOLS[st.tool].bench;
   const load = i => {
@@ -2265,7 +2339,7 @@ function setupTools() {
       loadKibanaExample(i);
       return;
     }
-    const e = EXAMPLES[st.tool][i];
+    const e = examplesOf(st.tool)[i];
     if (!e) return;
     st.texts[st.tool] = e.text;
     st.ed.value = e.text;
@@ -2285,7 +2359,7 @@ function setupTools() {
   });
   $('[data-act="copy"]', bench).addEventListener('click', () => {
     const r = st.res;
-    if (r && r.copy) copyText(r.copy, 'Rapport');
+    if (r && r.copy) copyText(r.copy, fr`Rapport`);
   });
   $('[data-act="export"]', bench).addEventListener('click', () => {
     const r = st.res;
@@ -2330,7 +2404,7 @@ const kbNorm = s =>
 const nb = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 const ucfirst = s => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 S.kibana = {
-  files: [{ name: EXAMPLES.kibana[0].file, text: EXAMPLES.kibana[0].text, example: true }],
+  files: [firstExample('kibana')],
   active: 0,
   mode: 'tree',
   sel: null,
@@ -2371,7 +2445,7 @@ function kbShowSource() {
   const hidden = f.text.length > KB_SHOWN;
   st.ed.value = hidden ? '' : f.text;
   st.ed.lock(
-    hidden ? `${f.name} : ${fileSize(f.text.length)}, trop long pour être affiché ici. Il est traduit en entier.` : ''
+    hidden ? fr`${f.name} : ${fileSize(f.text.length)}, trop long pour être affiché ici. Il est traduit en entier.` : ''
   );
 }
 function runKibana(pulse) {
@@ -2384,11 +2458,11 @@ function runKibana(pulse) {
   st.stopped = false;
   const done = inv => {
     if (!inv.summary.objects && !Object.keys(inv.source.ignored).length)
-      st.error = `Aucun objet sauvegardé lisible${inv.source.errors.length ? ` (${inv.source.errors[0]})` : ''}.`;
+      st.error = fr`Aucun objet sauvegardé lisible${inv.source.errors.length ? ` (${inv.source.errors[0]})` : ''}.`;
     else st.inv = inv;
   };
   const failed = e => {
-    st.error = `Erreur interne de l’inventaire : ${e.message}`;
+    st.error = fr`Erreur interne de l’inventaire : ${e.message}`;
   };
   const finish = () => {
     st.byKey = new Map(st.inv ? st.inv.entries.map(x => [x.key, x]) : []);
@@ -2462,16 +2536,16 @@ function kbSelection() {
     return {
       overview: true,
       verdict: worstOf(Object.keys(b).filter(k => b[k])),
-      title: 'Vue d’ensemble',
+      title: fr`Vue d’ensemble`,
       counts: { ok: b.ready, approx: b.review, ko: b.todo + b.unrecognized },
-      noun: ['objet', 'objets'],
+      noun: [fr`objet`, fr`objets`],
       meta: [
-        st.files.length > 1 ? `${st.files.length} exports réunis` : (st.files[0] || {}).name,
-        ign.length ? `non comptés : ${ign.map(([t, n]) => `${n} ${t}`).join(', ')}` : ''
+        st.files.length > 1 ? fr`${st.files.length} exports réunis` : (st.files[0] || {}).name,
+        ign.length ? fr`non comptés : ${ign.map(([t, n]) => `${n} ${t}`).join(', ')}` : ''
       ]
         .filter(Boolean)
         .join(' · '),
-      sentence: `${nb(s.objects, 'objet', 'objets')} à migrer${dashes.length ? `, dont ${nb(dashes.length, 'tableau de bord', 'tableaux de bord')}` : ''} ; ${nb(s.queries, 'requête traduite', 'requêtes traduites')} en SQL ClickHouse.`,
+      sentence: fr`${nb(s.objects, fr`objet`, fr`objets`)} à migrer${dashes.length ? fr`, dont ${nb(dashes.length, fr`tableau de bord`, fr`tableaux de bord`)}` : ''} ; ${nb(s.queries, fr`requête traduite`, fr`requêtes traduites`)} en SQL ClickHouse.`,
       groups: inv.entries.filter(y => y.queries.length).map(y => ({ x: y, qs: y.queries, path: true }))
     };
   }
@@ -2483,19 +2557,20 @@ function kbSelection() {
     const manual = kids.filter(k => !k.queries.length && k.verdict !== 'ready');
     // Ce que le tableau de bord ajoute à ses panneaux : un filtre commun, des contrôles
     const ctrls = x.queries
-      .filter(q => /^Contrôle /.test(q.title))
-      .map(q => q.title.replace(/^Contrôle « (.*) »$/, '$1'));
+      .map(q => readBack('Contrôle « {0} »', q.title))
+      .filter(Boolean)
+      .map(([name]) => name);
     const own = [
-      x.queries.some(q => q.title === 'Filtre commun') ? 'un filtre commun' : '',
-      ctrls.length ? `${ctrls.length > 1 ? `${ctrls.length} contrôles` : 'un contrôle'} (${ctrls.join(', ')})` : ''
+      x.queries.some(q => q.title === fr`Filtre commun`) ? fr`un filtre commun` : '',
+      ctrls.length ? `${ctrls.length > 1 ? fr`${ctrls.length} contrôles` : fr`un contrôle`} (${ctrls.join(', ')})` : ''
     ].filter(Boolean);
     return {
       x,
       verdict: x.verdict,
       counts: kids.length ? c : null,
-      noun: ['panneau', 'panneaux'],
+      noun: [fr`panneau`, fr`panneaux`],
       meta: [kbKind(x), [...new Set(kids.flatMap(k => k.views))].join(', ')].filter(Boolean).join(' · '),
-      sentence: `${nb(x.panels || kids.length, 'panneau', 'panneaux')}, ${nb(nq, 'requête SQL', 'requêtes SQL')}.${own.length ? ` Le tableau de bord ajoute ${own.join(' et ')}.` : ''}${manual.length ? ` ${nb(manual.length, 'panneau se recrée', 'panneaux se recréent')} sans traduction : ${manual.map(k => k.title).join(', ')}.` : ''}`,
+      sentence: `${nb(x.panels || kids.length, fr`panneau`, fr`panneaux`)}, ${nb(nq, fr`requête SQL`, fr`requêtes SQL`)}.${own.length ? fr` Le tableau de bord ajoute ${own.join(fr` et `)}.` : ''}${manual.length ? fr` ${nb(manual.length, fr`panneau se recrée`, fr`panneaux se recréent`)} sans traduction : ${manual.map(k => k.title).join(', ')}.` : ''}`,
       groups: [x]
         .concat(kids)
         .map(y => ({ x: y, qs: y.queries, own: y === x }))
@@ -2510,19 +2585,19 @@ function kbSelection() {
     x.queries.length === 1 && x.queries[0].sentence
       ? x.queries[0].sentence
       : x.queries.length
-        ? `${nb(x.queries.length, 'requête SQL', 'requêtes SQL')} : ${x.queries.map(q => q.title).join(', ')}.`
+        ? fr`${nb(x.queries.length, fr`requête SQL`, fr`requêtes SQL`)} : ${x.queries.map(q => q.title).join(', ')}.`
         : firstTodo
           ? firstTodo.detail
-          : 'Aucune requête à traduire : l’objet se recrée tel quel dans l’outil cible.';
+          : fr`Aucune requête à traduire : l’objet se recrée tel quel dans l’outil cible.`;
   return {
     x,
     verdict: x.verdict,
     counts: x.queries.length ? c : null,
-    noun: ['requête', 'requêtes'],
+    noun: [fr`requête`, fr`requêtes`],
     meta: [
       kbKind(x),
       x.views.length ? `${x.views.join(', ')} → ${x.tables.join(', ') || '?'}` : '',
-      owners.length ? `dans ${owners.map(t => `« ${t} »`).join(', ')}` : ''
+      owners.length ? fr`dans ${owners.map(t => fr`« ${t} »`).join(', ')}` : ''
     ]
       .filter(Boolean)
       .join(' · '),
@@ -2539,7 +2614,7 @@ function renderKibana() {
   files.hidden = st.files.length < 2;
   files.innerHTML = st.files.map((f, i) => fileChip(f, i, st.active)).join('');
   $('[data-role="fname"]', view).textContent =
-    st.files.length > 1 ? `${st.files.length} fichiers` : st.files[0] ? st.files[0].name : '';
+    st.files.length > 1 ? fr`${st.files.length} fichiers` : st.files[0] ? st.files[0].name : '';
   $$('[data-mode]', view).forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === st.mode));
   $('[data-role="browse"]', view).hidden = st.mode !== 'tree';
   $('[data-role="editor"]', view).hidden = st.mode !== 'source';
@@ -2559,8 +2634,12 @@ function renderKbBrowse(view) {
     tree.innerHTML = st.pending
       ? ''
       : st.error
-        ? `<div class="empty"><strong>Aucun objet à afficher</strong><span>Passez sur NDJSON pour voir le fichier lu.</span></div>`
-        : `<div class="empty"><strong>Aucun export</strong><span>Déposez ici un fichier .ndjson exporté de Kibana, ou chargez un exemple.</span><div class="row">${EXAMPLES.kibana.map((e, i) => `<button class="btn" type="button" data-load-example="${i}">${esc(e.title)}</button>`).join('')}</div></div>`;
+        ? `<div class="empty">${fr`<strong>Aucun objet à afficher</strong>`}<span>${fr`Passez sur NDJSON pour voir le fichier lu.`}</span></div>`
+        : `<div class="empty">${fr`<strong>Aucun export</strong>`}<span>${fr`Déposez ici un fichier .ndjson exporté de Kibana, ou chargez un exemple.`}</span><div class="row">${examplesOf(
+            'kibana'
+          )
+            .map((e, i) => `<button class="btn" type="button" data-load-example="${i}">${esc(e.title)}</button>`)
+            .join('')}</div></div>`;
     return;
   }
   const s = inv.summary;
@@ -2568,24 +2647,24 @@ function renderKbBrowse(view) {
   const total = s.objects || 1;
   const dashes = kbDashboards();
   stats.hidden = false;
-  stats.innerHTML = `<div class="kb-figs"><span><b>${s.objects}</b>objet${s.objects > 1 ? 's' : ''}</span><span><b>${dashes.length}</b>tableau${dashes.length > 1 ? 'x' : ''} de bord</span><span><b>${s.queries}</b>requête${s.queries > 1 ? 's' : ''} SQL</span></div>
-    <div class="gauge" role="img" aria-label="${b.ready} objets prêts, ${b.review} à vérifier, ${b.todo + b.unrecognized} à reprendre"><span class="c-ok" style="width:${(100 * b.ready) / total}%"></span><span class="c-approx" style="width:${(100 * b.review) / total}%"></span><span class="c-ko" style="width:${(100 * (b.todo + b.unrecognized)) / total}%"></span></div>`;
+  stats.innerHTML = `<div class="kb-figs"><span>${fr`<b>${s.objects}</b>objet${s.objects > 1 ? 's' : ''}`}</span><span>${fr`<b>${dashes.length}</b>tableau${dashes.length > 1 ? 'x' : ''} de bord`}</span><span>${fr`<b>${s.queries}</b>requête${s.queries > 1 ? 's' : ''} SQL`}</span></div>
+    <div class="gauge" role="img" aria-label="${fr`${b.ready} objets prêts, ${b.review} à vérifier, ${b.todo + b.unrecognized} à reprendre`}"><span class="c-ok" style="width:${(100 * b.ready) / total}%"></span><span class="c-approx" style="width:${(100 * b.review) / total}%"></span><span class="c-ko" style="width:${(100 * (b.todo + b.unrecognized)) / total}%"></span></div>`;
   // Arbre : vue d’ensemble, tableaux de bord et leurs panneaux, puis les objets qu’aucun tableau de bord n’affiche
   const q = kbNorm(st.filter.trim());
   const match = x => !q || kbNorm(x.title).includes(q);
   const row = (x, child) => {
     const n = x.queries.length + (x.type === 'dashboard' ? kbKids(x).reduce((m, k) => m + k.queries.length, 0) : 0);
-    return `<button type="button" class="kb-row${child ? ' child' : ''}${x.type === 'dashboard' ? ' dash' : ''}" role="option" data-key="${esc(x.key)}" aria-selected="${st.sel === x.key}" tabindex="-1"><i class="dot v-${x.verdict}" title="${esc(verdictLabel(x.verdict))}"></i><span class="kb-name"><b>${esc(x.title)}</b><small>${esc(kbKind(x))}</small></span>${n ? `<span class="kb-count" title="${nb(n, 'requête SQL', 'requêtes SQL')}">${n}</span>` : '<span></span>'}</button>`;
+    return `<button type="button" class="kb-row${child ? ' child' : ''}${x.type === 'dashboard' ? ' dash' : ''}" role="option" data-key="${esc(x.key)}" aria-selected="${st.sel === x.key}" tabindex="-1"><i class="dot v-${x.verdict}" title="${esc(verdictLabel(x.verdict))}"></i><span class="kb-name"><b>${esc(x.title)}</b><small>${esc(kbKind(x))}</small></span>${n ? `<span class="kb-count" title="${nb(n, fr`requête SQL`, fr`requêtes SQL`)}">${n}</span>` : '<span></span>'}</button>`;
   };
   const html = [
-    `<button type="button" class="kb-row overview" role="option" data-key="${KB_OVERVIEW}" aria-selected="${st.sel === KB_OVERVIEW}" tabindex="-1"><i class="dot v-${worstOf(Object.keys(b).filter(k => b[k]))}"></i><span class="kb-name"><b>Vue d’ensemble</b><small>Inventaire, prérequis, points à reprendre</small></span><span></span></button>`
+    `<button type="button" class="kb-row overview" role="option" data-key="${KB_OVERVIEW}" aria-selected="${st.sel === KB_OVERVIEW}" tabindex="-1"><i class="dot v-${worstOf(Object.keys(b).filter(k => b[k]))}"></i><span class="kb-name">${fr`<b>Vue d’ensemble</b>`}<small>${fr`Inventaire, prérequis, points à reprendre`}</small></span><span></span></button>`
   ];
   const dashRows = [];
   // Au-delà de quelques centaines d’objets, seuls les panneaux du tableau choisi sont dépliés, et la liste est bornée :
   // des milliers de lignes figeaient l’onglet à chaque clic
   const many = inv.entries.length > KB_ROWS;
   const more = n =>
-    n > 0 ? `<p class="kb-none">${nb(n, 'autre', 'autres')} : cherchez par titre pour les trouver.</p>` : '';
+    n > 0 ? `<p class="kb-none">${fr`${nb(n, fr`autre`, fr`autres`)} : cherchez par titre pour les trouver.`}</p>` : '';
   const cur0 = kbEntry(st.sel);
   let hiddenDashes = 0;
   for (const d of dashes) {
@@ -2598,17 +2677,20 @@ function renderKbBrowse(view) {
   }
   if (hiddenDashes) dashRows.push(more(hiddenDashes));
   if (dashRows.length)
-    html.push(`<div class="kb-group"><span>Tableaux de bord</span><span>${dashes.length}</span></div>`, ...dashRows);
+    html.push(
+      `<div class="kb-group"><span>${fr`Tableaux de bord`}</span><span>${dashes.length}</span></div>`,
+      ...dashRows
+    );
   const loose = inv.entries.filter(x => x.type !== 'dashboard' && !x.parent && !(x.usedBy || []).length);
   const looseShown = loose.filter(match);
   if (looseShown.length)
     html.push(
-      `<div class="kb-group"><span>${dashes.length ? 'Hors tableau de bord' : 'Objets'}</span><span>${loose.length}</span></div>`,
+      `<div class="kb-group"><span>${dashes.length ? fr`Hors tableau de bord` : fr`Objets`}</span><span>${loose.length}</span></div>`,
       ...looseShown.slice(0, KB_ROWS).map(x => row(x)),
       more(looseShown.length - KB_ROWS)
     );
   if (q && !dashRows.length && !looseShown.length)
-    html.push(`<p class="kb-none">Aucun titre ne contient « ${esc(st.filter.trim())} ».</p>`);
+    html.push(`<p class="kb-none">${fr`Aucun titre ne contient « ${esc(st.filter.trim())} ».`}</p>`);
   tree.innerHTML = html.join('');
   const cur = $('.kb-row[aria-selected="true"]', tree) || $('.kb-row', tree);
   if (cur) cur.tabIndex = 0;
@@ -2651,24 +2733,24 @@ function kbBoard(x) {
 // Résultats chargés pour ce tableau de bord, ou null : un rapport ne sert que les tableaux qu’il a rejoués
 const kbLoaded = b => (S.kibana.data ? S.kibana.data.boards.find(y => y.key === b.key) || null : null);
 const kbVerifyCmd = () =>
-  `passerelle verify dashboards ${S.kibana.files
+  fr`passerelle verify dashboards ${S.kibana.files
     .map(f => (/^[\w./-]+$/.test(f.name) ? f.name : `'${f.name.replace(/'/g, "'\\''")}'`))
     .join(' ')} --config passerelle.yaml --last 24h --out rapport/`;
 function kbBoardHTML(sel, width) {
   const st = S.kibana;
   const board = kbBoard(sel.x);
-  if (!board) return '<p class="kb-none">Cet objet n’a pas de rendu.</p>';
+  if (!board) return `<p class="kb-none">${fr`Cet objet n’a pas de rendu.`}</p>`;
   const real = kbLoaded(board);
   const both = !!real && Object.values(real.results).some(r => (r.queries || []).some(q => q.es));
   const side = both ? st.side : 'ch';
   // La période se lit dans le fuseau des graphiques, pas dans celui du navigateur
   const tz = board.tz || 'UTC';
-  const day = t => new Date(t).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short', timeZone: tz });
+  const day = t => new Date(t).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: tz });
   const btn = (id, label) =>
     `<button type="button" data-bd-side="${id}" aria-pressed="${side === id}">${label}</button>`;
-  const bar = `<div class="bd-bar"><span class="bd-src${real ? ' real' : ''}">${real ? `${esc(day(st.data.window.from))} → ${esc(day(st.data.window.to))} (${esc(tz)})` : '<b>Données fictives</b> : la forme est la vôtre, pas les valeurs'}</span>${both ? `<span class="seg" role="group" aria-label="Moteur montré">${btn('es', 'Avant')}${btn('ch', 'Après')}${btn('both', 'Côte à côte')}</span>` : ''}<span class="bd-tools"><button class="btn quiet" type="button" data-bd="${real ? 'drop' : 'how'}"${real ? '' : ` aria-expanded="${st.how}"`}>${real ? 'Retirer les données' : 'Vos données'}</button><button class="btn quiet" type="button" data-bd="wide">${st.wide ? 'Réduire' : 'Agrandir'}</button></span></div>${
+  const bar = `<div class="bd-bar"><span class="bd-src${real ? ' real' : ''}">${real ? `${esc(day(st.data.window.from))} → ${esc(day(st.data.window.to))} (${esc(tz)})` : `${fr`<b>Données fictives</b> : la forme est la vôtre, pas les valeurs`}`}</span>${both ? `<span class="seg" role="group" aria-label="${fr`Moteur montré`}">${btn('es', fr`Avant`)}${btn('ch', fr`Après`)}${btn('both', fr`Côte à côte`)}</span>` : ''}<span class="bd-tools"><button class="btn quiet" type="button" data-bd="${real ? 'drop' : 'how'}"${real ? '' : ` aria-expanded="${st.how}"`}>${real ? fr`Retirer les données` : fr`Vos données`}</button><button class="btn quiet" type="button" data-bd="wide">${st.wide ? fr`Réduire` : fr`Agrandir`}</button></span></div>${
     st.how && !real
-      ? `<div class="bd-how"><p>Rejouez ce tableau sur Elasticsearch et ClickHouse, en lecture seule, puis ouvrez le rapport ici :</p><pre class="code boxed">${hl(kbVerifyCmd(), 'bash')}</pre><div><button class="btn primary" type="button" data-bd="load">Ouvrir le rapport .json</button><button class="btn" type="button" data-bd="copy">Copier la commande</button></div></div>`
+      ? `<div class="bd-how"><p>${fr`Rejouez ce tableau sur Elasticsearch et ClickHouse, en lecture seule, puis ouvrez le rapport ici :`}</p><pre class="code boxed">${hl(kbVerifyCmd(), 'bash')}</pre><div><button class="btn primary" type="button" data-bd="load">${fr`Ouvrir le rapport .json`}</button><button class="btn" type="button" data-bd="copy">${fr`Copier la commande`}</button></div></div>`
       : ''
   }`;
   const end = Date.now();
@@ -2695,26 +2777,26 @@ async function kbLoadData(file) {
     S.kibana.tab = 'board';
     const board = kbDrawn(kbEntry(S.kibana.sel)) && kbBoard(kbEntry(S.kibana.sel));
     S.kibana.side = 'both';
-    if (!board || !kbLoaded(board)) toast('Rapport lu, mais ce tableau de bord n’y figure pas.', 5000);
+    if (!board || !kbLoaded(board)) toast(fr`Rapport lu, mais ce tableau de bord n’y figure pas.`, 5000);
     renderKibana();
   } catch {
-    toast('Fichier non reconnu : choisissez le .json écrit par « passerelle verify dashboards ».', 6000);
+    toast(fr`Fichier non reconnu : choisissez le .json écrit par « passerelle verify dashboards ».`, 6000);
   }
 }
-const KB_TABS = {
+const KB_TABS = lazy(() => ({
   overview: [
-    ['synth', 'Synthèse'],
+    ['synth', fr`Synthèse`],
     ['sql', 'SQL'],
-    ['notes', 'Remarques']
+    ['notes', fr`Remarques`]
   ],
   object: [
-    ['board', 'Rendu'],
+    ['board', fr`Rendu`],
     ['sql', 'SQL'],
-    ['dsl', 'Requête DSL'],
-    ['notes', 'Remarques'],
-    ['anatomy', 'Lecture']
+    ['dsl', fr`Requête DSL`],
+    ['notes', fr`Remarques`],
+    ['anatomy', fr`Lecture`]
   ]
-};
+}));
 function renderKbOut(view) {
   const st = S.kibana;
   const v = $('[data-role="verdict"]', view);
@@ -2728,19 +2810,22 @@ function renderKbOut(view) {
     if (st.pending || st.stopped) {
       v.hidden = true;
       out.innerHTML = st.pending
-        ? `<div class="empty" role="status"><strong>Calcul en cours</strong><span>${fileSize(st.pending.size)} à traduire, dans votre navigateur : comptez ${Math.max(1, Math.round((st.pending.size / 1048576) * 0.7))} s environ. La page reste utilisable.</span><div class="row"><button class="btn" type="button" data-kb-stop>Arrêter</button></div></div>`
-        : '<div class="empty"><strong>Calcul arrêté</strong><span>L’export est toujours là.</span><div class="row"><button class="btn primary" type="button" data-kb-retry>Traduire</button></div></div>';
+        ? `<div class="empty" role="status">${fr`<strong>Calcul en cours</strong>`}<span>${fr`${fileSize(st.pending.size)} à traduire, dans votre navigateur : comptez ${Math.max(1, Math.round((st.pending.size / 1048576) * 0.7))} s environ. La page reste utilisable.`}</span><div class="row"><button class="btn" type="button" data-kb-stop>${fr`Arrêter`}</button></div></div>`
+        : `<div class="empty">${fr`<strong>Calcul arrêté</strong>`}<span>${fr`L’export est toujours là.`}</span><div class="row"><button class="btn primary" type="button" data-kb-retry>${fr`Traduire`}</button></div></div>`;
       return;
     }
     if (!st.error) {
       v.hidden = true;
-      out.innerHTML = `<div class="empty"><strong>Aucun tableau de bord à traduire</strong><span>Déposez un export .ndjson de Kibana (objets enregistrés, avec les objets liés) : chaque panneau donne ses requêtes SQL.</span><div class="row">${EXAMPLES.kibana.map((e, i) => `<button class="btn" type="button" data-load-example="${i}">${esc(e.title)}</button>`).join('')}</div></div>`;
+      out.innerHTML = `<div class="empty">${fr`<strong>Aucun tableau de bord à traduire</strong>`}<span>${fr`Déposez un export .ndjson de Kibana (objets enregistrés, avec les objets liés) : chaque panneau donne ses requêtes SQL.`}</span><div class="row">${examplesOf(
+        'kibana'
+      )
+        .map((e, i) => `<button class="btn" type="button" data-load-example="${i}">${esc(e.title)}</button>`)
+        .join('')}</div></div>`;
       return;
     }
     v.hidden = false;
     v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-unrecognized"><i></i>${verdictLabel('unrecognized')}</span></div><p class="sentence error">${esc(st.error)}</p>`;
-    out.innerHTML =
-      '<div class="empty"><strong>L’export n’est pas lisible</strong><span>Un export d’objets sauvegardés compte un objet JSON par ligne (type, id, attributes). Exportez-le depuis Gestion de la pile &gt; Objets enregistrés.</span></div>';
+    out.innerHTML = `<div class="empty">${fr`<strong>L’export n’est pas lisible</strong>`}<span>${fr`Un export d’objets sauvegardés compte un objet JSON par ligne (type, id, attributes). Exportez-le depuis Gestion de la pile &gt; Objets enregistrés.`}</span></div>`;
     return;
   }
   const sel = kbSelection();
@@ -2750,10 +2835,10 @@ function renderKbOut(view) {
   const c = sel.counts;
   const total = c ? c.ok + c.approx + c.ko || 1 : 1;
   const [one, many] = sel.noun;
-  const ready = n => `${n} ${n > 1 ? many : one} prêt${one === 'requête' ? 'e' : ''}${n > 1 ? 's' : ''}`;
+  const ready = n => fr`${n} ${n > 1 ? many : one} prêt${one === 'requête' ? 'e' : ''}${n > 1 ? 's' : ''}`;
   v.innerHTML = `<div class="verdict-top"><span class="verdict-chip v-${sel.verdict}"><i></i>${verdictLabel(sel.verdict)}</span>
-    ${c ? `<span class="counts"><span><i class="c-ok"></i>${ready(c.ok)}</span><span><i class="c-approx"></i>${c.approx} à vérifier</span><span><i class="c-ko"></i>${c.ko} à reprendre</span></span>${aihBtn(kbHoles(sel), 'kibana')}` : ''}</div>
-    ${c ? `<div class="gauge" role="img" aria-label="${ready(c.ok)}, ${c.approx} à vérifier, ${c.ko} à reprendre"><span class="c-ok" style="width:${(100 * c.ok) / total}%"></span><span class="c-approx" style="width:${(100 * c.approx) / total}%"></span><span class="c-ko" style="width:${(100 * c.ko) / total}%"></span></div>` : ''}
+    ${c ? `<span class="counts"><span><i class="c-ok"></i>${ready(c.ok)}</span><span><i class="c-approx"></i>${fr`${c.approx} à vérifier`}</span><span><i class="c-ko"></i>${fr`${c.ko} à reprendre`}</span></span>${aihBtn(kbHoles(sel), 'kibana')}` : ''}</div>
+    ${c ? `<div class="gauge" role="img" aria-label="${fr`${ready(c.ok)}, ${c.approx} à vérifier, ${c.ko} à reprendre`}"><span class="c-ok" style="width:${(100 * c.ok) / total}%"></span><span class="c-approx" style="width:${(100 * c.approx) / total}%"></span><span class="c-ko" style="width:${(100 * c.ko) / total}%"></span></div>` : ''}
     <p class="kb-meta"><b>${esc(sel.overview ? sel.title : sel.x.title)}</b>${sel.meta ? ` · ${esc(sel.meta)}` : ''}</p>
     ${sel.overview ? '' : whyHTML(sel.verdict, notes, 'kibana')}
     <p class="sentence">${esc(sel.sentence)}</p>`;
@@ -2793,37 +2878,37 @@ function kbQueriesHTML(sel, what) {
   const parts = [];
   if (what === 'dsl')
     parts.push(
-      '<p class="kb-hint">Ce que Kibana envoie à Elasticsearch pour cet affichage, reconstitué depuis l’export. {{time_from}} et {{time_to}} tiennent la place de la période choisie ; ils deviennent les paramètres {time_from:String} et {time_to:String} du SQL.</p>'
+      `<p class="kb-hint">${fr`Ce que Kibana envoie à Elasticsearch pour cet affichage, reconstitué depuis l’export. {{time_from}} et {{time_to}} tiennent la place de la période choisie ; ils deviennent les paramètres {time_from:String} et {time_to:String} du SQL.`}</p>`
     );
   // La vue d’ensemble d’un gros export porte des milliers de requêtes : les premières seulement, l’archive les a toutes
   const groups = sel.groups.slice(0, KB_ROWS);
   const left = sel.groups.length - groups.length;
   if (left)
     parts.push(
-      `<p class="kb-hint">Les ${groups.length} premiers objets sont affichés. ${nb(left, 'autre est', 'autres sont')} dans l’archive (Télécharger).</p>`
+      `<p class="kb-hint">${fr`Les ${groups.length} premiers objets sont affichés. ${nb(left, fr`autre est`, fr`autres sont`)} dans l’archive (Télécharger).`}</p>`
     );
   for (const g of groups) {
     if (multi) {
       const path = g.path && g.x.parent && kbEntry(g.x.parent) ? `${kbEntry(g.x.parent).title} › ` : '';
       parts.push(
-        `<div class="kb-sub"><i class="dot v-${g.x.verdict}"></i><b>${esc(g.own ? 'Tableau de bord' : path + g.x.title)}</b><small>${esc(g.own ? 'filtre commun et contrôles' : kbKind(g.x))}</small>${g.own ? '' : `<button class="btn quiet kb-go" type="button" data-go="${esc(g.x.key)}">Détail</button>`}</div>`
+        `<div class="kb-sub"><i class="dot v-${g.x.verdict}"></i><b>${esc(g.own ? fr`Tableau de bord` : path + g.x.title)}</b><small>${esc(g.own ? fr`filtre commun et contrôles` : kbKind(g.x))}</small>${g.own ? '' : `<button class="btn quiet kb-go" type="button" data-go="${esc(g.x.key)}">${fr`Détail`}</button>`}</div>`
       );
     }
     if (!g.qs.length) {
       const todo = g.x.issues.find(i => i.kind === 'todo');
       parts.push(
-        `<p class="kb-none${todo ? ' err' : ''}">${esc(todo ? `${ucfirst(todo.label)} : ${todo.detail}` : 'Contenu sans requête (texte, image, liens) : à recréer tel quel.')}</p>`
+        `<p class="kb-none${todo ? ' err' : ''}">${esc(todo ? fr`${ucfirst(todo.label)} : ${todo.detail}` : fr`Contenu sans requête (texte, image, liens) : à recréer tel quel.`)}</p>`
       );
       continue;
     }
     for (const q of g.qs) {
       const i = st.flat.push({ x: g.x, q }) - 1;
-      const head = `<div class="stmt-head"><span class="kb-qtitle">${esc(q.title)}${what === 'dsl' && q.pattern ? ` <small>${esc(q.pattern)}</small>` : ''}<span class="vmini v-${q.verdict}">${esc(VERDICTS[q.verdict])}</span></span><span class="kb-acts">${what === 'dsl' ? `<button class="btn quiet kb-go" type="button" data-kb-bench="${i}" title="Traduire cette requête dans la section Requêtes">Ouvrir dans Requêtes</button>` : ''}<button class="icon-btn" type="button" data-kb-copy="${i}" data-what="${what}" title="Copier" aria-label="Copier ${what === 'dsl' ? 'la requête DSL' : 'le SQL'}">${ICON_COPY}</button></span></div>`;
+      const head = `<div class="stmt-head"><span class="kb-qtitle">${esc(q.title)}${what === 'dsl' && q.pattern ? ` <small>${esc(q.pattern)}</small>` : ''}<span class="vmini v-${q.verdict}">${esc(VERDICTS[q.verdict])}</span></span><span class="kb-acts">${what === 'dsl' ? `<button class="btn quiet kb-go" type="button" data-kb-bench="${i}" title="${fr`Traduire cette requête dans la section Requêtes`}">${fr`Ouvrir dans Requêtes`}</button>` : ''}<button class="icon-btn" type="button" data-kb-copy="${i}" data-what="${what}" title="${fr`Copier`}" aria-label="${fr`Copier ${what === 'dsl' ? fr`la requête DSL` : fr`le SQL`}`}">${ICON_COPY}</button></span></div>`;
       if (what === 'dsl')
         parts.push(`<div class="stmt">${head}<pre class="code">${hl(kbConsole(q), 'json')}</pre></div>`);
       else
         parts.push(
-          `<div class="stmt">${head}${q.sql ? `<pre class="code">${holeLines(hl(q.sql, 'sql'), q.holes)}</pre>` : `<p class="kb-none err">${esc(q.error || 'La traduction n’a pas produit de SQL.')}</p>`}</div>`
+          `<div class="stmt">${head}${q.sql ? `<pre class="code">${holeLines(hl(q.sql, 'sql'), q.holes)}</pre>` : `<p class="kb-none err">${esc(q.error || fr`La traduction n’a pas produit de SQL.`)}</p>`}</div>`
         );
     }
   }
@@ -2834,13 +2919,13 @@ function kbNotes(sel) {
   const inv = S.kibana.inv;
   if (sel.overview) {
     return inv.prerequisites
-      .map(p => ({ level: 'warn', title: p.label, detail: p.detail, where: [nb(p.objects, 'objet', 'objets')] }))
+      .map(p => ({ level: 'warn', title: p.label, detail: p.detail, where: [nb(p.objects, fr`objet`, fr`objets`)] }))
       .concat(
         inv.blockers.map(b => ({
           level: b.kind === 'todo' ? 'err' : 'warn',
           title: ucfirst(b.label),
           detail: '',
-          where: [nb(b.objects, 'objet', 'objets')]
+          where: [nb(b.objects, fr`objet`, fr`objets`)]
         }))
       )
       .concat(
@@ -2848,8 +2933,8 @@ function kbNotes(sel) {
           ? [
               {
                 level: 'warn',
-                title: nb(inv.source.errors.length, 'ligne illisible', 'lignes illisibles'),
-                detail: inv.source.errors.slice(0, 5).join(' ; '),
+                title: nb(inv.source.errors.length, fr`ligne illisible`, fr`lignes illisibles`),
+                detail: inv.source.errors.slice(0, 5).join(fr` ; `),
                 where: []
               }
             ]
@@ -2888,15 +2973,15 @@ function kbAnatomyHTML(sel) {
     )
   );
   const rows = [
-    ['Objet', [kbKind(x)]],
-    ['Identifiant', [x.id]],
-    ['Tableau de bord', kbOwners(x)],
-    ['Panneaux', x.type === 'dashboard' ? kbKids(x).map(k => k.title) : []],
-    ['Contrôles', x.controls ? [nb(x.controls, 'contrôle', 'contrôles')] : []],
-    ['Vue de données', uniq(all.flatMap(y => y.views))],
-    ['Table ClickHouse', uniq(all.flatMap(y => y.tables))],
-    ['Paramètres', params],
-    ['Champs cités', uniq(all.flatMap(y => y.fields || [])).sort()]
+    [fr`Objet`, [kbKind(x)]],
+    [fr`Identifiant`, [x.id]],
+    [fr`Tableau de bord`, kbOwners(x)],
+    [fr`Panneaux`, x.type === 'dashboard' ? kbKids(x).map(k => k.title) : []],
+    [fr`Contrôles`, x.controls ? [nb(x.controls, fr`contrôle`, fr`contrôles`)] : []],
+    [fr`Vue de données`, uniq(all.flatMap(y => y.views))],
+    [fr`Table ClickHouse`, uniq(all.flatMap(y => y.tables))],
+    [fr`Paramètres`, params],
+    [fr`Champs cités`, uniq(all.flatMap(y => y.fields || [])).sort()]
   ].filter(([, list]) => list && list.length);
   return `<dl class="anatomy">${rows.map(([k, list]) => `<dt>${k}</dt><dd>${list.map(y => `<span class="chip">${esc(y)}</span>`).join('')}</dd>`).join('')}</dl>`;
 }
@@ -2904,7 +2989,7 @@ function kbAnatomyHTML(sel) {
 function kbSynthesisMD(inv) {
   return inventoryMarkdown(inv)
     .split(/^(?=## )/m)
-    .filter(sec => !/^## (Objets|Détail par objet)\b/.test(sec))
+    .filter(sec => !/^## (Objets|Détail par objet|Objects|Details by object)\b/.test(sec))
     .join('')
     .replace(/^# .*\n+/, '');
 }
@@ -2914,7 +2999,7 @@ function kbSQLText(sel) {
       .filter(g => g.qs.some(q => q.sql))
       .map(
         g =>
-          `-- ===== ${KB_TYPES[g.x.type]} : ${kbFlat(g.x.title)}\n${g.qs
+          fr`-- ===== ${KB_TYPES[g.x.type]} : ${kbFlat(g.x.title)}\n${g.qs
             .filter(q => q.sql)
             .map(q => `-- ${kbFlat(q.title)} (${VERDICTS[q.verdict]})\n${q.sql}`)
             .join('\n\n')}`
@@ -2934,10 +3019,10 @@ function addKibanaFiles(files) {
   runKibana(true);
 }
 function loadKibanaExample(i) {
-  const e = EXAMPLES.kibana[i];
+  const e = examplesOf('kibana')[i];
   if (!e) return;
   const st = S.kibana;
-  st.files = [{ name: e.file, text: e.text, example: true }];
+  st.files = [exampleFile(e)];
   st.active = 0;
   st.sel = null;
   kbShowSource();
@@ -2949,8 +3034,10 @@ function setupKibana() {
   st.ed = makeEditor(
     $('[data-role="editor"]', view),
     'json',
-    'Export Kibana (NDJSON)',
-    'Collez ici un export d’objets sauvegardés : un objet JSON par ligne, avec type, id et attributes.',
+    () => ({
+      label: fr`Export Kibana (NDJSON)`,
+      placeholder: fr`Collez ici un export d’objets sauvegardés : un objet JSON par ligne, avec type, id et attributes.`
+    }),
     text => {
       const f = st.files[st.active];
       if (f) {
@@ -2976,7 +3063,7 @@ function setupKibana() {
     if (!st.inv) return;
     const t = kbSQLText(kbSelection());
     if (t.trim()) copyText(t, 'SQL');
-    else toast('Aucune requête SQL pour cet objet.');
+    else toast(fr`Aucune requête SQL pour cet objet.`);
   });
   $('[data-act="export"]', view).addEventListener('click', () => {
     const inv = st.inv;
@@ -2986,7 +3073,7 @@ function setupKibana() {
       .concat([
         { name: 'inventaire/inventaire.md', content: inventoryMarkdown(inv) },
         { name: 'inventaire/inventaire.csv', content: inventoryCSV(inv) },
-        { name: 'inventaire/inventaire.html', content: inventoryHTML(inv, 'Inventaire Kibana') },
+        { name: 'inventaire/inventaire.html', content: inventoryHTML(inv, fr`Inventaire Kibana`) },
         { name: 'passerelle.yaml', content: configToYAML(cfg) }
       ]);
     saveFile('passerelle-kibana.zip', makeZip(files));
@@ -3051,7 +3138,7 @@ function setupKibana() {
     if (t.dataset.bd) {
       const act = t.dataset.bd;
       if (act === 'load') $('#kb-data').click();
-      else if (act === 'copy') copyText(kbVerifyCmd(), 'Commande');
+      else if (act === 'copy') copyText(kbVerifyCmd(), fr`Commande`);
       else {
         if (act === 'drop') st.data = null;
         else if (act === 'how') st.how = !st.how;
@@ -3081,7 +3168,7 @@ function setupKibana() {
     }
     if (t.dataset.kbCopy !== undefined) {
       const it = st.flat[+t.dataset.kbCopy];
-      if (it) t.dataset.what === 'dsl' ? copyText(kbConsole(it.q), 'Requête') : copyText(it.q.sql, 'SQL');
+      if (it) t.dataset.what === 'dsl' ? copyText(kbConsole(it.q), fr`Requête`) : copyText(it.q.sql, 'SQL');
       return;
     }
     if (t.dataset.kbBench !== undefined) {
@@ -3152,12 +3239,14 @@ function setupKibana() {
  */
 const ASK = { text: '', route: intentRoute(''), phrases: [], pasted: null, sel: 0, opts: [], ai: null, browse: false };
 // Barre vide, ouverte d’un clic ou de ↓ : les exemples, à choisir directement
-const ASK_EXAMPLES = INTENT_PHRASES.filter(p => p.ex).map(p => ({
-  text: p.text,
-  id: p.id,
-  tab: p.tab,
-  parts: [{ t: p.text, hit: false }]
-}));
+const ASK_EXAMPLES = lazy(() =>
+  INTENT_PHRASES.filter(p => p.ex).map(p => ({
+    text: p.text,
+    id: p.id,
+    tab: p.tab,
+    parts: [{ t: p.text, hit: false }]
+  }))
+);
 // Le contenu collé s’ouvre dans le banc de sa section ; les autres outils reçoivent le texte tel quel
 const ASK_BENCH = { dsl: 'dsl', logs: 'logs', 'ingest-ls': 'ls', 'ingest-es': 'ingest' };
 // L’icône d’une destination : celle de sa section dans la navigation
@@ -3194,14 +3283,14 @@ function askOptions() {
 function askOptionHTML(o, i) {
   const attrs = `class="ask-opt${o.ai || o.askAI || o.aiState ? ' ai' : ''}${o.pasted ? ' content' : ''}" role="option" id="ask-opt-${i}" aria-selected="${i === ASK.sel}" data-i="${i}"`;
   if (o.askAI)
-    return `<li ${attrs}><span class="ask-opt-ico">✦</span><span><b>Demander à AI help</b><small>Aucune section ne se détache : le modèle d’AI help choisit parmi elles. Seule votre phrase part, masquée.</small></span><span class="ask-side"><kbd>↵</kbd></span></li>`;
+    return `<li ${attrs}><span class="ask-opt-ico">✦</span><span>${fr`<b>Demander à AI help</b>`}<small>${fr`Aucune section ne se détache : le modèle d’AI help choisit parmi elles. Seule votre phrase part, masquée.`}</small></span><span class="ask-side"><kbd>↵</kbd></span></li>`;
   if (o.aiState) {
     const a = o.aiState;
     const body = a.busy
-      ? '<b>AI help réfléchit…</b><small>Le modèle choisit parmi les sections de Passerelle.</small>'
+      ? `${fr`<b>AI help réfléchit…</b>`}<small>${fr`Le modèle choisit parmi les sections de Passerelle.`}</small>`
       : a.error
-        ? `<b>AI help n’a pas pu répondre</b><small>${esc(a.error)}</small>`
-        : `<b>AI help ne voit pas de section pour cette demande</b><small>${esc(a.reason || 'Choisissez une phrase proposée.')}</small>`;
+        ? `${fr`<b>AI help n’a pas pu répondre</b>`}<small>${esc(a.error)}</small>`
+        : `${fr`<b>AI help ne voit pas de section pour cette demande</b>`}<small>${esc(a.reason || fr`Choisissez une phrase proposée.`)}</small>`;
     return `<li class="ask-opt ai" role="presentation" data-i="${i}"><span class="ask-opt-ico">${a.busy ? '<span class="ask-spin"></span>' : '✦'}</span><span>${body}</span><span></span></li>`;
   }
   const d = intentDestination(o.dest);
@@ -3209,21 +3298,21 @@ function askOptionHTML(o, i) {
   let title;
   let extra;
   if (o.pasted) {
-    title = `<span class="ask-tag">${esc(o.pasted.sniff.label)}</span>Ouvrir dans ${esc(d.path)}`;
-    extra = `Non collé dans la barre : ${o.pasted.lines} ligne${o.pasted.lines > 1 ? 's' : ''} vont directement dans la section, traduites dans votre navigateur.`;
+    title = `<span class="ask-tag">${esc(o.pasted.sniff.label)}</span>${fr`Ouvrir dans ${esc(d.path)}`}`;
+    extra = fr`Non collé dans la barre : ${o.pasted.lines} ligne${o.pasted.lines > 1 ? 's' : ''} vont directement dans la section, traduites dans votre navigateur.`;
   } else if (o.phrase) {
     // La phrase proposée, les mots tapés en gras
     title = `<span class="ask-phrase">${o.phrase.parts.map(p => (p.hit ? `<b>${esc(p.t)}</b>` : esc(p.t))).join('')}</span>`;
-    extra = d.needs ? `Il vous faudra ${d.needs}.` : '';
+    extra = d.needs ? fr`Il vous faudra ${d.needs}.` : '';
   } else if (o.ai) {
     title = `<span class="ask-tag ai">✦ AI help</span>${esc(d.title)}`;
-    extra = `${o.ai.reason ? `${o.ai.reason} · ` : ''}confiance ${Math.round(o.ai.confidence * 100)} %`;
+    extra = fr`${o.ai.reason ? `${o.ai.reason} · ` : ''}confiance ${Math.round(o.ai.confidence * 100)} %`;
   } else {
     title = esc(d.title);
-    extra = d.needs ? `Il vous faudra ${d.needs}.` : '';
+    extra = d.needs ? fr`Il vous faudra ${d.needs}.` : '';
   }
-  const sub = `${o.phrase ? '→ ' : ''}${[d.path, tab && `onglet ${tab}`].filter(Boolean).join(' · ')}`;
-  return `<li ${attrs}><span class="ask-opt-ico">${askIcon(o.dest)}</span><span><b>${title}</b><small>${esc(sub)}</small>${extra ? `<small class="need">${esc(extra)}</small>` : ''}</span><span class="ask-side">${o.phrase ? '<kbd title="Reprendre la phrase">Tab</kbd>' : ''}<kbd>↵</kbd></span></li>`;
+  const sub = `${o.phrase ? '→ ' : ''}${[d.path, tab && fr`onglet ${tab}`].filter(Boolean).join(' · ')}`;
+  return `<li ${attrs}><span class="ask-opt-ico">${askIcon(o.dest)}</span><span><b>${title}</b><small>${esc(sub)}</small>${extra ? `<small class="need">${esc(extra)}</small>` : ''}</span><span class="ask-side">${o.phrase ? `${fr`<kbd title="Reprendre la phrase">Tab</kbd>`}${fr`Reprendre la phrase`}">Tab</kbd>` : ''}<kbd>↵</kbd></span></li>`;
 }
 function renderAsk() {
   const list = $('#ask-list');
@@ -3233,9 +3322,9 @@ function renderAsk() {
   const open = (!!ASK.text.trim() || !!ASK.pasted || ASK.browse) && document.activeElement === input;
   let html = ASK.opts.map(askOptionHTML).join('');
   if (ASK.pasted && !ASK.pasted.sniff)
-    html = `<li class="ask-none" role="presentation"><b>Trop long pour la barre</b> (${INTENT_MAX_CHARS} caractères au plus). Pour un fichier, déposez-le au-dessus.</li>`;
+    html = `<li class="ask-none" role="presentation">${fr`<b>Trop long pour la barre</b> (${INTENT_MAX_CHARS} caractères au plus). Pour un fichier, déposez-le au-dessus.`}</li>`;
   else if (!ASK.opts.length && ASK.text.trim())
-    html = `<li class="ask-none" role="presentation"><b>Aucune phrase ne correspond.</b> Essayez : requête, Kibana, journal, Logstash, mappings, alertes…</li>`;
+    html = `<li class="ask-none" role="presentation">${fr`<b>Aucune phrase ne correspond.</b> Essayez : requête, Kibana, journal, Logstash, mappings, alertes…`}</li>`;
   list.innerHTML = html;
   list.hidden = !open || !html;
   input.setAttribute('aria-expanded', String(!list.hidden));
@@ -3306,7 +3395,7 @@ function askGo(id, o = {}) {
     pane.classList.add('arrive');
   }
   toast(
-    o.text ? `${d.path} : contenu ouvert et traduit` : d.needs ? `${d.path} : il vous faudra ${d.needs}.` : d.path,
+    o.text ? fr`${d.path} : contenu ouvert et traduit` : d.needs ? fr`${d.path} : il vous faudra ${d.needs}.` : d.path,
     o.text || !d.needs ? 2600 : 6500
   );
 }
@@ -3334,9 +3423,10 @@ async function askAI() {
       const form = $('#ask-token');
       form.hidden = false;
       $('input', form).focus();
-      return done({ error: 'le service demande un jeton de l’API (portée ai_help) : saisissez-le sous la barre.' });
+      return done({ error: fr`le service demande un jeton de l’API (portée ai_help) : saisissez-le sous la barre.` });
     }
-    if (r.status === 503) return done({ error: `${j.error || 'AI help est désactivé'} — voir Réglages › AI help.` });
+    if (r.status === 503)
+      return done({ error: fr`${j.error || fr`AI help est désactivé`} — voir Réglages › AI help.` });
     if (!r.ok) return done({ error: j.error || `HTTP ${r.status}` });
     // Le service a déjà contrôlé la réponse ; une destination que la page ne connaît pas vaut « aucune »
     done({
@@ -3366,6 +3456,9 @@ function setupHome() {
   const input = $('#ask-input');
   const list = $('#ask-list');
   input.maxLength = INTENT_MAX_CHARS;
+  onLang(() => {
+    input.placeholder = ASK_EXAMPLES[0].text;
+  });
   // Exemples qui défilent dans la barre vide
   let ph = 0;
   setInterval(() => {
@@ -3465,9 +3558,10 @@ function setupHome() {
   // Pas de fichier sous la main : un petit lot, prêt à parcourir. Sans mapping, dont le schéma resterait ensuite pour les
   // vrais fichiers ; et sans question à la fermeture, il n’y a rien à perdre
   $('[data-act="home-example"]').addEventListener('click', () => {
-    const files = [EXAMPLES.dsl[0], EXAMPLES.dsl[2], EXAMPLES.kibana[0], EXAMPLES.ls[1], EXAMPLES.logs[0]];
+    const pick = (kind, i) => examplesOf(kind)[i];
+    const files = [pick('dsl', 0), pick('dsl', 2), pick('kibana', 0), pick('ls', 1), pick('logs', 0)];
     openLot(
-      files.map(f => ({ name: `exemple/${f.file}`, text: f.text })),
+      files.map(f => ({ name: `${fr`exemple`}/${f.file}`, text: f.text })),
       []
     );
     LOT.saved = true;
@@ -3545,11 +3639,12 @@ function lotCausesHTML() {
     files
       .slice(0, 3)
       .map(i => `<button type="button" data-lot-open="${i}">${esc(LOT.rows[i].name)}</button>`)
-      .join('') + (files.length > 3 ? `<span>et ${files.length - 3} autre${files.length > 4 ? 's' : ''}</span>` : '');
+      .join('') +
+    (files.length > 3 ? `<span>${fr`et ${files.length - 3} autre${files.length > 4 ? 's' : ''}`}</span>` : '');
   const item = c =>
-    `<li class="${c.level}"><b>${esc(c.title)}</b><span class="n">${c.files.length} fichier${c.files.length > 1 ? 's' : ''}</span><span class="lot-files">${fileList(c.files)}</span></li>`;
+    `<li class="${c.level}"><b>${esc(c.title)}</b><span class="n">${fr`${c.files.length} fichier${c.files.length > 1 ? 's' : ''}`}</span><span class="lot-files">${fileList(c.files)}</span></li>`;
   const rest = causes.slice(LOT_CAUSES);
-  return `<h2>Par où commencer</h2><ol>${causes.slice(0, LOT_CAUSES).map(item).join('')}</ol>${rest.length ? `<details><summary>${rest.length} autre${rest.length > 1 ? 's' : ''}</summary><ol>${rest.map(item).join('')}</ol></details>` : ''}`;
+  return `<h2>${fr`Par où commencer`}</h2><ol>${causes.slice(0, LOT_CAUSES).map(item).join('')}</ol>${rest.length ? `<details><summary>${fr`${rest.length} autre${rest.length > 1 ? 's' : ''}`}</summary><ol>${rest.map(item).join('')}</ol></details>` : ''}`;
 }
 function openLot(all, refusedAll) {
   // Un dossier : son nom en titre, retiré des chemins (affichage et archive)
@@ -3557,12 +3652,22 @@ function openLot(all, refusedAll) {
   const root = tops.size === 1 ? [...tops][0] : '';
   const strip = n => (root ? n.slice(root.length + 1) : n);
   const files = all.map(f => ({ name: strip(f.name), text: f.text }));
-  const refused = refusedAll.map(f => ({ name: strip(f.name), reason: f.reason }));
+  const refused = refusedAll.map(f => ({
+    name: strip(f.name),
+    get reason() {
+      return f.reason;
+    }
+  }));
   const rows = [];
   const groups = {};
   for (const f of files) {
     if (isConfigFile(f)) {
-      rows.push({ name: f.name, reason: 'configuration : à importer depuis Réglages' });
+      rows.push({
+        name: f.name,
+        get reason() {
+          return fr`configuration : à importer depuis Réglages`;
+        }
+      });
       continue;
     }
     let k = fileKind(f);
@@ -3586,7 +3691,7 @@ function openLot(all, refusedAll) {
     else if (k === 'kibana') addKibanaFiles(list);
     else S.tools.texts[k] = list[list.length - 1].text;
   }
-  refused.forEach(x => rows.push({ name: x.name, reason: x.reason }));
+  rows.push(...refused);
   // Par section, dans l’ordre de la page, puis par nom ; les fichiers écartés à la fin
   const order = Object.keys(BATCH_SECTIONS);
   const rank = r => (r.kind ? order.indexOf(r.kind) : order.length);
@@ -3603,15 +3708,15 @@ function renderLot() {
   const { counts } = batchReport(LOT.rows);
   const n = LOT.rows.length;
   $('[data-role="lot-title"]', view).textContent = LOT.root
-    ? `Lot « ${LOT.root} » : ${n} fichier${n > 1 ? 's' : ''}`
-    : `Lot de ${n} fichier${n > 1 ? 's' : ''}`;
+    ? fr`Lot « ${LOT.root} » : ${n} fichier${n > 1 ? 's' : ''}`
+    : fr`Lot de ${n} fichier${n > 1 ? 's' : ''}`;
   $('[data-role="lot-sub"]', view).textContent = `${[
-    [counts.ready, `prêt${counts.ready > 1 ? 's' : ''}`],
-    [counts.review, 'à vérifier'],
-    [counts.todo, 'à reprendre'],
-    [counts.unrecognized, `non reconnu${counts.unrecognized > 1 ? 's' : ''}`],
-    [counts.skipped, `écarté${counts.skipped > 1 ? 's' : ''}`],
-    [counts.pending, 'en cours de calcul']
+    [counts.ready, fr`prêt${counts.ready > 1 ? 's' : ''}`],
+    [counts.review, fr`à vérifier`],
+    [counts.todo, fr`à reprendre`],
+    [counts.unrecognized, fr`non reconnu${counts.unrecognized > 1 ? 's' : ''}`],
+    [counts.skipped, fr`écarté${counts.skipped > 1 ? 's' : ''}`],
+    [counts.pending, fr`en cours de calcul`]
   ]
     .filter(([n]) => n)
     .map(([n, what]) => `${n} ${what}`)
@@ -3625,15 +3730,15 @@ function renderLot() {
   $('[data-role="lot-rows"]', view).innerHTML = LOT.rows
     .map((r, i) =>
       r.kind
-        ? `<tr><td class="mono">${esc(r.name)}</td><td>${esc(BATCH_SECTIONS[r.kind].label)}</td><td><span class="verdict-chip v-${r.verdict}"><i></i>${verdictLabel(r.verdict)}</span></td><td><button class="btn quiet" type="button" data-lot-open="${i}">Ouvrir</button></td></tr>`
-        : `<tr class="skipped"><td class="mono">${esc(r.name)}</td><td colspan="2">Écarté : ${esc(r.reason)}</td><td></td></tr>`
+        ? `<tr><td class="mono">${esc(r.name)}</td><td>${esc(BATCH_SECTIONS[r.kind].label)}</td><td><span class="verdict-chip v-${r.verdict}"><i></i>${verdictLabel(r.verdict)}</span></td><td><button class="btn quiet" type="button" data-lot-open="${i}">${fr`Ouvrir`}</button></td></tr>`
+        : `<tr class="skipped"><td class="mono">${esc(r.name)}</td><td colspan="2">${fr`Écarté : ${esc(r.reason)}`}</td><td></td></tr>`
     )
     .join('');
   const box = $('[data-role="lot-schema"]', view);
   box.hidden = !LOT.schema;
   if (LOT.schema)
     $('span', box).innerHTML =
-      `<b>Schéma du lot appliqué :</b> ${LOT.schema.tables.map(t => `<code>${esc(t.name)}</code> (${t.columns} colonne${t.columns > 1 ? 's' : ''})`).join(', ')}. Les traductions suivent le type réel des colonnes.`;
+      `${fr`<b>Schéma du lot appliqué :</b> ${LOT.schema.tables.map(t => `${fr`<code>${esc(t.name)}</code> (${t.columns} colonne${t.columns > 1 ? 's' : ''})`}`).join(', ')}. Les traductions suivent le type réel des colonnes.`}`;
   $('[data-act="lot-zip"]', view).disabled = !LOT.rows.some(r => r.kind) || LOT.rows.some(r => r.verdict === 'pending');
 }
 // Ouvre un fichier du lot dans sa section
@@ -3681,7 +3786,7 @@ async function lotZip() {
         .map(f => ({ name: `sql/${f.name}`, content: f.content }))
         .concat([
           { name: 'inventaire/inventaire.md', content: inventoryMarkdown(inv) },
-          { name: 'inventaire/inventaire.html', content: inventoryHTML(inv, 'Inventaire Kibana') }
+          { name: 'inventaire/inventaire.html', content: inventoryHTML(inv, fr`Inventaire Kibana`) }
         ]);
     } else
       for (const f of list) {
@@ -3725,6 +3830,9 @@ const APP = {
   AIH,
   get cfg() {
     return cfg;
+  },
+  get lang() {
+    return lang();
   },
   SERVER_CFG,
   run,
@@ -3796,9 +3904,9 @@ function show(view, history = 'push') {
 // Charge un exemple dans le banc : il remplace le fichier d’exemple ou vide, sinon s’ajoute aux fichiers ouverts
 function loadBenchExample(kind, i) {
   const st = S[kind];
-  const e = EXAMPLES[kind][i];
+  const e = examplesOf(kind)[i];
   if (!e) return;
-  const f = { name: e.file, text: e.text, example: true };
+  const f = exampleFile(e);
   if (st.files.length === 1 && (st.files[0].example || !st.files[0].text.trim())) st.files = [f];
   else st.files.push(f);
   st.active = st.files.indexOf(f);
@@ -3808,19 +3916,28 @@ function loadBenchExample(kind, i) {
 function setupBench(kind) {
   const view = benchRoot(kind);
   const st = S[kind];
-  st.ed = makeEditor($('[data-role="editor"]', view), st.lang, BENCH[kind].label, BENCH[kind].placeholder, text => {
-    const f = st.files[st.active];
-    if (f) {
-      f.text = text;
-      f.example = false;
-    } else st.files.push({ name: BENCH[kind].file, text });
-    runSoon(kind);
-  });
+  st.ed = makeEditor(
+    $('[data-role="editor"]', view),
+    st.lang,
+    () => BENCH[kind],
+    text => {
+      const f = st.files[st.active];
+      if (f) {
+        f.text = text;
+        f.example = false;
+      } else st.files.push({ name: BENCH[kind].file, text });
+      runSoon(kind);
+    }
+  );
   st.ed.value = st.files[st.active].text;
   // Les en-têtes de Requêtes et de Log vers Vector servent leur banc ; celui d’Ingestion sert les deux (setupIngest)
   if (kind === 'dsl' || kind === 'logs') {
     const sel = $('[data-act="example"]', view);
-    sel.innerHTML = `<option value="">Charger un exemple</option>${EXAMPLES[kind].map((e, i) => `<option value="${i}">${esc(e.title)}</option>`).join('')}`;
+    onLang(() => {
+      sel.innerHTML = `<option value="">${fr`Charger un exemple`}</option>${examplesOf(kind)
+        .map((e, i) => `<option value="${i}">${esc(e.title)}</option>`)
+        .join('')}`;
+    });
     sel.addEventListener('change', () => {
       loadBenchExample(kind, +sel.value);
       sel.value = '';
@@ -3891,7 +4008,7 @@ function setupBench(kind) {
     }
     if (t.dataset.copyStmt !== undefined) {
       const s = st.res.statements[+t.dataset.copyStmt];
-      copyText(s.sql + ';', 'Requête');
+      copyText(s.sql + ';', fr`Requête`);
       return;
     }
     if (t.dataset.loadExample !== undefined) loadBenchExample(kind, +t.dataset.loadExample);
@@ -3908,9 +4025,11 @@ function renderIngest() {
   $('[data-role="file"]', view).accept = k === 'ls' ? '.conf,.cfg,.txt,.logstash' : '.yml,.yaml,.json,.txt';
   // Les exemples proposés suivent le banc affiché, qu’on l’ait choisi ou qu’un fichier déposé l’ait ouvert
   const sel = $('[data-act="example"]', view);
-  if (sel.dataset.examplesFor !== k) {
-    sel.dataset.examplesFor = k;
-    sel.innerHTML = `<option value="">Charger un exemple</option>${EXAMPLES[k].map((e, i) => `<option value="${i}">${esc(e.title)}</option>`).join('')}`;
+  if (sel.dataset.examplesFor !== `${k} ${lang()}`) {
+    sel.dataset.examplesFor = `${k} ${lang()}`;
+    sel.innerHTML = `<option value="">${fr`Charger un exemple`}</option>${examplesOf(k)
+      .map((e, i) => `<option value="${i}">${esc(e.title)}</option>`)
+      .join('')}`;
   }
   // La topologie se dessine une fois le banc visible
   if (S[k].tab === 'flow') render(k);
@@ -3966,10 +4085,12 @@ function setupLogs() {
   });
   paint();
   const fmt = $('[data-role="format"]', view);
-  fmt.innerHTML = `<option value="auto">Format détecté</option>${Object.entries(LOG_FORMAT_LABELS)
-    .map(([k, l]) => `<option value="${k}">${esc(l)}</option>`)
-    .join('')}`;
-  fmt.value = LOG_FORMAT_LABELS[st.opts.format] ? st.opts.format : 'auto';
+  onLang(() => {
+    fmt.innerHTML = `<option value="auto">${fr`Format détecté`}</option>${Object.entries(LOG_FORMAT_LABELS)
+      .map(([k, l]) => `<option value="${k}">${esc(l)}</option>`)
+      .join('')}`;
+    fmt.value = LOG_FORMAT_LABELS[st.opts.format] ? st.opts.format : 'auto';
+  });
   fmt.addEventListener('change', () => {
     st.opts.format = fmt.value;
     save();
@@ -4008,8 +4129,8 @@ function setupConfig() {
         help.classList.toggle('bad', !!t && !ref && !file);
         help.textContent =
           t && !ref && !file
-            ? 'Refusé : jamais de jeton en clair. Une variable ${PASSERELLE_MODEL_TOKEN} ou un fichier (/run/secrets/…).'
-            : 'Jamais en clair : une variable ${…} ou un fichier.';
+            ? fr`Refusé : jamais de jeton en clair. Une variable \${PASSERELLE_MODEL_TOKEN} ou un fichier (/run/secrets/…).`
+            : fr`Jamais en clair : une variable \${…} ou un fichier.`;
         if (t && !ref && !file) return;
         cfg.ai_help.model_token = ref ? t : '';
         cfg.ai_help.model_token_file = file ? t : '';
@@ -4073,12 +4194,12 @@ function setupConfig() {
     run('ingest');
     run('logs');
     runKibana();
-    toast('Configuration réinitialisée');
+    toast(fr`Configuration réinitialisée`);
   });
 }
 function setupTheme() {
   const modes = ['auto', 'light', 'dark'];
-  const labels = { auto: 'automatique', light: 'clair', dark: 'sombre' };
+  const labels = lazy(() => ({ auto: fr`automatique`, light: fr`clair`, dark: fr`sombre` }));
   const icons = {
     auto: '<circle cx="10" cy="10" r="6.5"/><path d="M10 3.5v13a6.5 6.5 0 0 0 0-13z" fill="currentColor" stroke="none"/>',
     light:
@@ -4091,7 +4212,7 @@ function setupTheme() {
     else document.documentElement.setAttribute('data-theme', mode);
     const b = $('#theme-btn');
     b.innerHTML = `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[mode]}</svg>`;
-    b.title = `Thème : ${labels[mode]}`;
+    b.title = fr`Thème : ${labels[mode]}`;
     b.setAttribute('aria-label', b.title);
   };
   $('#theme-btn').addEventListener('click', () => {
@@ -4099,11 +4220,62 @@ function setupTheme() {
     store.set('theme', mode);
     apply();
   });
-  apply();
+  onLang(apply);
+}
+/* ---------- Langue : français ou anglais ---------- */
+function setupLang() {
+  const b = $('#lang-btn');
+  // Le bouton nomme l’autre langue, dans cette langue : on le reconnaît sans lire celle de la page
+  onLang(() => {
+    const en = lang() === 'en';
+    b.textContent = en ? 'FR' : 'EN';
+    b.title = en ? 'Français' : 'English';
+    b.lang = en ? 'fr' : 'en';
+    b.setAttribute('aria-label', en ? 'FR : passer en français' : 'EN: switch to English');
+  });
+  b.addEventListener('click', () => {
+    const next = lang() === 'en' ? 'fr' : 'en';
+    store.set('lang', next);
+    changeLang(next);
+  });
+}
+// Tout se retraduit sur place : les fichiers ouverts, les réglages et la section restent
+function changeLang(next) {
+  setLang(next);
+  relabel();
+  if (AIH.mod) {
+    AIH.mod.close();
+    AIH.mod.setLang(lang());
+  }
+  // Un exemple ouvert passe dans l’autre langue ; un fichier de la personne reste tel quel
+  for (const kind of ['dsl', 'ls', 'ingest', 'logs', 'kibana']) {
+    const st = S[kind];
+    for (const f of st.files) {
+      const same = f.example && sameExample(kind, f.text);
+      if (same) Object.assign(f, { name: same.file, text: same.text });
+    }
+    const open = st.files[st.active];
+    if (open && open.example && kind !== 'kibana') st.ed.value = open.text;
+  }
+  for (const kind of Object.keys(S.tools.texts)) {
+    const same = sameExample(kind, S.tools.texts[kind]);
+    if (same) S.tools.texts[kind] = same.text;
+  }
+  S.tools.ed.value = S.tools.texts[S.tools.tool] || '';
+  kbShowSource();
+  renderConfigForm();
+  for (const k of ['dsl', 'ls', 'ingest', 'logs']) run(k);
+  runTool();
+  runKibana();
+  if (LOT.rows.length) {
+    lotJudge();
+    renderLot();
+  }
+  show(S.view, 'none');
 }
 document.addEventListener('click', e => {
   const c = e.target.closest('[data-copy-raw]');
-  if (c) copyText(c.getAttribute('data-copy-raw'), 'Code');
+  if (c) copyText(c.getAttribute('data-copy-raw'), fr`Code`);
 });
 // Aller à une section depuis le menu ou l’adresse
 function goTo(view, history) {
@@ -4134,6 +4306,7 @@ window.addEventListener('resize', () => {
 });
 
 setupTheme();
+setupLang();
 setupRegions();
 setupBench('dsl');
 setupBench('ls');
