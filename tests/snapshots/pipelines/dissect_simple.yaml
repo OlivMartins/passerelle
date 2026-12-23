@@ -7,7 +7,7 @@ transforms:
     inputs: [stdin_in_init]
     source: |
       # dissect
-      parsed, err = parse_regex(.message, r'^(?P<date>.*?) (?P<niveau>.*?) \[(?P<service>.*?)\] (?P<texte>.*)$$')
+      parsed, err = parse_regex(.message, r'^(?s:(?P<date>.*?) (?P<niveau>.*?) \[(?P<service>.*?)\] (?P<texte>.*))$$')
       if err == null {
         .date = parsed.date
         .niveau = parsed.niveau

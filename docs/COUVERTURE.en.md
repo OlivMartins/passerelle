@@ -5,12 +5,12 @@
 <!-- couverture:début (généré par scripts/couverture.mjs --ecrire : ne pas modifier à la main) -->
 **28** query types, **52** aggregations, **25** Logstash filters, **35** ingest processors, with the languages that go with them: Painless, Lucene syntax and grok. Approximate cases are reported as “to review”, untranslated ones as “to rework”; none goes unnoticed.
 
-“Translated” does not mean “verified”. The differential bench (462 cases, described just below) replays **27** of these query types and **42** of these aggregations on Elasticsearch and on ClickHouse, with the same result. The Logstash / Vector equivalence bench (274 cases) replays **23** of these filters. The others are translated and covered by the snapshots of `tests/snapshots`, but not compared with the original engine:
+“Translated” does not mean “verified”. The differential bench (462 cases, described just below) replays **27** of these query types and **42** of these aggregations on Elasticsearch and on ClickHouse, with the same result. The Logstash / Vector equivalence bench (280 cases) replays **23** of these filters. The others are translated and covered by the snapshots of `tests/snapshots`, but not compared with the original engine:
 
 - queries: `nested`;
 - aggregations: `auto_date_histogram`, `diversified_sampler`, `geohash_grid`, `geotile_grid`, `moving_avg`, `nested`, `reverse_nested`, `sampler`, `significant_terms`, `significant_text`;
 - Logstash filters: `environment`, `geoip`;
-- ingest processors: Vector compiles the VRL of each one (`vector validate`), and the CI replays the pipeline tests of 7 data streams from the Elastic integrations. 702 documents out of 806 come out identical to those of Elasticsearch (`admin_by_request_epm/auditlog` 1/1, `apache/access` 35/35, `auditd/log` 1/90, `aws/elb_logs` 10/10, `nginx/access` 21/21, `system/auth` 232/247, `system/syslog` 402/402). `system/auth` and `auditd/log` are reported as “to rework”: the translation says which processors are missing.
+- ingest processors: Vector compiles the VRL of each one (`vector validate`), and the CI replays the pipeline tests of 11 data streams from the Elastic integrations. 735 documents out of 839 come out identical to those of Elasticsearch (`admin_by_request_epm/auditlog` 1/1, `apache/access` 35/35, `auditd/log` 1/90, `aws/elb_logs` 10/10, `azure_app_service/app_service_logs` 11/11, `cisa_kevs/vulnerability` 6/6, `nagios_xi/events` 1/1, `nginx/access` 21/21, `oracle_weblogic/domain` 15/15, `system/auth` 232/247, `system/syslog` 402/402). `system/auth` and `auditd/log` are reported as “to rework”: the translation says which processors are missing.
 
 “Ready” promises the same result, and the benches fail on a difference that is not reported. The only known differences of a translation reported as “ready”, kept because they are rare or come from a setting:
 
@@ -22,7 +22,9 @@
 - %{field} on a decimal number of more than sixteen digits: same value, written differently (1.0E21, 1e+21);
 - grok on a field that holds an array: Logstash tries each element, the translation adds _grokparsefailure;
 - date with a time zone, during the hour that occurs twice when clocks go back: Logstash takes the first one, the translation adds _dateparsefailure;
-- urldecode on a byte that is not UTF-8: “\xE9” for Logstash, “�” for the translation.
+- urldecode on a byte that is not UTF-8: “\xE9” for Logstash, “�” for the translation;
+- Painless script that stores the same object under two fields: in Elasticsearch, a later processor that changes one also changes the other, not in the translation;
+- fingerprint processor on an object with several levels: the fingerprint is not the one of Elasticsearch, it stays the same from one document to the next.
 <!-- couverture:fin -->
 
 The generated SQL targets ClickHouse 26.9 and later. A [differential bench](../tests/README.en.md) runs the same queries on Elasticsearch 7.17, 8.19 and 9.5 and on ClickHouse, then compares the results: the CI plays it on all three versions at each change and before each release.

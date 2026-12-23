@@ -1,0 +1,20 @@
+# Couverture : 3 directs, 1 à vérifier, 0 à reprendre
+# À vérifier : Format de date
+
+transforms:
+  date:
+    type: remap
+    inputs: [stdin_in_init]
+    source: |
+      # date
+      if .ts != null {
+        ts = null
+        if ts == null {
+          ts = parse_timestamp(replace(replace(replace(replace(replace(replace((string(.ts) ?? ""), r'\b(?:GMT|UTC|UT)\b', "+0000"), r'\b(?:EDT)\b', "-0400"), r'\b(?:EST|CDT)\b', "-0500"), r'\b(?:CST|MDT)\b', "-0600"), r'\b(?:MST|PDT)\b', "-0700"), r'\b(?:PST)\b', "-0800"), "%a %b %d %H:%M:%S %#z %Y") ?? null
+        }
+        if ts != null {
+          ."@timestamp" = ts
+        } else {
+          .tags = compact(flatten([.tags, "_dateparsefailure"]))
+        }
+      }

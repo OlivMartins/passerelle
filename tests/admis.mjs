@@ -41,6 +41,19 @@ export const ADMIS = {
       en: 'urldecode on a byte that is not UTF-8: “\\xE9” for Logstash, “�” for the translation'
     }
   ],
+  // Processeurs d’ingestion : relevés sur les tests de pipeline des intégrations Elastic
+  ingest: [
+    {
+      cas: ['tetragon/log'],
+      fr: 'script Painless qui range un même objet sous deux champs : pour Elasticsearch, un processeur suivant qui modifie l’un modifie aussi l’autre, pas pour la traduction',
+      en: 'Painless script that stores the same object under two fields: in Elasticsearch, a later processor that changes one also changes the other, not in the translation'
+    },
+    {
+      cas: ['gcp/compute'],
+      fr: 'processeur fingerprint sur un objet à plusieurs niveaux : l’empreinte n’est pas celle d’Elasticsearch, elle reste la même d’un document à l’autre',
+      en: 'fingerprint processor on an object with several levels: the fingerprint is not the one of Elasticsearch, it stays the same from one document to the next'
+    }
+  ],
   dsl: [
     {
       cas: ['texte_match_mot_compose', 'texte_match_fragment'],

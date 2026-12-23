@@ -676,6 +676,16 @@ export const CASES = [
     lines: ['x INFO    le reste', 'x WARN le reste']
   },
   {
+    id: 'dissect_suite_ignoree',
+    filter: 'dissect { mapping => { "message" => "<%{a}> <%{b}>" } }',
+    lines: ['<x> <y>', '<x> <y> la suite', '<x> y']
+  },
+  {
+    id: 'dissect_saut_de_ligne',
+    filter: 'dissect { mapping => { "message" => "%{a} %{b}" } }',
+    events: [{ message: 'x y\nz' }]
+  },
+  {
     id: 'dissect_types',
     filter:
       'dissect { mapping => { "message" => "%{n} %{f} %{s}" } convert_datatype => { "n" => "int" "f" => "float" } }',
@@ -763,6 +773,37 @@ export const CASES = [
     events: [{ ts: '2026-10-25 02:30:00' }],
     known:
       'à la fin de l’heure d’été, 02:30 existe deux fois : Logstash prend la première, la traduction refuse la date'
+  },
+  {
+    id: 'date_jour_seul',
+    filter: 'date { match => ["ts", "yyyy-MM-dd", "yyyyMMdd"] }',
+    events: [{ ts: '2026-03-10' }, { ts: '20260310' }, { ts: 20260310 }]
+  },
+  {
+    id: 'date_incomplete',
+    filter: 'date { match => ["ts", "yyyy-MM-dd HH", "MMM yyyy"] timezone => "Europe/Paris" }',
+    events: [{ ts: '2026-03-10 08' }, { ts: 'Mar 2026' }]
+  },
+  {
+    id: 'date_decalage_z',
+    filter: `date { match => ["ts", "yyyy-MM-dd'T'HH:mm:ss.SSSZ", "yyyy-MM-dd HH:mm:ssZZ"] }`,
+    events: [
+      { ts: '2026-03-10T08:15:30.123Z' },
+      { ts: '2026-03-10T08:15:30.123+0100' },
+      { ts: '2026-03-10T08:15:30.123-05:00' },
+      { ts: '2026-03-10 08:15:30Z' },
+      { ts: '2026-03-10 08:15:30+01:00' }
+    ]
+  },
+  {
+    id: 'date_fuseau_nomme',
+    filter: 'date { match => ["ts", "EEE MMM dd HH:mm:ss z yyyy"] }',
+    events: [
+      { ts: 'Tue Feb 10 08:15:30 UTC 2026' },
+      { ts: 'Tue Feb 10 08:15:30 EST 2026' },
+      { ts: 'Fri Jul 10 08:15:30 PDT 2026' },
+      { ts: 'Tue Feb 10 08:15:30 CET 2026' }
+    ]
   },
   {
     id: 'date_sans_fuseau',

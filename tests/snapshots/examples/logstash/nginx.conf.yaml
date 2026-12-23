@@ -112,7 +112,7 @@ transforms:
       if .ts != null {
         ts = null
         if ts == null {
-          ts = parse_timestamp(.ts, "%d/%b/%Y:%H:%M:%S %z") ?? null
+          ts = parse_timestamp(.ts, "%d/%b/%Y:%H:%M:%S %#z") ?? null
         }
         if ts != null {
           ."@timestamp" = ts

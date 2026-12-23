@@ -5,12 +5,12 @@
 <!-- couverture:début (généré par scripts/couverture.mjs --ecrire : ne pas modifier à la main) -->
 **28** types de requêtes, **52** agrégations, **25** filtres Logstash, **35** processeurs d’ingestion, avec les langages qui vont avec : Painless, syntaxe Lucene et grok. Les cas approchés sont signalés « à vérifier », les cas non traduits « à reprendre », sans jamais passer inaperçus.
 
-« Traduit » ne veut pas dire « vérifié ». Le banc différentiel (462 cas, décrit juste après) rejoue sur Elasticsearch et sur ClickHouse **27** de ces types de requêtes et **42** de ces agrégations, avec le même résultat. Le banc d’équivalence Logstash / Vector (274 cas) rejoue **23** de ces filtres. Les autres sont traduits, couverts par les instantanés de `tests/snapshots`, mais pas comparés au moteur d’origine :
+« Traduit » ne veut pas dire « vérifié ». Le banc différentiel (462 cas, décrit juste après) rejoue sur Elasticsearch et sur ClickHouse **27** de ces types de requêtes et **42** de ces agrégations, avec le même résultat. Le banc d’équivalence Logstash / Vector (280 cas) rejoue **23** de ces filtres. Les autres sont traduits, couverts par les instantanés de `tests/snapshots`, mais pas comparés au moteur d’origine :
 
 - requêtes : `nested` ;
 - agrégations : `auto_date_histogram`, `diversified_sampler`, `geohash_grid`, `geotile_grid`, `moving_avg`, `nested`, `reverse_nested`, `sampler`, `significant_terms`, `significant_text` ;
 - filtres Logstash : `environment`, `geoip` ;
-- processeurs d’ingestion : Vector compile le VRL de chacun (`vector validate`), et la CI rejoue les tests de pipeline de 7 flux des intégrations Elastic. 702 documents sur 806 sortent identiques à ceux d’Elasticsearch (`admin_by_request_epm/auditlog` 1/1, `apache/access` 35/35, `auditd/log` 1/90, `aws/elb_logs` 10/10, `nginx/access` 21/21, `system/auth` 232/247, `system/syslog` 402/402). `system/auth` et `auditd/log` sont annoncés « à reprendre » : la traduction dit quels processeurs manquent.
+- processeurs d’ingestion : Vector compile le VRL de chacun (`vector validate`), et la CI rejoue les tests de pipeline de 11 flux des intégrations Elastic. 735 documents sur 839 sortent identiques à ceux d’Elasticsearch (`admin_by_request_epm/auditlog` 1/1, `apache/access` 35/35, `auditd/log` 1/90, `aws/elb_logs` 10/10, `azure_app_service/app_service_logs` 11/11, `cisa_kevs/vulnerability` 6/6, `nagios_xi/events` 1/1, `nginx/access` 21/21, `oracle_weblogic/domain` 15/15, `system/auth` 232/247, `system/syslog` 402/402). `system/auth` et `auditd/log` sont annoncés « à reprendre » : la traduction dit quels processeurs manquent.
 
 « Prêt » promet le même résultat, et les bancs échouent sur un écart qui n’est pas signalé. Les seuls écarts connus d’une traduction annoncée « prête », gardés parce qu’ils sont rares ou tiennent à un réglage :
 
@@ -22,7 +22,9 @@
 - %{champ} sur un nombre à virgule de plus de seize chiffres : même valeur, autre écriture (1.0E21, 1e+21) ;
 - grok sur un champ qui contient un tableau : Logstash essaie chaque élément, la traduction pose _grokparsefailure ;
 - date avec un fuseau, pendant l’heure qui existe deux fois au passage à l’heure d’hiver : Logstash prend la première, la traduction pose _dateparsefailure ;
-- urldecode sur un octet qui n’est pas de l’UTF-8 : « \xE9 » pour Logstash, « � » pour la traduction.
+- urldecode sur un octet qui n’est pas de l’UTF-8 : « \xE9 » pour Logstash, « � » pour la traduction ;
+- script Painless qui range un même objet sous deux champs : pour Elasticsearch, un processeur suivant qui modifie l’un modifie aussi l’autre, pas pour la traduction ;
+- processeur fingerprint sur un objet à plusieurs niveaux : l’empreinte n’est pas celle d’Elasticsearch, elle reste la même d’un document à l’autre.
 <!-- couverture:fin -->
 
 Le SQL généré vise ClickHouse 26.9 et les versions suivantes. Un [banc différentiel](../tests/README.md) exécute les mêmes requêtes sur Elasticsearch 7.17, 8.19 et 9.5 et sur ClickHouse, puis compare les résultats : la CI le joue sur les trois versions à chaque changement et avant chaque release.

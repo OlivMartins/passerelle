@@ -12,7 +12,17 @@ import {
   vq,
   vraw
 } from './base.js';
-import { compName, isoParse, joda2strf, lsList, uniq, vectorDocument } from './logstash.js';
+import {
+  compName,
+  isoParse,
+  dateArgs,
+  dateLetters,
+  joda2strf,
+  lsList,
+  uniq,
+  vectorDocument,
+  zoneNote
+} from './logstash.js';
 import { clickhouseOutput } from './sink.js';
 import { aihHoles, AIH_ANCHOR } from './aihelp/holes.js';
 import { fr, french, lazy } from '../i18n/index.js';
@@ -5133,7 +5143,8 @@ Object.assign(IngestGen.prototype, {
     for (const f of formats) {
       this.open('if ts == null');
       if (f === 'ISO8601') {
-        this.emit('iso = replace(string!(s), ",", ".")');
+        // Contrairement à Logstash, Elasticsearch n’accepte pas une espace à la place du T
+        this.emit('iso = if contains(string!(s), " ") { "" } else { replace(string!(s), ",", ".") }');
         this.emit(`ts = ${isoParse('iso', `, timezone: ${tz}`)}`);
       } else if (f === 'UNIX') {
         // Double.parseDouble × 1000, tronqué à la milliseconde
@@ -5155,18 +5166,28 @@ Object.assign(IngestGen.prototype, {
         this.close();
       } else {
         const pat = f.replace(/^8/, '');
-        const sf = joda2strf(pat);
+        // java.time : ZZ et ZZZ valent Z, ZZZZZ vaut XXX ; seuls X, XX et XXX lisent « Z »
+        const offsets = pat.replace(/Z{5}/g, 'XXX').replace(/Z{2,3}(?!Z)/g, 'Z');
+        const sf = joda2strf(offsets);
+        const zulu = /X/.test(offsets.replace(/'[^']*'/g, ''));
+        const odd = dateLetters(offsets);
+        if (odd.length)
+          this.approx(
+            fr`Format de date`,
+            fr`Dans « ${f} », ${odd.join(', ')} n’a pas d’équivalent dans parse_timestamp : la date ne sera pas lue.`
+          );
+        if (sf.includes('%Z')) this.approx(fr`Format de date`, zoneNote(f));
         if (!/%[Yy]/.test(sf)) {
           // Sans année : l’année en cours (UTC), sans correction autour du 1er janvier
           this.emit(
-            `ts = parse_timestamp(format_timestamp!(now(), format: "%Y", timezone: "UTC") + " " + string!(s), ${vq('%Y ' + sf)}, timezone: ${tz}) ?? null`
+            `ts = parse_timestamp(${dateArgs('format_timestamp!(now(), format: "%Y", timezone: "UTC") + " " + string!(s)', '%Y ' + sf, zulu)}, timezone: ${tz}) ?? null`
           );
           this.note(
             'info',
             fr`Date sans année`,
             fr`Le format « ${f} » n’a pas d’année : comme Elasticsearch, la traduction prend l’année en cours.`
           );
-        } else this.emit(`ts = parse_timestamp(string!(s), ${vq(sf)}, timezone: ${tz}) ?? null`);
+        } else this.emit(`ts = parse_timestamp(${dateArgs('string!(s)', sf, zulu)}, timezone: ${tz}) ?? null`);
       }
       this.close();
     }

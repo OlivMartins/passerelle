@@ -176,8 +176,24 @@ export function eqCompareRowsDetailed(esRows, chRows, tol, unordered) {
       k => chRows.some(r => /^\d{4}-\d{2}-\d{2}$/.test(String(col(r, k)))) && esRows.some(r => r.labels && r.labels[k])
     )
   );
+  // Booléen : Elasticsearch rend la clé 1 ou 0, et « true » ou « false » dans key_as_string ; ClickHouse rend true ou false
+  const bools = new Set(
+    keyNames.filter(
+      k =>
+        chRows.some(r => typeof col(r, k) === 'boolean') &&
+        esRows.some(r => r.labels && /^(true|false)$/.test(r.labels[k]))
+    )
+  );
   const esKeys = esRows.map(r =>
-    JSON.stringify(keyNames.map(k => (byDay.has(k) ? String(r.labels[k]).slice(0, 10) : eqNormKey(r.keys[k]))))
+    JSON.stringify(
+      keyNames.map(k =>
+        byDay.has(k)
+          ? String(r.labels[k]).slice(0, 10)
+          : bools.has(k) && r.labels[k]
+            ? r.labels[k] === 'true'
+            : eqNormKey(r.keys[k])
+      )
+    )
   );
   const chKeys = chRows.map(r => JSON.stringify(keyNames.map(k => (byDay.has(k) ? col(r, k) : eqNormKey(col(r, k))))));
   const chByKey = new Map(chKeys.map((k, i) => [k, chRows[i]]));

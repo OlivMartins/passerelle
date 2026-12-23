@@ -92,7 +92,7 @@ const CODES = [
   ['GROK_PATTERNS', /^patterns_dir|^grok |^Captures grok/],
   ['DATE_WITHOUT_YEAR', /sans année$/],
   ['DATE_WITHOUT_TIMEZONE', /sans fuseau$/],
-  ['DATE_LOCALE', /^date locale|^Format TAI64N/],
+  ['DATE_LOCALE', /^date locale|^Format TAI64N|^Format de date$/],
   ['DISSECT_REGEX', /^dissect/],
   ['KV_SEPARATORS', /^kv : /],
   ['TYPE_CONVERSION', /^convert|^Conversion impossible|^bytes$|^Comparaison à un nombre/],

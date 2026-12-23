@@ -88,6 +88,20 @@ function expand(o) {
   }
   return out;
 }
+// Les « fields » du test sont posés sur le document, objet par objet : event.module ne remplace pas event
+function merge(into, fields) {
+  for (const [k, v] of Object.entries(fields))
+    into[k] =
+      v &&
+      typeof v === 'object' &&
+      !Array.isArray(v) &&
+      into[k] &&
+      typeof into[k] === 'object' &&
+      !Array.isArray(into[k])
+        ? merge(into[k], v)
+        : v;
+  return into;
+}
 const yml = f => (existsSync(f) ? E.yamlLoad(readFileSync(f, 'utf8')) || {} : {});
 const common = yml(join(tdir, 'test-common-config.yml'));
 let total = 0,
@@ -100,18 +114,19 @@ for (const f of readdirSync(tdir).filter(x => /\.(log|json)$/.test(x) && !/expec
   const own2 = yml(join(tdir, `${f}-config.yml`));
   const conf = Object.assign({}, common, own, own2);
   const fields = expand(Object.assign({}, common.fields || {}, own.fields || {}, own2.fields || {}));
+  for (const k of Object.keys(fields)) if (fields[k] === null) delete fields[k];
   const dyn = Object.assign({}, common.dynamic_fields || {}, own.dynamic_fields || {}, own2.dynamic_fields || {});
   let docs;
   if (f.endsWith('.json'))
     docs = JSON.parse(readFileSync(join(tdir, f), 'utf8')).events.map(d =>
-      Object.assign(JSON.parse(JSON.stringify(fields)), d)
+      merge(d, JSON.parse(JSON.stringify(fields)))
     );
   else {
     // Une ligne par document, ou des événements multilignes selon multiline.first_line_pattern
     const ml =
       conf.multiline && conf.multiline.first_line_pattern ? new RegExp(conf.multiline.first_line_pattern) : null;
     // elastic-package saute les lignes vides, sauf dans un événement multiligne, dont elles font partie
-    const text = readFileSync(join(tdir, f), 'utf8');
+    const text = readFileSync(join(tdir, f), 'utf8').replace(/\r\n/g, '\n');
     const lines = (ml ? text.replace(/\n$/, '') : text).split('\n').filter(l => ml || l.length);
     const msgs = [];
     for (const l of lines) {
@@ -120,18 +135,19 @@ for (const f of readdirSync(tdir).filter(x => /\.(log|json)$/.test(x) && !/expec
     }
     docs = msgs.map(m => Object.assign({ message: m }, JSON.parse(JSON.stringify(fields))));
   }
-  files.push({ f, exp, dyn, docs });
+  // Un document que le pipeline supprime vaut null dans l’attendu
+  files.push({ f, exp: exp.filter(Boolean), dyn, docs });
 }
-// Un seul Vector joue tous les fichiers : il met plusieurs secondes à démarrer sur un grand pipeline. Un document supprimé
-// par le pipeline décalerait les suivants : chaque fichier est alors joué à part.
+// Un seul Vector joue tous les fichiers : il met plusieurs secondes à démarrer sur un grand pipeline. Si le nombre
+// de documents produits n’est pas celui attendu, chaque fichier est joué à part, pour situer l’écart.
 const all = play(
   r,
   files.flatMap(x => x.docs)
 );
 let at = 0;
-const whole = all.length === files.reduce((n, x) => n + x.docs.length, 0);
+const whole = all.length === files.reduce((n, x) => n + x.exp.length, 0);
 for (const { f, exp, dyn, docs } of files) {
-  const got = whole ? all.slice(at, (at += docs.length)) : play(r, docs);
+  const got = whole ? all.slice(at, (at += exp.length)) : play(r, docs);
   exp.forEach((e, k) => {
     total++;
     const a = flat(e);

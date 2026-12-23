@@ -10,7 +10,7 @@ transforms:
       if .ts != null {
         ts = null
         if ts == null {
-          ts = parse_timestamp(.ts, "%d %B %Y") ?? null
+          ts = parse_timestamp((string(.ts) ?? "") + " 00 00", "%d %B %Y %H %M") ?? null
         }
         if ts != null {
           ."@timestamp" = ts

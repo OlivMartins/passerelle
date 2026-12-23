@@ -9,6 +9,10 @@ auditd/log 1/90
 aws/billing
 aws/dynamodb
 aws/elb_logs 10/10
+azure_app_service/app_service_logs 11/11
+cisa_kevs/vulnerability 6/6
+nagios_xi/events 1/1
 nginx/access 21/21
+oracle_weblogic/domain 15/15
 system/auth 232/247
 system/syslog 402/402

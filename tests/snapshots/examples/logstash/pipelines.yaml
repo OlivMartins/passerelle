@@ -147,7 +147,7 @@ transforms:
       if .horodatage != null {
         ts = null
         if ts == null {
-          ts = parse_timestamp(.horodatage, "%d/%b/%Y:%H:%M:%S %z") ?? null
+          ts = parse_timestamp(.horodatage, "%d/%b/%Y:%H:%M:%S %#z") ?? null
         }
         if ts != null {
           ."@timestamp" = ts

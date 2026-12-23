@@ -7,7 +7,7 @@ transforms:
     inputs: [stdin_in_init]
     source: |
       # dissect
-      parsed, err = parse_regex(.message, r'^(?P<n>.*?) (?P<f>.*?) (?P<s>.*)$$')
+      parsed, err = parse_regex(.message, r'^(?s:(?P<n>.*?) (?P<f>.*?) (?P<s>.*))$$')
       if err == null {
         .n = parsed.n
         .f = parsed.f

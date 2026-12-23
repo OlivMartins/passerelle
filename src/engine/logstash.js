@@ -664,6 +664,49 @@ export function joda2strf(f) {
   }
   return out;
 }
+/*
+ * parse_timestamp de VRL refuse un format sans heure, sans jour ou sans mois (« yyyy-MM-dd » échoue toujours) ; Joda et
+ * java.time les complètent : 1er janvier, minuit. La partie manquante est donc ajoutée au texte et au format.
+ * De même, « %z » de VRL ne lit pas « Z », et « %Z » fait toujours échouer la lecture.
+ *   text : expression VRL du texte à lire ; rend les deux premiers arguments de parse_timestamp
+ *   zulu : l’écriture d’origine lit « Z » pour un décalage nul
+ */
+const ZONE_NAMES = [
+  ['GMT|UTC|UT', '+0000'],
+  ['EDT', '-0400'],
+  ['EST|CDT', '-0500'],
+  ['CST|MDT', '-0600'],
+  ['MST|PDT', '-0700'],
+  ['PST', '-0800']
+];
+export function dateArgs(text, sf, zulu) {
+  if (sf.includes('%Z')) {
+    sf = sf.replace('%Z', '%#z');
+    text = ZONE_NAMES.reduce((x, [names, offset]) => `replace(${x}, r'\\b(?:${names})\\b', "${offset}")`, text);
+  }
+  if (zulu) sf = sf.replace(/%:?z/g, '%#z');
+  const has = c => new RegExp(`%[-_0]?[${c}]`).test(sf.replace(/%%/g, ''));
+  const more = [];
+  if (!has('mbBj')) more.push(['01', '%m']);
+  if (!has('dj')) more.push(['01', '%d']);
+  if (!has('HI')) more.push(['00', '%H']);
+  else if (has('I') && !has('p')) more.push(['AM', '%p']);
+  if (!has('M')) more.push(['00', '%M']);
+  if (!more.length) return `${text}, ${vq(sf)}`;
+  const joined = k => more.map(m => ` ${m[k]}`).join('');
+  return `${text} + ${vq(joined(0))}, ${vq(sf + joined(1))}`;
+}
+export const zoneNote = f =>
+  fr`Dans « ${f} », le fuseau est un nom : la traduction lit GMT, UTC et les abréviations des États-Unis (EST, PDT…). Un autre nom fait échouer la lecture de la date.`;
+// Lettres d’un format de date que la traduction n’écrit pas (semaine, trimestre…), hors texte entre apostrophes
+export const dateLetters = f => [
+  ...new Set(
+    f
+      .replace(/'[^']*'/g, '')
+      .replace(/[yYuMdDHkhKmsSZXxzaEe]/g, '')
+      .match(/[A-Za-z]/g) || []
+  )
+];
 export function compName(s) {
   return (
     String(s)
@@ -1258,6 +1301,13 @@ class VrlGen {
         this.approx(fr`Format TAI64N`, fr`Non pris en charge par parse_timestamp : format ignoré.`);
       } else {
         const sf = joda2strf(f);
+        const odd = dateLetters(f);
+        if (odd.length)
+          this.approx(
+            fr`Format de date`,
+            fr`Dans « ${f} », ${odd.join(', ')} n’a pas d’équivalent dans parse_timestamp : la date ne sera pas lue.`
+          );
+        if (sf.includes('%Z')) this.approx(fr`Format de date`, zoneNote(f));
         if (!/%[Yy]/.test(sf)) {
           lines.push({ yearless: sf });
           this.v.note(
@@ -1265,7 +1315,7 @@ class VrlGen {
             fr`Date sans année`,
             fr`Le format « ${f} » n’a pas d’année : comme Logstash, la traduction prend l’année en cours, celle d’avant pour un événement de décembre lu en janvier, celle d’après pour un événement de janvier lu en décembre.`
           );
-        } else lines.push(`ts = parse_timestamp(${src}, ${vq(sf)}${tz}) ?? null`);
+        } else lines.push({ sf });
       }
     }
     // Champ absent ou nul : Logstash ne fait rien, pas même signaler un échec
@@ -1274,8 +1324,11 @@ class VrlGen {
     this.emit('ts = null');
     lines.forEach(l => {
       this.open('if ts == null');
-      if (typeof l === 'string') this.emit(l);
-      else if (l.iso) {
+      if (l.sf) {
+        const args = dateArgs('\0', l.sf, true);
+        const text = args.startsWith('\0,') || this.tget(src) === 'str' ? src : `(string(${src}) ?? "")`;
+        this.emit(`ts = parse_timestamp(${args.replace('\0', text)}${tz}) ?? null`);
+      } else if (l.iso) {
         // Formes ISO8601 que Logstash lit : avec ou sans fuseau, espace ou T, secondes et décimales facultatives
         // (point ou virgule), ou le jour seul, à minuit
         this.emit(`iso = replace(${this.tget(src) === 'str' ? src : `string(${src}) ?? ""`}, ",", ".")`);
@@ -1284,7 +1337,7 @@ class VrlGen {
         // Format sans année : l’année en cours, corrigée d’un an quand décembre et janvier se croisent
         const zone = s.timezone ? tz : ', timezone: "local"';
         const parse = year =>
-          `parse_timestamp(to_string(${year}) + " " + text, ${vq('%Y ' + l.yearless)}${tz}) ?? null`;
+          `parse_timestamp(${dateArgs(`to_string(${year}) + " " + text`, '%Y ' + l.yearless, true)}${tz}) ?? null`;
         this.emit(`text = ${this.tget(src) === 'str' ? src : `to_string(${src}) ?? ""`}`);
         this.emit(`year = to_int!(format_timestamp!(now(), format: "%Y"${zone}))`);
         this.emit(`ts = ${parse('year')}`);

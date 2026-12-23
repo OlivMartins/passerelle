@@ -1226,6 +1226,11 @@ export default catalogue({
   'date locale': 'date locale',
   'Les noms de mois et de jours en « {0} » ne sont pas reconnus : parse_timestamp ne lit que l’anglais.':
     'Month and day names in “{0}” are not recognized: parse_timestamp only reads English.',
+  'Format de date': 'Date format',
+  'Dans « {0} », {1} n’a pas d’équivalent dans parse_timestamp : la date ne sera pas lue.':
+    'In “{0}”, {1} has no equivalent in parse_timestamp: the date will not be read.',
+  'Dans « {0} », le fuseau est un nom : la traduction lit GMT, UTC et les abréviations des États-Unis (EST, PDT…). Un autre nom fait échouer la lecture de la date.':
+    'In “{0}”, the time zone is a name: the translation reads GMT, UTC and the abbreviations of the United States (EST, PDT…). Any other name makes the date unreadable.',
   'Date sans année': 'Date without a year',
   'Le format « {0} » n’a pas d’année : comme Elasticsearch, la traduction prend l’année en cours.':
     'The format “{0}” has no year: like Elasticsearch, the translation takes the current year.',

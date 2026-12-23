@@ -168,7 +168,7 @@ const integrations = () => {
   return { n: flux.length, same: sum(2), total: sum(3), list: flux.map(m => `\`${m[1]}\` ${m[2]}/${m[3]}`).join(', ') };
 };
 const ecarts = (langue, sep, fin) => {
-  const list = [...ADMIS.dsl, ...ADMIS.logstash].map(a => a[langue]);
+  const list = [...ADMIS.dsl, ...ADMIS.logstash, ...ADMIS.ingest].map(a => a[langue]);
   return list.map((x, i) => `- ${x}${i < list.length - 1 ? sep : fin}`);
 };
 export function blocGuide(c = couverture()) {

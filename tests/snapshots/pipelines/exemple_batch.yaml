@@ -10,7 +10,7 @@ transforms:
     inputs: [stdin_in_init]
     source: |
       # dissect
-      parsed, err = parse_regex(.message, r'^(?P<date>.*?) (?P<time>.*?) \[(?P<level>.*?)\] (?P<service>.*?): (?P<payload>.*)$$')
+      parsed, err = parse_regex(.message, r'^(?s:(?P<date>.*?) (?P<time>.*?) \[(?P<level>.*?)\] (?P<service>.*?): (?P<payload>.*))$$')
       if err == null {
         .date = parsed.date
         .time = parsed.time
