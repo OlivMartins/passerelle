@@ -83,7 +83,8 @@ const kindOf = def => Object.keys(def).find(k => k !== 'aggs');
 export async function kibanaReplay(q, bound, search, opts) {
   const view = q.view || {};
   const dsl = clone(bound);
-  const names = ((q.shape && q.shape.dims) || []).map(d => d.name);
+  const sh = q.shape || {};
+  const names = sh.path || (sh.dims || []).map(d => d.name);
   // Définition de chaque niveau, de l’extérieur vers l’intérieur
   const defs = [];
   for (let at = dsl.aggs, i = 0; i < names.length && at; i++) {
@@ -204,15 +205,37 @@ export async function kibanaReplay(q, bound, search, opts) {
       steps: keys => sizes.get(JSON.stringify(keys)) ?? 2
     }
   );
-  return {
-    estimate,
-    rows: out.map(r => {
-      const line = {};
-      for (const k of Object.keys(r)) if (k !== 'read' && !/^c\d+$/.test(k)) line[k] = r[k];
-      for (const { id, name } of t.show) line[rawAlias(name)] = r[id];
-      return line;
-    })
-  };
+  const lines = out.map(r => {
+    const line = {};
+    for (const k of Object.keys(r)) if (k !== 'read' && !/^c\d+$/.test(k)) line[k] = r[k];
+    for (const { id, name } of t.show) line[rawAlias(name)] = r[id];
+    return line;
+  });
+  return { estimate, rows: (t.folds || []).reduce((l, f) => foldLines(l, f, t, joint), lines) };
+}
+// Groupes repliés (« Collapse by ») : les lignes de même clé réunies, dans l’ordre de leur première apparition
+function foldLines(lines, { fn, by }, table, joint) {
+  const isKey = k => by.some(n => k === n || (joint.includes(n) && k.startsWith(`${n}_`)));
+  const names = table.show.map(x => rawAlias(x.name));
+  const groups = new Map();
+  for (const l of lines) {
+    const key = JSON.stringify(by.map(n => l[n] ?? null));
+    if (!groups.has(key))
+      groups.set(key, { head: Object.fromEntries(Object.entries(l).filter(([k]) => isKey(k))), all: [] });
+    groups.get(key).all.push(l);
+  }
+  return [...groups.values()].map(({ head, all }) => {
+    const row = Object.assign({}, head);
+    for (const n of names) {
+      const v = all
+        .map(l => l[n])
+        .filter(x => x !== null && x !== undefined)
+        .map(Number);
+      const sum = v.reduce((a, b) => a + b, 0);
+      row[n] = !v.length ? null : fn === 'sum' ? sum : fn === 'avg' ? sum / v.length : Math[fn](...v);
+    }
+    return row;
+  });
 }
 // Clés telles que Kibana les écrit : « true » et non 1 pour un booléen
 function labels(r, defs, names) {

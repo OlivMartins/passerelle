@@ -3217,5 +3217,9 @@ export default catalogue({
   // src/engine/kibana.js
   échantillonnage: 'sampling',
   'Kibana lit ici {0} % des documents et estime le total. Le SQL les lit tous : ses valeurs sont exactes, un peu différentes de celles de Kibana.':
-    'Kibana reads {0}% of the documents here and estimates the total. The SQL reads them all: its values are exact, and slightly different from Kibana’s.'
+    'Kibana reads {0}% of the documents here and estimates the total. The SQL reads them all: its values are exact, and slightly different from Kibana’s.',
+  // src/engine/kibana.js
+  'groupes repliés': 'collapsed groups',
+  'Lens réunit les groupes de {0} après la requête (« Collapse by ») : le SQL le fait aussi.':
+    'Lens merges the groups of {0} after the query (“Collapse by”): the SQL does it too.'
 });

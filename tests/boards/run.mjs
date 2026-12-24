@@ -134,8 +134,8 @@ console.log('B. Rendu');
   for (const w of [330, 640, 1100, 1800]) {
     const h = E.boardGrid(b, opt(w));
     check(
-      !/NaN|undefined|Infinity/.test(h) && (h.match(/<svg class="bd-svg"/g) || []).length === 7,
-      `largeur ${w} : sept graphiques, aucune coordonnée illisible`
+      !/NaN|undefined|Infinity/.test(h) && (h.match(/<svg class="bd-svg"/g) || []).length === 6,
+      `largeur ${w} : six graphiques, aucune coordonnée illisible`
     );
   }
   check(/bd-flow/.test(E.boardGrid(b, opt(330))) && !/bd-flow/.test(html), 'écran étroit : panneaux l’un sous l’autre');
@@ -420,10 +420,52 @@ console.log('B. Rendu');
     'données fictives : douze regroupements ne font pas des millions de lignes',
     String(sample.length)
   );
+  // Deux couches : sur les mêmes axes si elles ont la même unité et le même côté, comme dans Lens
+  const layers = (more, rows2 = rows) =>
+    E.boardPanel(
+      {
+        chart: 'xy',
+        key: 'k',
+        title: 'T',
+        issues: [],
+        queries: [
+          { title: 'Couche 1', shape: { dims: [time], values: [val('a')], mark: 'bar' } },
+          { title: 'Couche 2', shape: { dims: [time], values: [val('b')], mark: 'line', ...more } }
+        ]
+      },
+      { queries: [{ ch: rows }, { ch: rows2 }] },
+      { w: 600, h: 240, side: 'ch' }
+    );
+  const svgs = html => (html.match(/<svg class="bd-svg"/g) || []).length;
+  const both = layers();
+  check(
+    svgs(both) === 1 &&
+      /class="bd-s0"/.test(both) &&
+      /class="bd-l1"/.test(both) &&
+      (both.match(/<li>/g) || []).length === 2,
+    'deux couches de même unité : un seul graphique, barres et courbe'
+  );
+  check(svgs(layers({ axis: 'right' })) === 2, 'deux couches, une sur l’axe de droite : deux graphiques');
+  check(
+    svgs(layers({ values: [val('b', { format: 'bytes' })] })) === 2,
+    'deux couches d’unités différentes : deux graphiques, jamais deux échelles sur un dessin'
+  );
+  check(
+    (layers({}, [{ t: at(4), b: 3 }]).match(/class="bd-hit"/g) || []).length === 5,
+    'deux couches : l’axe réunit leurs tranches'
+  );
   const flat = draw('xy', { dims: [cat('x', 'x'), cat('y', 'by')], values: [val('n')], mark: 'hbar' }, nested);
   check(
     (flat.match(/<rect class="bd-s/g) || []).length === 3,
     'barres horizontales de plusieurs séries : groupées par ligne'
+  );
+  const below = draw('xy', { dims: [cat('x', 'x')], values: [val('n')], mark: 'hbar' }, [
+    { x: 'a', n: 6 },
+    { x: 'b', n: -3 }
+  ]);
+  check(
+    /matrix\(-1/.test(below) && /[-−]3</.test(below),
+    'barres horizontales : une valeur négative va à gauche du zéro'
   );
   const kpi = E.boardPanel(
     {

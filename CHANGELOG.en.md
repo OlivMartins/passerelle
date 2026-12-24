@@ -16,6 +16,7 @@ If you translated a Kibana export with an earlier version, do it again. These pa
 - **Histogram on a date other than `@timestamp`** (Lens): the time range applies to that date, as in Kibana.
 - **Choices saved in the controls** of the dashboard: they now filter each panel.
 - **Panel with its own period** (“the last two days”): it followed the dashboard’s. Its SQL now carries its own, and the rendering shows it next to the title.
+- **Collapsed groups** (Lens “Collapse by”): the panel showed one value per group instead of their sum or average. The SQL now merges the groups, as Kibana does.
 - **Lens formulas**: they are read again from their text, as Kibana does on opening. `last_value` there takes the last document that has a value.
 - **Layer that ignores global filters**: it no longer receives those of the dashboard.
 - **Top N sorted by a metric**, under another grouping or over several fields: beyond `shard_size` groups, those without a value no longer take the place of the others.
@@ -26,9 +27,21 @@ If you translated a Kibana export with an earlier version, do it again. These pa
 
 - **ES|QL**: ES|QL panels, searches and controls become ClickHouse SQL, time series (`TS`) included. `ENRICH`, `CHANGE_POINT`, `SAMPLE` and `COMPLETION` still need to be reworked.
 - **Maps**: one query per layer, and the rendering draws them over country outlines.
-- **Vega**: one query per data source. The drawing stays as it is in a tool that reads Vega.
+- **Vega**: one query per data source. The query and filters of the visualization join those of the dashboard. The drawing stays as it is in a tool that reads Vega.
 - **“Other” group**, formulas, time shifts, cumulative values, trend line of a number, controls, links, images: translated and drawn.
 - **Runtime fields that nothing reads**: Kibana attaches them to all its queries; they no longer block a panel.
+
+### Dashboard rendering
+
+The rendering was reworked by placing it next to captures of a real Kibana 9.5, on the same data.
+
+- **Continuous time axis**: a bucket without documents keeps its place, and the axis covers the whole period. Gaps in a line are filled when Lens asks for it.
+- **Negative values**: they were brought back to zero. They now stack below zero.
+- **Nested pies**, treemaps, pivot tables, grouped horizontal bars: drawn as in Kibana.
+- **Numbers**: readable in small panels, with their trend beside them. Tables write the full number (“9,045,367”, not “9M”).
+- **Overlaid layers**: drawn on the same axes when they share a unit, apart otherwise.
+- **Beyond eight stacked series**, the smallest are gathered under “Others”: the height of the stacks stays right.
+- Panels have the height they have in Kibana, and hidden titles stay hidden.
 
 ### Queries
 

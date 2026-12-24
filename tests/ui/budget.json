@@ -1,4 +1,4 @@
 {
-  "max_bytes": 1690000,
-  "reason": "1.16.0 : 1 660 Ko (532 Ko compressés), contre 1 415 550 o en 1.13.1. Les 240 Ko de plus : la traduction d’ES|QL (95 Ko), les cartes et leurs contours de pays (75 Ko), leurs textes en anglais. Marge de 24 Ko"
+  "max_bytes": 1720000,
+  "reason": "1.16.0 : 1 694 Ko (541 Ko compressés), contre 1 415 550 o en 1.13.1. Les 278 Ko de plus : la traduction d’ES|QL (95 Ko), les cartes et leurs contours de pays (75 Ko), le rendu repris sur de vraies captures de Kibana (30 Ko), leurs textes en anglais. Marge de 26 Ko"
 }

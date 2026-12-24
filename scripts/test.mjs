@@ -2111,6 +2111,89 @@ const kbRun = (...list) => E.kibanaInventory(kbObjs(...list), kibanaCfg, {});
     kibanaCfg,
     { key: 'dashboard:tdb-vega', seconds: 3600 }
   );
+  // Groupes repliés (« Collapse by ») : une ligne par ce qui reste, dans le SQL comme dans le rejeu
+  const fold = JSON.parse(JSON.stringify(inner));
+  Object.assign(fold.state.datasourceStates.formBased.layers.l1, {
+    columnOrder: ['h', 'n'],
+    columns: {
+      h: {
+        label: 'Hôte',
+        operationType: 'terms',
+        dataType: 'string',
+        isBucketed: true,
+        sourceField: 'hote',
+        params: { size: 5, orderBy: { type: 'column', columnId: 'n' }, orderDirection: 'desc' }
+      },
+      n: { label: 'n', operationType: 'max', dataType: 'number', isBucketed: false, sourceField: 'octets' }
+    }
+  });
+  Object.assign(fold.state.visualization, { breakdownByAccessor: 'h', collapseFn: 'sum' });
+  const kept = JSON.parse(JSON.stringify(fold));
+  kept.visualizationType = 'lnsDatatable';
+  const layer2 = kept.state.datasourceStates.formBased.layers.l1;
+  layer2.columnOrder = ['z', 'h', 'n'];
+  layer2.columns.z = Object.assign({}, layer2.columns.h, { label: 'Zone', sourceField: 'zone' });
+  kept.state.visualization = {
+    layerId: 'l1',
+    columns: [{ columnId: 'z' }, { columnId: 'h', collapseFn: 'avg' }, { columnId: 'n' }]
+  };
+  const b5 = E.kibanaBoard(
+    [
+      kbObjs({
+        type: 'dashboard',
+        id: 'tdb-replis',
+        attributes: {
+          title: 'Replis',
+          panelsJSON: JSON.stringify(
+            [fold, kept].map((attributes, i) => ({
+              type: 'lens',
+              panelIndex: `r${i}`,
+              gridData: { i: `r${i}` },
+              embeddableConfig: { attributes }
+            }))
+          )
+        },
+        references: []
+      })
+    ],
+    kibanaCfg,
+    { key: 'dashboard:tdb-replis', seconds: 3600 }
+  );
+  const [r1, r2] = b5.groups[0].panels.map(p => p.queries[0]);
+  check(
+    r1.shape.dims.length === 0 && /sum\(affichage\.n\w*\) AS n/.test(r1.sql) && !/GROUP BY[^)]*$/.test(r1.sql),
+    'Kibana, groupes repliés : le chiffre est la somme des groupes, pas un chiffre par groupe',
+    r1.sql
+  );
+  check(
+    r2.shape.dims.map(d => d.name).join() === 'zone' &&
+      /avg\(affichage\.n\w*\)/.test(r2.sql) &&
+      /ORDER BY min\(affichage\.position\)/.test(r2.sql),
+    'Kibana, groupes repliés dans un tableau : les lignes restantes gardent leur ordre',
+    r2.sql
+  );
+  const bucket = (key, more) => Object.assign({ key, doc_count: 1 }, more);
+  const aggNames = Object.keys(r2.dsl.aggs);
+  const inHost = Object.keys(r2.dsl.aggs[aggNames[0]].aggs).find(k => r2.dsl.aggs[aggNames[0]].aggs[k].terms);
+  const maxName = Object.keys(r2.dsl.aggs[aggNames[0]].aggs[inHost].aggs)[0];
+  const hosts = l => ({ [inHost]: { buckets: l.map((v, i) => bucket(`h${i}`, { [maxName]: { value: v } })) } });
+  const replay = await E.kibanaReplay(
+    r2,
+    r2.dsl,
+    async () => ({
+      status: 200,
+      body: {
+        aggregations: { [aggNames[0]]: { buckets: [bucket('nord', hosts([4, 2, null])), bucket('sud', hosts([5]))] } }
+      }
+    }),
+    { from: 0, to: 3600000, now: 3600000, integer: () => true }
+  );
+  const col = r2.view.table.show[0].name;
+  check(
+    replay.rows.map(r => `${r.zone}:${r[E.rawAlias(col)]}`).join() === 'nord:3,sud:5',
+    'Rejeu, groupes repliés : moyenne des valeurs connues, dans l’ordre de Kibana',
+    JSON.stringify(replay.rows)
+  );
   const [g1, g2] = b4.groups[0].panels;
   check(
     /"jeu":"ventes"/.test(JSON.stringify(g1.queries[0].dsl)) && /"zone"/.test(JSON.stringify(g1.queries[0].dsl)),

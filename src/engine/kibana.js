@@ -1265,7 +1265,7 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
     const used = new Set();
     const { metrics, byId } = tsvbMetrics(s, senv, used);
     const lastMetric = (s.metrics || [])[(s.metrics || []).length - 1];
-    const shape = { dims: [], values: [] };
+    const shape = Object.assign({ dims: [], values: [] }, s.separate_axis ? { axis: 'right' } : {});
     if (lastMetric && byId.get(lastMetric.id))
       shape.values.push({
         path: byId.get(lastMetric.id),
@@ -1415,6 +1415,15 @@ const LENS_KIND = lazy(() => ({
   lnsWaffle: fr`gaufre`,
   lnsTreemap: 'treemap'
 }));
+// Replis d’une couche, dans l’ordre où Kibana les applique : { fn, gone: [colonnes qui disparaissent] }
+function folded(viz, l, cells, split, trend) {
+  const one = (fn, gone) => (fn && gone.length ? [{ fn, gone }] : []);
+  if (Array.isArray(viz.layers) && isObj(l.collapseFns))
+    return Object.entries(l.collapseFns).flatMap(([id, fn]) => one(fn, [id]));
+  if (Array.isArray(viz.layers)) return one(l.collapseFn, split);
+  if (cells.length) return cells.flatMap(c => one(c.collapseFn, [c.columnId]));
+  return one(viz.collapseFn, [trend ? viz.trendlineBreakdownByAccessor : viz.breakdownByAccessor].filter(Boolean));
+}
 const isRecords = f => !f || f === '___records___' || f === 'Records';
 function lensLooks(attrs) {
   const viz = (attrs.state || {}).visualization || {};
@@ -1443,9 +1452,13 @@ function lensLooks(attrs) {
     const rank = layers.length ? [] : named;
     return {
       trend,
+      // Axe de droite : une autre échelle, donc un autre graphique au rendu
+      axis: (l.yConfig || []).some(y => isObj(y) && y.axisMode === 'right') ? 'right' : undefined,
       fit: /^(Zero|Linear|Carry|Lookahead|Nearest|Average)$/.test(viz.fittingFunction)
         ? viz.fittingFunction
         : undefined,
+      // Regroupements repliés (« Collapse by ») : Kibana les demande, puis réunit leurs valeurs avant de dessiner
+      folds: folded(viz, l, cells, split, trend).filter(f => f.gone.some(id => bucketIds.includes(id))),
       place: id => {
         const i = rank.indexOf(id);
         return i < 0 ? rank.length : i;
@@ -1596,7 +1609,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     const shape = Object.assign(
       { dims: [], values: [], mark: look.mark, stacked: look.stacked },
       look.trend ? { trend: true } : {},
-      look.fit ? { fit: look.fit } : {}
+      look.fit ? { fit: look.fit } : {},
+      look.axis ? { axis: look.axis } : {}
     );
     const hasHistogram = bucketIds.some(id => cols[id].operationType === 'date_histogram');
     inheritFilters(cols);
@@ -1732,7 +1746,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       id => cols[id].operationType === 'date_histogram' && (cols[id].params || {}).dropPartials
     );
     const shownIds = look.values(order).filter(id => ids.has(id));
-    const table = partial || steps.some(x => x.op !== 'path');
+    const table = partial || look.folds.length > 0 || steps.some(x => x.op !== 'path');
     const byId = new Map(steps.map(x => [x.id, x]));
     const show = [];
     for (const id of shownIds) {
@@ -1758,6 +1772,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     // Regroupements, dans l’ordre des colonnes : le premier est le plus extérieur
     let aggs = metrics;
     const path = [];
+    const dimOf = new Map();
     let dateDim = null;
     for (const id of bucketIds.slice().reverse()) {
       const c = cols[id];
@@ -1872,10 +1887,27 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       if (Object.keys(inside).length) def.aggs = inside;
       shape.dims.unshift(shapeDim(name, def, c.operationType === 'date_histogram' ? null : c.label, look.role(id)));
       path.unshift(name);
+      dimOf.set(id, shape.dims[0]);
       aggs = { [name]: def };
     }
     if (table)
       env.added.table = { path, date: dateDim, by: path.filter(n => n !== dateDim), partial, cols: steps, show };
+    if (look.folds.length) {
+      // Le panneau n’a plus que les regroupements qui restent ; « path » garde celui de la requête
+      shape.path = path;
+      env.added.table.folds = look.folds.map(({ fn, gone }) => {
+        const out = new Set(gone.map(id => dimOf.get(id)));
+        shape.dims = shape.dims.filter(d => !out.has(d));
+        // L’ordre des lignes repliées ne se voit pas dans le panneau
+        for (const d of shape.dims) d.tied = true;
+        return { fn, by: shape.dims.map(d => d.name) };
+      });
+      env.issues.push({
+        kind: 'info',
+        label: fr`groupes repliés`,
+        detail: fr`Lens réunit les groupes de ${look.folds.flatMap(f => f.gone.map(id => (cols[id] || {}).label || id)).join(', ')} après la requête (« Collapse by ») : le SQL le fait aussi.`
+      });
+    }
     const body = searchBody(env, {
       // Une couche qui ignore les filtres globaux ne reçoit ni ceux du tableau de bord ni ceux du panneau
       queries: layer.ignoreGlobalFilters ? [] : [queryDSL(st.query, env, env.issues)].concat(extra.queries || []),

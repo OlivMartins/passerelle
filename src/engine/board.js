@@ -730,6 +730,43 @@ const columnDown = (x, y, w, h, r) =>
   `M${f1(x)} ${f1(y)}V${f1(y + h - r)}q0 ${r} ${r} ${r}h${f1(w - 2 * r)}q${r} 0 ${r} ${-r}V${f1(y)}z`;
 const tipAttr = (title, lines) =>
   `data-tip="${escHTML(JSON.stringify({ t: title, l: lines.map(l => [l[0], l[1], l[2] === undefined ? -1 : l[2]]) }))}"`;
+/*
+ * Couches d’un même graphique : chacune a son tracé et son empilement, toutes partagent les axes. Un graphique d’une seule
+ * requête n’en a qu’une.
+ */
+const partsOf = pic =>
+  pic.parts ? pic.parts.map((p, i) => Object.assign({}, p, { series: pic.series.filter(s => s.part === i) })) : [pic];
+// Plusieurs couches réunies, comme Lens les superpose ; null si elles n’ont pas le même axe, ou trop de séries
+function merged(pics, titles) {
+  const kind = pics[0].x && pics[0].x.kind;
+  if (!pics.every(p => p.type === 'xy' && !p.flat && p.x.kind === kind)) return null;
+  const all = pics.flatMap((p, part) => (p.order ? inOrder(p) : p.series).map(s => ({ s, p, part })));
+  if (all.length > MAX_SERIES) return null;
+  const keys = [...new Set(pics.flatMap(p => p.x.keys))];
+  if (kind !== 'category') keys.sort((a, b) => a - b);
+  const twice = new Set(all.map(x => x.s.name).filter((n, i, l) => l.indexOf(n) !== i));
+  const series = all.map(({ s, p, part }) => {
+    const at = new Map(p.x.keys.map((k, i) => [k, i]));
+    const spread = l => l && keys.map(k => (at.has(k) ? l[at.get(k)] : null));
+    const name = twice.has(s.name) ? `${s.name} · ${titles[part]}` : s.name;
+    return { name, format: s.format, values: spread(s.values), ...(s.fit && { fit: spread(s.fit) }), part };
+  });
+  if (new Set(series.map(s => s.name)).size < series.length) return null;
+  return {
+    type: 'xy',
+    x: { kind, keys },
+    series,
+    order: series.map(s => s.name),
+    parts: pics.map(p => ({ mark: p.mark, stacked: p.stacked }))
+  };
+}
+const inOrder = pic => {
+  const rank = s => {
+    const i = pic.order.indexOf(s.name);
+    return i < 0 ? pic.order.length : i;
+  };
+  return pic.series.slice().sort((a, b) => rank(a) - rank(b));
+};
 function drawXY(pic, colors, o) {
   const { w, h, tz } = o;
   const { keys, kind } = pic.x;
@@ -737,13 +774,10 @@ function drawXY(pic, colors, o) {
   const shown = pic.series.filter(s => colors(s.name) >= 0).sort((a, b) => colors(a.name) - colors(b.name));
   const n = keys.length;
   if (!n || !shown.length) return '';
-  const stack = pic.stacked && shown.length > 1;
   // Ce qui se dessine : la courbe comblée quand le panneau le demande. Les valeurs négatives s’empilent sous zéro
-  const drawn = shown.map(s => s.fit || s.values);
-  const pile = sign => keys.map((_, i) => drawn.reduce((t, l) => t + Math.max(0, sign * (l[i] || 0)), 0));
-  const flat = drawn.flatMap(l => l.map(v => v || 0));
-  const top = stack ? Math.max(...pile(1)) : Math.max(0, ...flat);
-  const low = Math.min(0, stack ? -Math.max(...pile(-1)) : Math.min(...flat), o.min || 0);
+  const line = s => s.fit || s.values;
+  const top = topOf(Object.assign({}, pic, { series: shown }));
+  const low = Math.min(lowOf(Object.assign({}, pic, { series: shown })), o.min || 0);
   const max = Math.max(top, o.max || 0);
   const ticks = ticksBetween(
     low,
@@ -781,14 +815,25 @@ function drawXY(pic, colors, o) {
   for (const i of marks)
     if (cx(i) + text(i).length * 3.1 <= w)
       out.push(`<text class="bd-ax" x="${f1(cx(i))}" y="${h - 5}" text-anchor="middle">${escHTML(text(i))}</text>`);
-  if (pic.mark === 'bar') {
-    const groups = stack || shown.length === 1 ? 1 : shown.length;
-    const bw = Math.min(24, Math.max(1, (band - (band > 5 ? 2 : 0.5)) / groups - (groups > 1 && band > 12 ? 1 : 0)));
+  const layers = partsOf(Object.assign({}, pic, { series: shown })).map(p =>
+    Object.assign({}, p, { stack: p.stacked && p.series.length > 1, drawn: p.series.map(line) })
+  );
+  // Les barres de toutes les couches se partagent la tranche ; courbes et aires passent par-dessus
+  const bars = layers.filter(p => p.mark === 'bar' && p.series.length);
+  const groups = bars.reduce((t, p) => t + (p.stack ? 1 : p.series.length), 0);
+  const bw = Math.min(
+    24,
+    Math.max(1, (band - (band > 5 ? 2 : 0.5)) / (groups || 1) - (groups > 1 && band > 12 ? 1 : 0))
+  );
+  let place = 0;
+  for (const { series, drawn, stack } of bars) {
+    const first = place;
+    place += stack ? 1 : series.length;
     for (let i = 0; i < n; i++)
       for (const sign of yMin < 0 ? [1, -1] : [1]) {
         let base = 0;
         const last = drawn.reduce((k, l, j) => (sign * l[i] > 0 ? j : k), -1);
-        shown.forEach((s, j) => {
+        series.forEach((s, j) => {
           const v = sign * drawn[j][i];
           if (!(v > 0)) return;
           const from = stack ? base : 0;
@@ -796,16 +841,18 @@ function drawXY(pic, colors, o) {
           // Deux pixels de fond entre deux segments empilés
           const space = stack && from > 0 ? (band > 5 ? 2 : 0.6) : 0;
           const hh = Math.max(0.8, Math.abs(y(sign * (from + v)) - y(sign * from)) - space);
-          const x = stack || groups === 1 ? cx(i) - bw / 2 : cx(i) - (bw * groups + groups - 1) / 2 + j * (bw + 1);
+          const at = first + (stack ? 0 : j);
+          const x = groups === 1 ? cx(i) - bw / 2 : cx(i) - (bw * groups + groups - 1) / 2 + at * (bw + 1);
           const r = f1(!stack || j === last ? Math.min(4, bw / 2, hh) : 0);
           const d = sign > 0 ? column(x, y(from + v), bw, hh, r) : columnDown(x, y(-from) + space, bw, hh, r);
           out.push(`<path class="bd-s${colors(s.name)}" d="${d}"/>`);
         });
       }
-  } else {
+  }
+  for (const { series, drawn, stack, mark } of layers.filter(p => p.mark !== 'bar')) {
     const piles = { 1: keys.map(() => 0), '-1': keys.map(() => 0) };
-    const area = pic.mark === 'area';
-    for (const [j, s] of shown.entries()) {
+    const area = mark === 'area';
+    for (const [j, s] of series.entries()) {
       const c = colors(s.name);
       const floor = drawn[j].map((v, i) => (stack ? piles[v < 0 ? -1 : 1][i] : 0));
       const pts = drawn[j].map((v, i) => (v === null ? (stack ? floor[i] : null) : v + floor[i]));
@@ -861,17 +908,24 @@ function drawBars(items, o) {
   // Tout ne tient pas : la dernière ligne dit combien il en reste
   const list = items.slice(0, items.length > fits ? Math.max(1, fits - 1) : fits);
   const more = items.length - list.length;
-  const max = Math.max(...list.map(i => (typeof i.value === 'number' ? i.value : 0)), o.max || 0) || 1;
+  const value = i => (typeof i.value === 'number' ? i.value : 0);
+  const max = Math.max(...list.map(value), o.max || 0, 0);
+  const low = Math.min(...list.map(value), 0);
+  const all = max - low || 1;
   const chars = Math.floor((w * 0.4) / 6.6);
-  const L = Math.min(w * 0.4, Math.max(...list.map(i => i.name.length)) * 6.6) + 10;
+  const L = Math.min(w * 0.4, Math.max(...list.map(i => i.name.length)) * 7 + 2) + 10;
   const vals = list.map(i => boardNumber(i.value, i.format));
   const R = Math.max(...vals.map(v => v.length)) * 6.6 + 10;
   const bh = Math.min(18, rowH - 5);
   const out = list.map((it, i) => {
     const y = 2 + i * rowH;
-    const len = Math.max(1, ((typeof it.value === 'number' ? Math.max(0, it.value) : 0) / max) * (w - L - R));
+    const scale = (w - L - R) / all;
+    const len = Math.max(1, Math.abs(value(it)) * scale);
+    const zero = L - low * scale;
     const r = Math.min(4, len / 2);
-    return `<g class="bd-hit" ${tipAttr(it.name, [['', vals[i], 0]])}><rect x="0" y="${f1(y)}" width="${w}" height="${f1(rowH)}"/><text class="bd-lb" x="${f1(L - 8)}" y="${f1(y + rowH / 2 + 4)}" text-anchor="end">${escHTML(clip(it.name, chars))}</text><path class="bd-s0" d="M${f1(L)} ${f1(y + (rowH - bh) / 2)}h${f1(len - r)}q${f1(r)} 0 ${f1(r)} ${f1(r)}v${f1(bh - 2 * r)}q0 ${f1(r)} ${f1(-r)} ${f1(r)}h${f1(r - len)}z"/><text class="bd-vl" x="${f1(L + len + 6)}" y="${f1(y + rowH / 2 + 4)}">${escHTML(vals[i])}</text></g>`;
+    // Sous zéro, la même barre retournée
+    const flip = value(it) < 0 ? ` transform="matrix(-1 0 0 1 ${f1(2 * zero)} 0)"` : '';
+    return `<g class="bd-hit" ${tipAttr(it.name, [['', vals[i], 0]])}><rect x="0" y="${f1(y)}" width="${w}" height="${f1(rowH)}"/><text class="bd-lb" x="${f1(L - 8)}" y="${f1(y + rowH / 2 + 4)}" text-anchor="end">${escHTML(clip(it.name, chars))}</text><path class="bd-s0"${flip} d="M${f1(zero)} ${f1(y + (rowH - bh) / 2)}h${f1(len - r)}q${f1(r)} 0 ${f1(r)} ${f1(r)}v${f1(bh - 2 * r)}q0 ${f1(r)} ${f1(-r)} ${f1(r)}h${f1(r - len)}z"/><text class="bd-vl" x="${f1(zero + (value(it) < 0 ? 0 : len) + 6)}" y="${f1(y + rowH / 2 + 4)}">${escHTML(vals[i])}</text></g>`;
   });
   if (more > 0)
     out.push(
@@ -888,32 +942,42 @@ function drawRows(pic, colors, o) {
   const rowH = Math.min(46, Math.max(Math.max(15, each * 3 + 4), (h - 4) / keys.length));
   const fits = Math.max(1, Math.floor((h - 4) / rowH + 0.001));
   const n = keys.length > fits ? Math.max(1, fits - 1) : keys.length;
-  const at = (s, i) => Math.max(0, s.values[i] || 0);
+  const at = (s, i) => s.values[i] || 0;
+  // De part et d’autre du zéro : ce que chaque ligne y occupe
+  const reach = (sign, i) => {
+    const l = shown.map(s => Math.max(0, sign * at(s, i)));
+    return pic.stacked ? l.reduce((t, v) => t + v, 0) : Math.max(0, ...l);
+  };
+  const over = keys.map((_, i) => reach(1, i));
+  const under = keys.map((_, i) => reach(-1, i));
   const totals = keys.map((_, i) =>
-    pic.stacked ? shown.reduce((t, s) => t + at(s, i), 0) : Math.max(0, ...shown.map(s => at(s, i)))
+    pic.stacked ? over[i] - under[i] : over[i] || under[i] ? (over[i] >= under[i] ? over[i] : -under[i]) : 0
   );
-  const max = Math.max(...totals, o.max || 0) || 1;
+  const max = Math.max(...over, o.max || 0);
+  const low = Math.max(...under);
   const names = keys.map(k => String(k));
-  const L = Math.min(w * 0.4, Math.max(...names.map(k => k.length)) * 6.6) + 10;
+  const L = Math.min(w * 0.4, Math.max(...names.map(k => k.length)) * 7 + 2) + 10;
   const text = totals.map(t => boardNumber(t, shown[0].format));
   const R = Math.max(...text.map(t => t.length)) * 6.6 + 10;
-  const scale = (w - L - R) / max;
+  const scale = (w - L - R) / (max + low || 1);
+  const zero = L + low * scale;
   const bh = Math.min(18, (rowH - 5) / each);
   const out = keys.slice(0, n).map((_, i) => {
     const y = 2 + i * rowH;
-    let x = L;
+    const x = { 1: zero, '-1': zero };
     const bars = shown.map((s, j) => {
-      const len = at(s, i) * scale;
+      const sign = at(s, i) < 0 ? -1 : 1;
+      const len = Math.abs(at(s, i)) * scale;
       if (!(len > 0)) return '';
       const top = y + (rowH - bh * each) / 2 + (pic.stacked ? 0 : j * bh);
-      const d = `<rect class="bd-s${colors(s.name)}" x="${f1(x)}" y="${f1(top)}" width="${f1(Math.max(1, len - (pic.stacked ? 1.5 : 0)))}" height="${f1(Math.max(1, bh - (each > 1 ? 1 : 0)))}" rx="${each > 1 ? 1 : 2}"/>`;
-      if (pic.stacked) x += len;
+      const d = `<rect class="bd-s${colors(s.name)}" x="${f1(sign > 0 ? x[1] : x[-1] - len)}" y="${f1(top)}" width="${f1(Math.max(1, len - (pic.stacked ? 1.5 : 0)))}" height="${f1(Math.max(1, bh - (each > 1 ? 1 : 0)))}" rx="${each > 1 ? 1 : 2}"/>`;
+      if (pic.stacked) x[sign] += sign * len;
       return d;
     });
     return `<g class="bd-hit" ${tipAttr(
       names[i],
       shown.map(s => [nameOf(s), boardNumber(s.values[i], s.format), colors(s.name)])
-    )}><rect x="0" y="${f1(y)}" width="${w}" height="${f1(rowH)}"/><text class="bd-lb" x="${f1(L - 8)}" y="${f1(y + rowH / 2 + 4)}" text-anchor="end">${escHTML(clip(names[i], Math.floor((w * 0.4) / 6.6)))}</text>${bars.join('')}<text class="bd-vl" x="${f1(L + totals[i] * scale + 6)}" y="${f1(y + rowH / 2 + 4)}">${escHTML(text[i])}</text></g>`;
+    )}><rect x="0" y="${f1(y)}" width="${w}" height="${f1(rowH)}"/><text class="bd-lb" x="${f1(L - 8)}" y="${f1(y + rowH / 2 + 4)}" text-anchor="end">${escHTML(clip(names[i], Math.floor((w * 0.4) / 6.6)))}</text>${bars.join('')}<text class="bd-vl" x="${f1(zero + over[i] * scale + 6)}" y="${f1(y + rowH / 2 + 4)}">${escHTML(text[i])}</text></g>`;
   });
   const more = keys.length - n;
   if (more > 0)
@@ -1263,11 +1327,13 @@ function tableOf(pic) {
 }
 
 /* ---------- Un panneau ---------- */
-const lines = pic => pic.series.map(s => s.fit || s.values);
 const pileOf = (pic, sign) =>
-  pic.stacked && pic.series.length > 1
-    ? pic.x.keys.map((_, i) => lines(pic).reduce((t, l) => t + Math.max(0, sign * (l[i] || 0)), 0))
-    : lines(pic).flatMap(l => l.map(v => sign * (v || 0)));
+  partsOf(pic).flatMap(p => {
+    const lines = p.series.map(s => s.fit || s.values);
+    return p.stacked && lines.length > 1
+      ? pic.x.keys.map((_, i) => lines.reduce((t, l) => t + Math.max(0, sign * (l[i] || 0)), 0))
+      : lines.flatMap(l => l.map(v => sign * (v || 0)));
+  });
 const topOf = pic =>
   pic.type === 'xy'
     ? Math.max(0, ...pileOf(pic, 1))
@@ -1321,14 +1387,19 @@ function drawNumbers(panel, items, o) {
   const title = titleOf(panel);
   const low = o.h < 64;
   const alike = items.every(i => i.format === items[0].format) && items.length > 2;
-  // Tout tient sur une ligne : la place que prennent les libellés et les nombres, selon le corps
+  // Tout tient sur une ligne : la place que prennent les libellés et les nombres. Dans un panneau bas, les mesures
+  // d’appoint gardent leur corps, leur nom au-dessus
   const words = items.slice(0, 12).map((i, k) => ({
-    chars: boardNumber(i.value, i.format).length * (k && !alike ? 0.66 : 1),
-    label: i.name === title ? 0 : i.name.length * 6.6 + 8
+    chars: boardNumber(i.value, i.format).length,
+    label: i.name === title ? 0 : i.name.length * 6.6 + 8,
+    also: k > 0 && !alike
   }));
-  const room = o.w - (low ? words.reduce((t, x) => t + x.label, 0) : 0) - 28 * (words.length - 1);
-  const line = room / (words.reduce((t, x) => t + x.chars, 0) * 0.6);
-  const one = Math.min(o.h * (low ? 0.62 : 0.5), low ? line : o.w / (Math.max(...words.map(x => x.chars)) * 0.6));
+  const side = low ? words.filter(x => x.also).reduce((t, x) => t + Math.max(x.label, x.chars * 9), 0) : 0;
+  const main = low ? words.filter(x => !x.also) : words;
+  const room = o.w - side - (low ? main.reduce((t, x) => t + x.label, 0) : 0) - 28 * (words.length - 1);
+  const one = low
+    ? Math.min(o.h * 0.62, room / (main.reduce((t, x) => t + x.chars, 0) * 0.6))
+    : Math.min(o.h * 0.5, o.w / (Math.max(...words.map(x => x.chars * (x.also ? 0.66 : 1))) * 0.6));
   const size = Math.max(low ? 15 : 18, Math.min(38, Math.floor(one)));
   return `<div class="bd-nums${low ? ' bd-low' : ''}" style="--n:${size}px">${items
     .slice(0, 12)
@@ -1541,20 +1612,28 @@ export function boardPanel(panel, data, o) {
     return none(said ? fr`${said.label} : ${said.detail}` : fr`Ce panneau n’a pas de rendu.`);
   const sides = o.side === 'both' ? ['es', 'ch'] : [o.side || 'ch'];
   if (panel.chart === 'map' && !o.table) return mapPanel(panel, drawn, sides, o, none);
-  // Plusieurs requêtes : un graphique chacune, à sa propre échelle, plutôt que deux échelles sur un même axe
   if (panel.chart === 'metric' && !o.table && drawn.some(x => x.q.shape.trend) && !drawn.every(x => x.q.shape.trend))
     return kpiPanel(panel, drawn, sides, o, none);
   // La tendance d’un chiffre passe après lui
   drawn.sort((a, b) => !!a.q.shape.trend - !!b.q.shape.trend);
-  const heads = drawn.filter(x => !x.q.shape.trend).length > 1;
-  const n = drawn.length;
+  const cells = layered(
+    drawn.map(({ q, d }) => ({
+      title: q.title,
+      trend: q.shape.trend,
+      axis: `${q.shape.axis || ''}/${(q.shape.values || []).map(v => v.format || '')[0]}`,
+      errors: Object.fromEntries(sides.map(s => [s, d[`${s}_error`]])),
+      pics: Object.fromEntries(
+        sides
+          .filter(s => Array.isArray(d[s]))
+          .map(s => [s, pictureOf(panel, q, d[s], !!o.table, panel.period ? null : o.span)])
+      )
+    })),
+    panel.chart === 'xy' && !o.table
+  );
+  const heads = cells.filter(x => !x.trend).length > 1;
+  const n = cells.length;
   const w = Math.max(120, Math.floor((o.w - (sides.length - 1) * 16) / sides.length));
-  const parts = drawn.map(({ q, d }) => {
-    const pics = Object.fromEntries(
-      sides
-        .filter(s => Array.isArray(d[s]))
-        .map(s => [s, pictureOf(panel, q, d[s], !!o.table, panel.period ? null : o.span)])
-    );
+  const parts = cells.map(({ title, trend, errors, pics }) => {
     alignDates(pics);
     const list = Object.values(pics);
     const colors = colorsOf(list);
@@ -1571,21 +1650,44 @@ export function boardPanel(panel, data, o) {
     const col = s => {
       const pic = pics[s];
       const head =
-        sides.length > 1 && !q.shape.trend ? `<p class="bd-h">${s === 'es' ? 'Elasticsearch' : 'ClickHouse'}</p>` : '';
-      const err = d[`${s}_error`];
+        sides.length > 1 && !trend ? `<p class="bd-h">${s === 'es' ? 'Elasticsearch' : 'ClickHouse'}</p>` : '';
       const body = pic
         ? (o.table
             ? drawTable(tableOf(pic), o.tz, 200)
             : drawPicture(panel, gathered(pic, colors), colors, { w, h, tz: o.tz, max, min })) ||
           none(fr`Aucune donnée sur la période.`)
-        : none(err || fr`Pas de résultat.`);
+        : none(errors[s] || fr`Pas de résultat.`);
       return `<div class="bd-side" style="max-height:${h + (sides.length > 1 ? 21 : 0)}px">${head}${body}</div>`;
     };
-    return `<div class="bd-part">${heads && !q.shape.trend ? `<p class="bd-h">${escHTML(q.title)}</p>` : ''}${o.table ? '' : legend}<div class="bd-sides">${sides.map(col).join('')}</div></div>`;
+    return `<div class="bd-part">${heads && !trend ? `<p class="bd-h">${escHTML(title)}</p>` : ''}${o.table ? '' : legend}<div class="bd-sides">${sides.map(col).join('')}</div></div>`;
   });
   return parts.join('');
 }
 
+/*
+ * Couches d’un graphique posées sur les mêmes axes, comme dans Kibana, quand elles ont la même unité et le même côté.
+ * Sinon un graphique chacune, plutôt que deux échelles sur un même dessin.
+ */
+function layered(cells, able) {
+  if (!able || cells.length < 2) return cells;
+  const groups = new Map();
+  for (const c of cells) groups.set(c.axis, (groups.get(c.axis) || []).concat(c));
+  return [...groups.values()].flatMap(list => {
+    const sides = Object.keys(list[0].pics);
+    if (list.length < 2 || !sides.length || !list.every(c => sides.every(s => c.pics[s]))) return list;
+    const titles = list.map(c => c.title);
+    const pics = Object.fromEntries(
+      sides.map(s => [
+        s,
+        merged(
+          list.map(c => c.pics[s]),
+          titles
+        )
+      ])
+    );
+    return sides.every(s => pics[s]) ? [{ title: titles.join(' + '), errors: {}, pics }] : list;
+  });
+}
 // Une carte réunit les couches de ses requêtes sur un même fond
 function mapPanel(panel, drawn, sides, o, none) {
   const w = Math.max(120, Math.floor((o.w - (sides.length - 1) * 16) / sides.length));
@@ -1937,7 +2039,7 @@ button.bd-title{cursor:pointer}button.bd-title:hover{text-decoration:underline;t
 .bd-legend i,.bd-pie li i{width:9px;height:9px;border-radius:2px;flex:none}
 .bd-pie{display:flex;align-items:center;gap:18px;min-height:0;margin:auto 0}.bd-pie svg{flex:none}.bd-pie ul{flex:1;min-width:0;margin:0;padding:0;list-style:none;font-size:12.5px;max-height:100%;overflow:auto}.bd-pie li{display:flex;align-items:center;gap:7px;padding:2px 0}.bd-pie li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bd-pie li span{min-width:3ch}.bd-pie li b{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
 .bd-nums{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;align-content:center;height:100%}.bd-nums b{display:block;font-size:var(--n);line-height:1.1;letter-spacing:-.02em}.bd-nums span{font-size:13px;color:var(--ink-2)}.bd-nums .bd-also b{font-size:calc(var(--n)*.66)}
-.bd-low>div{display:flex;align-items:baseline;gap:8px;min-width:0}.bd-low span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bd-kpi{display:flex;align-items:center;gap:18px;height:100%;min-height:0}.bd-kpi .bd-nums{flex:none;max-width:60%}.bd-kpi .bd-svg{flex:1 1 0;min-width:0}
+.bd-low>div{display:flex;align-items:baseline;gap:8px;min-width:0}.bd-low span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bd-low>.bd-also{flex-direction:column-reverse;align-items:flex-start;gap:0}.bd-low>.bd-also b{font-size:14px;line-height:1.25}.bd-low>.bd-also span{font-size:11.5px;line-height:1.25}.bd-kpi{display:flex;align-items:center;gap:18px;height:100%;min-height:0}.bd-kpi .bd-nums{flex:none;max-width:60%}.bd-kpi .bd-svg{flex:1 1 0;min-width:0}
 .bd-zero{stroke:var(--line)}.bd-r1{fill-opacity:.62}.bd-r2{fill-opacity:.38}.bd-box:hover{filter:brightness(1.06)}
 .bd-tw{overflow:auto;min-height:0;font-size:12.5px}.bd-tw table{width:100%;border-collapse:collapse}.bd-tw th,.bd-tw td{padding:4px 9px 4px 0;text-align:left;border-top:1px solid var(--line-2);white-space:nowrap;max-width:38ch;overflow:hidden;text-overflow:ellipsis}.bd-tw th{border-top:0;position:sticky;top:0;background:var(--panel);color:var(--ink-2);font-weight:600}.bd-tw .n{text-align:right;font-variant-numeric:tabular-nums}.bd-tw p{margin:6px 0 0;color:var(--ink-2)}
 .bd-text{font-size:14px;overflow:auto}.bd-text p{margin:0 0 6px}.bd-none{margin:auto 0;color:var(--ink-2);font-size:13px}.bd-why{margin:6px 0 0;font-size:12.5px;color:var(--ink-2);overflow-wrap:anywhere}

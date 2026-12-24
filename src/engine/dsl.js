@@ -4270,7 +4270,42 @@ function tableQuery(ctx, table, { ctes, core, path, order }) {
       return e.sql === a ? a : `${e.sql} AS ${a}`;
     })
   );
-  return sqlSelect({ with: parts, select, from: source, where: layers.length ? [] : where, orderBy: order });
+  const shownFrom = { from: source, where: layers.length ? [] : where };
+  if (!table.folds) return sqlSelect({ with: parts, select, ...shownFrom, orderBy: order });
+  /*
+   * Groupes repliés (« Collapse by » de Lens) : Kibana réunit les lignes affichées, dans l’ordre où il les a reçues. Une
+   * étape par repli ; la première numérote les lignes quand ni une date ni une ligne unique ne donne l’ordre.
+   */
+  const names = table.show.map(x => chIdent(rawAlias(x.name)));
+  const left = ({ by }) => levels.filter(l => by.includes(l.name)).flatMap(l => l.keys.map(k => k.alias));
+  const end = table.folds[table.folds.length - 1];
+  const time = date && end.by.includes(date.name) ? date.keys[0].alias : null;
+  const ranked = end.by.length > 0 && !time;
+  const rank = order.length ? `row_number() OVER (ORDER BY ${order.join(', ')}) AS position` : '1 AS position';
+  let at = 'affichage';
+  parts.push(
+    `${at} AS (\n${sqlSelect({ select: select.concat(ranked ? [rank] : []), ...shownFrom }, '        ')}\n    )`
+  );
+  const step = (f, more) => ({
+    select: left(f).concat(
+      names.map(n => `${f.fn}(${at}.${n}) AS ${n}`),
+      more && ranked ? [`min(${at}.position) AS position`] : []
+    ),
+    from: at,
+    groupBy: left(f),
+    having: f.by.length ? [] : ['count() > 0']
+  });
+  table.folds.slice(0, -1).forEach((f, i) => {
+    const next = `affichage_${i + 2}`;
+    parts.push(`${next} AS (\n${sqlSelect(step(f, true), '        ')}\n    )`);
+    at = next;
+  });
+  const orderBy = time
+    ? [`${time} ASC`, ...left(end).filter(k => k !== time)]
+    : ranked
+      ? [`min(${at}.position)`]
+      : undefined;
+  return sqlSelect({ with: parts, ...step(end, false), orderBy });
 }
 function aggQuery(ctx, env, path) {
   const k = path.length - 1;
