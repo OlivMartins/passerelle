@@ -2921,8 +2921,12 @@ const shardSize = (size, body) =>
  * Tri décroissant sur une mesure qui peut manquer (NaN) : Elasticsearch choisit en deux temps. Chaque shard garde ses
  * shard_size meilleurs groupes, ceux sans valeur en dernier ; la réunion les remet en tête. Au-delà de shard_size groupes,
  * le top N est donc fait de groupes qui ont une valeur. Rend le tri concerné, ou null.
+ *
+ * Exception relevée sur les versions 8.19 et 9.5 : un terms qui n’est sous aucune autre agrégation et porte sur un champ
+ * keyword, sans valeur de remplacement, garde les groupes sans valeur en tête dès le shard.
  */
-function emptyGroups(ctx, L) {
+const emptyGroups = (ctx, L) => (L.top && L.ordinals ? null : emptyOrder(ctx, L));
+function emptyOrder(ctx, L) {
   if (!L.limitable || L.size === null || !L.shard) return null;
   return L.order.find(x => {
     const t = x.dir === 'desc' && !x.raw && !x.by.startsWith('_') ? pathTarget(ctx, L, x.by) : null;
@@ -2931,12 +2935,14 @@ function emptyGroups(ctx, L) {
 }
 const nullsLast = list => list.map(x => x.replace(/ NULLS FIRST$/, ''));
 function noteEmptyGroups(ctx, L) {
-  const o = emptyGroups(ctx, L);
+  const o = emptyOrder(ctx, L);
   if (!o) return;
   ctx.notes.add(
     'info',
     fr`Groupes sans valeur en tête du tri (${L.name})`,
-    fr`Un groupe sans aucune valeur pour ${o.by} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Au-delà de ${L.shard} groupes (shard_size), ceux qui ont une valeur passent d’abord. Pour écarter les autres, filtrez les documents qui ont le champ.`
+    L.top && L.ordinals
+      ? fr`Un groupe sans aucune valeur pour ${o.by} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Pour écarter ces groupes, filtrez les documents qui ont le champ.`
+      : fr`Un groupe sans aucune valeur pour ${o.by} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Au-delà de ${L.shard} groupes (shard_size), ceux qui ont une valeur passent d’abord. Pour écarter les autres, filtrez les documents qui ont le champ.`
   );
 }
 // Accepte les trois écritures d’Elasticsearch : "champ", { champ: "desc" } et { champ: { order: "desc" } }
@@ -3000,6 +3006,7 @@ function buildLevel(ctx, name, def) {
     ],
     size: null,
     limitable: false,
+    top: !(ctx.levelAncestors || []).length,
     fill: null,
     global: false,
     metrics: [],
@@ -3101,6 +3108,13 @@ function buildLevel(ctx, name, def) {
       } else {
         L.size = body.size !== undefined ? chInt(body.size, 'terms.size') : 10;
         L.shard = shardSize(L.size, body);
+        const typed = colType ? colType.kind : null;
+        L.ordinals =
+          type === 'terms' &&
+          !computed &&
+          !['int', 'float', 'decimal', 'date', 'bool'].includes(typed) &&
+          body.missing === undefined &&
+          body.execution_hint !== 'map';
         // Tous les groupes d’un booléen tiennent dans la taille demandée : rien à couper
         if (twoValues && ctx.view) L.size = null;
         L.limitable = true;

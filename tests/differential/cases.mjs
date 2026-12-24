@@ -274,6 +274,26 @@ export const CASES = [
       }
     }
   })),
+  // Sous une autre agrégation, ou en multi_terms, le shard écarte d’abord les groupes sans valeur : au-delà de shard_size,
+  // ils n’ont pas leur place dans le top N
+  ...[
+    [
+      'imbrique',
+      agg => ({ e: { terms: { field: 'env', size: 5, order: { _key: 'asc' } }, aggs: { svc: agg } } }),
+      { field: 'service' }
+    ],
+    ['remplacement', agg => ({ svc: agg }), { field: 'service', missing: 'aucun' }]
+  ].map(([id, place, on]) => ({
+    id: `agg_terms_tri_vide_${id}`,
+    tol: 0.05,
+    dsl: {
+      size: 0,
+      aggs: place({
+        terms: { ...on, size: 2, shard_size: 2, order: { 'f>m': 'desc' } },
+        aggs: sansApi({ m: LATENCE })
+      })
+    }
+  })),
   { id: 'agg_terms_tri_vide_avg_desc', known: NAN_ES7, dsl: triService({ 'f>m': 'desc' }, sansApi({ m: LATENCE })) },
   {
     id: 'agg_terms_tri_vide_stats_avg_desc',

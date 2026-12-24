@@ -541,7 +541,6 @@ math/roundMaxULWithBigNegativeDecimals	valeurs
 math/roundToBirthWindow	valeurs
 math/roundToUnsorted	valeurs
 math/roundUL	valeurs
-math/roundULNoFold	valeurs
 math/subLongUnderflow	valeurs
 math/ulAdditionOverLongLimit	valeurs
 math/ulAdditionOverflow	valeurs

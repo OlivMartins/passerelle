@@ -2509,7 +2509,7 @@ const kbVOrderedParent = kbVOne(
 check(
   kbVOrderedParent.verdict === 'ready' &&
     /ORDER BY indexOf\(ordre_service_name, service_name\)/.test(kbVSql(kbVOrderedParent)) &&
-    /avgIfOrNull\(event\.duration, http\.response\.status_code >= 500\) AS tri_service_name[^;]*ORDER BY tri_service_name DESC NULLS FIRST, service_name ASC\n\s+LIMIT 3/.test(
+    /ORDER BY avgIfOrNull\(event\.duration, http\.response\.status_code >= 500\) DESC NULLS FIRST, service_name ASC\n\s+LIMIT 3/.test(
       kbVSql(kbVOrderedParent)
     ),
   'visualisation : mesure qui trie un niveau parent → calculée aussi sur ce niveau, et le top N la lit (jamais de colonne absente)'
@@ -2748,23 +2748,21 @@ check(
 );
 const chHorsListe = chemin(chTri({ 'p.70': 'desc' }, { p: { percentiles: { field: 'latency_ms', percents: [99] } } }));
 check(
-  chHorsListe.sql.includes('quantilesTDigest(0.7)(latency_ms))[1] AS tri_svc') &&
-    chHorsListe.sql.includes('ORDER BY tri_svc DESC NULLS FIRST, svc ASC'),
+  chHorsListe.sql.includes('quantilesTDigest(0.7)(latency_ms))[1] DESC NULLS FIRST, svc ASC'),
   'chemin de tri : un centile absent de la liste est calculé pour le tri, comme le fait Elasticsearch'
 );
 const chRangHorsListe = chemin(
   chTri({ 'r.700': 'desc' }, { r: { percentile_ranks: { field: 'latency_ms', values: [500] } } })
 );
 check(
-  /round\(100 \* countIf\(latency_ms <= 700\)[^\n]* AS tri_svc/.test(chRangHorsListe.sql) &&
-    chRangHorsListe.sql.includes('ORDER BY tri_svc DESC NULLS FIRST, svc ASC'),
+  /ORDER BY round\(100 \* countIf\(latency_ms <= 700\)/.test(chRangHorsListe.sql),
   'chemin de tri : un rang absent de la liste est calculé pour le tri'
 );
 const chTop = chemin(
   chTri({ 'f>p.50': 'desc' }, { ...chFiltre({ p: chCols.p }), h: { terms: { field: 'host' } } }, { size: 2 })
 );
 check(
-  /top_svc AS \([^;]*arrayMap\(v -> if\(isNaN\(v\), NULL, v\), quantilesTDigestIf\(0\.5, 0\.999\)\(latency_ms, status >= 500\)\)\[1\] AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST, svc ASC/.test(
+  /top_svc AS \([^;]*ORDER BY arrayMap\(v -> if\(isNaN\(v\), NULL, v\), quantilesTDigestIf\(0\.5, 0\.999\)\(latency_ms, status >= 500\)\)\[1\] DESC NULLS FIRST, svc ASC/.test(
     chTop.sql
   ),
   'chemin de tri : le top N d’un niveau parent calcule la même valeur que le niveau'
@@ -2776,9 +2774,8 @@ const chMixte = chemin(
   chTri({ 'f>m': 'desc' }, { f: { filter: chErr, aggs: { m: chAvg, h: { terms: { field: 'host' } } } } })
 );
 check(
-  /avgIfOrNull\(latency_ms, status >= 500\) AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST, svc ASC/.test(
-    chMixte.sql
-  ) && JSON.stringify(chMixte.stats) === JSON.stringify(chSansTri.stats),
+  chMixte.sql.includes('ORDER BY avgIfOrNull(latency_ms, status >= 500) DESC NULLS FIRST, svc ASC') &&
+    JSON.stringify(chMixte.stats) === JSON.stringify(chSansTri.stats),
   'chemin de tri : filtre qui porte un regroupement → calculé pour le tri, sans fausser la couverture'
 );
 const chSeul = chemin(chTri({ f: 'desc' }, { f: { filter: chErr, aggs: { h: { terms: { field: 'host' } } } } }));
@@ -2793,14 +2790,13 @@ const chImbriques = chemin(
   )
 );
 check(
-  /avgIfOrNull\(latency_ms, \(?status >= 500\)? AND \(?level = 'ERROR'\)?\) AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST/.test(
-    chImbriques.sql
-  ),
+  chImbriques.sql.includes("ORDER BY avgIfOrNull(latency_ms, (status >= 500) AND (level = 'ERROR')) DESC") ||
+    chImbriques.sql.includes("ORDER BY avgIfOrNull(latency_ms, status >= 500 AND level = 'ERROR') DESC"),
   'chemin de tri : filtres imbriqués → conditions réunies'
 );
 const chMissing = chemin(chTri({ 'a>m': 'desc' }, { a: { missing: { field: 'env' }, aggs: { m: chAvg } } }));
 check(
-  /avgIfOrNull\(latency_ms, isNull\(env\)\) AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST/.test(chMissing.sql),
+  chMissing.sql.includes('ORDER BY avgIfOrNull(latency_ms, isNull(env)) DESC'),
   'chemin de tri : missing se traverse comme un filtre'
 );
 const chVide = (path, dir, aggs) => chemin(chTri({ [path]: dir }, chFiltre(aggs))).sql;

@@ -16,7 +16,7 @@ If you translated a Kibana export with an earlier version, do it again. These pa
 - **Histogram on a date other than `@timestamp`** (Lens): the time range applies to that date, as in Kibana.
 - **Choices saved in the controls** of the dashboard: they now filter each panel.
 - **Layer that ignores global filters**: it no longer receives those of the dashboard.
-- **Top N sorted by a metric**: beyond `shard_size` groups, those without a value no longer take the place of the others.
+- **Top N sorted by a metric**, under another grouping or over several fields: beyond `shard_size` groups, those without a value no longer take the place of the others.
 - **`top_hits` without a sort**: the query failed in ClickHouse.
 - **`hashCode()`** in Painless: the hash of Java, not another one.
 

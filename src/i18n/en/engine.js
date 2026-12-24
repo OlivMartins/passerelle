@@ -3187,5 +3187,8 @@ export default catalogue({
   // src/engine/kibana.js
   'choix enregistrés dans les contrôles': 'choices saved in the controls',
   'Le tableau de bord s’ouvre avec un choix déjà fait dans ses contrôles : ce filtre est dans le SQL de chaque panneau.':
-    'The dashboard opens with a choice already made in its controls: that filter is in the SQL of each panel.'
+    'The dashboard opens with a choice already made in its controls: that filter is in the SQL of each panel.',
+  // src/engine/dsl.js
+  'Un groupe sans aucune valeur pour {0} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Pour écarter ces groupes, filtrez les documents qui ont le champ.':
+    'A group without any value for {0} comes first, as in Elasticsearch 8 and 9; version 7 puts it last. To leave these groups out, filter the documents that have the field.'
 });

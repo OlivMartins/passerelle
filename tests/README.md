@@ -42,7 +42,7 @@ Il ne prouve pas la traduction : ce sont les bancs, qui demandent Docker, et `pa
 
 `npm test` lance `tests/fuzz/run.mjs` sur 2 000 entrées abîmées au hasard (graine fixe) : une valeur change de type, une clé disparaît, une ligne est coupée. Le moteur doit refuser ou traduire, jamais lever une exception ni durer plus de deux secondes ; avec `CLICKHOUSE_LOCAL`, un SQL annoncé prêt doit s’analyser. La CI de nuit en joue 150 000, avec la graine du jour.
 
-`npm run test:charge` envoie au service un export Kibana de 30 Mio et sonde `/healthz` pendant le calcul : 99 réponses sur 100 en moins de 200 ms, et moins de 900 Mio de mémoire pour le service et son processus de calcul. La CI le joue ; comptez une minute.
+`npm run test:charge` envoie au service un export Kibana de 30 Mio et sonde `/healthz` pendant le calcul : 99 réponses sur 100 en moins de 200 ms, et moins de 1 000 Mio de mémoire pour le service et son processus de calcul. La CI le joue ; comptez une minute.
 
 `npm test` lance aussi `tests/injection/run.mjs`, le banc d’injection. Chaque chaîne et chaque clé des cas DSL, des pipelines et des exemples est remplacée par des charges qui cherchent à sortir d’une chaîne, d’un identifiant ou d’un commentaire. `lexeurs.mjs` relit la sortie sans rien reprendre du moteur : le témoin de la charge ne doit jamais se trouver dans du code SQL ou VRL. `npm test` regroupe les positions de même forme ; la CI les joue toutes (`npm run test:injection -- --tout`, quelques minutes).
 

@@ -16,7 +16,7 @@ Si vous avez traduit un export Kibana avec une version précédente, refaites-le
 - **Histogramme sur une autre date que `@timestamp`** (Lens) : la période s’applique à cette date, comme dans Kibana.
 - **Choix enregistrés dans les contrôles** du tableau : ils filtrent maintenant chaque panneau.
 - **Couche qui ignore les filtres globaux** : elle ne reçoit plus ceux du tableau.
-- **Top N trié par une mesure** : au-delà de `shard_size` groupes, ceux qui n’ont pas de valeur ne prennent plus la place des autres.
+- **Top N trié par une mesure**, sous un autre regroupement ou sur plusieurs champs : au-delà de `shard_size` groupes, ceux qui n’ont pas de valeur ne prennent plus la place des autres.
 - **`top_hits` sans tri** : la requête échouait dans ClickHouse.
 - **`hashCode()`** en Painless : l’empreinte de Java, et non une autre.
 

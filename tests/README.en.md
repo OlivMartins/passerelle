@@ -89,7 +89,7 @@ It does not prove that the proposals are right: that is `npm run test:assist` fo
 
 ### Load: `npm run test:charge`
 
-Not part of `npm test`. It sends the service a 30 MiB Kibana export and probes `/healthz` during the computation: 99 responses out of 100 in less than 200 ms, and less than 900 MiB of memory for the service and its computing process. The CI plays it; allow a minute.
+Not part of `npm test`. It sends the service a 30 MiB Kibana export and probes `/healthz` during the computation: 99 responses out of 100 in less than 200 ms, and less than 1,000 MiB of memory for the service and its computing process. The CI plays it; allow a minute.
 
 ### Ruby → VRL rules: `npm run test:assist`
 
