@@ -15,6 +15,8 @@ If you translated a Kibana export with an earlier version, do it again. These pa
 - **Data view private to the panel** (Lens, “ad hoc”): it was not recognized. The query read the default table, without a time filter.
 - **Histogram on a date other than `@timestamp`** (Lens): the time range applies to that date, as in Kibana.
 - **Choices saved in the controls** of the dashboard: they now filter each panel.
+- **Panel with its own period** (“the last two days”): it followed the dashboard’s. Its SQL now carries its own, and the rendering shows it next to the title.
+- **Lens formulas**: they are read again from their text, as Kibana does on opening. `last_value` there takes the last document that has a value.
 - **Layer that ignores global filters**: it no longer receives those of the dashboard.
 - **Top N sorted by a metric**, under another grouping or over several fields: beyond `shard_size` groups, those without a value no longer take the place of the others.
 - **`top_hits` without a sort**: the query failed in ClickHouse.

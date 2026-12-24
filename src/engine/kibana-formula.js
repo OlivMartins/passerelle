@@ -88,8 +88,12 @@ const CONTEXT = new Set(['interval', 'now', 'time_range']);
 export function formulaColumns(id, column) {
   const cols = {};
   const add = c => {
-    const name = `${id}X${Object.keys(cols).length}`;
-    cols[name] = Object.assign({ label: column.label, customLabel: true, dataType: 'number', isBucketed: false }, c);
+    const n = Object.keys(cols).length;
+    const name = `${id}X${n}`;
+    cols[name] = Object.assign(
+      { label: `${column.label} ${n + 1}`, customLabel: true, dataType: 'number', isBucketed: false },
+      c
+    );
     return name;
   };
   // Le filtre posé sur la formule entière s’ajoute à celui de chaque mesure

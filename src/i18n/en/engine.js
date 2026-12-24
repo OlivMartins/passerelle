@@ -3210,4 +3210,5 @@ export default catalogue({
     'The dashboard opens on part of its period, from {0}% to {1}%; Passerelle shows the whole period. Replace the slider with the target tool’s time picker.',
   // src/engine/board.js
   'Période propre au panneau': 'Period specific to this panel'
+  // src/engine/kibana-formula.js
 });
