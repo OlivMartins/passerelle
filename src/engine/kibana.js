@@ -3927,7 +3927,8 @@ export function kibanaBoard(text, cfg, opts) {
     }
   }
   let n = 0;
-  const hideAll = !!(jsonAttr(a.optionsJSON) || a.options || {}).hidePanelTitles;
+  const shared = jsonAttr(a.optionsJSON) || a.options || {};
+  const hideAll = !!(shared.hidePanelTitles || shared.hide_panel_titles);
   for (const s of sections.values()) {
     if (!s.panels.length) continue;
     const panels = s.panels.map(p => {
@@ -3976,7 +3977,8 @@ export function kibanaBoard(text, cfg, opts) {
       const plain =
         /^(markdown|DASHBOARD_MARKDOWN|links|image)$/.test(type) ||
         (isObj(cp.savedVis) && cp.savedVis.type === 'markdown');
-      const bare = !!(cp.hidePanelTitles || hideAll);
+      // Un titre vide, écrit comme tel, masque celui de l’objet
+      const bare = !!(cp.hidePanelTitles || cp.hide_title || hideAll) || cp.title === '' || p.title === '';
       const d = draw(obj, {
         title: title || obj.attributes.title || (plain ? ' ' : fr`Panneau ${i + 1}`),
         prefix: target ? undefined : prefix,
