@@ -995,20 +995,27 @@ function drawXY(pic, colors, o) {
     }
   }
   // Lignes de référence, par-dessus les courbes ; leur nom au bout, au-dessus du trait
+  const refs = (o.refs || [])
+    .filter(r => r.value >= yMin && r.value <= yMax)
+    .map(r => ({ r, at: y(r.value) }))
+    .sort((a, b) => a.at - b.at);
   const said = [];
-  for (const r of o.refs || []) {
-    if (!(r.value >= yMin && r.value <= yMax)) continue;
-    const at = f1(y(r.value));
-    const row = at < T + 14 ? at + 12 : at - 4;
-    // Deux repères voisins : le second s’écrit à l’autre bout
-    const left = said.some(v => Math.abs(v - row) < 13);
-    if (!left) said.push(row);
+  for (const { r, at } of refs) {
+    // Le nom colle à son trait : au-dessus, sinon dessous, sinon à l’autre bout, là où il ne touche ni un autre nom ni un autre trait
+    const spots = [at - 4, at + 12].filter(row => row >= 9);
+    const free = (row, left) =>
+      !said.some(v => v.left === left && Math.abs(v.row - row) < 12) &&
+      !refs.some(x => x.at !== at && x.at > row - 14 && x.at < row + 3);
+    const [row, left] = [false, true]
+      .flatMap(left => spots.map(row => [row, left]))
+      .find(([row, left]) => free(row, left)) || [spots[0], said.some(v => !v.left && Math.abs(v.row - spots[0]) < 12)];
+    said.push({ row, left });
     if (r.fill)
       out.push(
-        `<rect x="${f1(L)}" y="${r.fill === 'above' ? T : at}" width="${f1(W)}" height="${f1(Math.max(0, r.fill === 'above' ? at - T : T + H - at))}" fill="${r.color}" opacity=".1"/>`
+        `<rect x="${f1(L)}" y="${f1(r.fill === 'above' ? T : at)}" width="${f1(W)}" height="${f1(Math.max(0, r.fill === 'above' ? at - T : T + H - at))}" fill="${r.color}" opacity=".1"/>`
       );
     out.push(
-      `<path class="bd-ref" d="M${f1(L)} ${at}H${f1(w - 8)}" stroke="${r.color}"${r.dash ? ` stroke-dasharray="${r.dash === 'dotted' ? '2 3' : '6 4'}"` : ''}/><text class="bd-rl" x="${f1(left ? L + 4 : w - 10)}" y="${f1(row)}" text-anchor="${left ? 'start' : 'end'}">${escHTML(clip(r.label, Math.floor(W / 14)))}</text>`
+      `<path class="bd-ref" d="M${f1(L)} ${f1(at)}H${f1(w - 8)}" stroke="${r.color}"${r.dash ? ` stroke-dasharray="${r.dash === 'dotted' ? '2 3' : '6 4'}"` : ''}/><text class="bd-rl" x="${f1(left ? L + 4 : w - 10)}" y="${f1(row)}" text-anchor="${left ? 'start' : 'end'}">${escHTML(clip(r.label, Math.floor(W / 14)))}</text>`
     );
   }
   // Une infobulle par tranche ; à plusieurs centaines, seulement là où il y a une valeur
@@ -2189,8 +2196,9 @@ export function boardGrid(board, o) {
         const more =
           Math.max(0, p.queries.filter(q => q.shape && !q.shape.trend && !q.shape.reference).length - 1) *
           (small ? 70 : 200);
-        // Un titre long passe sur deux lignes dans un panneau étroit
-        const lines = !narrow && !both && px < 175 && (name || '').length * 7 > px - 60 ? 15 : 0;
+        // Un titre long passe sur deux lignes dans un panneau étroit (même largeur que dans BOARD_CSS)
+        const room = px - 18 - (d.state ? 34 : 0) - (px > 200 && o.actions !== false ? 30 : 0);
+        const lines = !narrow && !both && px <= 300 && (name || '').length * 7.6 > room ? 15 : 0;
         const py =
           narrow || both
             ? Math.max((small ? 90 : both ? 230 : 210) + more, tallOf(p, d, both && !narrow ? px / 2 : px))
@@ -2206,7 +2214,7 @@ export function boardGrid(board, o) {
           : '';
         const title = o.open
           ? `<button type="button" class="bd-title" data-go="${escHTML(p.source || p.key)}" title="${fr`${escHTML(name)} : voir la requête`}">${escHTML(name)}</button>`
-          : `<span class="bd-title">${escHTML(name)}</span>`;
+          : `<span class="bd-title" title="${escHTML(name)}">${escHTML(name)}</span>`;
         // Dans la grille, un petit panneau n’a pas la place de la raison : elle reste dans l’infobulle de l’état
         const why =
           (narrow || both || h >= 12) && d.state && d.state !== 'identical' && (d.reason || (d.diffs || []).length)
@@ -2340,7 +2348,8 @@ export const BOARD_CSS = `:root{${vars(0)}}@media (prefers-color-scheme:dark){:r
 button.bd-title{cursor:pointer}button.bd-title:hover{text-decoration:underline;text-underline-offset:3px}
 .bd-own{flex:none;font:500 11px/1.5 inherit;font-family:inherit;color:var(--ink-2);white-space:nowrap}
 .bd-act{flex:none;display:grid;place-items:center;width:26px;height:24px;margin-left:auto;padding:0;border:0;border-radius:6px;background:none;color:var(--ink-2);cursor:pointer}.bd-act svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.bd-act:hover,.bd-act:focus-visible,.bd-act[aria-pressed="true"]{background:var(--line-2);color:var(--ink)}@media (hover:hover){.bd-act[aria-pressed="false"]{opacity:.45}.bd-card:hover .bd-act,.bd-act:focus-visible{opacity:1}}
-@container (max-width:200px){.bd-title{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.25}.bd-act{position:absolute;top:5px;right:5px;background:var(--panel)}.bd-act[aria-pressed="false"]{opacity:0}.bd-card:hover .bd-act,.bd-act:focus-visible,.bd-act[aria-pressed="true"]{opacity:1}}
+@container (max-width:300px){.bd-title{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.25}}
+@container (max-width:200px){.bd-act{position:absolute;top:5px;right:5px;background:var(--panel)}.bd-act[aria-pressed="false"]{opacity:0}.bd-card:hover .bd-act,.bd-act:focus-visible,.bd-act[aria-pressed="true"]{opacity:1}}
 .bd-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:hidden}.bd-part{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
 .bd-sides{flex:1 1 auto;display:flex;gap:16px;min-height:0}.bd-side{flex:1 1 0;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column}
 .bd-card .bd-h{margin:0 0 3px;font-size:12px;font-weight:600;color:var(--ink-2)}.bd-card h4{margin:0 0 4px;font-size:15px}

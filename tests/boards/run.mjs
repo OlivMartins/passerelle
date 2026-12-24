@@ -584,6 +584,26 @@ console.log('B bis. Apparence d’un panneau Lens');
     (svg.match(/bd-faint/g) || []).length === 2 && /2 autres/.test(svg),
     'au-delà de huit courbes : les suivantes en gris, et la légende les compte'
   );
+  // Seuils serrés : chaque nom reste plus près de son trait que de l’autre, sans toucher ni l’un ni l’autre
+  const tight = [105, 115, 130, 150, 260].map(h => {
+    const low = draw(cpu, [rows], { h });
+    const at = [
+      ...low.matchAll(/class="bd-ref" d="M[\d.]+ ([\d.]+)H.*?<text class="bd-rl" x="([\d.]+)" y="([\d.]+)"/g)
+    ].map(m => m.slice(1).map(Number));
+    return (
+      at.length === 2 &&
+      at.every(([line, , row], i) => {
+        const other = at[1 - i];
+        const mid = row - 4;
+        return (
+          Math.abs(mid - line) < Math.abs(mid - other[0]) &&
+          !(other[0] > row - 9 && other[0] < row + 2) &&
+          (Math.abs(row - other[2]) >= 12 || at[0][1] !== at[1][1])
+        );
+      })
+    );
+  });
+  check(!tight.includes(false), 'deux seuils serrés : chaque nom se lit avec son trait', tight);
   const state = panel(board('parc'), 'État de chaque machine sur la période');
   const q = state.queries[0].shape;
   const line = (host, p95) =>
