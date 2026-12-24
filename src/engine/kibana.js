@@ -3111,7 +3111,7 @@ function analyzeDashboard(o, ctx) {
     }
     // Panneau par valeur : il vit dans le tableau de bord, qui lui transmet sa requête et ses filtres
     const key = `${o.id}/${prefix}`;
-    const opts = { key, parent: e.key, prefix, defaultRange: range, queries: dq ? [dq] : [], filters: df, vars };
+    const opts = { key, parent: e.key, prefix, defaultRange: range, queries: dq ? [dq] : [], filters: df, vars, config: cfgP };
     const synth = (t, attrs, refs) => ({
       type: t,
       id: key,
@@ -3504,7 +3504,7 @@ export function kibanaBoard(text, cfg, opts) {
       title: e.title,
       kind: e.kind,
       verdict: e.verdict,
-      chart: e.queries.length || look.chart === 'text' ? look.chart : 'none',
+      chart: e.queries.length || look.chart === 'text' || look.chart === 'map' ? look.chart : 'none',
       stacked: look.stacked,
       text: look.text,
       template: look.template || undefined,
@@ -3598,7 +3598,8 @@ export function kibanaBoard(text, cfg, opts) {
         prefix: target ? undefined : prefix,
         queries: dq ? [dq] : [],
         filters: df,
-        vars
+        vars,
+        config: cp
       });
       // La clé de l’inventaire, pour ouvrir le panneau depuis son rendu ; un même objet peut paraître deux fois
       return Object.assign(d, plain && !title && !obj.attributes.title ? { title: '' } : {}, {

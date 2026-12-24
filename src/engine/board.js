@@ -1004,8 +1004,11 @@ export function boardPanel(panel, data, o) {
   const none = text => `<p class="bd-none">${escHTML(text)}</p>`;
   const todo = (panel.issues || []).find(i => i.kind === 'todo');
   const drawn = panel.queries.map((q, i) => ({ q, d: (data.queries || [])[i] || {} })).filter(x => x.q.shape);
+  const said = todo || (panel.issues || []).find(i => i.kind === 'info' || i.kind === 'review');
+  // Carte sans couche de données : son fond
+  if (panel.chart === 'map' && !drawn.length && !todo) return drawMap([], { w: Math.floor(o.w), h: Math.floor(o.h) });
   if (!drawn.length || panel.chart === 'none')
-    return none(todo ? fr`${todo.label} : ${todo.detail}` : fr`Ce panneau n’a pas de rendu.`);
+    return none(said ? fr`${said.label} : ${said.detail}` : fr`Ce panneau n’a pas de rendu.`);
   const sides = o.side === 'both' ? ['es', 'ch'] : [o.side || 'ch'];
   if (panel.chart === 'map' && !o.table) return mapPanel(panel, drawn, sides, o, none);
   // Plusieurs requêtes : un graphique chacune, à sa propre échelle, plutôt que deux échelles sur un même axe

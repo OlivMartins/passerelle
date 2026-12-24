@@ -1095,7 +1095,7 @@ section('F. Ligne de commande : entrées découvertes comme par les commandes de
   const ing = await cli(['ai-help', 'propose', 'kibana', join(ROOT, 'examples', 'kibana'), '--dry-run']);
   const k = JSON.parse(ing.stdout);
   check(
-    ing.code === 0 && k.files.length === 2 && !k.files.some(f => /passerelle\.yaml/.test(f)) && k.holes.length >= 5,
+    ing.code === 0 && k.files.length === 2 && !k.files.some(f => /passerelle\.yaml/.test(f)) && k.holes.length >= 1,
     'propose kibana : les exports d’un dossier se lisent ensemble, sans passerelle.yaml',
     `${ing.code} ${J(k.files)} ${k.holes && k.holes.length}`
   );

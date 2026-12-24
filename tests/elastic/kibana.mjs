@@ -31,7 +31,8 @@ function clause(q) {
   if (!isObj(q)) return [];
   const [k] = Object.keys(q);
   const b = q[k];
-  if (k === 'match_all') return [];
+  // Kibana ne demande que ce que montre la fenêtre de la carte ; la traduction porte sur le monde entier
+  if (k === 'match_all' || k === 'geo_bounding_box') return [];
   if (k === 'bool') {
     const list = x => [].concat(b[x] || []);
     const all = [...list('must'), ...list('filter')].flatMap(clause);
@@ -44,7 +45,7 @@ function clause(q) {
   if (k === 'range') {
     const [f] = Object.keys(b);
     const { format, boost, ...r } = b[f];
-    const at = v => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) ? Date.parse(v) : v);
+    const at = v => (typeof v !== 'string' ? v : /^\d{4}-\d\d-\d\dT/.test(v) ? Date.parse(v) : /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v);
     return [text({ range: { [f]: Object.fromEntries(Object.entries(r).map(([x, v]) => [x, at(v)])) } })];
   }
   if (/^(match_phrase|match|term)$/.test(k)) {
@@ -74,14 +75,18 @@ function agg(d) {
   if (b.order) b.order = [].concat(b.order).map(o => Object.entries(o).map(([k, v]) => `${ref(k)} ${v}`).join());
   for (const k of ['shard_size', 'time_zone', 'format', 'keyed', 'precision_threshold', 'value_type']) delete b[k];
   if (b.extended_bounds) for (const k of ['min', 'max']) b.extended_bounds[k] = Date.parse(b.extended_bounds[k]) || b.extended_bounds[k];
-  if (b.min_doc_count === 1) delete b.min_doc_count;
+  // Valeurs par défaut : 1 pour un terms, 0 pour un histogramme
+  if (b.min_doc_count === (/histogram$/.test(t) ? 0 : 1)) delete b.min_doc_count;
+  if (t === 'top_metrics') b.metrics = [].concat(b.metrics);
+  if (t === 'top_metrics' && b.size === 1) delete b.size;
+  if (/^geo\w+_grid$/.test(t)) delete b.bounds;
   return `${t}${text(b)}{${Object.values(kids).sort().join(',')}}`;
 }
 export function canonical(dsl) {
   const a = Object.values(aggs(dsl.aggs || dsl.aggregations)).sort();
   return JSON.stringify({
     query: clause(dsl.query || {}).filter((x, i, l) => l.indexOf(x) === i).sort(),
-    ...(a.length ? { aggs: a } : { size: dsl.size, sort: [].concat(dsl.sort || []).map(s => Object.keys(s)[0]) })
+    ...(a.length ? { aggs: a } : { size: dsl.size, sort: [].concat(dsl.sort || []).map(s => Object.keys(s)[0]).filter(f => f !== '_doc') })
   });
 }
 

@@ -69,7 +69,14 @@ export function analyzeMap(o, ctx, opts, kit) {
   const base = kit.kbEnv(ctx, null, opts.defaultRange);
   base.issues = e.issues;
   const state = dec(a.mapStateJSON) || a.mapState || {};
-  const zoom = Number.isFinite(+state.zoom) ? +state.zoom : 1.5;
+  // Le panneau garde son propre cadrage et les couches qu’on y a masquées ; la carte, sa requête et ses filtres
+  const view = opts.config || {};
+  const zoom = [(view.mapCenter || {}).zoom, state.zoom].map(Number).find(Number.isFinite) ?? 1.5;
+  const hiddenLayers = new Set([].concat(view.hiddenLayers || []));
+  const mine = {
+    queries: isObj(state.query) && state.query.query ? [state.query] : [],
+    filters: [].concat(state.filters || []).filter(isObj)
+  };
   const layers = layersOf(a);
   let drawn = 0;
   let countries = false;
@@ -79,7 +86,7 @@ export function analyzeMap(o, ctx, opts, kit) {
     if (!s.type || NO_DATA.test(s.type)) return;
     const title = l.label || fr`Couche ${i + 1}`;
     const props = (l.style && l.style.properties) || {};
-    const look = { color: lonely(props.fillColor) || lonely(props.lineColor) || null, label: title, hidden: l.visible === false };
+    const look = { color: lonely(props.fillColor) || lonely(props.lineColor) || null, label: title, hidden: l.visible === false || hiddenLayers.has(l.id) };
     const viewFor = x => {
       const ref = x.indexPatternRefName ? kit.refOf(o, x.indexPatternRefName, opts.prefix) : null;
       const id = (ref && ref.id) || x.indexPatternId;
@@ -91,12 +98,12 @@ export function analyzeMap(o, ctx, opts, kit) {
     const ask = (x, geo, extra, more) => {
       const env = viewFor(x);
       const all = x.applyGlobalQuery !== false;
-      const own = [x.whereQuery, l.query, s.query !== l.query && x === s ? s.query : null]
+      const own = [x.whereQuery, ...(all ? mine.queries : []), l.query, s.query !== l.query && x === s ? s.query : null]
         .filter(q => isObj(q) && q.query)
         .map(q => kit.queryDSL(q, env, e.issues));
       const body = kit.searchBody(env, {
         queries: (all ? opts.queries || [] : []).concat(own),
-        filters: (all ? opts.filters || [] : []).concat(geo.map(f => ({ exists: { field: f } }))),
+        filters: (all ? (opts.filters || []).concat(mine.filters.map(f => kit.filterDSL(f, e.issues)).filter(Boolean)) : []).concat(geo.map(f => ({ exists: { field: f } }))),
         noTime: x.applyGlobalTime === false,
         extra
       });
