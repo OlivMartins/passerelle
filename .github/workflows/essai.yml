@@ -1,0 +1,55 @@
+name: essai supervision
+on:
+  push:
+    branches: [essai/supervision]
+permissions:
+  contents: write
+jobs:
+  supervision:
+    name: Supervision des machines dans Kibana ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['9.5.4']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Elasticsearch et Kibana ${{ matrix.version }}
+        run: |
+          docker pull -q docker.elastic.co/kibana/kibana:${{ matrix.version }} &
+          ES_VERSION=${{ matrix.version }} sh tests/differential/es.sh up
+          wait
+          docker run -d --name kibana --network host -e ELASTICSEARCH_HOSTS=http://127.0.0.1:9200 -e SERVER_HOST=127.0.0.1 -e TELEMETRY_ENABLED=false docker.elastic.co/kibana/kibana:${{ matrix.version }}
+      - name: ClickHouse 26.9
+        run: |
+          sh tests/differential/clickhouse.sh 26.9 ./clickhouse
+          mkdir -p "$RUNNER_TEMP/ch" && cd "$RUNNER_TEMP/ch"
+          nohup "$GITHUB_WORKSPACE/clickhouse" server -- --http_port=8123 --tcp_port=0 --mysql_port=0 --postgresql_port=0 --path="$RUNNER_TEMP/ch/" > server.log 2>&1 &
+          for i in $(seq 30); do curl -s http://127.0.0.1:8123/ping && break; sleep 1; done
+      - name: Navigateur
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+          for i in $(seq 120); do curl -s http://127.0.0.1:5601/api/status | grep -q '"level":"available"' && break; sleep 2; done
+      - name: Chaque tableau, dans Kibana et dans Passerelle
+        env:
+          CLICKHOUSE_URL: http://127.0.0.1:8123
+          ES_URL: http://127.0.0.1:9200
+          KIBANA_URL: http://127.0.0.1:5601
+          PLAYWRIGHT_FROM: ${{ runner.temp }}/pw/
+        run: node tests/supervision/run.mjs --require --sortie="$RUNNER_TEMP/sortie" || true
+      - name: Images sur une branche
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/sortie" && ls -la
+          git init -q -b essai/supervision-images . && git add -A
+          git -c user.name=Claude -c user.email=noreply@anthropic.com commit -q -m "Images de supervision"
+          git push -q -f "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:essai/supervision-images
