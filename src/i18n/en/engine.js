@@ -1560,8 +1560,6 @@ export default catalogue({
     'The map has to be recreated in the target tool (Grafana Geomap) from the returned region codes.',
   'Les annotations se recréent avec les annotations de Grafana.': 'Annotations are recreated with Grafana annotations.',
   'lignes de référence': 'reference lines',
-  'Les lignes de référence se recréent en seuils du panneau.':
-    'Reference lines are recreated as thresholds of the panel.',
   ', désactivée': ', disabled',
   '{0} action{1} à recréer': '{0} {0:action|actions} to recreate',
   'Notifications ({0}) à recréer dans l’outil d’alerte cible{1}.':
@@ -3322,5 +3320,10 @@ export default catalogue({
   'Estimation sans vos données : le nombre de valeurs de chaque colonne est supposé d’après son type. passerelle verify le mesure sur ClickHouse.':
     'Estimate without your data: the number of values in each column is assumed from its type. passerelle verify measures it on ClickHouse.',
   '## Clé de tri': '## Sorting key',
-  'Clé de tri': 'Sorting key'
+  'Clé de tri': 'Sorting key',
+  // src/engine/board-chiffres.js
+  'toute valeur': 'any value',
+  // src/engine/kibana.js
+  'Le rendu les dessine ; dans Grafana, elles se recréent en seuils du panneau.':
+    'The rendering draws them; in Grafana, recreate them as panel thresholds.'
 });

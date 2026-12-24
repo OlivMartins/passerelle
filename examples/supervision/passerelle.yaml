@@ -1,0 +1,120 @@
+# Configuration des tableaux de bord de supervision (tableaux.ndjson)
+#   passerelle kibana examples/supervision/tableaux.ndjson --config examples/supervision/passerelle.yaml --out sql/
+#   passerelle verify dashboards examples/supervision/tableaux.ndjson --config examples/supervision/passerelle.yaml \
+#     --no-es --last 24h --lag 0m --out rendu/
+elasticsearch:
+  endpoint: http://localhost:9200
+clickhouse:
+  endpoint: http://localhost:8123
+  database: metrics
+  index_mapping:
+    metrics-system.*,metrics-linux.*: metrics.systeme
+  field_mapping:
+    '@timestamp': timestamp
+  time_field: timestamp
+  tables:
+    metrics.systeme:
+      columns:
+        timestamp: 'DateTime64(3, ''UTC'')'
+        host.name: LowCardinality(String)
+        host.os.name: LowCardinality(Nullable(String))
+        host.os.version: LowCardinality(Nullable(String))
+        labels.hypervisor: LowCardinality(Nullable(String))
+        labels.machine: LowCardinality(Nullable(String))
+        labels.role: LowCardinality(Nullable(String))
+        metricset.name: LowCardinality(String)
+        process.name: LowCardinality(Nullable(String))
+        process.pid: Nullable(Int64)
+        system.core.id: LowCardinality(Nullable(String))
+        system.core.idle.pct: 'Nullable(Decimal(18, 3))'
+        system.core.iowait.pct: 'Nullable(Decimal(18, 3))'
+        system.core.system.pct: 'Nullable(Decimal(18, 3))'
+        system.core.user.pct: 'Nullable(Decimal(18, 3))'
+        system.cpu.cores: Nullable(Int64)
+        system.cpu.idle.norm.pct: 'Nullable(Decimal(18, 3))'
+        system.cpu.iowait.norm.pct: 'Nullable(Decimal(18, 3))'
+        system.cpu.irq.norm.pct: 'Nullable(Decimal(18, 3))'
+        system.cpu.nice.norm.pct: 'Nullable(Decimal(18, 3))'
+        system.cpu.softirq.norm.pct: 'Nullable(Decimal(18, 3))'
+        system.cpu.steal.norm.pct: 'Nullable(Decimal(18, 3))'
+        system.cpu.system.norm.pct: 'Nullable(Decimal(18, 3))'
+        system.cpu.total.norm.pct: 'Nullable(Decimal(18, 3))'
+        system.cpu.user.norm.pct: 'Nullable(Decimal(18, 3))'
+        system.diskio.io.time: Nullable(Int64)
+        system.diskio.name: LowCardinality(Nullable(String))
+        system.diskio.read.bytes: Nullable(Int64)
+        system.diskio.read.count: Nullable(Int64)
+        system.diskio.read.time: Nullable(Int64)
+        system.diskio.write.bytes: Nullable(Int64)
+        system.diskio.write.count: Nullable(Int64)
+        system.diskio.write.time: Nullable(Int64)
+        system.filesystem.available: Nullable(Int64)
+        system.filesystem.device_name: LowCardinality(Nullable(String))
+        system.filesystem.files: Nullable(Int64)
+        system.filesystem.free: Nullable(Int64)
+        system.filesystem.free_files: Nullable(Int64)
+        system.filesystem.mount_point: LowCardinality(Nullable(String))
+        system.filesystem.total: Nullable(Int64)
+        system.filesystem.type: LowCardinality(Nullable(String))
+        system.filesystem.used.bytes: Nullable(Int64)
+        system.filesystem.used.pct: 'Nullable(Decimal(18, 3))'
+        system.load.1: 'Nullable(Decimal(18, 3))'
+        system.load.15: 'Nullable(Decimal(18, 3))'
+        system.load.5: 'Nullable(Decimal(18, 3))'
+        system.load.cores: Nullable(Int64)
+        system.load.norm.1: 'Nullable(Decimal(18, 3))'
+        system.load.norm.15: 'Nullable(Decimal(18, 3))'
+        system.load.norm.5: 'Nullable(Decimal(18, 3))'
+        system.memory.actual.free: Nullable(Int64)
+        system.memory.actual.used.bytes: Nullable(Int64)
+        system.memory.actual.used.pct: 'Nullable(Decimal(18, 3))'
+        system.memory.free: Nullable(Int64)
+        system.memory.swap.free: Nullable(Int64)
+        system.memory.swap.total: Nullable(Int64)
+        system.memory.swap.used.bytes: Nullable(Int64)
+        system.memory.swap.used.pct: 'Nullable(Decimal(18, 3))'
+        system.memory.total: Nullable(Int64)
+        system.memory.used.bytes: Nullable(Int64)
+        system.memory.used.pct: 'Nullable(Decimal(18, 3))'
+        system.network.in.bytes: Nullable(Int64)
+        system.network.in.dropped: Nullable(Int64)
+        system.network.in.errors: Nullable(Int64)
+        system.network.in.packets: Nullable(Int64)
+        system.network.name: LowCardinality(Nullable(String))
+        system.network.out.bytes: Nullable(Int64)
+        system.network.out.dropped: Nullable(Int64)
+        system.network.out.errors: Nullable(Int64)
+        system.network.out.packets: Nullable(Int64)
+        system.process.cpu.total.norm.pct: 'Nullable(Decimal(18, 3))'
+        system.process.fd.limit.soft: Nullable(Int64)
+        system.process.fd.open: Nullable(Int64)
+        system.process.memory.rss.bytes: Nullable(Int64)
+        system.process.memory.rss.pct: 'Nullable(Decimal(18, 3))'
+        system.process.num_threads: Nullable(Int64)
+        system.process.state: LowCardinality(Nullable(String))
+        system.process.summary.idle: Nullable(Int64)
+        system.process.summary.running: Nullable(Int64)
+        system.process.summary.sleeping: Nullable(Int64)
+        system.process.summary.stopped: Nullable(Int64)
+        system.process.summary.total: Nullable(Int64)
+        system.process.summary.zombie: Nullable(Int64)
+        system.raid.blocks.synced: Nullable(Int64)
+        system.raid.blocks.total: Nullable(Int64)
+        system.raid.disks.active: Nullable(Int64)
+        system.raid.disks.failed: Nullable(Int64)
+        system.raid.disks.spare: Nullable(Int64)
+        system.raid.disks.total: Nullable(Int64)
+        system.raid.level: LowCardinality(Nullable(String))
+        system.raid.name: LowCardinality(Nullable(String))
+        system.raid.status: LowCardinality(Nullable(String))
+        system.raid.sync_action: LowCardinality(Nullable(String))
+        system.socket.summary.all.count: Nullable(Int64)
+        system.socket.summary.all.listening: Nullable(Int64)
+        system.socket.summary.tcp.all.close_wait: Nullable(Int64)
+        system.socket.summary.tcp.all.count: Nullable(Int64)
+        system.socket.summary.tcp.all.established: Nullable(Int64)
+        system.socket.summary.tcp.all.listening: Nullable(Int64)
+        system.socket.summary.tcp.all.time_wait: Nullable(Int64)
+        system.socket.summary.udp.all.count: Nullable(Int64)
+        system.uptime.duration.ms: Nullable(Int64)
+        user.name: LowCardinality(Nullable(String))
