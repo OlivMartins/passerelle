@@ -389,7 +389,8 @@ function searchBody(env, parts) {
         mustNot.push(...[].concat(f.bool.must_not));
       else filter.push(f);
     }
-  if (env.timeField && !parts.noTime) filter.unshift(timeRange(env.timeField));
+  const times = parts.noTime ? [] : env.timeFields || [env.timeField].filter(Boolean);
+  filter.unshift(...times.map(timeRange));
   const body = {};
   if (filter.length || mustNot.length)
     body.query = {
@@ -1536,6 +1537,11 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     const used = new Set();
     const metrics = {};
     env.added = { other: {}, auto: {}, steps: {} };
+    // La période s’applique à la date que l’histogramme découpe, et non au champ de temps de la vue
+    const dated = Object.values(cols)
+      .filter(c => c.operationType === 'date_histogram' && c.sourceField && !(c.params || {}).ignoreTimeRange)
+      .map(c => c.sourceField);
+    if (dated.length) env.timeFields = [...new Set(dated)];
     const bucketIds = order.filter(id => cols[id].isBucketed);
     const look = looks(layerId, cols, bucketIds);
     const shape = { dims: [], values: [], mark: look.mark, stacked: look.stacked };

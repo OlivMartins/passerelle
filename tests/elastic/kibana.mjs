@@ -101,10 +101,15 @@ function agg(d) {
   if (t === 'top_metrics') b.metrics = [].concat(b.metrics);
   if (t === 'top_metrics' && b.size === 1) delete b.size;
   if (/^geo\w+_grid$/.test(t)) delete b.bounds;
-  return `${t}${text(b)}{${Object.values(kids).sort().join(',')}}`;
+  // Pas automatique d’un histogramme de nombres : Kibana le tire du minimum et du maximum, la traduction aussi, en SQL
+  if (t === 'histogram') for (const k of ['interval', 'extended_bounds', 'min_doc_count']) delete b[k];
+  if (b.missing === '(vide)') b.missing = '__missing__';
+  // Kibana réunit les centiles d’un même champ
+  if (t === 'percentiles') delete b.percents;
+  return `${t}${text(b)}{${[...new Set(Object.values(kids))].sort().join(',')}}`;
 }
 export function canonical(dsl) {
-  const a = Object.values(aggs(dsl.aggs || dsl.aggregations)).sort();
+  const a = [...new Set(Object.values(aggs(dsl.aggs || dsl.aggregations)))].sort();
   return JSON.stringify({
     query: clause(dsl.query || {})
       .filter((x, i, l) => l.indexOf(x) === i)
@@ -208,11 +213,16 @@ for (const n of names) {
 }
 mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1500, height: 1700 }, locale: 'fr-FR', timezoneId: 'UTC' });
 let images = +(opt('images') || 0);
-const total = { same: 0, missing: 0, esql: 0, esqlSame: 0, boards: 0, apart: [] };
+const total = { same: 0, missing: 0, esql: 0, esqlSame: 0, tiles: 0, boards: 0, apart: [] };
 for (const [pkg, ids] of wanted) {
   const now = Math.floor(Date.now() / 60000) * 60000;
+  // Un navigateur neuf par paquet : Kibana y garde la liste des champs d’une vue, et ignorerait ceux du paquet suivant
+  const page = await browser.newPage({
+    viewport: { width: 1500, height: 1700 },
+    locale: 'fr-FR',
+    timezoneId: 'UTC'
+  });
   try {
     await runPackage(pkg, now, null, {
       naming: pattern =>
@@ -226,18 +236,24 @@ for (const [pkg, ids] of wanted) {
         const file = join(OUT, `${pkg}--${id}`);
         const shot = images > 0 && images-- > 0;
         const seen = await visit(page, b, p.win, shot ? `${file}.kibana.jpg` : null);
-        const ours = b.groups.flatMap(g => g.panels).flatMap(x => x.queries.map(q => ({ title: x.title, q })));
+        const ours = b.groups
+          .flatMap(g => g.panels)
+          .flatMap(x => x.queries.map(q => ({ title: x.title, q, map: x.chart === 'map' })));
         const dsls = new Map();
-        for (const { title, q } of ours) {
+        const maps = new Set();
+        for (const { title, q, map } of ours) {
           if (q.esql !== undefined) continue;
           const c = canonical(E.eqBindTime(q.dsl, p.win.from, p.win.to));
+          if (map) maps.add(c);
           dsls.set(c, (dsls.get(c) || []).concat(title));
         }
         const theirs = new Set(
           seen.filter(x => x.dsl && !x.esql && (x.dsl.aggs || x.dsl.query)).map(x => canonical(x.dsl))
         );
         const same = [...dsls].filter(([c]) => theirs.has(c));
-        const missing = [...dsls].filter(([c]) => !theirs.has(c));
+        // Une carte passe le plus souvent par des tuiles vectorielles, dont la requête n’est pas dans le navigateur
+        total.tiles += [...dsls].filter(([c]) => !theirs.has(c) && maps.has(c)).length;
+        const missing = [...dsls].filter(([c]) => !theirs.has(c) && !maps.has(c));
         const extra = [...theirs].filter(c => !dsls.has(c));
         const esql = ours.filter(x => x.q.esql !== undefined);
         const flat = t => t.replace(/\s+/g, ' ').trim();
@@ -268,9 +284,10 @@ for (const [pkg, ids] of wanted) {
   } catch (e) {
     console.log(`✗ ${pkg} : ${e.message.slice(0, 400)}`);
   }
+  await page.close();
 }
 await browser.close();
 writeFileSync(join(OUT, 'requetes.json'), JSON.stringify(total));
 console.log(
-  `Bilan : ${total.boards} tableaux ouverts, ${total.same} requêtes identiques à celles de Kibana, ${total.missing} non retrouvées ; ES|QL ${total.esqlSame}/${total.esql}`
+  `Bilan : ${total.boards} tableaux ouverts, ${total.same} requêtes identiques à celles de Kibana, ${total.missing} non retrouvées, ${total.tiles} de cartes en tuiles ; ES|QL ${total.esqlSame}/${total.esql}`
 );
