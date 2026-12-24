@@ -1752,7 +1752,6 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     for (const id of shownIds) {
       const c = cols[id];
       const x = scaled.get(id) || ids.get(id);
-      const f = c.params && isObj(c.params.format) ? c.params.format.id : null;
       let path = byId.get(x).path;
       if (table) {
         path = aggName(used, c.label || labels.get(id) || c.operationType);
@@ -1761,7 +1760,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       shape.values.push({
         path,
         label: c.label || metricLabel(c.operationType, isRecords(c.sourceField) ? '' : c.sourceField),
-        format: f === 'percent' || f === 'bytes' ? f : undefined,
+        format: formatOf(c),
         approx: approximate(id, cols) || undefined,
         empty: !table && byId.get(x).empty ? true : undefined
       });
@@ -1929,6 +1928,14 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
   }
   return out;
 }
+// Format choisi pour une colonne : son unité, et ses décimales quand elles ne sont pas les deux de Lens
+function formatOf(c) {
+  const f = isObj(c.params) && isObj(c.params.format) ? c.params.format : {};
+  const d =
+    isObj(f.params) && Number.isInteger(f.params.decimals) && f.params.decimals !== 2 ? f.params.decimals : null;
+  if (f.id === 'percent' || f.id === 'bytes') return d === null ? f.id : `${f.id}.${d}`;
+  return f.id === 'number' && d !== null ? `number.${Math.min(d, 20)}` : undefined;
+}
 /*
  * Forme d’un panneau ES|QL : la visualisation dit quelles colonnes du résultat sont des axes, des séries ou des valeurs.
  * « column » nomme la colonne telle quelle, sans passer par un chemin d’agrégation.
@@ -1960,12 +1967,11 @@ function esqlShape(layer, layerId, attrs) {
   const val = id => {
     const c = cols.get(id);
     if (!c || shape.values.some(v => v.column === c.fieldName)) return;
-    const f = isObj(c.params) && isObj(c.params.format) ? c.params.format.id : null;
     shape.values.push({
       path: c.fieldName,
       column: c.fieldName,
       label: c.label || c.fieldName,
-      format: f === 'percent' || f === 'bytes' ? f : undefined
+      format: formatOf(c)
     });
   };
   if (attrs.visualizationType === 'lnsDatatable') {

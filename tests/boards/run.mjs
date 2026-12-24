@@ -454,6 +454,10 @@ console.log('B. Rendu');
     (layers({}, [{ t: at(4), b: 3 }]).match(/class="bd-hit"/g) || []).length === 5,
     'deux couches : l’axe réunit leurs tranches'
   );
+  const rounded = draw('table', { dims: [cat('x')], values: [val('n', { format: 'number.0' })] }, [
+    { x: 'a', n: 96.75 }
+  ]);
+  check(/>97</.test(rounded), 'décimales : celles que le panneau demande');
   const flat = draw('xy', { dims: [cat('x', 'x'), cat('y', 'by')], values: [val('n')], mark: 'hbar' }, nested);
   check(
     (flat.match(/<rect class="bd-s/g) || []).length === 3,

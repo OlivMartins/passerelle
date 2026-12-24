@@ -502,15 +502,16 @@ function pictureOf(panel, q, rows, asTable, span) {
  * Tranches de temps que la requête n’a pas rendues, faute de documents : l’axe leur garde leur place, d’un bout à l’autre
  * de la période (span : { from, to }) quand elle est connue. Rien pour des dates qui ne tombent pas à pas régulier.
  */
+const MAX_SLOTS = 3000;
 function evenly(keys, span) {
   if (keys.length < 2) return keys;
   const gap = Math.min(...keys.slice(1).map((k, i) => k - keys[i]));
   // Mois et années n’ont pas de pas fixe
   if (!(gap > 0) || gap >= 28 * DAY || !keys.every(k => Number.isFinite(k))) return keys;
   const [a, b] = [keys[0], keys[keys.length - 1]];
-  const from = span ? Math.max(span.from - gap, a - 400 * gap) : a;
-  const to = span ? Math.min(span.to, b + 400 * gap) : b;
-  if ((to - from) / gap > 400) return keys;
+  const from = span ? Math.max(span.from - gap, a - MAX_SLOTS * gap) : a;
+  const to = span ? Math.min(span.to, b + MAX_SLOTS * gap) : b;
+  if ((to - from) / gap > MAX_SLOTS) return keys;
   const out = [];
   for (let t = a - gap; t > from; t -= gap) out.unshift(t);
   keys.forEach((k, i) => {
@@ -632,21 +633,36 @@ const NF = lazy(() => ({
   big: nf({ notation: 'compact', maximumFractionDigits: 1 }),
   pct: nf({ style: 'percent', maximumFractionDigits: 2 })
 }));
+// Format d’une mesure : « percent », « bytes » ou « number », suivi des décimales que le panneau demande (« number.0 »)
+const unitOf = format => String(format || '').split('.')[0];
+const digits = new Map();
+function withDigits(format, style) {
+  const d = String(format || '').split('.')[1];
+  if (d === undefined) return null;
+  const key = `${lang()} ${style} ${d}`;
+  if (!digits.has(key)) digits.set(key, nf({ ...(style && { style }), maximumFractionDigits: +d }));
+  return digits.get(key);
+}
 export function boardNumber(v, format) {
   if (v === null || v === undefined) return '–';
   if (typeof v !== 'number') return String(v);
-  if (format === 'percent') return NF.pct.format(v);
-  if (format === 'bytes') {
+  const unit = unitOf(format);
+  if (unit === 'percent') return (withDigits(format, 'percent') || NF.pct).format(v);
+  if (unit === 'bytes') {
     const u = lang() === 'en' ? ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] : ['o', 'Kio', 'Mio', 'Gio', 'Tio', 'Pio'];
     const i = Math.min(u.length - 1, v ? Math.max(0, Math.floor(Math.log2(Math.abs(v)) / 10)) : 0);
     return `${NF.dec.format(v / 1024 ** i)} ${u[i]}`;
   }
   const a = Math.abs(v);
+  const exact = withDigits(format, '');
+  if (exact && a < 1e5) return exact.format(v);
   return a >= 10000 ? NF.big.format(v) : a >= 100 || Number.isInteger(v) ? NF.one.format(v) : NF.dec.format(v);
 }
 // Dans un tableau, le nombre entier : « 9 045 367 », et non « 9 M »
 const fullNumber = (v, format) =>
-  typeof v === 'number' && format !== 'percent' && format !== 'bytes' ? NF.full.format(v) : boardNumber(v, format);
+  typeof v === 'number' && !/^(percent|bytes)$/.test(unitOf(format))
+    ? (withDigits(format, '') || NF.full).format(v)
+    : boardNumber(v, format);
 function dateText(ms, o, tz) {
   const opt = Object.assign({ hourCycle: 'h23' }, o);
   try {
@@ -783,8 +799,10 @@ function drawXY(pic, colors, o) {
     low,
     max,
     h < 130 ? 2 : 4,
-    pic.series.every(s => s.format === 'bytes'),
-    pic.series.every(s => !s.format && s.values.every(v => v === null || Number.isInteger(v)))
+    pic.series.every(s => unitOf(s.format) === 'bytes'),
+    pic.series.every(
+      s => !/^(percent|bytes)$/.test(unitOf(s.format)) && s.values.every(v => v === null || Number.isInteger(v))
+    )
   );
   const yMin = ticks[0];
   const yMax = ticks[ticks.length - 1];
@@ -855,7 +873,7 @@ function drawXY(pic, colors, o) {
     for (const [j, s] of series.entries()) {
       const c = colors(s.name);
       const floor = drawn[j].map((v, i) => (stack ? piles[v < 0 ? -1 : 1][i] : 0));
-      const pts = drawn[j].map((v, i) => (v === null ? (stack ? floor[i] : null) : v + floor[i]));
+      const pts = drawn[j].map((v, i) => (v === null ? null : v + floor[i]));
       const runs = [];
       pts.forEach((v, i) => {
         if (v === null) return;
@@ -885,13 +903,15 @@ function drawXY(pic, colors, o) {
         });
     }
   }
+  // Une infobulle par tranche ; à plusieurs centaines, seulement là où il y a une valeur
   for (let i = 0; i < n; i++)
-    out.push(
-      `<g class="bd-hit" ${tipAttr(
-        keyText(keys[i], kind, tz),
-        shown.map(s => [nameOf(s), boardNumber(s.values[i], s.format), colors(s.name)])
-      )}><rect x="${f1(L + band * i)}" y="${T}" width="${f1(band)}" height="${f1(H)}"/><path d="M${f1(cx(i))} ${T}V${f1(T + H)}"/></g>`
-    );
+    if (n <= 200 || shown.some(s => s.values[i] !== null))
+      out.push(
+        `<g class="bd-hit" ${tipAttr(
+          keyText(keys[i], kind, tz),
+          shown.map(s => [nameOf(s), boardNumber(s.values[i], s.format), colors(s.name)])
+        )}><rect x="${f1(L + band * i)}" y="${T}" width="${f1(band)}" height="${f1(H)}"/><path d="M${f1(cx(i))} ${T}V${f1(T + H)}"/></g>`
+      );
   return svg(
     w,
     h,
@@ -1400,7 +1420,13 @@ function drawNumbers(panel, items, o) {
   const one = low
     ? Math.min(o.h * 0.62, room / (main.reduce((t, x) => t + x.chars, 0) * 0.6))
     : Math.min(o.h * 0.5, o.w / (Math.max(...words.map(x => x.chars * (x.also ? 0.66 : 1))) * 0.6));
-  const size = Math.max(low ? 15 : 18, Math.min(38, Math.floor(one)));
+  // Trop étroit pour deux chiffres côte à côte : l’un sous l’autre, dans la hauteur
+  const wide = words.reduce(
+    (t, x) => t + Math.max(x.chars * (x.also ? 0.4 : 0.6) * one, x.label),
+    28 * (words.length - 1)
+  );
+  const pile = !low && words.length === 2 && wide > o.w ? (o.h - 30) / 1.85 : Infinity;
+  const size = Math.max(low ? 15 : 18, Math.min(38, Math.floor(Math.min(one, pile))));
   return `<div class="bd-nums${low ? ' bd-low' : ''}" style="--n:${size}px">${items
     .slice(0, 12)
     .map(
@@ -1620,7 +1646,7 @@ export function boardPanel(panel, data, o) {
     drawn.map(({ q, d }) => ({
       title: q.title,
       trend: q.shape.trend,
-      axis: `${q.shape.axis || ''}/${(q.shape.values || []).map(v => v.format || '')[0]}`,
+      axis: `${q.shape.axis || ''}/${(q.shape.values || []).map(v => unitOf(v.format).replace('number', ''))[0]}`,
       errors: Object.fromEntries(sides.map(s => [s, d[`${s}_error`]])),
       pics: Object.fromEntries(
         sides
@@ -1824,7 +1850,7 @@ export function boardSample(board, panel, end) {
           sh.values.forEach((v, i) => {
             const c = columnOf(v.path);
             const x =
-              v.format === 'percent' || /(^|\W)(ratio|taux|rate)\b/i.test(v.label)
+              unitOf(v.format) === 'percent' || /(^|\W)(ratio|taux|rate)\b/i.test(v.label)
                 ? 0.02 + 0.04 * wave * rnd()
                 : 420 * k * wave;
             if (c === 'doc_count') return;
@@ -1886,7 +1912,9 @@ export function boardGrid(board, o) {
         const px = narrow || both ? o.width - 28 : Math.floor(w * unit) - 36;
         // Hors de la grille, la hauteur suit le nombre de graphiques ; dedans, celle de Kibana fait foi
         const more = Math.max(0, p.queries.filter(q => q.shape).length - 1) * (small ? 70 : 200);
-        const py = narrow || both ? (small ? 90 : both ? 230 : 210) + more : h * ROW - 58;
+        // Un titre long passe sur deux lignes dans un panneau étroit
+        const lines = !narrow && !both && px < 175 && (name || '').length * 7 > px - 60 ? 15 : 0;
+        const py = narrow || both ? (small ? 90 : both ? 230 : 210) + more : h * ROW - 58 - lines;
         const pos =
           narrow || both ? '' : ` style="grid-column:${x + 1}/span ${Math.min(w, 48 - x)};grid-row:${y + 1}/span ${h}"`;
         const state = d.state
@@ -1913,7 +1941,7 @@ export function boardGrid(board, o) {
         const own = p.period
           ? `<span class="bd-own" title="${escHTML(fr`Période propre au panneau`)}">${escHTML(`${p.period.from} → ${p.period.to}`)}</span>`
           : '';
-        return `<article class="bd-card"${pos}>${name ? `<header><i class="dot v-${p.verdict}" role="img" aria-label="${VERDICTS[p.verdict] || ''}" title="${VERDICTS[p.verdict] || ''}"></i>${title}${own}${state}${o.actions === false ? '' : act}</header>` : ''}<div class="bd-body">${boardPanel(p, d, { w: px, h: Math.max(40, py), tz: o.tz || board.tz, side: o.side, table, span: o.span })}</div>${why}</article>`;
+        return `<article class="bd-card${!name && h <= 3 ? ' bd-thin' : ''}"${pos}>${name ? `<header><i class="dot v-${p.verdict}" role="img" aria-label="${VERDICTS[p.verdict] || ''}" title="${VERDICTS[p.verdict] || ''}"></i>${title}${own}${state}${o.actions === false ? '' : act}</header>` : ''}<div class="bd-body">${boardPanel(p, d, { w: px, h: Math.max(40, py), tz: o.tz || board.tz, side: o.side, table, span: o.span })}</div>${why}</article>`;
       });
       return `${g.title ? `<h3 class="bd-sec">${escHTML(g.title)}</h3>` : ''}<div class="bd-grid48${narrow || both ? ' bd-flow' : ''}">${cards.join('')}</div>`;
     })
@@ -2020,7 +2048,7 @@ h1{font-size:25px;line-height:1.2;margin:0 0 6px}h2{font-size:18px;margin:22px 0
 export const BOARD_CSS = `:root{${vars(0)}}@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){${vars(1)}}}:root[data-theme="dark"]{${vars(1)}}
 .bd-grid48{display:grid;grid-template-columns:repeat(48,minmax(0,1fr));grid-auto-rows:20px}.bd-grid48.bd-flow{display:flex;flex-direction:column}
 .bd-card{container-type:inline-size;position:relative;display:flex;flex-direction:column;min-width:0;margin:4px;padding:9px 13px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);overflow:hidden}
-.bd-flow .bd-card{margin:0 0 10px}
+.bd-flow .bd-card{margin:0 0 10px}.bd-thin{padding:3px 13px}.bd-thin .bd-text p{margin:0}
 .bd-card>header{display:flex;align-items:center;gap:8px;min-height:24px;margin-bottom:5px;padding:0;max-width:none}
 .bd-title{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;padding:0;font:600 13.5px/1.4 inherit;font-family:inherit;color:var(--ink);text-align:left}
 button.bd-title{cursor:pointer}button.bd-title:hover{text-decoration:underline;text-underline-offset:3px}

@@ -296,8 +296,8 @@ await p.waitForTimeout(500);
     over: [...document.querySelectorAll('#kb .bd-card')].filter(c => c.scrollWidth > c.clientWidth + 1).length
   }));
   check(
-    board.cards === 11 && board.svg === 7 && !board.bad && !board.over && /^Données fictives/.test(board.src),
-    'kibana, rendu : onze panneaux, sept graphiques, données fictives annoncées',
+    board.cards === 11 && board.svg === 6 && !board.bad && !board.over && /^Données fictives/.test(board.src),
+    'kibana, rendu : onze panneaux, six graphiques, données fictives annoncées',
     JSON.stringify(board)
   );
   await p.hover('#kb .bd-hit >> nth=5');
