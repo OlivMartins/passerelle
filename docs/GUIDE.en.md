@@ -432,9 +432,9 @@ A translation looks wrong, and you cannot show your data? `verify` also writes `
 
 | What it keeps | What it removes |
 |---|---|
-| The shape of each query, and its options (sizes, intervals, time zones) | The names of fields, indices, tables and aggregations: `service.name` becomes `c1.c2` |
+| The shape of each query, and its options (sizes, intervals, time zones) | The names of fields, indices, tables and aggregations: `service.name` becomes `c1.c2` (`@timestamp` stays) |
 | The type of the columns the queries read | The values: a word becomes `v1`, a number its rank, a date a day of January 2020 |
-| Verdicts, remarks, differences in percent, durations, rows read | Titles, file names, server addresses, and the text of errors (their code stays) |
+| Verdicts, remarks, differences in percent, durations, and some counts: documents found, rows read | Titles, file names, server addresses, and the text of errors (their code stays) |
 
 Everything is masked except what is in a public vocabulary (the words of the DSL, ES\|QL and Painless), and a last pass removes anything that slipped through. The masked query translates like the original: that is what makes it possible to fix it. Read the file before sending it, it is plain text; then attach it to an [issue](https://github.com/OlivMartins/passerelle/issues).
 

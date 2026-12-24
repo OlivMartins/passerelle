@@ -432,9 +432,9 @@ Une traduction vous semble fausse, et vous ne pouvez pas montrer vos données ? 
 
 | Ce qu’il garde | Ce qu’il retire |
 |---|---|
-| La forme de chaque requête, et ses options (tailles, intervalles, fuseaux) | Les noms de champs, d’index, de tables et d’agrégations : `service.name` devient `c1.c2` |
+| La forme de chaque requête, et ses options (tailles, intervalles, fuseaux) | Les noms de champs, d’index, de tables et d’agrégations : `service.name` devient `c1.c2` (`@timestamp` reste) |
 | Le type des colonnes que les requêtes lisent | Les valeurs : un mot devient `v1`, un nombre son rang, une date un jour de janvier 2020 |
-| Verdicts, remarques, écarts en pourcentage, durées, lignes lues | Les titres, noms de fichiers, adresses de serveurs, et le texte des erreurs (leur code reste) |
+| Verdicts, remarques, écarts en pourcentage, durées, et des comptes : documents trouvés, lignes lues | Les titres, noms de fichiers, adresses de serveurs, et le texte des erreurs (leur code reste) |
 
 Tout est masqué sauf ce qui figure dans un vocabulaire public (mots du DSL, d’ES\|QL, de Painless), et une dernière lecture retire ce qui aurait échappé. La requête masquée se traduit comme l’originale : c’est ce qui permet de la corriger. Relisez le fichier avant de l’envoyer, c’est du texte ; joignez-le ensuite à une [issue](https://github.com/OlivMartins/passerelle/issues).
 

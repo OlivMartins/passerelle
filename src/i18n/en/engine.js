@@ -3294,8 +3294,8 @@ export default catalogue({
   Vitesse: 'Speed',
   'Lignes lues': 'Rows read',
   // src/engine/partage.js
-  'Rapport sans données, à partager : noms de champs, d’index et de tables, valeurs, titres et adresses sont remplacés (c1, i1, t1, v1…) ou retirés. Restent la forme des requêtes, les types des colonnes, les verdicts, les remarques, les écarts en pourcentage et les durées. Relisez-le avant de l’envoyer : c’est du texte.':
-    'Data-free report, to share: the names of fields, indices and tables, the values, titles and addresses are replaced (c1, i1, t1, v1…) or removed. What remains: the shape of the queries, the column types, the verdicts, the remarks, the differences in percent and the durations. Read it before sending it: it is plain text.',
+  'Rapport sans données, à partager : noms de champs, d’index et de tables, valeurs, titres et adresses sont remplacés (c1, i1, t1, v1…) ou retirés. Restent la forme des requêtes, les types des colonnes, les verdicts, les remarques, les écarts en pourcentage, les durées et des comptes (documents trouvés, lignes lues). Relisez-le avant de l’envoyer : c’est du texte.':
+    'Data-free report, to share: the names of fields, indices and tables, the values, titles and addresses are replaced (c1, i1, t1, v1…) or removed. What remains: the shape of the queries, the column types, the verdicts, the remarks, the differences in percent, the durations and some counts (documents found, rows read). Read it before sending it: it is plain text.',
   // src/engine/schema.js
   'Clé de tri d’après vos requêtes': 'Sorting key based on your queries',
   'Le nombre de valeurs de chaque colonne est supposé : passerelle verify le mesure une fois la table chargée.':

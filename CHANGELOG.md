@@ -15,7 +15,7 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ### Ajouté
 
-- **Rapport sans données** : `passerelle verify … --out` et `passerelle kibana … --out` écrivent un fichier `a-partager….json`, et la page le propose dans « Kibana », vue d’ensemble. Il garde la forme des requêtes, les types, les verdicts, les remarques, les écarts en pourcentage et les durées. Noms, valeurs, titres et adresses sont remplacés ou retirés. [Ce qu’il contient](docs/GUIDE.md#envoyer-un-rapport-sans-données)
+- **Rapport sans données** : `passerelle verify … --out` et `passerelle kibana … --out` écrivent un fichier `a-partager….json`, et la page le propose dans « Kibana », vue d’ensemble. Il garde la forme des requêtes, les types, les verdicts, les remarques, les écarts en pourcentage, les durées et des comptes (documents trouvés, lignes lues). Noms, valeurs, titres et adresses sont remplacés ou retirés. [Ce qu’il contient](docs/GUIDE.md#envoyer-un-rapport-sans-données)
 - **Vitesse** : `passerelle verify` donne, par requête et par panneau, le temps de chaque moteur et les lignes lues par ClickHouse, et cite les requêtes nettement plus lentes.
 - **Clé de tri** : `passerelle verify` dit si la clé en place convient à l’ensemble de vos requêtes. `passerelle schema ddl mapping.json --queries export.ndjson` crée la table avec la bonne clé dès le départ. [Comment choisir](docs/GUIDE.md#choisir-la-clé-de-tri)
 

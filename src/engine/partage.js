@@ -223,7 +223,7 @@ export function shareReport(rep, cfg) {
 }
 
 export const shareAbout = () =>
-  fr`Rapport sans données, à partager : noms de champs, d’index et de tables, valeurs, titres et adresses sont remplacés (c1, i1, t1, v1…) ou retirés. Restent la forme des requêtes, les types des colonnes, les verdicts, les remarques, les écarts en pourcentage et les durées. Relisez-le avant de l’envoyer : c’est du texte.`;
+  fr`Rapport sans données, à partager : noms de champs, d’index et de tables, valeurs, titres et adresses sont remplacés (c1, i1, t1, v1…) ou retirés. Restent la forme des requêtes, les types des colonnes, les verdicts, les remarques, les écarts en pourcentage, les durées et des comptes (documents trouvés, lignes lues). Relisez-le avant de l’envoyer : c’est du texte.`;
 /*
  * Un inventaire Kibana (kibanaInventory), sans moteur : de quoi corriger ce qui ne se traduit pas. L’inventaire doit avoir été
  * fait avec traceTexts(true), sans quoi ses textes se réduisent à « … ».

@@ -15,7 +15,7 @@ The notable changes of Passerelle. The format follows [Keep a Changelog](https:/
 
 ### Added
 
-- **Data-free report**: `passerelle verify … --out` and `passerelle kibana … --out` write an `a-partager….json` file, and the page offers it under “Kibana”, overview. It keeps the shape of the queries, the types, the verdicts, the remarks, the differences in percent and the durations. Names, values, titles and addresses are replaced or removed. [What it contains](docs/GUIDE.en.md#sending-a-data-free-report)
+- **Data-free report**: `passerelle verify … --out` and `passerelle kibana … --out` write an `a-partager….json` file, and the page offers it under “Kibana”, overview. It keeps the shape of the queries, the types, the verdicts, the remarks, the differences in percent, the durations and some counts (documents found, rows read). Names, values, titles and addresses are replaced or removed. [What it contains](docs/GUIDE.en.md#sending-a-data-free-report)
 - **Speed**: for each query and each panel, `passerelle verify` gives the time of each engine and the rows ClickHouse read, and names the queries that are clearly slower.
 - **Sorting key**: `passerelle verify` says whether the current key suits your queries as a whole. `passerelle schema ddl mapping.json --queries export.ndjson` creates the table with the right key from the start. [How to choose](docs/GUIDE.en.md#choosing-the-sorting-key)
 
