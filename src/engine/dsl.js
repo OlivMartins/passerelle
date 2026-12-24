@@ -2638,7 +2638,8 @@ function metricDef(ctx, name, type, body, parent) {
          * rendrait la valeur d’un document plus ancien : rangée dans un tuple, elle n’est plus sautée.
          */
         const one = c => {
-          const kept = mt && (list || (mt.nullable && !mt.array)) && ![c || '', ...(ctx.baseWhere || []), ...((parent && parent.where) || [])].some(w => w.includes(list ? `notEmpty(${list})` : `isNotNull(${f})`));
+          // Sans schéma, la colonne est supposée Nullable
+          const kept = (mt ? list || (mt.nullable && !mt.array) : assumedNullable(ctx, fieldColumn(ctx, m.field)) && !ctx.runtime[String(m.field)]) && ![c || '', ...(ctx.baseWhere || []), ...((parent && parent.where) || [])].some(w => w.includes(list ? `notEmpty(${list})` : `isNotNull(${f})`));
           const call = `${fn}${c ? 'If' : ''}(${kept ? `tuple(${f})` : f}, ${s}${c ? `, ${c}` : ''})`;
           return kept ? `${call}.1` : call;
         };
@@ -3243,7 +3244,9 @@ function buildLevel(ctx, name, def) {
       // Champ multivalué : le document compte une fois dans chaque tranche où tombe au moins une de ses valeurs
       const ft = typeof body.field === 'string' && !body.script ? fieldType(ctx, body.field) : null;
       const key = ft && ft.array ? `arrayJoin(arrayDistinct(arrayMap(v -> ${bucket('v')}, ${f})))` : bucket(f);
-      if (ft && ft.nullable && body.missing === undefined) L.where.push(`isNotNull(${f})`);
+      const rt = ctx.runtime[String(body.field || '').replace(/\.keyword$/, '')];
+      if (body.field && !body.script && body.missing === undefined && !(ft && ft.array) && (rt ? rt.nullable !== false : fieldMayBeNull(ctx, body.field)))
+        L.where.push(`isNotNull(${f})`);
       L.keys.push({ sql: key, alias: A });
       L.order = withKeyTiebreak(parseOrder(body.order, [{ by: '_key', dir: 'asc' }]));
       if ((body.min_doc_count || 0) === 0) {
@@ -3470,7 +3473,15 @@ function buildLevel(ctx, name, def) {
       L.shard = shardSize(L.size, body);
       L.limitable = true;
       L.order = withKeyTiebreak(L.order);
-      ctx.stats.ok++;
+      if (type === 'geotile_grid') ctx.stats.ok++;
+      else {
+        ctx.stats.approx++;
+        ctx.notes.add(
+          'warn',
+          type,
+          fr`Même découpage que ClickHouse, mais ce regroupement n’a pas été comparé à Elasticsearch : contrôlez-le sur vos données.`
+        );
+      }
       H(ctx, 'groups', fr`par zone de ${body.field}`);
       break;
     }
@@ -3979,7 +3990,11 @@ function parentOrdering(ctx, env, path, scope) {
     if (ranked(path, i)) {
       const group = groupKey(keyLevels(path.slice(0, i + 1)).flatMap(l => l.keys.map(x => x.alias)));
       order.push(`indexOf(${rankOf(ctx, env, path, i, scope)}, ${group})`, ...own);
-    } else if (pl.order.some(o => o.raw)) order.push(...pl.order.map(o => o.by), ...own);
+    } else if (pl.order.some(o => o.raw)) {
+      // La clé ne s’ajoute que si l’ordre ne la désigne pas déjà
+      const said = x => pl.order.some(o => o.by === x || o.by.startsWith(`${x} `) || o.by.startsWith('indexOf(['));
+      order.push(...pl.order.map(o => o.by), ...own.filter(x => !said(x)));
+    }
     else order.push(...own.map(x => `${x} ${pl.order[0] ? pl.order[0].dir.toUpperCase() : 'ASC'}`));
   });
   return order;

@@ -1650,14 +1650,19 @@ check(
 /* ---------- Inventaire Kibana : rien de faux annoncé comme juste ---------- */
 const kbEntry = title => kibanaInv.entries.find(x => x.title === title) || { issues: [], queries: [] };
 check(
-  kbEntry('Carte des sessions (Vega)').verdict === 'todo' && kbEntry('Enquête délais d’attente').verdict === 'todo',
-  'Vega et ES|QL : à reprendre, jamais traduits en silence'
+  kbEntry('Carte des sessions (Vega)').verdict === 'review' &&
+    /GROUP BY services/.test(kbEntry('Carte des sessions (Vega)').queries[0].sql) &&
+    kbEntry('Enquête délais d’attente').verdict === 'ready' &&
+    kbEntry('Enquête délais d’attente').queries.length === 2,
+  'Vega : ses données traduites, son dessin à vérifier ; ES|QL : traduit'
 );
 check(
-  kbEntry('Erreurs : aujourd’hui contre hier').issues.some(i => /décalage temporel/.test(i.label)),
-  'Lens, décalage temporel (time shift) : à reprendre'
+  kbEntry('Erreurs : aujourd’hui contre hier').queries.length === 2 &&
+    !/INTERVAL/.test(kbEntry('Erreurs : aujourd’hui contre hier').queries[0].sql) &&
+    (kbEntry('Erreurs : aujourd’hui contre hier').queries[1].sql.match(/- INTERVAL 1 DAY/g) || []).length === 2,
+  'Lens, décalage temporel (time shift) : une seconde requête, sur la période décalée'
 );
-check(kbEntry('Supervision du site web').verdict === 'todo', 'tableau de bord : verdict de son plus mauvais panneau');
+check(kbEntry('Supervision du site web').verdict === 'review', 'tableau de bord : verdict de son plus mauvais panneau');
 const byValue = kibanaInv.entries.find(x => x.parent && x.title === 'Codes d’erreur');
 check(
   byValue &&
@@ -1694,8 +1699,8 @@ const kbNoTz = E.kibanaInventory(
 );
 check(
   kbNoTz.entries.find(x => x.title === 'Latence moyenne et p95 par heure').verdict === 'ready' &&
-    kbNoTz.entries.find(x => x.title === 'Requêtes par service').issues.some(i => i.label === 'intervalle automatique'),
-  'sans fuseau exporté : tranches horaires exactes, intervalle automatique signalé'
+    kbNoTz.entries.find(x => x.title === 'Requêtes par service').issues.some(i => i.label === 'fuseau des tranches de jours'),
+  'sans fuseau exporté : tranches horaires exactes, découpage des jours signalé'
 );
 const kbDay = E.kibanaInventory(
   JSON.stringify({
@@ -1814,7 +1819,7 @@ check(
   check(
     entree &&
       entree.verdict !== 'todo' &&
-      /ORDER BY periode ASC, filtre_Erreurs_doc_count DESC, http_request_method ASC/.test(sql),
+      /ORDER BY countIf\(http\.response\.status_code >= 500\) DESC, http_request_method ASC/.test(sql),
     'Lens, tri des groupes sur un comptage filtré : trié sur le nombre de documents du filtre, pas « à reprendre »',
     sql
   );
@@ -2103,19 +2108,20 @@ const kbCtlMixed = kbCtlRun({
   }
 });
 check(
-  kbCtlMixed.d.controls === 6 && kbCtlMixed.queries.length === 1 && kbCtlMixed.queries[0] === 'Contrôle « Service »',
-  'contrôles 9.4+ : tous comptés, seule la liste d’options sur un champ donne une requête'
+  kbCtlMixed.d.controls === 6 &&
+    kbCtlMixed.queries.join() === 'Contrôle « Hôte »,Contrôle « Service »',
+  'contrôles 9.4+ : tous comptés, une requête pour la liste d’options et pour le contrôle ES|QL'
 );
 check(
   kbCtlMixed.labels.includes('review:curseur de temps') &&
-    kbCtlMixed.labels.includes('todo:contrôle ES|QL « Hôte »') &&
     kbCtlMixed.labels.includes('todo:contrôle ES|QL « Source ES|QL »'),
-  'contrôles 9.4+ : curseur de temps, contrôle ES|QL et liste dont les valeurs viennent d’ES|QL sont signalés'
+  'contrôles 9.4+ : curseur de temps et liste ES|QL sans sa requête sont signalés'
 );
-const kbCtlEsql = kbCtlMixed.d.issues.find(i => i.label === 'contrôle ES|QL « Hôte »');
+const kbCtlEsql = kbCtlMixed.d.queries.find(q => q.title === 'Contrôle « Hôte »');
 check(
-  /Variable : hote\./.test(kbCtlEsql.detail) && /STATS BY host\.name/.test(kbCtlEsql.detail),
-  'contrôle ES|QL : la variable et la requête sont reprises dans la remarque'
+  kbCtlEsql && /SELECT DISTINCT\s+host\.name|GROUP BY host\.name/.test(kbCtlEsql.sql),
+  'contrôle ES|QL : sa requête est traduite',
+  kbCtlEsql && kbCtlEsql.sql
 );
 check(
   kbCtlMixed.labels.includes('todo:contrôle future_control') &&
@@ -2381,8 +2387,8 @@ const kbVOrderedParent = kbVOne(
 );
 check(
   kbVOrderedParent.verdict === 'ready' &&
-    /ORDER BY filtre_avg_event_duration DESC NULLS FIRST, service_name ASC/.test(kbVSql(kbVOrderedParent)) &&
-    /ORDER BY avgIfOrNull\(event\.duration, http\.response\.status_code >= 500\) DESC NULLS FIRST, service_name ASC\n\s+LIMIT 3/.test(
+    /ORDER BY indexOf\(ordre_service_name, service_name\)/.test(kbVSql(kbVOrderedParent)) &&
+    /avgIfOrNull\(event\.duration, http\.response\.status_code >= 500\) AS tri_service_name[^;]*ORDER BY tri_service_name DESC NULLS FIRST, service_name ASC\n\s+LIMIT 3/.test(
       kbVSql(kbVOrderedParent)
     ),
   'visualisation : mesure qui trie un niveau parent → calculée aussi sur ce niveau, et le top N la lit (jamais de colonne absente)'
@@ -2635,7 +2641,7 @@ const chTop = chemin(
   chTri({ 'f>p.50': 'desc' }, { ...chFiltre({ p: chCols.p }), h: { terms: { field: 'host' } } }, { size: 2 })
 );
 check(
-  /top_svc AS \([^;]*ORDER BY arrayMap\(v -> if\(isNaN\(v\), NULL, v\), quantilesTDigestIf\(0\.5, 0\.999\)\(latency_ms, status >= 500\)\)\[1\] DESC NULLS FIRST, svc ASC/.test(
+  /top_svc AS \([^;]*arrayMap\(v -> if\(isNaN\(v\), NULL, v\), quantilesTDigestIf\(0\.5, 0\.999\)\(latency_ms, status >= 500\)\)\[1\] AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST, svc ASC/.test(
     chTop.sql
   ),
   'chemin de tri : le top N d’un niveau parent calcule la même valeur que le niveau'
@@ -2647,7 +2653,7 @@ const chMixte = chemin(
   chTri({ 'f>m': 'desc' }, { f: { filter: chErr, aggs: { m: chAvg, h: { terms: { field: 'host' } } } } })
 );
 check(
-  chMixte.sql.includes('ORDER BY avgIfOrNull(latency_ms, status >= 500) DESC NULLS FIRST, svc ASC') &&
+  /avgIfOrNull\(latency_ms, status >= 500\) AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST, svc ASC/.test(chMixte.sql) &&
     JSON.stringify(chMixte.stats) === JSON.stringify(chSansTri.stats),
   'chemin de tri : filtre qui porte un regroupement → calculé pour le tri, sans fausser la couverture'
 );
@@ -2663,13 +2669,12 @@ const chImbriques = chemin(
   )
 );
 check(
-  chImbriques.sql.includes("ORDER BY avgIfOrNull(latency_ms, (status >= 500) AND (level = 'ERROR')) DESC") ||
-    chImbriques.sql.includes("ORDER BY avgIfOrNull(latency_ms, status >= 500 AND level = 'ERROR') DESC"),
+  /avgIfOrNull\(latency_ms, \(?status >= 500\)? AND \(?level = 'ERROR'\)?\) AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST/.test(chImbriques.sql),
   'chemin de tri : filtres imbriqués → conditions réunies'
 );
 const chMissing = chemin(chTri({ 'a>m': 'desc' }, { a: { missing: { field: 'env' }, aggs: { m: chAvg } } }));
 check(
-  chMissing.sql.includes('ORDER BY avgIfOrNull(latency_ms, isNull(env)) DESC'),
+  /avgIfOrNull\(latency_ms, isNull\(env\)\) AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST/.test(chMissing.sql),
   'chemin de tri : missing se traverse comme un filtre'
 );
 const chVide = (path, dir, aggs) => chemin(chTri({ [path]: dir }, chFiltre(aggs))).sql;
@@ -3038,7 +3043,6 @@ check(
       auto_date_histogram: agg('auto_date_histogram', { field: '@timestamp', buckets: 10 }),
       diversified_sampler: agg('diversified_sampler', { shard_size: 100, field: 'host' }, moyenne),
       geohash_grid: agg('geohash_grid', { field: 'location', precision: 5 }),
-      geotile_grid: agg('geotile_grid', { field: 'location', precision: 8 }),
       moving_avg: agg(
         'date_histogram',
         { field: '@timestamp', fixed_interval: '1h' },
@@ -3047,7 +3051,6 @@ check(
       nested: agg('nested', { path: 'http' }, moyenne),
       reverse_nested: agg('nested', { path: 'http' }, { r: { reverse_nested: {}, aggs: moyenne } }),
       sampler: agg('sampler', { shard_size: 100 }, moyenne),
-      significant_terms: agg('significant_terms', { field: 'host' }),
       significant_text: agg('significant_text', { field: 'message' })
     }
   };
@@ -3400,13 +3403,23 @@ check(
   );
 
   // Kibana : ES|QL et décalage temporel → le modèle ; Vega et Maps → explication ; trous réunis et triés par objets
-  const kb = E.kibanaInventory(rd('examples/kibana/supervision_web.ndjson'), C, {});
+  const hole = (key, label, detail) => ({ key, title: key, queries: [], issues: [{ kind: 'todo', label, detail }] });
+  const kb = {
+    holes: E.aihEntryHoles('kibana', [
+      hole('a', 'requête ES|QL à reprendre', 'la fonction ST_SIMPLIFY'),
+      hole('b', 'décalage temporel (time shift)', '« Hier » compare à la période décalée de 1d'),
+      hole('c', 'décalage temporel (time shift)', '« Hier » compare à la période décalée de 1d'),
+      hole('d', 'visualisation Vega', 'spécification illisible, ligne 1'),
+      hole('e', 'carte, couche « Fond »', 'Source de carte ES_DISTANCE_SOURCE sans traduction automatique')
+    ])
+  };
   const byKind = k => kb.holes.find(h => h.kind === k);
   check(
     byKind('esql') &&
       byKind('esql').assist === 'model' &&
       byKind('time_shift') &&
       byKind('time_shift').assist === 'model' &&
+      byKind('time_shift').objects.length === 2 &&
       byKind('vega') &&
       byKind('vega').assist === 'explain' &&
       byKind('maps') &&

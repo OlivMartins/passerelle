@@ -2,12 +2,18 @@
 
 -- Agrégation svc
 SELECT
-    service AS svc,
-    count() AS doc_count,
-    countIf(status >= 500) AS f_doc_count,
-    avgIfOrNull(latency_ms, status >= 500) AS f_m
-FROM logs.events
-GROUP BY svc
+    *
+FROM (
+    SELECT
+        service AS svc,
+        count() AS doc_count,
+        countIf(status >= 500) AS f_doc_count,
+        avgIfOrNull(latency_ms, status >= 500) AS f_m
+    FROM logs.events
+    GROUP BY svc
+    ORDER BY f_m DESC, svc ASC
+    LIMIT 13
+)
 ORDER BY f_m DESC NULLS FIRST, svc ASC
 LIMIT 2;
 
@@ -15,10 +21,17 @@ LIMIT 2;
 WITH
     top_svc AS (
         SELECT
-            service AS svc
-        FROM logs.events
-        GROUP BY svc
-        ORDER BY avgIfOrNull(latency_ms, status >= 500) DESC NULLS FIRST, svc ASC
+            svc
+        FROM (
+            SELECT
+                service AS svc,
+                avgIfOrNull(latency_ms, status >= 500) AS tri_svc
+            FROM logs.events
+            GROUP BY svc
+            ORDER BY tri_svc DESC, svc ASC
+            LIMIT 13
+        )
+        ORDER BY tri_svc DESC NULLS FIRST, svc ASC
         LIMIT 2
     ),
     (SELECT groupArray(svc) FROM top_svc) AS ordre_svc

@@ -38,6 +38,8 @@ export function eqSame(a, b, tol) {
   if (eqIsDate(b)) b = Date.parse(b);
   if (eqIsDate(a)) a = Date.parse(a);
   if (a === null || b === null) return a === b;
+  // Tranche vide comblée par ClickHouse : un tableau vide pour des centiles sans valeur
+  if (Array.isArray(a) && Array.isArray(b) && !b.length) return a.every(x => x === null);
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => eqSame(x, b[i], tol));
   if (typeof a === 'number' && typeof b === 'number')
     return Math.abs(a - b) <= (tol || 1e-9) * Math.max(1, Math.abs(a), Math.abs(b));

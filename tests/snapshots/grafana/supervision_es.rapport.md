@@ -56,6 +56,22 @@ SELECT
 FROM
 (
     WITH
+        least(toStartOfInterval($__fromTime_ms, INTERVAL $__interval_s SECOND, 'UTC'), ifNull((
+            SELECT
+                minOrNull(toStartOfInterval(timestamp, INTERVAL $__interval_s SECOND, 'UTC'))
+            FROM logs.web
+            WHERE $__timeFilter_ms(timestamp)
+              AND $__conditionalAll(service.name IN (${service:singlequote}), $service)
+              AND service.environment = 'production'
+        ), toStartOfInterval($__fromTime_ms, INTERVAL $__interval_s SECOND, 'UTC'))) AS debut_time,
+        greatest(toStartOfInterval($__toTime_ms, INTERVAL $__interval_s SECOND, 'UTC'), ifNull((
+            SELECT
+                maxOrNull(toStartOfInterval(timestamp, INTERVAL $__interval_s SECOND, 'UTC'))
+            FROM logs.web
+            WHERE $__timeFilter_ms(timestamp)
+              AND $__conditionalAll(service.name IN (${service:singlequote}), $service)
+              AND service.environment = 'production'
+        ), toStartOfInterval($__toTime_ms, INTERVAL $__interval_s SECOND, 'UTC'))) AS fin_time,
         base AS (
             SELECT
                 *
@@ -81,8 +97,8 @@ FROM
     WHERE service.name IN (SELECT arrayJoin(ordre_service_name))
     GROUP BY service_name, time
     ORDER BY indexOf(ordre_service_name, service_name), service_name, time ASC WITH FILL
-        FROM toStartOfInterval($__fromTime_ms, INTERVAL $__interval_s SECOND, 'UTC')
-        TO toStartOfInterval($__toTime_ms, INTERVAL $__interval_s SECOND, 'UTC') + INTERVAL $__interval_s SECOND
+        FROM debut_time
+        TO fin_time + INTERVAL $__interval_s SECOND
         STEP INTERVAL $__interval_s SECOND
 )
 ORDER BY time, service_name
@@ -102,6 +118,21 @@ SELECT
     m4[2] AS `p99.0 event.duration`
 FROM
 (
+    WITH
+        least(toStartOfInterval($__fromTime_ms, INTERVAL 10 MINUTE, 'UTC'), ifNull((
+            SELECT
+                minOrNull(toStartOfInterval(timestamp, INTERVAL 10 MINUTE, 'UTC'))
+            FROM logs.web
+            WHERE $__timeFilter_ms(timestamp)
+              AND $__conditionalAll(service.name IN (${service:singlequote}), $service)
+        ), toStartOfInterval($__fromTime_ms, INTERVAL 10 MINUTE, 'UTC'))) AS debut_time,
+        greatest(toStartOfInterval($__toTime_ms, INTERVAL 10 MINUTE, 'UTC'), ifNull((
+            SELECT
+                maxOrNull(toStartOfInterval(timestamp, INTERVAL 10 MINUTE, 'UTC'))
+            FROM logs.web
+            WHERE $__timeFilter_ms(timestamp)
+              AND $__conditionalAll(service.name IN (${service:singlequote}), $service)
+        ), toStartOfInterval($__toTime_ms, INTERVAL 10 MINUTE, 'UTC'))) AS fin_time
     SELECT
         toStartOfInterval(timestamp, INTERVAL 10 MINUTE, 'UTC') AS time,
         count() AS doc_count,
@@ -112,8 +143,8 @@ FROM
       AND $__conditionalAll(service.name IN (${service:singlequote}), $service)
     GROUP BY time
     ORDER BY time ASC WITH FILL
-        FROM toStartOfInterval($__fromTime_ms, INTERVAL 10 MINUTE, 'UTC')
-        TO toStartOfInterval($__toTime_ms, INTERVAL 10 MINUTE, 'UTC') + INTERVAL 10 MINUTE
+        FROM debut_time
+        TO fin_time + INTERVAL 10 MINUTE
         STEP INTERVAL 10 MINUTE
 )
 ORDER BY time
@@ -326,6 +357,19 @@ SELECT
     m1_avg - 3 * m1_std_deviation AS `Std Dev Lower event.duration`
 FROM
 (
+    WITH
+        least(toStartOfInterval($__fromTime_ms, INTERVAL 1 HOUR, 'UTC'), ifNull((
+            SELECT
+                minOrNull(toStartOfInterval(timestamp, INTERVAL 1 HOUR, 'UTC'))
+            FROM logs.web
+            WHERE $__timeFilter_ms(timestamp)
+        ), toStartOfInterval($__fromTime_ms, INTERVAL 1 HOUR, 'UTC'))) AS debut_time,
+        greatest(toStartOfInterval($__toTime_ms, INTERVAL 1 HOUR, 'UTC'), ifNull((
+            SELECT
+                maxOrNull(toStartOfInterval(timestamp, INTERVAL 1 HOUR, 'UTC'))
+            FROM logs.web
+            WHERE $__timeFilter_ms(timestamp)
+        ), toStartOfInterval($__toTime_ms, INTERVAL 1 HOUR, 'UTC'))) AS fin_time
     SELECT
         toStartOfInterval(timestamp, INTERVAL 1 HOUR, 'UTC') AS time,
         count() AS doc_count,
@@ -341,8 +385,8 @@ FROM
     WHERE $__timeFilter_ms(timestamp)
     GROUP BY time
     ORDER BY time ASC WITH FILL
-        FROM toStartOfInterval($__fromTime_ms, INTERVAL 1 HOUR, 'UTC')
-        TO toStartOfInterval($__toTime_ms, INTERVAL 1 HOUR, 'UTC') + INTERVAL 1 HOUR
+        FROM debut_time
+        TO fin_time + INTERVAL 1 HOUR
         STEP INTERVAL 1 HOUR
 )
 ORDER BY time
@@ -402,6 +446,19 @@ SELECT
     doc_count AS `Count`
 FROM
 (
+    WITH
+        least(toStartOfInterval($__fromTime_ms, INTERVAL $__interval_s SECOND, 'UTC'), ifNull((
+            SELECT
+                minOrNull(toStartOfInterval(timestamp, INTERVAL $__interval_s SECOND, 'UTC'))
+            FROM logs.web
+            WHERE $__timeFilter_ms(timestamp)
+        ), toStartOfInterval($__fromTime_ms, INTERVAL $__interval_s SECOND, 'UTC'))) AS debut_time,
+        greatest(toStartOfInterval($__toTime_ms, INTERVAL $__interval_s SECOND, 'UTC'), ifNull((
+            SELECT
+                maxOrNull(toStartOfInterval(timestamp, INTERVAL $__interval_s SECOND, 'UTC'))
+            FROM logs.web
+            WHERE $__timeFilter_ms(timestamp)
+        ), toStartOfInterval($__toTime_ms, INTERVAL $__interval_s SECOND, 'UTC'))) AS fin_time
     SELECT
         toStartOfInterval(timestamp, INTERVAL $__interval_s SECOND, 'UTC') AS time,
         count() AS doc_count
@@ -409,8 +466,8 @@ FROM
     WHERE $__timeFilter_ms(timestamp)
     GROUP BY time
     ORDER BY time ASC WITH FILL
-        FROM toStartOfInterval($__fromTime_ms, INTERVAL $__interval_s SECOND, 'UTC')
-        TO toStartOfInterval($__toTime_ms, INTERVAL $__interval_s SECOND, 'UTC') + INTERVAL $__interval_s SECOND
+        FROM debut_time
+        TO fin_time + INTERVAL $__interval_s SECOND
         STEP INTERVAL $__interval_s SECOND
 )
 ORDER BY time
@@ -430,6 +487,21 @@ SELECT
     doc_count AS `Count`
 FROM
 (
+    WITH
+        least(toStartOfInterval($__fromTime_ms, INTERVAL 1 MINUTE, 'UTC'), ifNull((
+            SELECT
+                minOrNull(toStartOfInterval(timestamp, INTERVAL 1 MINUTE, 'UTC'))
+            FROM logs.web
+            WHERE $__timeFilter_ms(timestamp)
+              AND http.response.status_code >= 500
+        ), toStartOfInterval($__fromTime_ms, INTERVAL 1 MINUTE, 'UTC'))) AS debut_time,
+        greatest(toStartOfInterval($__toTime_ms, INTERVAL 1 MINUTE, 'UTC'), ifNull((
+            SELECT
+                maxOrNull(toStartOfInterval(timestamp, INTERVAL 1 MINUTE, 'UTC'))
+            FROM logs.web
+            WHERE $__timeFilter_ms(timestamp)
+              AND http.response.status_code >= 500
+        ), toStartOfInterval($__toTime_ms, INTERVAL 1 MINUTE, 'UTC'))) AS fin_time
     SELECT
         toStartOfInterval(timestamp, INTERVAL 1 MINUTE, 'UTC') AS time,
         count() AS doc_count
@@ -438,8 +510,8 @@ FROM
       AND http.response.status_code >= 500
     GROUP BY time
     ORDER BY time ASC WITH FILL
-        FROM toStartOfInterval($__fromTime_ms, INTERVAL 1 MINUTE, 'UTC')
-        TO toStartOfInterval($__toTime_ms, INTERVAL 1 MINUTE, 'UTC') + INTERVAL 1 MINUTE
+        FROM debut_time
+        TO fin_time + INTERVAL 1 MINUTE
         STEP INTERVAL 1 MINUTE
 )
 ORDER BY time

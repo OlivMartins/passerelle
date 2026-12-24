@@ -181,11 +181,11 @@ const boardBlankRow = (q, r, counted = true) =>
  * comble chaque groupe entre ses propres dates, et ClickHouse entre celles de toute la table ; deux dates imbriquées se
  * comblent l’une dans l’autre dans Elasticsearch, et pas dans ClickHouse.
  */
-const looseBlanks = q =>
+export const boardLoose = q =>
   !/time_from/.test(JSON.stringify((q.dsl && q.dsl.query) || '')) || (q.shape.dims || []).filter(d => d.kind === 'time').length > 1;
 export function boardCompareRows(q, es, ch, tol) {
   const counted = !ch.length || 'doc_count' in ch[0];
-  if (looseBlanks(q)) {
+  if (boardLoose(q)) {
     es = es.filter(r => !boardBlankRow(q, r, counted));
     ch = ch.filter(r => !boardBlankRow(q, r, counted));
   }

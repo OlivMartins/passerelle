@@ -9,27 +9,27 @@ SELECT
 FROM (
     SELECT
         [
+            countIf(level = 'AUCUN'),
             countIf(status >= 500),
             countIf(latency_ms > 2000),
-            countIf(level = 'AUCUN'),
-            countIf(NOT (status >= 500 OR latency_ms > 2000 OR level = 'AUCUN'))
+            countIf(NOT (level = 'AUCUN' OR status >= 500 OR latency_ms > 2000))
         ] AS doc_count_values,
         [
+            avgIfOrNull(bytes, level = 'AUCUN'),
             avgIfOrNull(bytes, status >= 500),
             avgIfOrNull(bytes, latency_ms > 2000),
-            avgIfOrNull(bytes, level = 'AUCUN'),
-            avgIfOrNull(bytes, NOT (status >= 500 OR latency_ms > 2000 OR level = 'AUCUN'))
+            avgIfOrNull(bytes, NOT (level = 'AUCUN' OR status >= 500 OR latency_ms > 2000))
         ] AS moy_values,
         [
+            countIf(env, level = 'AUCUN'),
             countIf(env, status >= 500),
             countIf(env, latency_ms > 2000),
-            countIf(env, level = 'AUCUN'),
-            countIf(env, NOT (status >= 500 OR latency_ms > 2000 OR level = 'AUCUN'))
+            countIf(env, NOT (level = 'AUCUN' OR status >= 500 OR latency_ms > 2000))
         ] AS n_values
     FROM logs.events
 )
 ARRAY JOIN
-    ['err', 'lent', 'aucun', 'reste'] AS f,
+    ['aucun', 'err', 'lent', 'reste'] AS f,
     doc_count_values AS doc_count,
     moy_values AS moy,
     n_values AS n;

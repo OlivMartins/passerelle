@@ -38,6 +38,7 @@ if (!SRC || !CH || !(ES || REJEU || flag('sans-es'))) {
 const ecs = ecsFields(process.env.ELASTIC_ECS ? join(process.env.ELASTIC_ECS, 'generated/csv/fields.csv') : '');
 const MULTI = new Set([...E.ECS_ARRAYS]);
 const DB = 'elastic_public';
+const INSTANT = '2026-12-15T10:07:00Z';
 
 /* ---------- Les deux moteurs ---------- */
 async function ch(sql, body) {
@@ -398,7 +399,13 @@ export async function runPackage(pkg, now, kept, hooks = {}) {
   };
   const io = {
     // now est figé des deux côtés : les deux moteurs ne reçoivent pas la requête au même instant
-    sql: sql => ch(sql.replace(/\bnow64\(3\)|\bnow\(\)/g, `toDateTime64('${iso.replace('T', ' ').replace('Z', '')}', 3, 'UTC')`)),
+    sql: sql =>
+      ch(
+        sql.replace(/\bnow(?:64)?\((?:3|'([^']+)')?\)/g, (_, zone) => {
+          const at = `toDateTime64('${iso.replace('T', ' ').replace('Z', '')}', 3, 'UTC')`;
+          return zone && zone !== 'UTC' ? `toTimeZone(${at}, '${zone}')` : at;
+        })
+      ),
     search: flag('sans-es')
       ? null
       : (pattern, dsl) => {
@@ -477,7 +484,8 @@ async function main() {
   }
   const all = [];
   const broken = [];
-  const base = Math.floor(Date.now() / 60000) * 60000;
+  // Un instant fixe rend les documents, donc les résultats, identiques d’un passage à l’autre ; « maintenant » en explore d’autres
+  const base = opt('instant') === 'maintenant' ? Math.floor(Date.now() / 60000) * 60000 : Date.parse(opt('instant') || INSTANT);
   for (const pkg of list) {
     let now = base;
     let kept = null;

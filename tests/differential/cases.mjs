@@ -2859,6 +2859,55 @@ export const CASES = [
   },
 
   /*
+   * Cartes et termes significatifs, que les tableaux publics d’Elastic demandent : grille de tuiles et centre de chaque
+   * zone, tracé d’une entité, score JLH. L’ordre des zones à égalité ne porte pas de sens.
+   */
+  {
+    id: 'agg_geotile_centre',
+    dsl: {
+      size: 0,
+      aggs: {
+        z: {
+          geotile_grid: { field: 'location', precision: 12 },
+          aggs: { c: { geo_centroid: { field: 'location' } }, lat: LATENCE }
+        }
+      }
+    }
+  },
+  {
+    id: 'agg_geotile_large',
+    dsl: { size: 0, aggs: { z: { geotile_grid: { field: 'location', precision: 3, size: 100 } } } }
+  },
+  {
+    id: 'agg_geo_line',
+    dsl: {
+      size: 0,
+      query: { term: { level: 'ERROR' } },
+      aggs: {
+        h: {
+          terms: { field: 'host', size: 5 },
+          aggs: { l: { geo_line: { point: { field: 'location' }, sort: { field: '@timestamp' } } } }
+        }
+      }
+    }
+  },
+  {
+    id: 'agg_significant_terms',
+    dsl: {
+      size: 0,
+      query: { term: { level: 'ERROR' } },
+      aggs: { s: { significant_terms: { field: 'service', size: 10 } } }
+    }
+  },
+  {
+    id: 'agg_significant_terms_sous_groupe',
+    dsl: {
+      size: 0,
+      aggs: { e: { terms: { field: 'env' }, aggs: { s: { significant_terms: { field: 'service', size: 3 } } } } }
+    }
+  },
+
+  /*
    * Requêtes mal formées : Elasticsearch les refuse. La traduction les ignorait, et rendait un SQL sans filtre, annoncé
    * « prêt ». Trouvé par tests/fuzz.
    */

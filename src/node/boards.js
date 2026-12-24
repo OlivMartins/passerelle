@@ -8,6 +8,7 @@ import {
   boardCompareEsql,
   boardPeers,
   boardCompareRows,
+  boardLoose,
   boardEsRows,
   boardReportHTML,
   boardStatement,
@@ -218,6 +219,9 @@ export async function boardRun(board, cfg, win, io, onPanel) {
         let st = eqStateOf(c);
         if (st.state === 'different' && out.es && !out.es.length && out.ch && boardBlank(q, out.ch))
           st = { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` };
+        // Sans filtre de période, les tranches vides aux extrémités n’ont pas le même début ni la même fin
+        if (st.state === 'different' && out.es && out.ch && boardLoose(q) && !boardCompareRows(q, out.es, out.ch, approx ? APPROX : 1e-9).length)
+          st = { state: 'identical', reason: '' };
         if (st.state === 'different' && main && exactQuantiles(main.sql) !== main.sql) {
           const again = eqStateOf(await compare(s => sql(exactQuantiles(s))));
           if (again.state === 'identical') st = { state: 'inconclusive', reason: estimator() };

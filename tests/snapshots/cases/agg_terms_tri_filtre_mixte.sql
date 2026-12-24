@@ -4,10 +4,17 @@
 WITH
     top_svc AS (
         SELECT
-            service AS svc
-        FROM logs.events
-        GROUP BY svc
-        ORDER BY avgIfOrNull(latency_ms, level = 'ERROR') DESC NULLS FIRST, svc ASC
+            svc
+        FROM (
+            SELECT
+                service AS svc,
+                avgIfOrNull(latency_ms, level = 'ERROR') AS tri_svc
+            FROM logs.events
+            GROUP BY svc
+            ORDER BY tri_svc DESC, svc ASC
+            LIMIT 13
+        )
+        ORDER BY tri_svc DESC NULLS FIRST, svc ASC
         LIMIT 2
     ),
     (SELECT groupArray(svc) FROM top_svc) AS ordre_svc
@@ -25,10 +32,17 @@ ORDER BY indexOf(ordre_svc, svc), svc, doc_count DESC;
 WITH
     top_svc AS (
         SELECT
-            service AS svc
-        FROM logs.events
-        GROUP BY svc
-        ORDER BY avgIfOrNull(latency_ms, level = 'ERROR') DESC NULLS FIRST, svc ASC
+            svc
+        FROM (
+            SELECT
+                service AS svc,
+                avgIfOrNull(latency_ms, level = 'ERROR') AS tri_svc
+            FROM logs.events
+            GROUP BY svc
+            ORDER BY tri_svc DESC, svc ASC
+            LIMIT 13
+        )
+        ORDER BY tri_svc DESC NULLS FIRST, svc ASC
         LIMIT 2
     ),
     (SELECT groupArray(svc) FROM top_svc) AS ordre_svc

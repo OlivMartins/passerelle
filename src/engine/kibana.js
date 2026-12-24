@@ -470,6 +470,12 @@ function histogramDSL(field, iv, env, extra, name) {
       label: fr`fuseau des tranches de jours`,
       detail: fr`Kibana découpe les jours dans le fuseau de son paramètre dateFormat:tz, celui du navigateur par défaut ; la traduction les découpe en UTC. Indiquez le fuseau (option --timezone, ou le paramètre exporté avec les objets) pour des tranches identiques.`
     });
+  else if (d.auto && name && env.added)
+    env.issues.push({
+      kind: 'info',
+      label: fr`fuseau des tranches de jours`,
+      detail: fr`Au-delà de trois jours affichés, les tranches automatiques s’alignent sur le jour, découpé ici en UTC ; Kibana le découpe dans le fuseau de son paramètre dateFormat:tz, absent de l’export. Indiquez-le avec l’option --timezone.`
+    });
   // Dans un panneau, le pas se calcule dans la requête, sur la période affichée
   if (d.auto && name && env.added) env.added.auto[name] = true;
   else if (d.auto)

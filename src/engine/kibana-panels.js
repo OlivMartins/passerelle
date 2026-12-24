@@ -170,7 +170,7 @@ export function analyzeMap(o, ctx, opts, kit) {
       if (!s.splitField) {
         e.issues.push({
           kind: 'todo',
-          label: fr`couche « ${title} »`,
+          label: fr`carte, couche « ${title} »`,
           detail: fr`Les tracés par série temporelle (time_series) ne sont pas traduits : choisissez le champ qui identifie chaque entité.`
         });
         return;
@@ -234,7 +234,7 @@ export function analyzeMap(o, ctx, opts, kit) {
     } else if (s.type !== 'EMS_FILE' && s.type !== 'GEOJSON_FILE')
       e.issues.push({
         kind: 'todo',
-        label: fr`couche « ${title} »`,
+        label: fr`carte, couche « ${title} »`,
         detail: fr`Source de carte ${s.type} sans traduction automatique : à recréer.`
       });
     // Jointures : les zones d’un fond de carte, coloriées par une mesure d’Elasticsearch
@@ -243,7 +243,7 @@ export function analyzeMap(o, ctx, opts, kit) {
       if (r.type !== 'ES_TERM_SOURCE') {
         e.issues.push({
           kind: 'todo',
-          label: fr`couche « ${title} »`,
+          label: fr`carte, couche « ${title} »`,
           detail: fr`Jointure ${r.type || ''} sans traduction automatique : à recréer.`
         });
         continue;
