@@ -2913,17 +2913,17 @@ function analyzeVisualization(o, ctx, opts) {
   const params = vs.params || {};
   const extra = { queries: opts.queries || [], filters: opts.filters || [] };
   if (type === 'markdown') return [e];
-  if (type === 'vega') {
-    // La visualisation peut porter sa requête et ses filtres : Kibana les joint à ceux du tableau de bord
+  // Vega et TSVB : la visualisation peut porter sa requête et ses filtres, que Kibana joint à ceux du tableau de bord
+  if (type === 'vega' || type === 'metrics') {
     const own = searchSourceOf(o, a, opts.prefix, ctx.views, []);
+    extra.queries = extra.queries.concat(queryDSL(own.query, base, e.issues) || []);
+    extra.filters = extra.filters.concat(own.filters.map(f => filterDSL(f, e.issues)).filter(Boolean));
+  }
+  if (type === 'vega') {
     return analyzeVega(
       o,
       ctx,
-      Object.assign({}, opts, {
-        title: e.title,
-        queries: extra.queries.concat(queryDSL(own.query, base, e.issues) || []),
-        filters: extra.filters.concat(own.filters.map(f => filterDSL(f, e.issues)).filter(Boolean))
-      }),
+      Object.assign({}, opts, extra, { title: e.title }),
       kit,
       params.spec !== undefined ? params.spec : a.spec
     );

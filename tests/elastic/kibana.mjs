@@ -295,7 +295,7 @@ for (const [pkg, ids] of wanted) {
         const seen = await visit(page, b, p.win, shot ? `${file}.kibana.jpg` : null);
         const ours = b.groups
           .flatMap(g => g.panels)
-          .flatMap(x => x.queries.map(q => ({ title: x.title, q, map: x.chart === 'map' })));
+          .flatMap(x => x.queries.map(q => ({ title: x.title, q, map: x.chart === 'map' || /^TSVB/.test(x.kind) })));
         const dsls = new Map();
         const owns = new Set();
         // Curseur de temps : Kibana n’interroge que la partie enregistrée de la période, Passerelle toute la période
@@ -321,7 +321,7 @@ for (const [pkg, ids] of wanted) {
           }
         }
         const same = [...dsls].filter(([c]) => theirs.has(c));
-        // Une carte passe le plus souvent par des tuiles vectorielles, dont la requête n’est pas dans le navigateur
+        // Tuiles vectorielles d’une carte, TSVB : le serveur de Kibana écrit la requête, le navigateur ne la voit pas
         total.tiles += [...dsls].filter(([c]) => !theirs.has(c) && maps.has(c)).length;
         const missing = [...dsls].filter(([c]) => !theirs.has(c) && !maps.has(c));
         const extra = [...theirs].filter(c => !dsls.has(c));
@@ -359,5 +359,5 @@ for (const [pkg, ids] of wanted) {
 await browser.close();
 writeFileSync(join(OUT, 'requetes.json'), JSON.stringify(total));
 console.log(
-  `Bilan : ${total.boards} tableaux ouverts, ${total.same} requêtes identiques à celles de Kibana, ${total.missing} non retrouvées, ${total.tiles} de cartes en tuiles ; ES|QL ${total.esqlSame}/${total.esql}`
+  `Bilan : ${total.boards} tableaux ouverts, ${total.same} requêtes identiques à celles de Kibana, ${total.missing} non retrouvées, ${total.tiles} écrites par le serveur (tuiles de carte, TSVB) ; ES|QL ${total.esqlSame}/${total.esql}`
 );

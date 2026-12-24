@@ -2102,7 +2102,30 @@ const kbRun = (...list) => E.kibanaInventory(kbObjs(...list), kibanaCfg, {});
                 }
               }
             },
-            { type: 'lens', panelIndex: 's', gridData: { i: 's' }, embeddableConfig: { attributes: sampled } }
+            { type: 'lens', panelIndex: 's', gridData: { i: 's' }, embeddableConfig: { attributes: sampled } },
+            {
+              type: 'visualization',
+              panelIndex: 't',
+              gridData: { i: 't' },
+              embeddableConfig: {
+                savedVis: {
+                  title: 'Série',
+                  type: 'metrics',
+                  params: {
+                    type: 'timeseries',
+                    index_pattern: 'logs-t',
+                    time_field: 'ts',
+                    series: [{ id: 's1', metrics: [{ id: 'm1', type: 'count' }], split_mode: 'everything' }]
+                  },
+                  data: {
+                    aggs: [],
+                    searchSource: {
+                      filter: [{ meta: { disabled: false }, query: { match_phrase: { jeu: 'ventes' } } }]
+                    }
+                  }
+                }
+              }
+            }
           ])
         },
         references: []
@@ -2194,10 +2217,14 @@ const kbRun = (...list) => E.kibanaInventory(kbObjs(...list), kibanaCfg, {});
     'Rejeu, groupes repliés : moyenne des valeurs connues, dans l’ordre de Kibana',
     JSON.stringify(replay.rows)
   );
-  const [g1, g2] = b4.groups[0].panels;
+  const [g1, g2, g3] = b4.groups[0].panels;
   check(
     /"jeu":"ventes"/.test(JSON.stringify(g1.queries[0].dsl)) && /"zone"/.test(JSON.stringify(g1.queries[0].dsl)),
     'Kibana, Vega : la requête et les filtres de la visualisation rejoignent ceux du tableau'
+  );
+  check(
+    /"jeu":"ventes"/.test(JSON.stringify(g3.queries[0].dsl)),
+    'Kibana, TSVB : les filtres de la visualisation aussi'
   );
   check(
     g2.issues.some(x => /échantillonnage/.test(x.label)),

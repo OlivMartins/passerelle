@@ -18,6 +18,7 @@ Si vous avez traduit un export Kibana avec une version précédente, refaites-le
 - **Couche qui ignore les filtres globaux** : elle ne reçoit plus ceux du tableau.
 - **Panneau qui a sa propre période** (« les deux derniers jours ») : il suivait celle du tableau. Son SQL porte maintenant la sienne, et le rendu l’affiche à côté du titre.
 - **Groupes repliés** (« Collapse by » de Lens) : le panneau montrait une valeur par groupe au lieu de leur somme ou de leur moyenne. Le SQL réunit maintenant les groupes, comme Kibana.
+- **Vega et TSVB** : la requête et les filtres propres à la visualisation étaient ignorés.
 - **Formules Lens** : elles sont relues d’après leur texte, comme Kibana le fait à l’ouverture. `last_value` y prend le dernier document qui a une valeur.
 - **Top N trié par une mesure**, sous un autre regroupement ou sur plusieurs champs : au-delà de `shard_size` groupes, ceux qui n’ont pas de valeur ne prennent plus la place des autres.
 - **`top_hits` sans tri** : la requête échouait dans ClickHouse.
@@ -27,7 +28,7 @@ Si vous avez traduit un export Kibana avec une version précédente, refaites-le
 
 - **ES|QL** : les panneaux, les recherches et les contrôles ES|QL deviennent du SQL ClickHouse, séries temporelles (`TS`) comprises. `ENRICH`, `CHANGE_POINT`, `SAMPLE` et `COMPLETION` restent à reprendre.
 - **Cartes** : une requête par couche, et le rendu les dessine sur les contours des pays.
-- **Vega** : une requête par source de données. La requête et les filtres de la visualisation rejoignent ceux du tableau. Le dessin se garde tel quel dans un outil qui lit Vega.
+- **Vega** : une requête par source de données. Le dessin se garde tel quel dans un outil qui lit Vega.
 - **Groupe « Autre »**, formules, décalages dans le temps, valeurs cumulées, courbe de tendance d’un chiffre, contrôles, liens, images : traduits et dessinés.
 - **Champs runtime que rien ne lit** : Kibana les joint à toutes ses requêtes ; ils ne bloquent plus un panneau.
 
