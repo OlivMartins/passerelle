@@ -4045,7 +4045,8 @@ function parentOrdering(ctx, env, path, scope) {
       // La clé s’ajoute si l’ordre ne la désigne pas déjà,
       // ou qu’une date suit : WITH FILL ne comble les tranches d’un groupe que si l’ordre nomme ce groupe
       const filled = path[path.length - 1].fill;
-      const said = x => pl.order.some(o => o.by === x || o.by.startsWith(`${x} `) || (!filled && o.by.startsWith('indexOf([')));
+      const said = x =>
+        pl.order.some(o => o.by === x || o.by.startsWith(`${x} `) || (!filled && o.by.startsWith('indexOf([')));
       order.push(...pl.order.map(o => o.by), ...own.filter(x => !said(x)));
     } else order.push(...own.map(x => `${x} ${pl.order[0] ? pl.order[0].dir.toUpperCase() : 'ASC'}`));
   });

@@ -41,7 +41,6 @@ const V = (sql, t, o) => Object.assign({ sql, t, nul: false, arr: false, p: P.at
 const label = n => (/\./.test(n) ? `\`${String(n).replace(/\\/g, '\\\\').replace(/`/g, '\\`')}\`` : chIdent(n));
 const bareName = r => String(r).replace(/^`|`$/g, '');
 const wrap = (v, p) => (v.p < p ? `(${v.sql})` : v.sql);
-const NUMERIC = new Set(['int', 'float', 'any', 'null']);
 const NULL = () => V('NULL', 'null', { nul: true });
 const UNIT = {
   ms: 'Millisecond',
@@ -726,7 +725,10 @@ class Query {
         if (typeof c.n !== 'number') unsupported(fr`une limite lue dans une variable`);
         if (c.by && c.by.length) {
           if (l.limit !== null || l.limitBy) l = this.flush(l);
-          l.limitBy = { n: c.n, by: c.by.map(it => this.ex(it.e, l).sql) };
+          // Une constante ne distingue aucun groupe, et ClickHouse la lirait comme un rang de colonne
+          const by = c.by.map(it => this.ex(it.e, l)).filter(v => !v.konst && !/^-?\d+$/.test(v.sql));
+          l.limitBy = by.length ? { n: c.n, by: by.map(v => v.sql) } : null;
+          if (!by.length) l.limit = c.n;
           return l;
         }
         l.limit = l.limit === null ? c.n : Math.min(l.limit, c.n);
@@ -882,6 +884,8 @@ class Query {
     const keys = this.keys(l, c.by);
     const cols = new Map();
     const grouped = c.by.length > 0;
+    // Une mesure peut citer une clé par son nom : la clé l’emporte sur un champ du même nom
+    for (const [n, k] of keys) l.cols.set(n, k);
     for (const it of c.items) {
       const name = it.as || it.text;
       const v = this.ex(it.e, l, { cond: it.where ? this.scalar(this.ex(it.where, l)) : null, grouped });

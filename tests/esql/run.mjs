@@ -7,10 +7,10 @@
  *
  * Une requête que la traduction refuse (fonction hors de portée) est comptée, jamais acceptée comme juste. Les fichiers et
  * leurs données restent dans le dépôt d’Elastic : le banc les lit, il n’en copie rien ici.
- * admis.txt liste les écarts connus, un par ligne : fichier/test  raison.
+ * admis.txt liste les écarts connus ; --admettre le réécrit.
  */
 import '../francais.mjs';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as E from '../../src/engine/index.js';
@@ -250,8 +250,24 @@ const admis = new Map(
   (existsSync(join(HERE, 'admis.txt')) ? readFileSync(join(HERE, 'admis.txt'), 'utf8') : '')
     .split('\n')
     .filter(l => l.trim() && !l.startsWith('#'))
-    .map(l => [l.split(/\s+/)[0], l.replace(/^\S+\s+/, '')])
+    .map(l => l.split('\t'))
 );
+const seen = new Map();
+const nature = bad =>
+  /^ClickHouse/.test(bad)
+    ? `refusé par ClickHouse${(/Code: (\d+)/.exec(bad) || ['', ''])[1] ? ` (code ${/Code: (\d+)/.exec(bad)[1]})` : ''}`
+    : /lignes au lieu/.test(bad)
+      ? 'nombre de lignes'
+      : /^colonnes/.test(bad)
+        ? 'noms de colonnes'
+        : 'valeurs';
+const HEAD = `# Écarts connus entre la traduction ES|QL et les résultats que les tests d’Elasticsearch attendent, un par ligne :
+# fichier/test, tabulation, nature de l’écart. Écrit par « node tests/esql/run.mjs --admettre ».
+#
+# Ils ne sont pas triés un à un. Les familles principales : champs à plusieurs valeurs (moyenne pondérée, recherche plein
+# texte, IN), débordement d’un entier de 64 bits (Elasticsearch rend null), entiers non signés et demi-flottants, objets
+# JSON et champs flattened, CATEGORIZE et USER_AGENT (approchés), LOOKUP JOIN dont les deux tables partagent des colonnes.
+# Le banc échoue sur tout écart qui n’est pas ici, et sur tout écart d’ici qui a disparu.`;
 const sum = { ok: 0, ecart: 0, refus: 0, hors: 0, admis: 0 };
 const why = new Map();
 for (const f of readdirSync(RES).filter(f => f.endsWith('.csv-spec'))) {
@@ -328,6 +344,7 @@ for (const f of readdirSync(RES).filter(f => f.endsWith('.csv-spec'))) {
     } catch (e) {
       bad = `ClickHouse : ${e.message}`;
     }
+    if (bad) seen.set(id, nature(bad));
     if (!bad) sum.ok++;
     else if (admis.has(id)) sum.admis++;
     else {
@@ -345,4 +362,13 @@ if (process.argv.includes('--refus'))
 console.log(
   `Bilan ES|QL : ${sum.ok} identiques, ${sum.ecart} écarts, ${sum.admis} écarts connus, ${sum.refus} hors de portée de la traduction, ${sum.hors} sans jeu ou sans attendu.`
 );
-process.exit(sum.ecart ? 1 : 0);
+// Un écart admis qui a disparu se retire de la liste : elle dit ce qui reste, pas ce qui fut
+const gone = only ? [] : [...admis.keys()].filter(id => !seen.has(id));
+if (process.argv.includes('--admettre')) {
+  const lines = [...seen].sort(([a], [b]) => (a < b ? -1 : 1)).map(([id, why]) => `${id}\t${why}`);
+  writeFileSync(join(HERE, 'admis.txt'), `${HEAD}\n${lines.join('\n')}\n`);
+  console.log(`admis.txt : ${lines.length} écarts`);
+  process.exit(0);
+}
+if (gone.length) console.log(`À retirer de admis.txt (plus d’écart) : ${gone.slice(0, 20).join(', ')}${gone.length > 20 ? ` et ${gone.length - 20} autres` : ''}`);
+process.exit(sum.ecart || gone.length ? 1 : 0);
