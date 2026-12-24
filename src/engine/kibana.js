@@ -1417,7 +1417,11 @@ function lensLooks(attrs) {
   const viz = (attrs.state || {}).visualization || {};
   const layers = Array.isArray(viz.layers) ? viz.layers.filter(isObj) : [];
   return (layerId, cols, bucketIds) => {
-    const l = layers.find(x => x.layerId === layerId) || (layers.length ? {} : viz);
+    // Chiffre avec sa tendance : une couche de plus, dont Lens tire la courbe posée derrière le chiffre
+    const trend = !!viz.trendlineLayerId && viz.trendlineLayerId === layerId;
+    const l =
+      layers.find(x => x.layerId === layerId) ||
+      (layers.length ? {} : trend ? { metricAccessor: viz.trendlineMetricAccessor } : viz);
     const series = String(l.seriesType || viz.preferredSeriesType || 'bar_stacked');
     const split = [].concat(l.splitAccessors || l.splitAccessor || []);
     const named = [].concat(
@@ -1431,7 +1435,16 @@ function lensLooks(attrs) {
     // Une colonne citée par une autre (formule, cumul) est un calcul intermédiaire : Lens ne l’affiche pas
     const inner = new Set(Object.values(cols).flatMap(c => c.references || []));
     return {
-      mark: /^line/.test(series) ? 'line' : /^area/.test(series) ? 'area' : /horizontal/.test(series) ? 'hbar' : 'bar',
+      trend,
+      mark: trend
+        ? 'area'
+        : /^line/.test(series)
+          ? 'line'
+          : /^area/.test(series)
+            ? 'area'
+            : /horizontal/.test(series)
+              ? 'hbar'
+              : 'bar',
       stacked: /stacked/.test(series),
       role: id =>
         id === l.xAccessor
@@ -1544,7 +1557,10 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     if (dated.length) env.timeFields = [...new Set(dated)];
     const bucketIds = order.filter(id => cols[id].isBucketed);
     const look = looks(layerId, cols, bucketIds);
-    const shape = { dims: [], values: [], mark: look.mark, stacked: look.stacked };
+    const shape = Object.assign(
+      { dims: [], values: [], mark: look.mark, stacked: look.stacked },
+      look.trend ? { trend: true } : {}
+    );
     const hasHistogram = bucketIds.some(id => cols[id].operationType === 'date_histogram');
     inheritFilters(cols);
     // Colonnes du tableau que Kibana calcule, dans l’ordre où il les calcule : voir kibana-table.js
@@ -1821,8 +1837,11 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     if (table)
       env.added.table = { path, date: dateDim, by: path.filter(n => n !== dateDim), partial, cols: steps, show };
     const body = searchBody(env, {
-      queries: [queryDSL(st.query, env, env.issues)].concat(extra.queries || []),
-      filters: (st.filters || []).map(f => filterDSL(f, env.issues)).concat(extra.filters || []),
+      // Une couche qui ignore les filtres globaux ne reçoit ni ceux du tableau de bord ni ceux du panneau
+      queries: layer.ignoreGlobalFilters ? [] : [queryDSL(st.query, env, env.issues)].concat(extra.queries || []),
+      filters: layer.ignoreGlobalFilters
+        ? []
+        : (st.filters || []).map(f => filterDSL(f, env.issues)).concat(extra.filters || []),
       extra: Object.assign({ size: 0 }, Object.keys(aggs).length ? { aggs } : {})
     });
     const moved = shift ? shiftQuery(body, shift, base.defaultRange) : null;
@@ -3124,7 +3143,7 @@ function controlViewRef(o, id, x) {
 // Contrôles épinglés, et ceux posés parmi les panneaux (Kibana 9.4)
 function allControls(o) {
   const inside = flattenPanels(jsonAttr((o.attributes || {}).panelsJSON) || (o.attributes || {}).panels)
-    .filter(p => ['esqlControl', 'optionsListControl'].includes(kbPanelType(p.type)))
+    .filter(p => ['esqlControl', 'optionsListControl', 'rangeSliderControl'].includes(kbPanelType(p.type)))
     .map(p =>
       Object.assign({ type: p.type, id: p.panelIndex || p.id }, { config: p.embeddableConfig || p.config || {} })
     );
@@ -3161,6 +3180,8 @@ function readControl(o, id, c) {
     title: x.title,
     selectedOptions: pickKey(x, 'selectedOptions'),
     value: x.value,
+    exists: !!pickKey(x, 'existsSelected'),
+    exclude: x.exclude === true,
     dataViewId: pickKey(x, 'dataViewId'),
     ref: esql ? null : controlViewRef(o, id, x),
     esqlQuery: typeof esqlQuery === 'string' ? esqlQuery : null,
@@ -3168,6 +3189,28 @@ function readControl(o, id, c) {
     single: pickKey(x, 'singleSelect'),
     options: pickKey(x, 'availableOptions') || []
   };
+}
+// Choix enregistrés dans les contrôles d’un tableau de bord : Kibana les ajoute aux filtres de chaque panneau
+function controlFilters(controls) {
+  return controls
+    .map(c => {
+      const field = c.fieldName;
+      if (!field) return null;
+      if (c.type === 'rangeSliderControl') {
+        const [gte, lte] = [].concat(c.value || []).map(x => (x === '' || x === null ? undefined : Number(x)));
+        const r = Object.assign({}, Number.isFinite(gte) ? { gte } : {}, Number.isFinite(lte) ? { lte } : {});
+        return Object.keys(r).length ? { range: { [field]: r } } : null;
+      }
+      if (c.type !== 'optionsListControl') return null;
+      const picked = [].concat(c.selectedOptions || []);
+      if (!picked.length && !c.exists) return null;
+      const any = c.exists
+        ? [{ exists: { field } }]
+        : picked.map(v => ({ match_phrase: { [field]: isObj(v) ? v.value : v } }));
+      const f = any.length > 1 ? { bool: { should: any, minimum_should_match: 1 } } : any[0];
+      return c.exclude ? { bool: { must_not: [f] } } : f;
+    })
+    .filter(Boolean);
 }
 function analyzeDashboard(o, ctx) {
   const a = o.attributes;
@@ -3183,7 +3226,17 @@ function analyzeDashboard(o, ctx) {
   const base = kbEnv(ctx, null, range);
   base.issues = e.issues;
   const dq = queryDSL(src.query, base, e.issues);
-  const df = src.filters.map(f => filterDSL(f, e.issues)).filter(Boolean);
+  const chosen = controlFilters(allControls(o));
+  const df = src.filters
+    .map(f => filterDSL(f, e.issues))
+    .filter(Boolean)
+    .concat(chosen);
+  if (chosen.length)
+    e.issues.push({
+      kind: 'info',
+      label: fr`choix enregistrés dans les contrôles`,
+      detail: fr`Le tableau de bord s’ouvre avec un choix déjà fait dans ses contrôles : ce filtre est dans le SQL de chaque panneau.`
+    });
   const out = [e];
   const vars = esqlVars(allControls(o));
   let byRef = 0;
@@ -3666,15 +3719,12 @@ export function kibanaBoard(text, cfg, opts) {
   base.issues = [];
   const src = searchSourceOf(o, a, null, ctx.views, base.issues);
   const dq = queryDSL(src.query, base, base.issues);
-  const df = src.filters.map(f => filterDSL(f, base.issues)).filter(Boolean);
+  const df = src.filters
+    .map(f => filterDSL(f, base.issues))
+    .filter(Boolean)
+    .concat(controlFilters(allControls(o)));
   const vars = esqlVars(allControls(o));
   board.notes.push(...base.issues);
-  if (readControls(o).some(c => (c.selectedOptions || []).length || (Array.isArray(c.value) && c.value.some(Boolean))))
-    board.notes.push({
-      kind: 'review',
-      label: fr`sélection des contrôles`,
-      detail: fr`La valeur enregistrée dans les contrôles du tableau de bord n’est pas appliquée aux panneaux.`
-    });
   // Sections : écrites à part (sections, gridData.sectionId) ou portant leurs panneaux (forme de l’API)
   const raw = [].concat(jsonAttr(a.panelsJSON) || a.panels || []).filter(isObj);
   const sections = new Map([['', { title: '', panels: [] }]]);

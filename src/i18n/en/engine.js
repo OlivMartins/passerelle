@@ -1623,9 +1623,6 @@ export default catalogue({
   'objet illisible': 'unreadable object',
   'L’objet n’a pas pu être analysé : {0}': 'The object could not be parsed: {0}',
   'Type à recréer.': 'Type to recreate.',
-  'sélection des contrôles': 'selection of the controls',
-  'La valeur enregistrée dans les contrôles du tableau de bord n’est pas appliquée aux panneaux.':
-    'The value saved in the controls of the dashboard is not applied to the panels.',
   'Exportez les objets liés.': 'Export the related objects.',
   '(table par défaut)': '(default table)',
   'Tables à déclarer': 'Tables to declare',
@@ -3186,5 +3183,9 @@ export default catalogue({
   'Champs runtime inutilisés': 'Unused runtime fields',
   'Champ runtime inutilisé': 'Unused runtime field',
   '{0} : aucune partie de la requête ne lit ce champ calculé, il n’est donc pas traduit.':
-    '{0}: no part of the query reads this computed field, so it is not translated.'
+    '{0}: no part of the query reads this computed field, so it is not translated.',
+  // src/engine/kibana.js
+  'choix enregistrés dans les contrôles': 'choices saved in the controls',
+  'Le tableau de bord s’ouvre avec un choix déjà fait dans ses contrôles : ce filtre est dans le SQL de chaque panneau.':
+    'The dashboard opens with a choice already made in its controls: that filter is in the SQL of each panel.'
 });

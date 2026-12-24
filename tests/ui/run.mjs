@@ -672,12 +672,12 @@ await p.waitForTimeout(600);
   });
   check(gaps.length === 5 && Math.min(...gaps) >= 8, 'téléphone : les mots du menu ne se touchent pas', gaps.join(' '));
   await pt.click('.nav-item[data-view="kibana"]');
-  // L’exemple se traduit en entier : un panneau Timelion y prend la place du panneau Vega
+  // L’exemple se traduit en entier : un panneau Timelion y prend la place du panneau TSVB
   const old = readFileSync(join(ROOT, 'examples', 'kibana', 'supervision_web.ndjson'), 'utf8')
     .split('\n')
     .map(l => {
       const o = l && JSON.parse(l);
-      if (!o || o.type !== 'visualization' || !/"type":"vega"/.test(o.attributes.visState)) return l;
+      if (!o || o.type !== 'visualization' || !/"type":"metrics"/.test(o.attributes.visState)) return l;
       o.attributes.visState = JSON.stringify({ title: 'Timelion', type: 'timelion', params: { expression: '.es(*)' } });
       return JSON.stringify(o);
     })

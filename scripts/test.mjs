@@ -1945,6 +1945,67 @@ const kbRun = (...list) => E.kibanaInventory(kbObjs(...list), kibanaCfg, {});
   };
   const b = E.kibanaBoard([kbObjs(view, board)], kibanaCfg, { key: 'dashboard:tdb-interne', seconds: 3600 });
   const [a1, c1, b1] = b.groups[0].panels;
+  // Période d’un histogramme sur une autre date, couche qui ignore les filtres, choix enregistrés dans les contrôles
+  const dated = JSON.parse(JSON.stringify(inner));
+  dated.state.datasourceStates.formBased.layers.l1.columns.h = {
+    label: 'h',
+    operationType: 'date_histogram',
+    dataType: 'date',
+    isBucketed: true,
+    sourceField: 'cree_le',
+    params: { interval: '1h' }
+  };
+  dated.state.datasourceStates.formBased.layers.l1.columnOrder = ['h', 'n'];
+  const free = JSON.parse(JSON.stringify(inner));
+  free.state.datasourceStates.formBased.layers.l1.ignoreGlobalFilters = true;
+  const b2 = E.kibanaBoard(
+    [
+      kbObjs({
+        type: 'dashboard',
+        id: 'tdb-choix',
+        attributes: {
+          title: 'Choix',
+          controlGroupInput: {
+            panelsJSON: JSON.stringify({
+              s: { type: 'rangeSliderControl', order: 0, explicitInput: { fieldName: 'gravite', value: ['21', ''] } },
+              o: {
+                type: 'optionsListControl',
+                order: 1,
+                explicitInput: { fieldName: 'env', selectedOptions: ['a', 'b'] }
+              },
+              x: {
+                type: 'optionsListControl',
+                order: 2,
+                explicitInput: { fieldName: 'os', selectedOptions: ['win'], exclude: true }
+              }
+            })
+          },
+          panelsJSON: JSON.stringify([
+            { type: 'lens', panelIndex: 'a', gridData: { i: 'a' }, embeddableConfig: { attributes: dated } },
+            { type: 'lens', panelIndex: 'b', gridData: { i: 'b' }, embeddableConfig: { attributes: free } }
+          ])
+        },
+        references: []
+      })
+    ],
+    kibanaCfg,
+    { key: 'dashboard:tdb-choix', seconds: 3600 }
+  );
+  const [q1, q2] = b2.groups[0].panels.map(p => JSON.stringify(p.queries[0].dsl.query));
+  check(
+    /"cree_le":\{"gte":"\{\{time_from/.test(q1) && !/horodatage/.test(q1),
+    'Kibana, histogramme sur une autre date : la période porte sur elle, comme dans Lens'
+  );
+  check(
+    q1.includes('{"range":{"gravite":{"gte":21}}}') &&
+      /"should":\[\{"match_phrase":\{"env":"a"\}\},\{"match_phrase":\{"env":"b"\}\}\]/.test(q1) &&
+      /"must_not":\[\{"match_phrase":\{"os":"win"\}\}\]/.test(q1),
+    'Kibana, choix enregistrés dans les contrôles : filtres de chaque panneau'
+  );
+  check(
+    !/gravite|env/.test(q2) && /horodatage/.test(q2),
+    'Kibana, couche qui ignore les filtres globaux : la période seule'
+  );
   check(
     a1.queries[0].pattern === 'logs-interne-*' && /"horodatage":\{"gte"/.test(JSON.stringify(a1.queries[0].dsl)),
     'Kibana, vue propre au panneau Lens : son index et son champ de temps sont lus'

@@ -40,7 +40,7 @@ function clause(q) {
   const [k] = Object.keys(q);
   const b = q[k];
   // Kibana ne demande que ce que montre la fenêtre de la carte ; la traduction porte sur le monde entier
-  if (k === 'match_all' || k === 'geo_bounding_box') return [];
+  if (k === undefined || k === 'match_all' || k === 'geo_bounding_box') return [];
   if (k === 'bool') {
     const list = x => [].concat(b[x] || []);
     const all = [...list('must'), ...list('filter')].flatMap(clause);
@@ -52,7 +52,7 @@ function clause(q) {
   }
   if (k === 'range') {
     const [f] = Object.keys(b);
-    const { format, boost, ...r } = b[f];
+    const { format, boost, time_zone, ...r } = b[f];
     const at = v =>
       typeof v !== 'string'
         ? v
@@ -69,6 +69,12 @@ function clause(q) {
     return [text({ egal: { [f]: String(v) } })];
   }
   if (k === 'exists') return [text({ exists: { field: b.field } })];
+  // Kibana protège le tiret d’un motif, qui n’a pas besoin de l’être
+  if (k === 'wildcard') {
+    const [f] = Object.keys(b);
+    return [text({ wildcard: { [f]: String(isObj(b[f]) ? b[f].value : b[f]).replace(/\\([^*?\\])/g, '$1') } })];
+  }
+  if (k === 'query_string') return [text({ query_string: b.query })];
   return [text(q)];
 }
 // Agrégations : les noms disparaissent, une référence à une mesure devient la mesure elle-même
@@ -77,7 +83,14 @@ function aggs(a) {
   for (const [name, d] of Object.entries(a || {})) own[name] = agg(d);
   return own;
 }
-function agg(d) {
+function agg(raw) {
+  let d = raw;
+  // Dernière valeur : top_hits d’un document quand Kibana veut toutes les valeurs du champ, top_metrics sinon
+  const h = d.top_hits;
+  if (h && h.size === 1 && h.fields && h.fields.length === 1 && h._source === false) {
+    const [[by, o]] = Object.entries([].concat(h.sort)[0]);
+    d = { top_metrics: { metrics: { field: h.fields[0].field || h.fields[0] }, sort: { [by]: o.order || o } } };
+  }
   const kids = aggs(d.aggs || d.aggregations);
   const t = Object.keys(d).find(k => !/^(aggs|aggregations|meta)$/.test(k));
   const ref = path => {
@@ -121,7 +134,7 @@ export function canonical(dsl) {
           sort: []
             .concat(dsl.sort || [])
             .map(s => Object.keys(s)[0])
-            .filter(f => f !== '_doc')
+            .filter(f => f !== '_doc' && f !== '@timestamp')
         })
   });
 }

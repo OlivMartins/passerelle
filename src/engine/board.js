@@ -425,7 +425,7 @@ function pictureOf(panel, q, rows, asTable) {
   );
   const xd = dims[xi];
   const by = dims.filter(d => d !== xd);
-  if (panel.chart === 'xy' && xd) {
+  if ((panel.chart === 'xy' || sh.trend) && xd) {
     const keys = [...new Set(list.map(r => keyOf(r, xd)))];
     if (xd.kind !== 'category') keys.sort((a, b) => a - b);
     const at = new Map(keys.map((k, i) => [k, i]));
@@ -575,8 +575,11 @@ const keyText = (k, kind, tz, span) =>
         : dateText(k, { day: 'numeric', month: 'short' }, tz);
 const clip = (s, n) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1))}…` : s);
 // Graduations rondes : au plus n intervalles, zéro compris
-function ticksOf(max, n) {
+function ticksOf(max, n, bytes) {
   if (!(max > 0)) return [0, 1];
+  // Octets : des graduations rondes dans l’unité affichée (Kio, Mio…)
+  const unit = bytes ? 1024 ** Math.max(0, Math.floor(Math.log2(max) / 10)) : 1;
+  if (unit > 1) return ticksOf(max / unit, n).map(t => t * unit);
   const raw = max / n;
   const mag = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw * 0.999);
@@ -603,7 +606,11 @@ function drawXY(pic, colors, o) {
   const sums = keys.map((_, i) => shown.reduce((t, s) => t + Math.max(0, s.values[i] || 0), 0));
   const top = stack ? Math.max(...sums) : Math.max(...shown.flatMap(s => s.values.map(v => v || 0)));
   const max = Math.max(top, o.max || 0);
-  const ticks = ticksOf(max, h < 130 ? 2 : 4);
+  const ticks = ticksOf(
+    max,
+    h < 130 ? 2 : 4,
+    pic.series.every(s => s.format === 'bytes')
+  );
   const yMax = ticks[ticks.length - 1];
   const fmt = shown[0].format;
   const labels = ticks.map(t => boardNumber(t, fmt));
@@ -732,9 +739,15 @@ function drawPie(items, colors, o) {
     .map(i => [i, colors(i.name)])
     .concat(rest > all * 1e-9 ? [[{ name: fr`Autres`, value: rest }, 8]] : []);
   const out = parts.map(([it, c]) => {
-    const a1 = a0 + Math.min(it.value / all, 0.99999) * 2 * Math.PI;
+    const a1 = a0 + (it.value / all) * 2 * Math.PI;
     const big = a1 - a0 > Math.PI ? 1 : 0;
-    const d = `M${at(R, a0)}A${f1(R)} ${f1(R)} 0 ${big} 1 ${at(R, a1)}L${at(r, a1)}A${f1(r)} ${f1(r)} 0 ${big} 0 ${at(r, a0)}z`;
+    // Une part unique est un anneau : un arc qui revient à son départ ne se dessine pas
+    const ring = (rad, turn) =>
+      `M${f1(R - rad)} ${f1(R)}a${f1(rad)} ${f1(rad)} 0 1 ${turn} ${f1(2 * rad)} 0a${f1(rad)} ${f1(rad)} 0 1 ${turn} ${f1(-2 * rad)} 0z`;
+    const whole = it.value > all * 0.9999;
+    const d = whole
+      ? ring(R, 1) + ring(r, 0)
+      : `M${at(R, a0)}A${f1(R)} ${f1(R)} 0 ${big} 1 ${at(R, a1)}L${at(r, a1)}A${f1(r)} ${f1(r)} 0 ${big} 0 ${at(r, a0)}z`;
     a0 = a1;
     return `<path class="bd-arc bd-s${c}" ${tipAttr(it.name, [[NF.pct.format(it.value / all), boardNumber(it.value, it.format), c]])} d="${d}"/>`;
   });
@@ -887,9 +900,11 @@ function drawTable(pic, tz, limit) {
               { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' },
               tz
             )
-          : typeof v === 'object'
-            ? JSON.stringify(v)
-            : v;
+          : Array.isArray(v) && v.every(x => typeof x !== 'object')
+            ? v.join(', ') || '–'
+            : typeof v === 'object'
+              ? JSON.stringify(v)
+              : v;
   const td = (v, j) =>
     isNum[j] ? `<td class="n">${escHTML(boardNumber(v, pic.num[j]))}</td>` : `<td>${escHTML(text(v, j))}</td>`;
   const more = pic.rows.length - limit;
@@ -1056,13 +1071,23 @@ function boardText(md) {
       const t = escHTML(p.trim())
         .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
         .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
-      // Liste à puces : une ligne par lien ou par point
-      if (/^[-*] /.test(t) && t.split('\n').every(l => /^\s*[-*] /.test(l)))
-        return `<ul>${t
-          .split('\n')
-          .map(l => `<li>${l.replace(/^\s*[-*] /, '')}</li>`)
-          .join('')}</ul>`;
-      return /^#{1,6}\s/.test(t) ? `<h4>${t.replace(/^#+\s*/, '')}</h4>` : `<p>${t.replace(/\n/g, '<br>')}</p>`;
+      // Titre, puces ou texte : des lignes de même nature se suivent, même sans ligne vide entre elles
+      const kind = l => (/^\s*[-*] /.test(l) ? 'li' : /^#{1,6}\s/.test(l) ? 'h4' : 'p');
+      const runs = [];
+      for (const l of t.split('\n')) {
+        const last = runs[runs.length - 1];
+        if (last && last.k === kind(l) && last.k !== 'h4') last.l.push(l);
+        else runs.push({ k: kind(l), l: [l] });
+      }
+      return runs
+        .map(({ k, l }) =>
+          k === 'li'
+            ? `<ul>${l.map(x => `<li>${x.replace(/^\s*[-*] /, '')}</li>`).join('')}</ul>`
+            : k === 'h4'
+              ? `<h4>${l[0].replace(/^#+\s*/, '')}</h4>`
+              : `<p>${l.join('<br>')}</p>`
+        )
+        .join('');
     })
     .join('')}</div>`;
 }
@@ -1078,6 +1103,19 @@ export const BOARD_STATES = lazy(() => ({
  *   data  { queries: [{ ch: lignes, es: lignes }], state, reason, diffs }
  *   o     { w, h, tz, table: les valeurs plutôt que le graphique, side: 'ch' | 'es' | 'both' }
  */
+// Une date qu’Elasticsearch rend en millisecondes s’affiche comme celle que ClickHouse écrit en toutes lettres
+function alignDates(pics) {
+  const isDate = v => typeof v === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:/.test(v);
+  const late = v => (typeof v === 'number' && v > 1e11 ? new Date(v).toISOString() : v);
+  const all = Object.values(pics);
+  const tables = all.filter(p => p.type === 'table');
+  for (const j of tables.length > 1 ? tables[0].head.keys() : [])
+    if (tables.some(p => p.rows.some(r => isDate(r[j]))))
+      for (const p of tables) p.rows = p.rows.map(r => r.map((v, i) => (i === j ? late(v) : v)));
+  const items = all.filter(p => p.type === 'items');
+  if (items.length > 1 && items.some(p => p.items.some(i => isDate(i.value))))
+    for (const p of items) p.items = p.items.map(i => Object.assign({}, i, { value: late(i.value) }));
+}
 export function boardPanel(panel, data, o) {
   if (panel.chart === 'text' && panel.template) {
     const sides = o.side === 'both' ? ['es', 'ch'] : [o.side || 'ch'];
@@ -1097,12 +1135,16 @@ export function boardPanel(panel, data, o) {
   const sides = o.side === 'both' ? ['es', 'ch'] : [o.side || 'ch'];
   if (panel.chart === 'map' && !o.table) return mapPanel(panel, drawn, sides, o, none);
   // Plusieurs requêtes : un graphique chacune, à sa propre échelle, plutôt que deux échelles sur un même axe
+  // La tendance d’un chiffre passe après lui
+  drawn.sort((a, b) => !!a.q.shape.trend - !!b.q.shape.trend);
+  const heads = drawn.filter(x => !x.q.shape.trend).length > 1;
   const n = drawn.length;
   const w = Math.max(120, Math.floor((o.w - (sides.length - 1) * 16) / sides.length));
   const parts = drawn.map(({ q, d }) => {
     const pics = Object.fromEntries(
       sides.filter(s => Array.isArray(d[s])).map(s => [s, pictureOf(panel, q, d[s], !!o.table)])
     );
+    alignDates(pics);
     const list = Object.values(pics);
     const colors = colorsOf(list);
     const legend =
@@ -1112,11 +1154,12 @@ export function boardPanel(panel, data, o) {
     const max = Math.max(0, ...list.map(topOf));
     const h = Math.max(
       44,
-      Math.floor((o.h - 8 * (n - 1)) / n) - (legend ? 22 : 0) - (n > 1 ? 21 : 0) - (sides.length > 1 ? 21 : 0)
+      Math.floor((o.h - 8 * (n - 1)) / n) - (legend ? 22 : 0) - (heads ? 21 : 0) - (sides.length > 1 ? 21 : 0)
     );
     const col = s => {
       const pic = pics[s];
-      const head = sides.length > 1 ? `<p class="bd-h">${s === 'es' ? 'Elasticsearch' : 'ClickHouse'}</p>` : '';
+      const head =
+        sides.length > 1 && !q.shape.trend ? `<p class="bd-h">${s === 'es' ? 'Elasticsearch' : 'ClickHouse'}</p>` : '';
       const err = d[`${s}_error`];
       const body = pic
         ? (o.table ? drawTable(tableOf(pic), o.tz, 200) : drawPicture(panel, pic, colors, { w, h, tz: o.tz, max })) ||
@@ -1124,7 +1167,7 @@ export function boardPanel(panel, data, o) {
         : none(err || fr`Pas de résultat.`);
       return `<div class="bd-side" style="max-height:${h + (sides.length > 1 ? 21 : 0)}px">${head}${body}</div>`;
     };
-    return `<div class="bd-part">${n > 1 ? `<p class="bd-h">${escHTML(q.title)}</p>` : ''}${o.table ? '' : legend}<div class="bd-sides">${sides.map(col).join('')}</div></div>`;
+    return `<div class="bd-part">${heads && !q.shape.trend ? `<p class="bd-h">${escHTML(q.title)}</p>` : ''}${o.table ? '' : legend}<div class="bd-sides">${sides.map(col).join('')}</div></div>`;
   });
   return parts.join('');
 }
