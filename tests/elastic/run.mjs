@@ -148,9 +148,12 @@ export function prepare(pkg, now, naming) {
       if (!sources.has(q.pattern))
         sources.set(q.pattern, { pattern: q.pattern, u: new Usage(), queries: [], ts: false });
       const s = sources.get(q.pattern);
-      const dsl = E.eqBindTime(q.dsl, win.from, win.to);
+      const own = q.time ? E.eqPanelWindow(q, win) : null;
+      const at = own || win;
+      const ask = q.esql === undefined ? q.asked || q.dsl : q.filter ? { query: q.asked || q.filter } : {};
+      const dsl = E.eqBindTime(ask, at.from, at.to);
       const ast = q.esql !== undefined ? esqlOf(q.esql) : null;
-      s.queries.push({ dsl, ast, vars: q.vars || {} });
+      s.queries.push({ dsl, ast, vars: q.vars || {}, own });
       useDSL(s.u, dsl);
       if (/"_index"/.test(JSON.stringify(dsl)))
         ['data_stream.type', 'data_stream.dataset'].forEach(f => s.u.want(f, 'str'));
@@ -315,6 +318,7 @@ function documents(s, win, seed) {
   const span = win.now - win.from;
   if (!s.ts) {
     const shifts = new Map();
+    const owns = new Map();
     const per = Math.max(4, Math.min(14, Math.floor(2400 / Math.max(1, s.queries.length))));
     s.queries.forEach((q, i) => {
       // Période décalée (« la veille ») : ses documents tombent dans la fenêtre décalée
@@ -323,6 +327,8 @@ function documents(s, win, seed) {
       for (let k = 0; k < per; k++) {
         const d = scenario(q, usage[i]);
         shifts.set(d, by);
+        // Période propre au panneau : ses documents y tombent, sans remonter au-delà de trois ans
+        if (q.own) owns.set(d, [Math.max(q.own.from, win.now - 3 * 31536e6), q.own.to]);
         out.push(d);
       }
     });
@@ -333,6 +339,10 @@ function documents(s, win, seed) {
         ? win.from - 1 - Math.floor(m.r() * span)
         : win.now - 1 - Math.floor(m.r() ** 1.3 * (span - 2));
       d['@timestamp'] -= shifts.get(d);
+      if (owns.has(d) && !old) {
+        const [a, b] = owns.get(d);
+        d['@timestamp'] = b - 2 - Math.floor(((win.now - 1 - d['@timestamp'] - shifts.get(d)) / span) * (b - a - 3));
+      }
     });
     const used = new Set();
     for (const d of out) {
@@ -426,6 +436,7 @@ async function pool(list, n, fn) {
 function show(x, r, p) {
   console.log(`## ${x.title} — ${x.kind}, ${x.verdict} : ${r.state} ${r.reason || ''}\n${(r.diffs || []).join('\n')}`);
   x.queries.forEach((q, i) => {
+    const win = E.eqPanelWindow(q, p.win);
     console.log(
       q.esql !== undefined ? `${q.esql}\n${JSON.stringify(q.vars)}` : JSON.stringify(q.dsl),
       '\nvue',
@@ -433,17 +444,17 @@ function show(x, r, p) {
       '\nforme',
       JSON.stringify(q.shape)
     );
-    const time = { from: new Date(p.win.from).toISOString(), to: new Date(p.win.to - 1).toISOString() };
+    const time = { from: new Date(win.from).toISOString(), to: new Date(win.to - 1).toISOString() };
     const t =
       q.esql !== undefined
         ? E.translateESQL(q.esql, p.cfg, {
             index: q.pattern,
-            filter: q.filter ? E.eqBindTime(q.filter, p.win.from, p.win.to) : null,
+            filter: q.filter ? E.eqBindTime(q.asked || q.filter, win.from, win.to) : null,
             vars: q.vars,
             bindVars: true,
             time
           })
-        : E.translateDSL(JSON.stringify(E.eqBindTime(q.dsl, p.win.from, p.win.to)), p.cfg, {
+        : E.translateDSL(JSON.stringify(E.eqBindTime(q.asked || q.dsl, win.from, win.to)), p.cfg, {
             index: q.pattern,
             view: q.view ? { ...q.view, time } : undefined
           });

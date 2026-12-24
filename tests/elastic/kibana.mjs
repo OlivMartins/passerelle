@@ -113,6 +113,14 @@ function agg(raw) {
   // 600s et 10m sont le même pas
   const step = /^(\d+)([smhdw])$/.exec(b.fixed_interval || '');
   if (step) b.fixed_interval = step[1] * UNIT[step[2]];
+  // Une minute ou une heure de calendrier dure une minute ou une heure, en UTC
+  const one = /^1([mh])$/.exec(b.calendar_interval || '');
+  if (one) {
+    b.fixed_interval = UNIT[one[1]];
+    delete b.calendar_interval;
+  }
+  if (t === 'terms' && b.size === 10) delete b.size;
+  if (t === 'range') b.ranges = (b.ranges || []).map(({ key, ...r }) => r);
   // Valeurs par défaut : 1 pour un terms, 0 pour un histogramme
   if (b.min_doc_count === (/histogram$/.test(t) ? 0 : 1)) delete b.min_doc_count;
   if (t === 'top_metrics') b.metrics = [].concat(b.metrics);
@@ -142,6 +150,12 @@ export function canonical(dsl) {
         })
   });
 }
+// Mêmes requêtes à l’instant près : Kibana calcule « now-2d » quand il l’envoie, le banc à la minute où il a commencé
+const near = (a, b, tolerance) => {
+  const [x, y] = [a, b].map(t => t.match(/\b1[6-9]\d{11}\b/g) || []);
+  const blank = t => t.replace(/\b1[6-9]\d{11}\b/g, '');
+  return x.length === y.length && blank(a) === blank(b) && x.every((v, i) => Math.abs(v - y[i]) <= tolerance);
+};
 
 /* ---------- Kibana ---------- */
 const recent = v => {
@@ -237,6 +251,12 @@ for (const n of names) {
   wanted.set(pkg, (wanted.get(pkg) || []).concat(id || []));
 }
 mkdirSync(OUT, { recursive: true });
+// Un index au nom de flux de données (logs-x-y) : ce modèle, prioritaire, laisse le créer comme un index ordinaire
+await fetch(`${process.env.ES_URL}/_index_template/passerelle-banc`, {
+  method: 'PUT',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ index_patterns: ['logs-*', 'metrics-*', 'traces-*', 'synthetics-*'], priority: 5000 })
+});
 const browser = await chromium.launch();
 let images = +(opt('images') || 0);
 const total = { same: 0, missing: 0, esql: 0, esqlSame: 0, tiles: 0, boards: 0, apart: [] };
@@ -265,16 +285,29 @@ for (const [pkg, ids] of wanted) {
           .flatMap(g => g.panels)
           .flatMap(x => x.queries.map(q => ({ title: x.title, q, map: x.chart === 'map' })));
         const dsls = new Map();
+        const owns = new Set();
+        // Curseur de temps : Kibana n’interroge que la partie enregistrée de la période, Passerelle toute la période
+        const slider = b.slider ? p.win.to - p.win.from : 0;
         const maps = new Set();
         for (const { title, q, map } of ours) {
           if (q.esql !== undefined) continue;
-          const c = canonical(E.eqBindTime(q.dsl, p.win.from, p.win.to));
+          const own = E.eqPanelWindow(q, p.win);
+          const c = canonical(E.eqBindTime(q.asked || q.dsl, own.from, own.to));
           if (map) maps.add(c);
+          if (q.time) owns.add(c);
           dsls.set(c, (dsls.get(c) || []).concat(title));
         }
         const theirs = new Set(
           seen.filter(x => x.dsl && !x.esql && (x.dsl.aggs || x.dsl.query)).map(x => canonical(x.dsl))
         );
+        for (const c of dsls.keys()) {
+          const tolerance = Math.max(slider, owns.has(c) ? 20 * 60000 : 0);
+          const twin = !theirs.has(c) && tolerance && [...theirs].find(t => !dsls.has(t) && near(c, t, tolerance));
+          if (twin) {
+            theirs.delete(twin);
+            theirs.add(c);
+          }
+        }
         const same = [...dsls].filter(([c]) => theirs.has(c));
         // Une carte passe le plus souvent par des tuiles vectorielles, dont la requête n’est pas dans le navigateur
         total.tiles += [...dsls].filter(([c]) => !theirs.has(c) && maps.has(c)).length;

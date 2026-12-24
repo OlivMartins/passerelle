@@ -15,7 +15,18 @@ import {
   topHas,
   zoneOf
 } from './base.js';
-import { fieldType, indent, makeDslCtx, mapField, rawAlias, resolveTable, sqlSelect, tq } from './dsl.js';
+import {
+  dateMathSQL,
+  fieldType,
+  indent,
+  makeDslCtx,
+  mapField,
+  parseDateMath,
+  rawAlias,
+  resolveTable,
+  sqlSelect,
+  tq
+} from './dsl.js';
 import { bindParams, extractTemplates, paramsInSQL, restoreDeep, restoreSQL } from './dsl-params.js';
 import { EsqlError, esqlParse, esqlUnit } from './esql-parse.js';
 import { kqlTranslate } from './kql.js';
@@ -207,6 +218,12 @@ class Query {
   /* -- Dates de la période -- */
   bound(which) {
     const v = this.marks[which];
+    // Période propre à un panneau : « now-7d/d », et non une date fixe
+    const dm = /^now/.test(v) ? parseDateMath(v) : null;
+    if (dm)
+      return V(`toDateTime64(${dateMathSQL({ cfg: this.ctx.cfg }, dm, null, which === 'to')}, 3)`, 'date', {
+        konst: true
+      });
     return V(`parseDateTime64BestEffort(${chStr(v)}, 3${this.zone ? `, ${chStr(this.zone)}` : ", 'UTC'"})`, 'date', {
       konst: true
     });

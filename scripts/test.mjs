@@ -1992,6 +1992,85 @@ const kbRun = (...list) => E.kibanaInventory(kbObjs(...list), kibanaCfg, {});
     { key: 'dashboard:tdb-choix', seconds: 3600 }
   );
   const [q1, q2] = b2.groups[0].panels.map(p => JSON.stringify(p.queries[0].dsl.query));
+  // Formule relue d’après son texte, comme Kibana à l’ouverture ; liste de valeurs vide ; période propre à un panneau
+  const formula = (text, more) => {
+    const l = JSON.parse(JSON.stringify(inner));
+    l.state.datasourceStates.formBased.layers.l1.columns.n = Object.assign(
+      { label: 'n', operationType: 'formula', dataType: 'number', isBucketed: false, params: { formula: text } },
+      more
+    );
+    return l;
+  };
+  const listed = JSON.parse(JSON.stringify(inner));
+  Object.assign(listed.state.datasourceStates.formBased.layers.l1, {
+    columnOrder: ['t', 'n'],
+    columns: Object.assign({}, inner.state.datasourceStates.formBased.layers.l1.columns, {
+      t: {
+        label: 't',
+        operationType: 'terms',
+        dataType: 'string',
+        isBucketed: true,
+        sourceField: 'file',
+        params: { size: 3, orderBy: { type: 'column', columnId: 'n' }, include: [''], includeIsRegex: true }
+      }
+    })
+  });
+  const b3 = E.kibanaBoard(
+    [
+      kbObjs({
+        type: 'dashboard',
+        id: 'tdb-formules',
+        attributes: {
+          title: 'Formules',
+          panelsJSON: JSON.stringify(
+            [
+              { attributes: formula('sum(octets, kql=\'zone: "a"\') / count() * -1') },
+              { attributes: formula('last_value(etat)', { references: ['nX0'] }) },
+              { attributes: formula('sum(octets)', { filter: { query: 'code > 1', language: 'kuery' } }) },
+              { attributes: listed },
+              { attributes: inner, timeRange: { from: 'now-2d', to: 'now-1d/d' } },
+              { attributes: formula('sum(octets') }
+            ].map((embeddableConfig, i) => ({
+              type: 'lens',
+              panelIndex: `p${i}`,
+              gridData: { i: `p${i}` },
+              embeddableConfig
+            }))
+          )
+        },
+        references: []
+      })
+    ],
+    kibanaCfg,
+    { key: 'dashboard:tdb-formules', seconds: 3600 }
+  );
+  const [f1, f2, f3, f4, f5, f6] = b3.groups[0].panels;
+  const aggs = p => JSON.stringify(p.queries[0].dsl.aggs || {});
+  const math = f1.queries[0].shape.values[0] || {};
+  check(
+    /"match(?:_phrase)?":\{"zone":"a"\}/.test(aggs(f1)) && /"sum":\{"field":"octets"\}/.test(aggs(f1)) && !!math,
+    'Kibana, formule sans ses colonnes : elles viennent de son texte'
+  );
+  check(
+    /"exists":\{"field":"etat"\}/.test(aggs(f2)) && /top_metrics/.test(aggs(f2)),
+    'Kibana, last_value dans une formule : le dernier document qui a une valeur'
+  );
+  check(/"code":\{"gt":"?1"?\}/.test(aggs(f3)), 'Kibana, filtre posé sur une formule : il vaut pour ses mesures');
+  check(!/include/.test(aggs(f4)), 'Kibana, top N : une liste d’un seul texte vide ne restreint rien');
+  check(
+    /"gte":"now-2d","lte":"now-1d\/d"/.test(JSON.stringify(f5.queries[0].dsl)) &&
+      /INTERVAL 2 DAY/.test(f5.queries[0].sql) &&
+      !/time_from/.test(f5.queries[0].sql) &&
+      f5.period.from === 'now-2d' &&
+      f5.issues.some(x => x.kind === 'info'),
+    'Kibana, période propre à un panneau : son SQL la porte'
+  );
+  const own = E.eqPanelWindow(f5.queries[0], { from: 0, to: 1, now: Date.UTC(2026, 2, 10, 15, 30) });
+  check(
+    own.from === Date.UTC(2026, 2, 8, 15, 30) && own.to === Date.UTC(2026, 2, 10),
+    'Rejeu, période propre à un panneau : calculée à l’instant du rejeu, arrondi compris'
+  );
+  check(f6.verdict === 'todo', 'Kibana, formule illisible et sans colonnes : à reprendre');
   check(
     /"cree_le":\{"gte":"\{\{time_from/.test(q1) && !/horodatage/.test(q1),
     'Kibana, histogramme sur une autre date : la période porte sur elle, comme dans Lens'

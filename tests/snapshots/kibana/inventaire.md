@@ -415,13 +415,13 @@ WITH
     lignes AS (
         SELECT
             count() AS doc_count,
-            countIf(http.response.status_code >= 500) AS filtre_Part_de_Taux_d_erreur_doc_count
+            countIf(http.response.status_code >= 500) AS filtre_Taux_d_erreur_doc_count
         FROM logs.web
         WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC')
           AND timestamp <= parseDateTime64BestEffort({time_to:String}, 3, 'UTC')
     )
 SELECT
-    filtre_Part_de_Taux_d_erreur_doc_count / nullIf(doc_count, 0) AS Taux_d_erreur
+    filtre_Taux_d_erreur_doc_count / nullIf(doc_count, 0) AS Taux_d_erreur_3
 FROM lignes;
 ```
 

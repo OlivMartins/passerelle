@@ -1,5 +1,6 @@
 /* Passerelle — moteur : équivalence de deux moteurs (Elasticsearch / ClickHouse, Logstash / Vector) */
 import { csvCell, isObj, tableConfig, VERDICTS } from './base.js';
+import { parseDateMath } from './dsl.js';
 import { fr, french, lang, lazy, tr } from '../i18n/index.js';
 
 // Le message par lequel le SQL d’un élément non traduit s’arrête, dans les deux langues (throwIf)
@@ -618,6 +619,40 @@ export function eqBindTime(dsl, from, to) {
           ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
           : v;
   return walk(dsl);
+}
+// Date math (« now-1d/d ») → instant. up : borne haute, l’arrondi va jusqu’à la fin de l’unité
+function dateAt(text, now, up) {
+  const m = parseDateMath(String(text));
+  if (!m) return NaN;
+  const d = new Date(m.now ? now : m.abs);
+  const add = (unit, n) => {
+    if (unit === 'y') d.setUTCFullYear(d.getUTCFullYear() + n);
+    else if (unit === 'M') d.setUTCMonth(d.getUTCMonth() + n);
+    else d.setTime(d.getTime() + n * { w: 7 * 864e5, d: 864e5, h: 36e5, H: 36e5, m: 6e4, s: 1e3 }[unit]);
+  };
+  for (const x of m.steps) {
+    if (!x.round) add(x.unit, x.sign === '-' ? -x.n : x.n);
+    else {
+      if (x.round !== 's') d.setUTCSeconds(0, 0);
+      else d.setUTCMilliseconds(0);
+      if (!'ms'.includes(x.round)) d.setUTCMinutes(0);
+      if (!'mshH'.includes(x.round)) d.setUTCHours(0);
+      if (x.round === 'w') add('d', -((d.getUTCDay() + 6) % 7));
+      if ('My'.includes(x.round)) d.setUTCDate(1);
+      if (x.round === 'y') d.setUTCMonth(0);
+      if (up) {
+        add(x.round, 1);
+        d.setTime(d.getTime() - 1);
+      }
+    }
+  }
+  return d.getTime();
+}
+// Fenêtre d’une requête de panneau : la sienne quand le panneau en a une (q.time), celle du tableau de bord sinon
+export function eqPanelWindow(q, win) {
+  if (!q.time) return win;
+  const now = win.now === undefined ? win.to : win.now;
+  return { from: dateAt(q.time.from, now), to: dateAt(q.time.to, now, true) + 1, now };
 }
 export function eqBoundWindow(dsl, field, from, to) {
   const range = { range: { [field]: { gte: new Date(from).toISOString(), lt: new Date(to).toISOString() } } };

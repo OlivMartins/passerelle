@@ -3190,5 +3190,24 @@ export default catalogue({
     'The dashboard opens with a choice already made in its controls: that filter is in the SQL of each panel.',
   // src/engine/dsl.js
   'Un groupe sans aucune valeur pour {0} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Pour écarter ces groupes, filtrez les documents qui ont le champ.':
-    'A group without any value for {0} comes first, as in Elasticsearch 8 and 9; version 7 puts it last. To leave these groups out, filter the documents that have the field.'
+    'A group without any value for {0} comes first, as in Elasticsearch 8 and 9; version 7 puts it last. To leave these groups out, filter the documents that have the field.',
+  // src/engine/kibana-formula.js
+  'formule illisible : « {0} » attendu': 'unreadable formula: “{0}” expected',
+  'formule illisible : texte incomplet': 'unreadable formula: incomplete text',
+  'formule illisible : « {0} » inattendu': 'unreadable formula: unexpected “{0}”',
+  'formule illisible : texte en trop': 'unreadable formula: extra text',
+  'formule illisible : « {0} » hors d’une fonction': 'unreadable formula: “{0}” outside a function',
+  'formule illisible : {0}() attend un champ': 'unreadable formula: {0}() expects a field',
+  'formule illisible : une mesure est attendue': 'unreadable formula: a metric is expected',
+  // src/engine/kibana.js
+  'période propre au panneau': 'period specific to this panel',
+  'Ce panneau ne suit pas le sélecteur du tableau de bord : il montre toujours {0} → {1}. Son SQL porte cette période.':
+    'This panel does not follow the dashboard time picker: it always shows {0} → {1}. Its SQL carries that period.',
+  'période propre à un panneau': 'period specific to a panel',
+  '« {0} » ne suit pas le sélecteur du tableau de bord : il montre toujours {1} → {2}. Fixez cette période dans sa requête.':
+    '“{0}” does not follow the dashboard time picker: it always shows {1} → {2}. Set that period in its query.',
+  'Le tableau de bord s’ouvre sur une partie de sa période, de {0} % à {1} % ; Passerelle le montre sur la période entière. Le curseur se remplace par le sélecteur de période de l’outil cible.':
+    'The dashboard opens on part of its period, from {0}% to {1}%; Passerelle shows the whole period. Replace the slider with the target tool’s time picker.',
+  // src/engine/board.js
+  'Période propre au panneau': 'Period specific to this panel'
 });

@@ -1386,7 +1386,11 @@ export function boardGrid(board, o) {
                   .join(fr` ; `)
               )}</p>`
             : '';
-        return `<article class="bd-card"${pos}>${p.title ? `<header><i class="dot v-${p.verdict}" role="img" aria-label="${VERDICTS[p.verdict] || ''}" title="${VERDICTS[p.verdict] || ''}"></i>${title}${state}${o.actions === false ? '' : act}</header>` : ''}<div class="bd-body">${boardPanel(p, d, { w: px, h: Math.max(40, py), tz: o.tz || board.tz, side: o.side, table })}</div>${why}</article>`;
+        // Période propre au panneau : Kibana l’affiche aussi à côté du titre
+        const own = p.period
+          ? `<span class="bd-own" title="${escHTML(fr`Période propre au panneau`)}">${escHTML(`${p.period.from} → ${p.period.to}`)}</span>`
+          : '';
+        return `<article class="bd-card"${pos}>${p.title ? `<header><i class="dot v-${p.verdict}" role="img" aria-label="${VERDICTS[p.verdict] || ''}" title="${VERDICTS[p.verdict] || ''}"></i>${title}${own}${state}${o.actions === false ? '' : act}</header>` : ''}<div class="bd-body">${boardPanel(p, d, { w: px, h: Math.max(40, py), tz: o.tz || board.tz, side: o.side, table })}</div>${why}</article>`;
       });
       return `${g.title ? `<h3 class="bd-sec">${escHTML(g.title)}</h3>` : ''}<div class="bd-grid48${narrow || both ? ' bd-flow' : ''}">${cards.join('')}</div>`;
     })
@@ -1497,6 +1501,7 @@ export const BOARD_CSS = `:root{${vars(0)}}@media (prefers-color-scheme:dark){:r
 .bd-card>header{display:flex;align-items:center;gap:8px;min-height:24px;margin-bottom:5px;padding:0;max-width:none}
 .bd-title{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;padding:0;font:600 13.5px/1.4 inherit;font-family:inherit;color:var(--ink);text-align:left}
 button.bd-title{cursor:pointer}button.bd-title:hover{text-decoration:underline;text-underline-offset:3px}
+.bd-own{flex:none;font:500 11px/1.5 inherit;font-family:inherit;color:var(--ink-2);white-space:nowrap}
 .bd-act{flex:none;display:grid;place-items:center;width:26px;height:24px;margin-left:auto;padding:0;border:0;border-radius:6px;background:none;color:var(--ink-2);cursor:pointer}.bd-act svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.bd-act:hover,.bd-act:focus-visible,.bd-act[aria-pressed="true"]{background:var(--line-2);color:var(--ink)}@media (hover:hover){.bd-act[aria-pressed="false"]{opacity:.45}.bd-card:hover .bd-act,.bd-act:focus-visible{opacity:1}}
 @container (max-width:200px){.bd-title{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.25}.bd-act{position:absolute;top:5px;right:5px;background:var(--panel)}.bd-act[aria-pressed="false"]{opacity:0}.bd-card:hover .bd-act,.bd-act:focus-visible,.bd-act[aria-pressed="true"]{opacity:1}}
 .bd-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:hidden}.bd-part{min-height:0;display:flex;flex-direction:column}

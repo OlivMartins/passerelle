@@ -13,6 +13,7 @@ import {
   boardReportHTML,
   boardStatement,
   eqBindTime,
+  eqPanelWindow,
   eqEsError,
   eqRunCase,
   eqStateOf,
@@ -49,8 +50,9 @@ const estimator = () =>
 const isoWindow = win => ({ from: new Date(win.from).toISOString(), to: new Date(win.to - 1).toISOString() });
 // Une requête à laquelle Kibana ajoute du sien : pas automatique, groupe « Autre », colonnes calculées
 async function viewRun(q, cfg, win, io, out) {
+  win = eqPanelWindow(q, win);
   const time = isoWindow(win);
-  const dsl = eqBindTime(q.dsl, win.from, win.to);
+  const dsl = eqBindTime(q.asked || q.dsl, win.from, win.to);
   const t = translateDSL(JSON.stringify(dsl), cfg, { index: q.pattern, view: Object.assign({}, q.view, { time }) });
   if (t.error) {
     out.ch_error = t.error;
@@ -93,8 +95,9 @@ async function viewRun(q, cfg, win, io, out) {
 }
 // Une requête ES|QL, avec ce que Kibana y joint : période, filtres du tableau de bord et valeurs de ses contrôles
 async function esqlRun(q, cfg, win, io, out) {
+  win = eqPanelWindow(q, win);
   const time = isoWindow(win);
-  const filter = q.filter ? eqBindTime(q.filter, win.from, win.to) : null;
+  const filter = q.filter ? eqBindTime(q.asked || q.filter, win.from, win.to) : null;
   const t = translateESQL(q.esql, cfg, { index: q.pattern, filter, vars: q.vars, bindVars: true, time });
   const why = t.error || t.unsupported;
   const got = why ? { error: why } : await io.sql(t.statements[0].sql);
@@ -178,7 +181,8 @@ export async function boardRun(board, cfg, win, io, onPanel) {
           states.push(await viewRun(q, cfg, win, io, out));
           continue;
         }
-        const dsl = eqBindTime(q.dsl, win.from, win.to);
+        const own = eqPanelWindow(q, win);
+        const dsl = eqBindTime(q.asked || q.dsl, own.from, own.to);
         const translate = d => translateDSL(JSON.stringify(d), cfg, { index: q.pattern });
         const t = translate(dsl);
         if (t.error) {

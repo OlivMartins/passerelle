@@ -22,6 +22,7 @@ export * from './kibana.js';
 export * from './kibana-panels.js';
 export * from './monde.js';
 export * from './board.js';
+export * from './kibana-formula.js';
 export * from './kibana-table.js';
 export * from './kibana-replay.js';
 export * from './grafana.js';

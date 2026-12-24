@@ -21,6 +21,7 @@ import {
   imageText,
   linksText
 } from './kibana-panels.js';
+import { formulaColumns } from './kibana-formula.js';
 import { knownMath } from './kibana-table.js';
 import { esqlSource, translateESQL } from './esql.js';
 import { frDuration } from './schema.js';
@@ -1545,6 +1546,20 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     if (!view) base.issues.push(missingView(viewId));
     const env = envFor(base, view);
     const cols = Object.assign({}, layer.columns);
+    // Les colonnes de calcul d’une formule sont refaites d’après son texte, comme Kibana le fait à l’ouverture
+    for (const [id, c] of Object.entries(cols)) {
+      const text = c.operationType === 'formula' ? String((c.params || {}).formula || '') : '';
+      if (!text || Number.isFinite(Number(text))) continue;
+      try {
+        const made = formulaColumns(id, c);
+        for (const x of Object.keys(cols)) if (x.startsWith(`${id}X`)) delete cols[x];
+        Object.assign(cols, made.cols, { [id]: Object.assign({}, c, { references: [made.root] }) });
+      } catch (e) {
+        // Texte que Passerelle ne lit pas : les colonnes de l’export, s’il les porte
+        if (!(c.references || []).length)
+          env.issues.push({ kind: 'todo', label: fr`colonne Lens « ${c.label || id} »`, detail: e.message });
+      }
+    }
     const order = (layer.columnOrder || Object.keys(cols)).filter(id => cols[id]);
     for (const id of Object.keys(cols)) if (!order.includes(id)) order.push(id);
     const used = new Set();
@@ -1758,7 +1773,6 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         else if (ob.type === 'significant') def = { significant_terms: { field: c.sourceField, size: p.size || 5 } };
         else order = { _count: dir };
         if (!def) {
-          const list = v => (Array.isArray(v) ? (v.length === 1 ? v[0] : v) : v);
           def =
             fields.length > 1
               ? { multi_terms: { terms: fields.map(f => ({ field: f })), size: p.size || 5, order } }
@@ -1769,12 +1783,9 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
                     p.missingBucket && p.otherBucket && (!c.dataType || c.dataType === 'string')
                       ? { missing: fr`(vide)` }
                       : {},
-                    p.include && p.include.length
-                      ? { include: p.includeIsRegex ? String(list(p.include)) : p.include }
-                      : {},
-                    p.exclude && p.exclude.length
-                      ? { exclude: p.excludeIsRegex ? String(list(p.exclude)) : p.exclude }
-                      : {}
+                    // Une liste qui ne contient qu’un texte vide ne restreint rien
+                    chosen(p.include, p.includeIsRegex, 'include'),
+                    chosen(p.exclude, p.excludeIsRegex, 'exclude')
                   )
                 };
           if (p.otherBucket) env.added.other[name] = { label: fr`Autre` };
@@ -1977,6 +1988,11 @@ function inheritFilters(cols) {
     }
   };
   for (const c of Object.values(cols)) if (c.references && c.filter && c.filter.query) push(c, c.filter, new Set());
+}
+// Valeurs retenues ou écartées d’un top N de Lens : une liste, ou un seul motif
+function chosen(values, regex, key) {
+  const l = [].concat(values ?? []).filter(v => v !== '');
+  return l.length ? { [key]: regex ? String(l[0]) : l } : {};
 }
 // Opérations que Lens sait ramener à une unité de temps
 const TIME_SCALED = new Set(['count', 'sum', 'formula', 'differences', 'moving_average', 'counter_rate']);
@@ -2455,6 +2471,24 @@ function makeEntry(type, id, title, extra) {
 // Traduit un corps de recherche reconstruit et range le résultat dans l’objet
 // board : garde aussi ce qu’il faut au rendu (forme du résultat, instructions séparées), que l’inventaire n’expose pas
 export function addQuery(entry, src, cfg, decorate, board) {
+  const time = cfg.time;
+  // Rejoué, le panneau garde les marques de période (« asked ») : sa fenêtre se calcule à l’instant du rejeu
+  const own = time ? Object.assign({ time }, board && { asked: src.esql === undefined ? src.dsl : src.filter }) : null;
+  if (own) {
+    const { time: _, ...plain } = cfg;
+    cfg = plain;
+    src = Object.assign({}, src, { own });
+    if (src.dsl) src.dsl = ownBounds(src.dsl, time);
+    if (src.filter) src.filter = ownBounds(src.filter, time);
+    if (src.view) src.view = Object.assign({}, src.view, { time });
+    const label = fr`période propre au panneau`;
+    if (!entry.issues.some(x => x.label === label))
+      entry.issues.push({
+        kind: 'info',
+        label,
+        detail: fr`Ce panneau ne suit pas le sélecteur du tableau de bord : il montre toujours ${time.from} → ${time.to}. Son SQL porte cette période.`
+      });
+  }
   if (src.esql !== undefined) return addESQL(entry, src, cfg, board);
   const text = JSON.stringify(src.dsl, null, 2);
   const r = translateDSL(text, cfg, { index: src.pattern, view: src.view });
@@ -2474,6 +2508,7 @@ export function addQuery(entry, src, cfg, decorate, board) {
     // AI help : les trous de la requête, avec leur ancre dans ce SQL
     holes: r.holes || []
   };
+  if (src.own) Object.assign(q, src.own);
   if (r.error)
     entry.issues.push({
       kind: 'todo',
@@ -2496,7 +2531,12 @@ export function addQuery(entry, src, cfg, decorate, board) {
 }
 // Requête ES|QL d’un panneau, d’une recherche ou d’un contrôle. Ce que la traduction n’atteint pas reste « à reprendre »
 function addESQL(entry, src, cfg, board) {
-  const r = translateESQL(src.esql, cfg, { index: src.pattern, filter: src.filter, vars: src.vars });
+  const r = translateESQL(src.esql, cfg, {
+    index: src.pattern,
+    filter: src.filter,
+    vars: src.vars,
+    ...(src.own && { time: src.own.time })
+  });
   const table = r.table || null;
   const why = r.error || r.unsupported;
   if (why) {
@@ -2526,6 +2566,7 @@ function addESQL(entry, src, cfg, board) {
     sql: r.sql || '',
     holes: []
   };
+  if (src.own) Object.assign(q, src.own);
   if (board) Object.assign(q, { shape: src.shape || null, statements: r.statements || [], columns: r.columns || [] });
   if (table && !entry.tables.includes(table)) entry.tables.push(table);
   if (src.pattern && !entry.views.includes(src.pattern)) entry.views.push(src.pattern);
@@ -2560,7 +2601,9 @@ function controlQueries(entry, controls, o, base, views, cfg, board, how = {}) {
       entry.issues.push({
         kind: 'review',
         label: fr`curseur de temps`,
-        detail: fr`Le curseur de temps se remplace par le sélecteur de période de l’outil cible.`
+        detail: c.slice
+          ? fr`Le tableau de bord s’ouvre sur une partie de sa période, de ${c.slice[0]} % à ${c.slice[1]} % ; Passerelle le montre sur la période entière. Le curseur se remplace par le sélecteur de période de l’outil cible.`
+          : fr`Le curseur de temps se remplace par le sélecteur de période de l’outil cible.`
       });
       continue;
     }
@@ -3179,6 +3222,15 @@ function readControls(o) {
   if (pairs.every(([, c]) => typeof c.order === 'number')) pairs.sort((p, q) => p[1].order - q[1].order);
   return pairs.map(([id, c]) => readControl(o, id, c));
 }
+// Curseur de temps enregistré sur une partie de la période : ses deux bornes, en pour cent
+function timeSlice(x) {
+  const [a, b] = ['timesliceStartAsPercentageOfTimeRange', 'timesliceEndAsPercentageOfTimeRange'].map(k =>
+    pickKey(x, k)
+  );
+  if (typeof a !== 'number' || typeof b !== 'number') return null;
+  const l = [a, b].map(v => Math.round(v * 100));
+  return l[0] <= 0 && l[1] >= 100 ? null : l;
+}
 function readControl(o, id, c) {
   const x = Object.assign({}, isObj(c.explicitInput) ? c.explicitInput : {}, isObj(c.config) ? c.config : {}, c);
   const esqlQuery = pickKey(x, 'esqlQuery');
@@ -3199,6 +3251,7 @@ function readControl(o, id, c) {
     esqlQuery: typeof esqlQuery === 'string' ? esqlQuery : null,
     variable: pickKey(x, 'variableName') || null,
     single: pickKey(x, 'singleSelect'),
+    slice: timeSlice(x),
     options: pickKey(x, 'availableOptions') || []
   };
 }
@@ -3223,6 +3276,31 @@ function controlFilters(controls) {
       return c.exclude ? { bool: { must_not: [f] } } : f;
     })
     .filter(Boolean);
+}
+// Période propre à un panneau (« Appliquer une période personnalisée ») : elle remplace celle du tableau de bord
+function ownPeriod(config) {
+  const t = config.timeRange || config.time_range;
+  return isObj(t) && t.from && t.to ? { from: String(t.from), to: String(t.to) } : null;
+}
+// Le contexte d’un panneau : ses requêtes portent sa période
+const withPeriod = (ctx, time) => (time ? Object.assign({}, ctx, { cfg: Object.assign({}, ctx.cfg, { time }) }) : ctx);
+// {{time_from}} et {{time_to}} → la période du panneau ; « {{time_to}}||-900s » → « now-900s »
+function ownBounds(dsl, { from, to }) {
+  const at = v => {
+    const m = /^\{\{time_(from|to)\}\}(\|\|.*)?$/.exec(v);
+    if (!m) return v;
+    const base = m[1] === 'from' ? from : to;
+    return base + (m[2] ? (base.startsWith('now') ? m[2].slice(2) : m[2]) : '');
+  };
+  const walk = v =>
+    typeof v === 'string'
+      ? at(v)
+      : Array.isArray(v)
+        ? v.map(walk)
+        : isObj(v)
+          ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
+          : v;
+  return walk(dsl);
 }
 function analyzeDashboard(o, ctx) {
   const a = o.attributes;
@@ -3260,7 +3338,14 @@ function analyzeDashboard(o, ctx) {
       const child = ctx.byKey.get(`${ref.type || type}:${ref.id}`);
       if (child) {
         e.children.push(`${child.type}:${child.id}`);
-        ctx.usedBy(child, e, range);
+        const own = ownPeriod(cfgP);
+        ctx.usedBy(child, e, own ? rangeSeconds(own.from, own.to) : range);
+        if (own)
+          e.issues.push({
+            kind: 'review',
+            label: fr`période propre à un panneau`,
+            detail: fr`« ${ptitle || child.attributes.title || ref.id} » ne suit pas le sélecteur du tableau de bord : il montre toujours ${own.from} → ${own.to}. Fixez cette période dans sa requête.`
+          });
       } else
         e.issues.push({
           kind: 'review',
@@ -3271,11 +3356,13 @@ function analyzeDashboard(o, ctx) {
     }
     // Panneau par valeur : il vit dans le tableau de bord, qui lui transmet sa requête et ses filtres
     const key = `${o.id}/${prefix}`;
+    const own = ownPeriod(cfgP);
+    const mine = withPeriod(ctx, own);
     const opts = {
       key,
       parent: e.key,
       prefix,
-      defaultRange: range,
+      defaultRange: own ? rangeSeconds(own.from, own.to) : range,
       queries: dq ? [dq] : [],
       filters: df,
       vars,
@@ -3301,25 +3388,25 @@ function analyzeDashboard(o, ctx) {
       };
       entries = analyzeVisualization(
         synth('visualization', attrs),
-        ctx,
+        mine,
         Object.assign(opts, { title: ptitle || sv.title || fr`Panneau ${i + 1}` })
       );
     } else if (type === 'lens' && isObj(cfgP.attributes))
       entries = analyzeLens(
         synth('lens', cfgP.attributes, cfgP.attributes.references),
-        ctx,
+        mine,
         Object.assign(opts, { title: ptitle || cfgP.attributes.title || fr`Panneau ${i + 1}` })
       );
     else if (type === 'search' && isObj(cfgP.attributes))
       entries = analyzeSearch(
         synth('search', cfgP.attributes, cfgP.attributes.references),
-        ctx,
+        mine,
         Object.assign(opts, { title: ptitle || cfgP.attributes.title || fr`Panneau ${i + 1}` })
       );
     else if (type === 'vega')
       entries = analyzeVega(
         synth('vega', cfgP),
-        ctx,
+        mine,
         Object.assign(opts, { title: ptitle || fr`Panneau ${i + 1}` }),
         kit,
         isObj(cfgP.attributes) ? cfgP.attributes.spec : cfgP.spec
@@ -3331,7 +3418,7 @@ function analyzeDashboard(o, ctx) {
           isObj(cfgP.attributes) ? cfgP.attributes : cfgP,
           isObj(cfgP.attributes) ? cfgP.attributes.references : null
         ),
-        ctx,
+        mine,
         Object.assign(opts, {
           title: ptitle || cfgP.panelTitle || (isObj(cfgP.attributes) && cfgP.attributes.title) || fr`Panneau ${i + 1}`
         }),
@@ -3340,7 +3427,7 @@ function analyzeDashboard(o, ctx) {
     else if (CONTROL_PANELS.has(type))
       entries = analyzeControlPanel(
         synth(type, cfgP),
-        ctx,
+        mine,
         Object.assign(opts, { title: ptitle || cfgP.title || fr`Panneau ${i + 1}` })
       );
     // Texte, liens, image : du contenu, sans donnée à traduire ; le rendu du tableau de bord les affiche
@@ -3664,6 +3751,16 @@ export function kibanaBoard(text, cfg, opts) {
     notes: [],
     groups: []
   };
+  // Curseur de temps enregistré : le rendu montre la période entière, et le dit
+  const slices = dash ? readControls(o).filter(c => /^timeSlider/.test(c.type || '')) : [];
+  if (slices.length) board.slider = true;
+  for (const { slice } of slices)
+    if (slice)
+      board.notes.push({
+        kind: 'review',
+        label: fr`curseur de temps`,
+        detail: fr`Le tableau de bord s’ouvre sur une partie de sa période, de ${slice[0]} % à ${slice[1]} % ; Passerelle le montre sur la période entière. Le curseur se remplace par le sélecteur de période de l’outil cible.`
+      });
   // Titre du tableau de bord que vise un lien sans libellé
   const linkTitle = refs => l => {
     const r = (refs || []).find(x => x.name === l.destinationRefName) || {};
@@ -3672,6 +3769,7 @@ export function kibanaBoard(text, cfg, opts) {
   };
   // Un panneau, quel que soit l’objet : son analyse, puis son apparence
   const draw = (obj, extra) => {
+    const own = ownPeriod((extra && extra.config) || {});
     const run =
       {
         visualization: analyzeVisualization,
@@ -3694,7 +3792,13 @@ export function kibanaBoard(text, cfg, opts) {
         : obj;
     let e;
     try {
-      e = run ? run(src, ctx, Object.assign({ defaultRange: seconds }, extra))[0] : null;
+      e = run
+        ? run(
+            src,
+            withPeriod(ctx, own),
+            Object.assign({ defaultRange: own ? rangeSeconds(own.from, own.to) : seconds }, extra)
+          )[0]
+        : null;
     } catch (err) {
       e = makeEntry('other', obj.id, obj.attributes.title);
       e.issues.push({ kind: 'todo', label: fr`objet illisible`, detail: err.message });
@@ -3715,6 +3819,7 @@ export function kibanaBoard(text, cfg, opts) {
       stacked: look.stacked,
       text: look.text,
       template: look.template || undefined,
+      ...(own && e.queries.length && { period: own }),
       issues: e.issues,
       // Le tracé des visualisations agrégées vient de l’objet ; celui de Lens et de TSVB, de chaque couche
       queries: e.queries.map(q =>

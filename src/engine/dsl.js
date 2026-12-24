@@ -105,7 +105,7 @@ export function parseDateMath(v) {
  * Décalages calendaires et arrondis se calculent dans le fuseau de la requête, UTC par défaut (voir zoneOf).
  * Le fuseau est porté par la valeur de départ, now('UTC') ou date analysée en UTC : les fonctions d’arrondi le reprennent.
  */
-function dateMathSQL(ctx, dm, tz, roundUp) {
+export function dateMathSQL(ctx, dm, tz, roundUp) {
   const zone = zoneOf(ctx.cfg, tz);
   const calendar = !!dm.round || dm.ops.some(op => 'yMwd'.includes(op.unit));
   let e;
