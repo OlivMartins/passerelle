@@ -231,8 +231,17 @@ console.log('B. Rendu');
   mark: bar
 }`;
   let nth = 0;
-  const carte = layers => ({ type: 'map', id: `carte${nth++}`, attributes: { title: 'carte', layerListJSON: JSON.stringify(layers) }, references: [] });
-  const couche = (type, source) => ({ type: 'GEOJSON_VECTOR', label: type, sourceDescriptor: { type, metrics: [{ type: 'count' }], ...source } });
+  const carte = layers => ({
+    type: 'map',
+    id: `carte${nth++}`,
+    attributes: { title: 'carte', layerListJSON: JSON.stringify(layers) },
+    references: []
+  });
+  const couche = (type, source) => ({
+    type: 'GEOJSON_VECTOR',
+    label: type,
+    sourceDescriptor: { type, metrics: [{ type: 'count' }], ...source }
+  });
   const cases = [
     [vis('area', [count, time, terms('3', 'group', 'service.name')]), 'class="bd-a0"'],
     [vis('horizontal_bar', [count, terms('2', 'segment', 'host.name')]), 'bd-vl'],
@@ -268,11 +277,15 @@ console.log('B. Rendu');
     [carte([couche('ES_GEO_GRID', { geoField: 'source.geo.location', requestType: 'heatmap' })]), 'class="bd-warm"'],
     [carte([couche('ES_SEARCH', { geoField: 'source.geo.location', scalingType: 'MVT' })]), 'class="bd-dot bd-s0"'],
     [
-      carte([couche('ES_PEW_PEW', { sourceGeoField: 'source.geo.location', destGeoField: 'destination.geo.location' })]),
+      carte([
+        couche('ES_PEW_PEW', { sourceGeoField: 'source.geo.location', destGeoField: 'destination.geo.location' })
+      ]),
       'class="bd-flow0"'
     ],
     [
-      carte([couche('ES_GEO_LINE', { geoField: 'source.geo.location', splitField: 'host.name', sortField: '@timestamp' })]),
+      carte([
+        couche('ES_GEO_LINE', { geoField: 'source.geo.location', splitField: 'host.name', sortField: '@timestamp' })
+      ]),
       'class="bd-l0"'
     ],
     [
@@ -280,12 +293,28 @@ console.log('B. Rendu');
         {
           type: 'GEOJSON_VECTOR',
           sourceDescriptor: { type: 'EMS_FILE', id: 'world_countries' },
-          joins: [{ leftField: 'iso2', right: { type: 'ES_TERM_SOURCE', term: 'source.geo.country_iso_code', metrics: [{ type: 'count' }] } }]
+          joins: [
+            {
+              leftField: 'iso2',
+              right: { type: 'ES_TERM_SOURCE', term: 'source.geo.country_iso_code', metrics: [{ type: 'count' }] }
+            }
+          ]
         }
       ]),
       'class="bd-land bd-q'
     ],
-    [{ type: 'links', id: 'liens', attributes: { title: 'liens', links: [{ type: 'externalLink', destination: 'https://example.com', label: 'Guide' }] }, references: [] }, '<li>Guide</li>']
+    [
+      {
+        type: 'links',
+        id: 'liens',
+        attributes: {
+          title: 'liens',
+          links: [{ type: 'externalLink', destination: 'https://example.com', label: 'Guide' }]
+        },
+        references: []
+      },
+      '<li>Guide</li>'
+    ]
   ];
   for (const [o, must] of cases) {
     const b = E.kibanaBoard([JSON.stringify(o)], cfg, { key: `${o.type}:${o.id}` });

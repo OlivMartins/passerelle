@@ -32,7 +32,9 @@ const entryOf = (kit, type, o, opts, kind) =>
 const TILE = { COARSE: 2, FINE: 3, MOST_FINE: 4, SUPER_FINE: 8 };
 const HEX = { COARSE: 2, FINE: 5, MOST_FINE: 5, SUPER_FINE: 8 };
 // Précision H3 qui correspond à un zoom (GridAggregation d’Elasticsearch)
-const H3_BY_ZOOM = [0, 0, 0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 5, 6, 6, 7, 8, 9, 9, 10, 11, 11, 12, 13, 14, 14, 15, 15, 15, 15];
+const H3_BY_ZOOM = [
+  0, 0, 0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 5, 6, 6, 7, 8, 9, 9, 10, 11, 11, 12, 13, 14, 14, 15, 15, 15, 15
+];
 const NO_DATA = /^(EMS_TMS|KIBANA_TILEMAP|WMS|TMS|MVT_SINGLE_LAYER|XYZ_TMS|EMS_XYZ|WMS_SOURCE)/;
 const COUNTRY_KEYS = { iso2: 'iso2', iso3: 'iso3', name: 'name', world_countries: 'iso2' };
 const lonely = f => (f && f.type === 'STATIC' && f.options && f.options.color) || null;
@@ -86,7 +88,11 @@ export function analyzeMap(o, ctx, opts, kit) {
     if (!s.type || NO_DATA.test(s.type)) return;
     const title = l.label || fr`Couche ${i + 1}`;
     const props = (l.style && l.style.properties) || {};
-    const look = { color: lonely(props.fillColor) || lonely(props.lineColor) || null, label: title, hidden: l.visible === false || hiddenLayers.has(l.id) };
+    const look = {
+      color: lonely(props.fillColor) || lonely(props.lineColor) || null,
+      label: title,
+      hidden: l.visible === false || hiddenLayers.has(l.id)
+    };
     const viewFor = x => {
       const ref = x.indexPatternRefName ? kit.refOf(o, x.indexPatternRefName, opts.prefix) : null;
       const id = (ref && ref.id) || x.indexPatternId;
@@ -103,7 +109,10 @@ export function analyzeMap(o, ctx, opts, kit) {
         .map(q => kit.queryDSL(q, env, e.issues));
       const body = kit.searchBody(env, {
         queries: (all ? opts.queries || [] : []).concat(own),
-        filters: (all ? (opts.filters || []).concat(mine.filters.map(f => kit.filterDSL(f, e.issues)).filter(Boolean)) : []).concat(geo.map(f => ({ exists: { field: f } }))),
+        filters: (all
+          ? (opts.filters || []).concat(mine.filters.map(f => kit.filterDSL(f, e.issues)).filter(Boolean))
+          : []
+        ).concat(geo.map(f => ({ exists: { field: f } }))),
         noTime: x.applyGlobalTime === false,
         extra
       });
@@ -190,7 +199,10 @@ export function analyzeMap(o, ctx, opts, kit) {
           aggs: {
             tracks: {
               terms: { field: s.splitField, size: 250 },
-              aggs: Object.assign({ path: { geo_line: { point: { field: s.geoField }, sort: { field: s.sortField } } } }, aggs)
+              aggs: Object.assign(
+                { path: { geo_line: { point: { field: s.geoField }, sort: { field: s.sortField } } } },
+                aggs
+              )
             }
           }
         },
@@ -203,7 +215,21 @@ export function analyzeMap(o, ctx, opts, kit) {
         }
       );
     } else if (s.type === 'ES_SEARCH') {
-      const fields = [...new Set([s.geoField, ...(s.tooltipProperties || []), ...Object.values(props).map(p => p && p.type === 'DYNAMIC' && p.options && p.options.field && p.options.field.origin === 'source' && p.options.field.name)])].filter(Boolean);
+      const fields = [
+        ...new Set([
+          s.geoField,
+          ...(s.tooltipProperties || []),
+          ...Object.values(props).map(
+            p =>
+              p &&
+              p.type === 'DYNAMIC' &&
+              p.options &&
+              p.options.field &&
+              p.options.field.origin === 'source' &&
+              p.options.field.name
+          )
+        ])
+      ].filter(Boolean);
       const latest = s.scalingType === 'TOP_HITS' && s.topHitsSplitField;
       const sort = s.sortField ? [{ [s.sortField]: { order: s.sortOrder || 'desc' } }] : null;
       const shown = { docs: fields, geo: [s.geoField], map: Object.assign({ kind: 'docs', at: s.geoField }, look) };
@@ -213,16 +239,27 @@ export function analyzeMap(o, ctx, opts, kit) {
         ask(
           s,
           [s.geoField],
-          { size: 0, aggs: { entitySplit: { terms: { field: s.topHitsSplitField, size: 10000 }, aggs: { entityHits: { top_hits: hits } } } } },
+          {
+            size: 0,
+            aggs: {
+              entitySplit: {
+                terms: { field: s.topHitsSplitField, size: 10000 },
+                aggs: { entityHits: { top_hits: hits } }
+              }
+            }
+          },
           { shape: Object.assign(shown, { top: ['entitySplit', 'entityHits'] }) }
         );
       } else ask(s, [s.geoField], Object.assign({ size: 10000, _source: fields }, sort && { sort }), { shape: shown });
     } else if (s.type === 'ESQL') {
       const env = kit.envFor(base, null);
-      const body = kit.searchBody(Object.assign({}, env, { timeField: s.narrowByGlobalTime === false ? null : s.dateField || '@timestamp' }), {
-        queries: s.narrowByGlobalSearch === false ? [] : opts.queries || [],
-        filters: s.narrowByGlobalSearch === false ? [] : opts.filters || []
-      });
+      const body = kit.searchBody(
+        Object.assign({}, env, { timeField: s.narrowByGlobalTime === false ? null : s.dateField || '@timestamp' }),
+        {
+          queries: s.narrowByGlobalSearch === false ? [] : opts.queries || [],
+          filters: s.narrowByGlobalSearch === false ? [] : opts.filters || []
+        }
+      );
       kit.addQuery(
         e,
         {
@@ -231,7 +268,13 @@ export function analyzeMap(o, ctx, opts, kit) {
           pattern: esqlSource(s.esql),
           filter: body.query || null,
           vars: opts.vars || {},
-          shape: { esql: true, dims: [], values: [], all: true, map: Object.assign({ kind: 'docs', at: s.geoField }, look) }
+          shape: {
+            esql: true,
+            dims: [],
+            values: [],
+            all: true,
+            map: Object.assign({ kind: 'docs', at: s.geoField }, look)
+          }
         },
         ctx.cfg,
         null,
@@ -262,7 +305,12 @@ export function analyzeMap(o, ctx, opts, kit) {
         [],
         {
           size: 0,
-          aggs: { join: Object.assign({ terms: { field: r.term, size: r.size || 65535 } }, Object.keys(m.aggs).length && { aggs: m.aggs }) }
+          aggs: {
+            join: Object.assign(
+              { terms: { field: r.term, size: r.size || 65535 } },
+              Object.keys(m.aggs).length && { aggs: m.aggs }
+            )
+          }
         },
         {
           shape: {
@@ -334,11 +382,14 @@ const METRIC_LABEL = d => {
 export function shapeOfDSL(dsl) {
   const aggs = dsl.aggs || dsl.aggregations;
   if (!isObj(aggs)) {
-    const list = [].concat(dsl.fields || (Array.isArray(dsl._source) ? dsl._source : []) || []).map(f => (isObj(f) ? f.field : f));
+    const list = []
+      .concat(dsl.fields || (Array.isArray(dsl._source) ? dsl._source : []) || [])
+      .map(f => (isObj(f) ? f.field : f));
     const docs = list.filter(f => typeof f === 'string' && !/\*/.test(f));
     return { docs, geo: docs.filter(f => GEO_NAME.test(f)) };
   }
-  const BUCKET = /^(terms|date_histogram|histogram|auto_date_histogram|range|date_range|filters|composite|multi_terms|geo\w+_grid|significant_terms|rare_terms|ip_prefix|nested|reverse_nested|filter|adjacency_matrix)$/;
+  const BUCKET =
+    /^(terms|date_histogram|histogram|auto_date_histogram|range|date_range|filters|composite|multi_terms|geo\w+_grid|significant_terms|rare_terms|ip_prefix|nested|reverse_nested|filter|adjacency_matrix)$/;
   const kindOf = d => Object.keys(d).find(k => k !== 'aggs' && k !== 'aggregations' && k !== 'meta');
   let best = { dims: [], path: [], leaf: aggs };
   (function walk(level, dims, path) {
@@ -350,12 +401,24 @@ export function shapeOfDSL(dsl) {
       if (t === 'filter' && !Object.values(d.aggs || {}).some(x => BUCKET.test(kindOf(x) || ''))) continue;
       const own =
         t === 'composite'
-          ? (d.composite.sources || []).flatMap(s => Object.entries(s).map(([n, x]) => ({ name: n, kind: x.date_histogram ? 'time' : 'category', label: METRIC_LABEL(x) })))
+          ? (d.composite.sources || []).flatMap(s =>
+              Object.entries(s).map(([n, x]) => ({
+                name: n,
+                kind: x.date_histogram ? 'time' : 'category',
+                label: METRIC_LABEL(x)
+              }))
+            )
           : t === 'filter' || t === 'nested'
             ? []
             : t === 'multi_terms'
               ? [{ name, kind: 'category', label: name, fields: d.multi_terms.terms.map(x => x.field) }]
-              : [{ name, kind: /date_histogram$/.test(t) ? 'time' : t === 'histogram' ? 'number' : 'category', label: (isObj(d[t]) && d[t].field) || name }];
+              : [
+                  {
+                    name,
+                    kind: /date_histogram$/.test(t) ? 'time' : t === 'histogram' ? 'number' : 'category',
+                    label: (isObj(d[t]) && d[t].field) || name
+                  }
+                ];
       walk(d.aggs || d.aggregations || {}, dims.concat(own), path.concat(name));
     }
   })(aggs, [], []);
@@ -378,7 +441,11 @@ export function analyzeVega(o, ctx, opts, kit, specText) {
       return [e];
     }
   if (!isObj(spec)) {
-    e.issues.push({ kind: 'todo', label: fr`visualisation Vega`, detail: fr`La spécification n’est pas dans l’export.` });
+    e.issues.push({
+      kind: 'todo',
+      label: fr`visualisation Vega`,
+      detail: fr`La spécification n’est pas dans l’export.`
+    });
     return [e];
   }
   const base = kit.kbEnv(ctx, null, opts.defaultRange);
@@ -403,7 +470,9 @@ export function analyzeVega(o, ctx, opts, kit, specText) {
           title,
           esql: String(u.query || ''),
           pattern: esqlSource(String(u.query || '')),
-          filter: contextual ? kit.searchBody(env, { queries: opts.queries || [], filters: opts.filters || [] }).query || null : null,
+          filter: contextual
+            ? kit.searchBody(env, { queries: opts.queries || [], filters: opts.filters || [] }).query || null
+            : null,
           vars: opts.vars || {},
           shape: { esql: true, dims: [], values: [], all: true }
         },
@@ -421,16 +490,30 @@ export function analyzeVega(o, ctx, opts, kit, specText) {
       });
       return;
     }
-    const board = kit.searchBody(Object.assign({}, env, { timeField: null }), { queries: opts.queries || [], filters: opts.filters || [] }).query || null;
+    const board =
+      kit.searchBody(Object.assign({}, env, { timeField: null }), {
+        queries: opts.queries || [],
+        filters: opts.filters || []
+      }).query || null;
     const body = vegaBody(isObj(u.body) ? u.body : {}, board, kit.autoStep(base.defaultRange));
     // %context% : le filtre du tableau de bord et la période remplacent la requête, que Kibana interdit d’écrire aussi
     if (contextual)
-      body.query = kit.searchBody(env, { queries: opts.queries || [], filters: opts.filters || [] }).query || { match_all: {} };
+      body.query = kit.searchBody(env, { queries: opts.queries || [], filters: opts.filters || [] }).query || {
+        match_all: {}
+      };
     if (body.size === undefined && !body.aggs && !body.aggregations) body.size = 10;
     n++;
     kit.addQuery(
       e,
-      { title, pattern: String(u.index).split(',').filter(x => !/^\*:/.test(x)).join(','), dsl: body, shape: shapeOfDSL(body) },
+      {
+        title,
+        pattern: String(u.index)
+          .split(',')
+          .filter(x => !/^\*:/.test(x))
+          .join(','),
+        dsl: body,
+        shape: shapeOfDSL(body)
+      },
       ctx.cfg,
       null,
       ctx.board
@@ -465,7 +548,11 @@ export function analyzeCustom(o, ctx, opts, kit) {
         title: list.length > 1 ? fr`Requête ${i + 1}` : 'ES|QL',
         esql: q,
         pattern: esqlSource(q),
-        filter: kit.searchBody(Object.assign({}, base, { timeField: '@timestamp' }), { queries: opts.queries || [], filters: opts.filters || [] }).query || null,
+        filter:
+          kit.searchBody(Object.assign({}, base, { timeField: '@timestamp' }), {
+            queries: opts.queries || [],
+            filters: opts.filters || []
+          }).query || null,
         vars: opts.vars || {},
         shape: { esql: true, dims: [], values: [], all: true }
       },
@@ -484,13 +571,16 @@ export function analyzeCustom(o, ctx, opts, kit) {
 }
 // Liens et image : un texte, sans donnée. title(id) : titre du tableau de bord visé, s’il est dans l’export
 export function linksText(a, title) {
-  return [].concat((a && a.links) || [])
+  return []
+    .concat((a && a.links) || [])
     .filter(isObj)
     .sort((x, y) => (x.order || 0) - (y.order || 0))
     .map(l => {
       const to = String(l.destination || '');
       const label = l.label || (l.type === 'dashboardLink' ? title(l) : '') || to;
-      return l.type === 'externalLink' && /^https?:/i.test(to) ? `- [${label}](${to.replace(/[()\s]/g, encodeURIComponent)})` : `- ${label}`;
+      return l.type === 'externalLink' && /^https?:/i.test(to)
+        ? `- [${label}](${to.replace(/[()\s]/g, encodeURIComponent)})`
+        : `- ${label}`;
     })
     .join('\n');
 }
@@ -508,24 +598,41 @@ export function analyzeSwimlane(o, ctx, opts, kit) {
   const by = a.viewBy || a.view_by;
   const jobs = [].concat(a.jobIds || a.job_ids || []);
   const step = kit.autoStep(base.defaultRange);
-  const time = { date_histogram: { field: 'timestamp', fixed_interval: step, min_doc_count: 1 }, aggs: { score: { max: { field: by ? 'influencer_score' : 'anomaly_score' } } } };
+  const time = {
+    date_histogram: { field: 'timestamp', fixed_interval: step, min_doc_count: 1 },
+    aggs: { score: { max: { field: by ? 'influencer_score' : 'anomaly_score' } } }
+  };
   kit.addQuery(
     e,
     {
       title: fr`Scores d’anomalie`,
       pattern: '.ml-anomalies-*',
       dsl: kit.searchBody(base, {
-        queries: [{ term: { result_type: by ? 'influencer' : 'bucket' } }, jobs.length ? { terms: { job_id: jobs } } : null, by ? { term: { influencer_field_name: by } } : null],
+        queries: [
+          { term: { result_type: by ? 'influencer' : 'bucket' } },
+          jobs.length ? { terms: { job_id: jobs } } : null,
+          by ? { term: { influencer_field_name: by } } : null
+        ],
         filters: [],
         extra: {
           size: 0,
           aggs: by
-            ? { influencers: { terms: { field: 'influencer_field_value', size: 10, order: { maxScore: 'desc' } }, aggs: { maxScore: { max: { field: 'influencer_score' } }, byTime: time } } }
+            ? {
+                influencers: {
+                  terms: { field: 'influencer_field_value', size: 10, order: { maxScore: 'desc' } },
+                  aggs: { maxScore: { max: { field: 'influencer_score' } }, byTime: time }
+                }
+              }
             : { byTime: time }
         }
       }),
       shape: {
-        dims: (by ? [{ name: 'influencers', kind: 'category', label: by }] : []).concat({ name: 'byTime', kind: 'time', label: 'timestamp', role: 'x' }),
+        dims: (by ? [{ name: 'influencers', kind: 'category', label: by }] : []).concat({
+          name: 'byTime',
+          kind: 'time',
+          label: 'timestamp',
+          role: 'x'
+        }),
         values: [{ path: 'score', label: fr`Score d’anomalie` }],
         mark: 'bar'
       }
@@ -554,7 +661,11 @@ export function analyzePatterns(o, ctx, opts, kit) {
       title: fr`Motifs de ${field}`,
       esql: `FROM ${pattern} | WHERE ${field} IS NOT NULL | STATS count = COUNT(*) BY pattern = CATEGORIZE(${field}) | SORT count DESC | LIMIT 1000`,
       pattern,
-      filter: kit.searchBody(Object.assign({}, env, { timeField: env.timeField || '@timestamp' }), { queries: opts.queries || [], filters: opts.filters || [] }).query || null,
+      filter:
+        kit.searchBody(Object.assign({}, env, { timeField: env.timeField || '@timestamp' }), {
+          queries: opts.queries || [],
+          filters: opts.filters || []
+        }).query || null,
       vars: {},
       shape: { esql: true, dims: [], values: [], all: true }
     },
@@ -579,9 +690,18 @@ export function analyzeLogRate(o, ctx, opts, kit) {
       dsl: kit.searchBody(Object.assign({}, env, { timeField: field }), {
         queries: opts.queries || [],
         filters: opts.filters || [],
-        extra: { size: 0, aggs: { rate: { date_histogram: { field, fixed_interval: kit.autoStep(base.defaultRange), min_doc_count: 0 } } } }
+        extra: {
+          size: 0,
+          aggs: {
+            rate: { date_histogram: { field, fixed_interval: kit.autoStep(base.defaultRange), min_doc_count: 0 } }
+          }
+        }
       }),
-      shape: { dims: [{ name: 'rate', kind: 'time', label: field }], values: [{ path: '_count', label: fr`Documents` }], mark: 'bar' }
+      shape: {
+        dims: [{ name: 'rate', kind: 'time', label: field }],
+        values: [{ path: '_count', label: fr`Documents` }],
+        mark: 'bar'
+      }
     },
     ctx.cfg,
     null,

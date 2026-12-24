@@ -1699,7 +1699,9 @@ const kbNoTz = E.kibanaInventory(
 );
 check(
   kbNoTz.entries.find(x => x.title === 'Latence moyenne et p95 par heure').verdict === 'ready' &&
-    kbNoTz.entries.find(x => x.title === 'Requêtes par service').issues.some(i => i.label === 'fuseau des tranches de jours'),
+    kbNoTz.entries
+      .find(x => x.title === 'Requêtes par service')
+      .issues.some(i => i.label === 'fuseau des tranches de jours'),
   'sans fuseau exporté : tranches horaires exactes, découpage des jours signalé'
 );
 const kbDay = E.kibanaInventory(
@@ -2108,8 +2110,7 @@ const kbCtlMixed = kbCtlRun({
   }
 });
 check(
-  kbCtlMixed.d.controls === 6 &&
-    kbCtlMixed.queries.join() === 'Contrôle « Hôte »,Contrôle « Service »',
+  kbCtlMixed.d.controls === 6 && kbCtlMixed.queries.join() === 'Contrôle « Hôte »,Contrôle « Service »',
   'contrôles 9.4+ : tous comptés, une requête pour la liste d’options et pour le contrôle ES|QL'
 );
 check(
@@ -2653,8 +2654,9 @@ const chMixte = chemin(
   chTri({ 'f>m': 'desc' }, { f: { filter: chErr, aggs: { m: chAvg, h: { terms: { field: 'host' } } } } })
 );
 check(
-  /avgIfOrNull\(latency_ms, status >= 500\) AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST, svc ASC/.test(chMixte.sql) &&
-    JSON.stringify(chMixte.stats) === JSON.stringify(chSansTri.stats),
+  /avgIfOrNull\(latency_ms, status >= 500\) AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST, svc ASC/.test(
+    chMixte.sql
+  ) && JSON.stringify(chMixte.stats) === JSON.stringify(chSansTri.stats),
   'chemin de tri : filtre qui porte un regroupement → calculé pour le tri, sans fausser la couverture'
 );
 const chSeul = chemin(chTri({ f: 'desc' }, { f: { filter: chErr, aggs: { h: { terms: { field: 'host' } } } } }));
@@ -2669,7 +2671,9 @@ const chImbriques = chemin(
   )
 );
 check(
-  /avgIfOrNull\(latency_ms, \(?status >= 500\)? AND \(?level = 'ERROR'\)?\) AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST/.test(chImbriques.sql),
+  /avgIfOrNull\(latency_ms, \(?status >= 500\)? AND \(?level = 'ERROR'\)?\) AS tri_svc[^;]*ORDER BY tri_svc DESC NULLS FIRST/.test(
+    chImbriques.sql
+  ),
   'chemin de tri : filtres imbriqués → conditions réunies'
 );
 const chMissing = chemin(chTri({ 'a>m': 'desc' }, { a: { missing: { field: 'env' }, aggs: { m: chAvg } } }));

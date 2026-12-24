@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import * as E from '../../src/engine/index.js';
 
 const ls = d => (existsSync(d) ? readdirSync(d).sort() : []);
-export const packages = src => ls(join(src, 'packages')).filter(p => existsSync(join(src, 'packages', p, 'kibana/dashboard')));
+export const packages = src =>
+  ls(join(src, 'packages')).filter(p => existsSync(join(src, 'packages', p, 'kibana/dashboard')));
 
 /* ---------- Objets Kibana ---------- */
 // Le dépôt garde en clair des attributs que Kibana exporte en texte JSON : l’export que rendrait Kibana est reconstitué
@@ -23,7 +24,12 @@ function saved(o) {
   return o;
 }
 // Vues de données que Kibana tient lui-même (Fleet, solution Sécurité) : elles ne sont dans aucun paquet
-const view = id => ({ type: 'index-pattern', id, attributes: { title: id, timeFieldName: '@timestamp' }, references: [] });
+const view = id => ({
+  type: 'index-pattern',
+  id,
+  attributes: { title: id, timeFieldName: '@timestamp' },
+  references: []
+});
 export function objects(src, pkg) {
   const out = [];
   for (const k of KINDS) {
@@ -31,7 +37,8 @@ export function objects(src, pkg) {
     for (const f of ls(dir)) if (f.endsWith('.json')) out.push(saved(JSON.parse(readFileSync(join(dir, f), 'utf8'))));
   }
   const known = new Set(out.filter(o => o.type === 'index-pattern').map(o => o.id));
-  for (const id of ['logs-*', 'metrics-*', 'security-solution-default']) if (!known.has(id) && known.add(id)) out.push(view(id));
+  for (const id of ['logs-*', 'metrics-*', 'security-solution-default'])
+    if (!known.has(id) && known.add(id)) out.push(view(id));
   for (const o of out.slice())
     for (const r of o.references || [])
       if (r.type === 'index-pattern' && !known.has(r.id) && known.add(r.id)) out.push(view(r.id));
@@ -103,7 +110,13 @@ export function declared(src, pkg, ecs) {
     for (const x of list) n.set(x.type, (n.get(x.type) || 0) + 1);
     const type = [...n].sort((a, b) => b[1] - a[1])[0][0];
     const best = list.find(x => x.type === type);
-    out.set(name, Object.assign({}, best, { dimension: list.some(x => x.dimension), metric: (list.find(x => x.metric) || {}).metric || null }));
+    out.set(
+      name,
+      Object.assign({}, best, {
+        dimension: list.some(x => x.dimension),
+        metric: (list.find(x => x.metric) || {}).metric || null
+      })
+    );
   }
   return out;
 }

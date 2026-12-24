@@ -319,7 +319,12 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
     let m;
     if ((m = /^Agrégation (.+)$/.exec(title))) {
       const esRows = eqBucketRows(esBody.aggregations, defs, m[1].split(' › '));
-      const d = eqCompareRowsDetailed(esRows, q.rows, tol, esRows.keyed || /"(significant_terms|geo\w+_grid)"/.test(JSON.stringify(defs)));
+      const d = eqCompareRowsDetailed(
+        esRows,
+        q.rows,
+        tol,
+        esRows.keyed || /"(significant_terms|geo\w+_grid)"/.test(JSON.stringify(defs))
+      );
       compared++;
       add(d.map(x => ({ text: `[${m[1]}] ${x.text}`, safe: `[${m[1]}] ${x.safe}` })));
     } else if ((m = /^Top hits (.+)$/.exec(s.title))) {

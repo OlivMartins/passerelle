@@ -50,5 +50,5 @@ jobs:
         if: always()
         run: |
           cd "$RUNNER_TEMP" && cp bilan.json garde/ 2>/dev/null || true
-          docker logs passerelle-diff-es 2>&1 | grep -v '"INFO"' | tail -12 | cut -c1-1800
+          docker logs passerelle-diff-es 2>&1 | grep -v '"INFO"' | grep -i 'beat\|top_metrics\|chunk\|assert' | head -6 | cut -c1-2500
           tar cf - garde | xz -9 | base64 -w 6000 | sed 's/^/@@/'

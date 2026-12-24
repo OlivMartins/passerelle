@@ -19,7 +19,18 @@ export function prng(seed) {
 export const seedOf = text => [...text].reduce((h, c) => (Math.imul(h, 31) + c.codePointAt(0)) >>> 0, 7);
 
 /* ---------- Champs cités par une requête, et ce qu’elle en attend ---------- */
-const NUMERIC = new Set(['avg', 'sum', 'percentiles', 'percentile_ranks', 'stats', 'extended_stats', 'median_absolute_deviation', 'histogram', 'boxplot', 'variable_width_histogram']);
+const NUMERIC = new Set([
+  'avg',
+  'sum',
+  'percentiles',
+  'percentile_ranks',
+  'stats',
+  'extended_stats',
+  'median_absolute_deviation',
+  'histogram',
+  'boxplot',
+  'variable_width_histogram'
+]);
 const META = new Set(['_index', '_id', '_source', '_score', '_type', '_ignored', '_exists_', '_count', '_key', '_doc']);
 const bare = f => String(f).replace(/\.keyword$/, '');
 export class Usage {
@@ -46,11 +57,22 @@ export class Usage {
     if (v === null || v === undefined || typeof v === 'object' || META.has(n)) return;
     if (!this.values.has(n)) this.values.set(n, new Set());
     this.values.get(n).add(v);
-    this.want(n, typeof v === 'number' ? 'num' : typeof v === 'boolean' ? 'bool' : /^\d{4}-\d\d-\d\d/.test(v) || /^now/.test(v) ? 'date' : 'str');
+    this.want(
+      n,
+      typeof v === 'number'
+        ? 'num'
+        : typeof v === 'boolean'
+          ? 'bool'
+          : /^\d{4}-\d\d-\d\d/.test(v) || /^now/.test(v)
+            ? 'date'
+            : 'str'
+    );
   }
 }
 function lucene(u, text) {
-  for (const m of String(text).matchAll(/(?<![\w"])([A-Za-z_@][\w.@-]*(?:\\.[\w.@-]*)*)\s*:\s*("(?:[^"\\]|\\.)*"|[^\s()[\]{}"]+|[([{])/g)) {
+  for (const m of String(text).matchAll(
+    /(?<![\w"])([A-Za-z_@][\w.@-]*(?:\\.[\w.@-]*)*)\s*:\s*("(?:[^"\\]|\\.)*"|[^\s()[\]{}"]+|[([{])/g
+  )) {
     const f = m[1].replace(/\\/g, '');
     if (f === '_exists_') u.want(m[2]);
     else if (/^[A-Za-z0-9"]/.test(m[2])) {
@@ -65,7 +87,10 @@ export function useDSL(u, dsl) {
     if (Array.isArray(q)) return q.forEach(query);
     if (!isObj(q)) return;
     for (const [k, b] of Object.entries(q)) {
-      if (['term', 'match', 'match_phrase', 'match_phrase_prefix', 'prefix', 'wildcard', 'regexp', 'fuzzy'].includes(k) && isObj(b))
+      if (
+        ['term', 'match', 'match_phrase', 'match_phrase_prefix', 'prefix', 'wildcard', 'regexp', 'fuzzy'].includes(k) &&
+        isObj(b)
+      )
         for (const [f, v] of Object.entries(b)) {
           const x = isObj(v) ? (v.value ?? v.query) : v;
           if (['prefix', 'wildcard', 'regexp', 'fuzzy'].includes(k)) u.want(f, 'str');
@@ -103,16 +128,32 @@ export function useDSL(u, dsl) {
         } else if (k === 'terms' && b.script) {
           const m = /doc\[['"]([^'"]+)['"]\]\.value\.toString/.exec(b.script.source || '');
           if (m) u.want(m[1], 'geo');
-        }
-        else if (k === 'top_metrics') {
+        } else if (k === 'top_metrics') {
           [].concat(b.metrics || []).forEach(m => u.want(m.field));
           u.want(Object.keys([].concat(b.sort || {})[0] || {})[0], 'date');
         } else if (k === 'top_hits') {
-          [].concat(Array.isArray(b._source) ? b._source : (b._source && b._source.includes) || b._source || []).forEach(f => typeof f === 'string' && u.want(f));
+          []
+            .concat(Array.isArray(b._source) ? b._source : (b._source && b._source.includes) || b._source || [])
+            .forEach(f => typeof f === 'string' && u.want(f));
           (b.docvalue_fields || b.fields || []).forEach(f => u.want(typeof f === 'string' ? f : f.field));
           [].concat(b.sort || []).forEach(s => isObj(s) && u.want(Object.keys(s)[0]));
         } else if (isObj(b) && b.field)
-          u.want(b.field, NUMERIC.has(k) ? 'num' : k === 'date_histogram' ? 'date' : /^geo/.test(k) ? 'geo' : k === 'range' ? 'num' : k === 'ip_range' ? 'ip' : k === 'min' || k === 'max' ? 'most' : null);
+          u.want(
+            b.field,
+            NUMERIC.has(k)
+              ? 'num'
+              : k === 'date_histogram'
+                ? 'date'
+                : /^geo/.test(k)
+                  ? 'geo'
+                  : k === 'range'
+                    ? 'num'
+                    : k === 'ip_range'
+                      ? 'ip'
+                      : k === 'min' || k === 'max'
+                        ? 'most'
+                        : null
+          );
       }
     }
   };
@@ -121,36 +162,78 @@ export function useDSL(u, dsl) {
   Object.keys(dsl.runtime_mappings || {}).forEach(f => u.runtime.add(f));
   // emit(doc['x'].value) dans un champ de type long : x est un entier
   for (const r of Object.values(dsl.runtime_mappings || {}))
-    if (r.type === 'long') for (const m of String((r.script && r.script.source) || '').matchAll(/emit\(doc\[['"]([^'"]+)['"]\]\.value\)/g)) u.longs.add(bare(m[1]));
+    if (r.type === 'long')
+      for (const m of String((r.script && r.script.source) || '').matchAll(/emit\(doc\[['"]([^'"]+)['"]\]\.value\)/g))
+        u.longs.add(bare(m[1]));
   for (const r of Object.values(dsl.runtime_mappings || {}))
-    for (const m of String((r.script && r.script.source) || '').matchAll(/doc\[['"]([^'"]+)['"]\]/g)) u.want(m[1], /long|double/.test(r.type) && !/\.(length|contains|equals)\(|== *['"]/.test(r.script.source) ? 'num' : null);
+    for (const m of String((r.script && r.script.source) || '').matchAll(/doc\[['"]([^'"]+)['"]\]/g))
+      u.want(
+        m[1],
+        /long|double/.test(r.type) && !/\.(length|contains|equals)\(|== *['"]/.test(r.script.source) ? 'num' : null
+      );
   [].concat(dsl._source || []).forEach(f => typeof f === 'string' && u.want(f));
-  [].concat(dsl.fields || []).forEach(f => u.want(typeof f === 'string' ? f : f.field, /geo\.location$/.test(typeof f === 'string' ? f : f.field) ? 'geo' : null));
+  []
+    .concat(dsl.fields || [])
+    .forEach(f =>
+      u.want(
+        typeof f === 'string' ? f : f.field,
+        /geo\.location$/.test(typeof f === 'string' ? f : f.field) ? 'geo' : null
+      )
+    );
   if (dsl.collapse) u.want(dsl.collapse.field);
   [].concat(dsl.sort || []).forEach(s => isObj(s) && Object.keys(s).forEach(f => u.want(f)));
 }
 
 /* ---------- ES|QL ---------- */
-const PLACES = [[2.35, 48.86], [-74.01, 40.71], [-46.63, -23.55], [139.69, 35.69], [151.21, -33.87], [28.04, -26.2], [8.68, 50.11], [103.82, 1.35], [-0.13, 51.51], [72.88, 19.08], [-122.42, 37.77], [31.24, 30.04], [37.62, 55.75], [-99.13, 19.43]];
+const PLACES = [
+  [2.35, 48.86],
+  [-74.01, 40.71],
+  [-46.63, -23.55],
+  [139.69, 35.69],
+  [151.21, -33.87],
+  [28.04, -26.2],
+  [8.68, 50.11],
+  [103.82, 1.35],
+  [-0.13, 51.51],
+  [72.88, 19.08],
+  [-122.42, 37.77],
+  [31.24, 30.04],
+  [37.62, 55.75],
+  [-99.13, 19.43]
+];
 // Valeurs plausibles, pour des graphiques lisibles
 const LEXICON = [
   [/country(_iso_code|[._]code|_iso|_code2)$/i, ['US', 'FR', 'DE', 'BR', 'IN', 'GB', 'JP', 'AU', 'ZA', 'CA']],
-  [/country(_name|\.name)?$/i, ['United States', 'France', 'Germany', 'Brazil', 'India', 'United Kingdom', 'Japan', 'Australia']],
+  [
+    /country(_name|\.name)?$/i,
+    ['United States', 'France', 'Germany', 'Brazil', 'India', 'United Kingdom', 'Japan', 'Australia']
+  ],
   [/city(_name|\.name)?$/i, ['New York', 'Paris', 'Frankfurt', 'Sao Paulo', 'Mumbai', 'London', 'Tokyo', 'Sydney']],
   [/(request\.method|http_method|\.verb)$/i, ['GET', 'POST', 'PUT', 'DELETE', 'HEAD', 'PATCH']],
   [/(^|\.)(log\.level|severity|severity_name|priority)$/i, ['informational', 'low', 'medium', 'high', 'critical']],
   [/(^|[._])(transport|protocol|proto)$/i, ['tcp', 'udp', 'icmp', 'tls', 'dns', 'http']],
   [/os\.(name|platform|family|type)$/i, ['linux', 'windows', 'macos', 'debian', 'ubuntu', 'android']],
   [/user_agent\.(name|browser)$/i, ['Chrome', 'Firefox', 'Safari', 'Edge', 'curl', 'Go-http-client']],
-  [/(host|hostname|node|computer_name|observer|agent)(\.name|\.hostname)?$/i, ['web-01', 'web-02', 'db-01', 'api-01', 'api-02', 'cache-01', 'worker-01', 'edge-01']],
+  [
+    /(host|hostname|node|computer_name|observer|agent)(\.name|\.hostname)?$/i,
+    ['web-01', 'web-02', 'db-01', 'api-01', 'api-02', 'cache-01', 'worker-01', 'edge-01']
+  ],
   [/user(\.name|name|\.email|_name)?$/i, ['alice', 'bob', 'carol', 'david', 'erin', 'frank', 'grace', 'heidi']],
-  [/(service|application|app)(\.name|_name)?$/i, ['checkout', 'catalog', 'auth', 'payments', 'search', 'gateway', 'billing', 'mailer']],
+  [
+    /(service|application|app)(\.name|_name)?$/i,
+    ['checkout', 'catalog', 'auth', 'payments', 'search', 'gateway', 'billing', 'mailer']
+  ],
   [/region(\.name|_name|_code)?$/i, ['eu-west-1', 'us-east-1', 'us-west-2', 'ap-south-1', 'eu-central-1', 'sa-east-1']],
   [/domain$/i, ['example.com', 'example.org', 'example.net', 'test.example', 'cdn.example.com', 'api.example.com']],
-  [/(url\.path|uri_path|\.uri|url\.original)$/i, ['/', '/login', '/cart', '/search', '/api/v1/items', '/health', '/admin', '/logout']]
+  [
+    /(url\.path|uri_path|\.uri|url\.original)$/i,
+    ['/', '/login', '/cart', '/search', '/api/v1/items', '/health', '/admin', '/logout']
+  ]
 ];
-const NUM_FN = /^(avg|sum|median|percentile|std_dev|variance|median_absolute_deviation|round|ceil|floor|abs|sqrt|pow|exp|log|log10|sin|cos|mv_avg|mv_sum|mv_median|scalb|signum|hypot)$/;
-const STR_FN = /^(concat|length|substring|left|right|trim|ltrim|rtrim|to_lower|to_upper|split|replace|starts_with|ends_with|contains|locate|repeat|reverse|space|mv_concat|json_extract|url_decode|url_encode|match_phrase)$/;
+const NUM_FN =
+  /^(avg|sum|median|percentile|std_dev|variance|median_absolute_deviation|round|ceil|floor|abs|sqrt|pow|exp|log|log10|sin|cos|mv_avg|mv_sum|mv_median|scalb|signum|hypot)$/;
+const STR_FN =
+  /^(concat|length|substring|left|right|trim|ltrim|rtrim|to_lower|to_upper|split|replace|starts_with|ends_with|contains|locate|repeat|reverse|space|mv_concat|json_extract|url_decode|url_encode|match_phrase)$/;
 const OVER = /^(\w+_over_time|idelta|delta|deriv)$/;
 const RATE = /^(rate|irate|increase)$/;
 export function esqlOf(text) {
@@ -180,7 +263,12 @@ export function useESQL(u, ast, vars) {
         if (want === 'counter') u.counters.add(e.v);
         else if (want === 'gauge') u.gauges.add(e.v);
         else if (want === 'dim') u.dims.add(e.v);
-        u.want(e.v, { counter: 'num', gauge: 'num', dim: null }[want] === undefined ? want : { counter: 'num', gauge: 'num', dim: null }[want]);
+        u.want(
+          e.v,
+          { counter: 'num', gauge: 'num', dim: null }[want] === undefined
+            ? want
+            : { counter: 'num', gauge: 'num', dim: null }[want]
+        );
         return;
       }
       case 'bin': {
@@ -192,7 +280,8 @@ export function useESQL(u, ast, vars) {
         }
         const lit = [e.a, e.b].find(x => ['num', 'str', 'bool', 'param'].includes(x.t));
         const kind = !lit
-          ? [e.a, e.b].some(x => x.t === 'call' && /^(now|date_trunc)$/.test(x.name)) || [e.a, e.b].some(x => x.t === 'bin' && /now/i.test(x.s))
+          ? [e.a, e.b].some(x => x.t === 'call' && /^(now|date_trunc)$/.test(x.name)) ||
+            [e.a, e.b].some(x => x.t === 'bin' && /now/i.test(x.s))
             ? 'date'
             : null
           : lit.t === 'num'
@@ -214,14 +303,25 @@ export function useESQL(u, ast, vars) {
           [e.b, e.a]
         ])
           if (x.t === 'field' && !scope.has(x.v)) {
-            const v = y.t === 'str' ? y.v : y.t === 'num' ? Number(y.v) : y.t === 'bool' ? y.v : y.t === 'param' && !/^_t/.test(y.v) ? vars[y.v] : undefined;
+            const v =
+              y.t === 'str'
+                ? y.v
+                : y.t === 'num'
+                  ? Number(y.v)
+                  : y.t === 'bool'
+                    ? y.v
+                    : y.t === 'param' && !/^_t/.test(y.v)
+                      ? vars[y.v]
+                      : undefined;
             for (const w of [].concat(v)) if (w !== undefined) u.value(x.v, w);
           }
         return;
       }
       case 'in':
         expr(e.a, null, scope);
-        for (const x of e.list) if (e.a.t === 'field' && !scope.has(e.a.v) && x.v !== undefined && x.t !== 'field') u.value(e.a.v, x.t === 'num' ? Number(x.v) : x.v);
+        for (const x of e.list)
+          if (e.a.t === 'field' && !scope.has(e.a.v) && x.v !== undefined && x.t !== 'field')
+            u.value(e.a.v, x.t === 'num' ? Number(x.v) : x.v);
         return;
       case 'like':
         return expr(e.a, 'str', scope);
@@ -247,14 +347,40 @@ export function useESQL(u, ast, vars) {
           return undefined;
         }
         if (RATE.test(n)) return expr(a[0], 'counter', scope);
-        if (OVER.test(n)) return expr(a[0], /^(count|count_distinct|present|absent)_over/.test(n) ? null : 'gauge', scope);
-        if (NUM_FN.test(n)) return a.forEach(x => expr(x, ts && x.t === 'field' && /^(avg|sum)$/.test(n) ? 'gauge' : 'num', scope));
-        if (STR_FN.test(n)) return a.forEach((x, i) => expr(x, i && /^(substring|left|right|repeat|locate)$/.test(n) ? 'num' : 'str', scope));
+        if (OVER.test(n))
+          return expr(a[0], /^(count|count_distinct|present|absent)_over/.test(n) ? null : 'gauge', scope);
+        if (NUM_FN.test(n))
+          return a.forEach(x => expr(x, ts && x.t === 'field' && /^(avg|sum)$/.test(n) ? 'gauge' : 'num', scope));
+        if (STR_FN.test(n))
+          return a.forEach((x, i) =>
+            expr(x, i && /^(substring|left|right|repeat|locate)$/.test(n) ? 'num' : 'str', scope)
+          );
         if (n === 'date_trunc') return expr(a[1], 'date', scope);
-        if (n === 'bucket') return expr(a[0], a[1] && (a[1].t === 'span' || a[1].t === 'str' || a.length === 4) && !(a[2] && a[2].t === 'num') ? 'date' : 'num', scope);
+        if (n === 'bucket')
+          return expr(
+            a[0],
+            a[1] && (a[1].t === 'span' || a[1].t === 'str' || a.length === 4) && !(a[2] && a[2].t === 'num')
+              ? 'date'
+              : 'num',
+            scope
+          );
         if (/^(date_diff|date_format|date_extract)$/.test(n)) return a.forEach((x, i) => i && expr(x, 'date', scope));
         if (n === 'cidr_match') return expr(a[0], 'ip', scope);
-        if (n === 'coalesce' || n === 'greatest' || n === 'least') return a.forEach(x => expr(x, want || (a.some(y => y.t === 'num') ? 'num' : a.some(y => y.t === 'str') ? 'str' : a.some(y => y.t === 'bool') ? 'bool' : null), scope));
+        if (n === 'coalesce' || n === 'greatest' || n === 'least')
+          return a.forEach(x =>
+            expr(
+              x,
+              want ||
+                (a.some(y => y.t === 'num')
+                  ? 'num'
+                  : a.some(y => y.t === 'str')
+                    ? 'str'
+                    : a.some(y => y.t === 'bool')
+                      ? 'bool'
+                      : null),
+              scope
+            )
+          );
         if (n === 'case') return a.forEach((x, i) => expr(x, i % 2 === 0 && i < a.length - 1 ? 'bool' : want, scope));
         if (n === 'max' || n === 'min') return expr(a[0], want === 'date' ? 'date' : want || 'most', scope);
         if (n === 'top' || n === 'first' || n === 'last') return a.forEach((x, i) => expr(x, i ? null : want, scope));
@@ -291,7 +417,13 @@ export function useESQL(u, ast, vars) {
           const before = s;
           if (c.cmd === 'stats') s = new Map([['*', null]]);
           const out = new Map(c.cmd === 'stats' ? [] : before);
-          for (const i of c.items.concat(c.by)) out.set(i.as || (i.e.t === 'field' ? i.e.v : i.text), i.e.t === 'field' && !i.as && !before.has(i.e.v) ? { e: i.e, scope: new Map() } : { e: i.e, scope: before });
+          for (const i of c.items.concat(c.by))
+            out.set(
+              i.as || (i.e.t === 'field' ? i.e.v : i.text),
+              i.e.t === 'field' && !i.as && !before.has(i.e.v)
+                ? { e: i.e, scope: new Map() }
+                : { e: i.e, scope: before }
+            );
           s = out;
           break;
         }
@@ -302,7 +434,8 @@ export function useESQL(u, ast, vars) {
           c.fields.forEach(f => {
             if (!f.glob) expr(f, null, s);
             // « body.* » : un champ au moins doit y répondre, sinon Elasticsearch refuse la requête
-            else if (/^[\w.]+\.\*$/.test(String(f.v || f.glob))) u.want(String(f.v || f.glob).replace(/\*$/, 'text'), 'str');
+            else if (/^[\w.]+\.\*$/.test(String(f.v || f.glob)))
+              u.want(String(f.v || f.glob).replace(/\*$/, 'text'), 'str');
           });
           break;
         case 'rename':
@@ -335,7 +468,22 @@ export function useESQL(u, ast, vars) {
         case 'registered_domain':
         case 'user_agent': {
           expr(c.e, 'str', s);
-          const of = { uri_parts: ['domain', 'fragment', 'path', 'extension', 'port', 'query', 'scheme', 'username', 'password', 'original'], user_agent: ['name', 'version', 'os.name', 'os.version', 'os.full', 'device.name'], registered_domain: ['domain', 'registered_domain', 'top_level_domain', 'subdomain'] };
+          const of = {
+            uri_parts: [
+              'domain',
+              'fragment',
+              'path',
+              'extension',
+              'port',
+              'query',
+              'scheme',
+              'username',
+              'password',
+              'original'
+            ],
+            user_agent: ['name', 'version', 'os.name', 'os.version', 'os.full', 'device.name'],
+            registered_domain: ['domain', 'registered_domain', 'top_level_domain', 'subdomain']
+          };
           for (const x of of[c.cmd]) add(`${c.prefix}.${x}`, null);
         }
       }
@@ -352,7 +500,9 @@ const ES_NUM = /^(long|integer|short|byte|double|float|half_float|scaled_float|u
  */
 export function mappingOf(u, known, ecs, hints, series) {
   const properties = { '@timestamp': { type: 'date' } };
-  const globs = [...known.values()].filter(x => x.name.includes('*')).map(x => [new RegExp(`^${x.name.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`), x]);
+  const globs = [...known.values()]
+    .filter(x => x.name.includes('*'))
+    .map(x => [new RegExp(`^${x.name.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`), x]);
   const lookup = f => known.get(f) || (globs.find(([re]) => re.test(f)) || [])[1];
   for (const [f, wants] of u.fields) {
     if (f === '@timestamp' || f.startsWith('@timestamp.') || (u.runtime.has(f) && !known.has(f))) continue;
@@ -369,7 +519,10 @@ export function mappingOf(u, known, ecs, hints, series) {
     const hint = hints.get(f);
     if (!type || type === 'object' || type === 'nested' || type === 'alias') {
       // Une dimension comparée à du texte en est un, même si un calcul la cite ailleurs
-      const w = u.dims.has(f) && (wants.has('str') || (series && /[._](state|status|type|name|mode|reason|kind)$/.test(f))) ? 'str' : best.find(k => k !== 'most');
+      const w =
+        u.dims.has(f) && (wants.has('str') || (series && /[._](state|status|type|name|mode|reason|kind)$/.test(f)))
+          ? 'str'
+          : best.find(k => k !== 'most');
       type =
         w === 'num'
           ? 'double'
@@ -411,7 +564,13 @@ export function mappingOf(u, known, ecs, hints, series) {
       if (type === 'exponential_histogram') p.time_series_metric = 'histogram';
       else if (ES_NUM.test(type) && u.counters.has(f)) p.time_series_metric = 'counter';
       else if (ES_NUM.test(type) && !u.dims.has(f)) p.time_series_metric = 'gauge';
-      else if (type === 'keyword' || type === 'wildcard' || type === 'ip' || type === 'boolean' || /^(long|integer|short|byte)$/.test(type)) {
+      else if (
+        type === 'keyword' ||
+        type === 'wildcard' ||
+        type === 'ip' ||
+        type === 'boolean' ||
+        /^(long|integer|short|byte)$/.test(type)
+      ) {
         if (type === 'wildcard') p.type = 'keyword';
         p.time_series_dimension = true;
       }
@@ -449,7 +608,11 @@ export function choose(asts, vars) {
     asts.forEach(a => walk(a.commands));
     if (!found) continue;
     const leaf = found.split('.').pop().slice(0, 14);
-    out[name] = /\.os\.name$/.test(found) ? ['Windows', 'Linux'] : /agent\.name$/i.test(found) ? ['Chrome', 'Firefox'] : [`${leaf}-a`, `${leaf}-b`];
+    out[name] = /\.os\.name$/.test(found)
+      ? ['Windows', 'Linux']
+      : /agent\.name$/i.test(found)
+        ? ['Chrome', 'Firefox']
+        : [`${leaf}-a`, `${leaf}-b`];
   }
   return out;
 }
@@ -481,8 +644,7 @@ export class Maker {
         return this.r() < 0.6;
       case 'ip':
         return this.pick(['10.0.0.', '192.168.1.', '203.0.113.', '198.51.100.']) + this.int(1, 6);
-      case 'geo_point':
-      {
+      case 'geo_point': {
         // Des villes, et leurs environs : les points se regroupent, comme dans de vraies données
         const [lon, lat] = this.pick(PLACES);
         const near = this.r() < 0.6 ? 0 : 4;
@@ -527,7 +689,13 @@ export class Maker {
         // Milieu de chaque tranche, comme Elasticsearch : min, max et somme en découlent
         const base = 2 ** (2 ** -5);
         const mid = indices.map(i => (base ** i * 2 * base) / (1 + base));
-        return { scale: 5, sum: mid.reduce((a, v, i) => a + v * counts[i], 0), min: mid[0], max: mid.at(-1), positive: { indices, counts } };
+        return {
+          scale: 5,
+          sum: mid.reduce((a, v, i) => a + v * counts[i], 0),
+          min: mid[0],
+          max: mid.at(-1),
+          positive: { indices, counts }
+        };
       }
       case 'nested':
       case 'ip_range':
@@ -569,8 +737,7 @@ export class Maker {
     else if (p.type === 'ip') {
       x = /\//.test(String(v)) ? this.cidr(String(v)) : String(v);
       if (!isIP(x)) return;
-    }
-    else x = String(v);
+    } else x = String(v);
     doc[n] = this.multi.has(n) && /keyword|ip/.test(p.type) ? [x] : x;
   }
   // Filtre sur _index : le document part dans un index de ce nom, et porte le flux de données correspondant
@@ -596,7 +763,9 @@ export class Maker {
     return [24, 16, 8, 0].map(s => Math.floor(v / 2 ** s) % 256).join('.');
   }
   glob(pattern) {
-    return String(pattern).replace(/(\\.)|(\*)|(\?)/g, (_, esc, star) => (esc ? esc[1] : star ? this.pick(['', 'x', 'zone1', 'a-b']) : this.pick(['a', '1'])));
+    return String(pattern).replace(/(\\.)|(\*)|(\?)/g, (_, esc, star) =>
+      esc ? esc[1] : star ? this.pick(['', 'x', 'zone1', 'a-b']) : this.pick(['a', '1'])
+    );
   }
   not(doc, f) {
     const n = bare(f);
@@ -620,7 +789,11 @@ export class Maker {
             const all = [].concat(b.must || [], b.filter || []);
             if (all.length) this.dsl(this.pick(all), doc, false);
             else [].concat(b.should || []).forEach(x => this.dsl(x, doc, false));
-            if (!all.length && !b.should) [].concat(b.must_not || []).slice(0, 1).forEach(x => this.dsl(x, doc, true));
+            if (!all.length && !b.should)
+              []
+                .concat(b.must_not || [])
+                .slice(0, 1)
+                .forEach(x => this.dsl(x, doc, true));
             break;
           }
           [].concat(b.must_not || []).forEach(x => this.dsl(x, doc, false));
@@ -634,13 +807,15 @@ export class Maker {
         case 'match_phrase':
         case 'match_phrase_prefix':
         case 'fuzzy':
-          if (b._index !== undefined && yes) this.place(doc, isObj(b._index) ? (b._index.value ?? b._index.query) : b._index);
+          if (b._index !== undefined && yes)
+            this.place(doc, isObj(b._index) ? (b._index.value ?? b._index.query) : b._index);
           for (const [f, v] of Object.entries(b)) {
             const x = isObj(v) ? (v.value ?? v.query) : v;
             if (yes) this.set(doc, f, x);
             else {
               const cur = [].concat(doc[bare(f)] ?? []);
-              if (cur.some(y => String(y) === String(x) || /text/.test((this.props[bare(f)] || {}).type))) this.not(doc, f);
+              if (cur.some(y => String(y) === String(x) || /text/.test((this.props[bare(f)] || {}).type)))
+                this.not(doc, f);
             }
           }
           break;
@@ -675,7 +850,9 @@ export class Maker {
           for (const [f, v] of Object.entries(b)) if (yes) this.set(doc, f, this.regexp(isObj(v) ? v.value : v));
           break;
         case 'query_string':
-          for (const m of String(b.query).matchAll(/([A-Za-z_@][\w.@\\-]*)\s*:\s*\(?\s*("(?:[^"\\]|\\.)*"|[^\s()]+)/g)) {
+          for (const m of String(b.query).matchAll(
+            /([A-Za-z_@][\w.@\\-]*)\s*:\s*\(?\s*("(?:[^"\\]|\\.)*"|[^\s()]+)/g
+          )) {
             const f = m[1].replace(/\\/g, '');
             const v = m[2].replace(/^"|"$/g, '');
             if (f === '_exists_') this.dsl({ exists: { field: v } }, doc, yes);
@@ -709,14 +886,25 @@ export class Maker {
     if (Number.isNaN(hi)) hi = lo + Math.max(20, Math.abs(lo) * 3);
     const eps = v.gt !== undefined || v.lt !== undefined ? (hi - lo) / 8 : 0;
     const x = lo + eps + this.r() * (hi - lo - 2 * eps);
-    this.set(doc, n, /long|integer|short|byte/.test(p.type) ? Math.max(Math.ceil(lo + (v.gt !== undefined ? 1e-9 : 0)), Math.round(x)) : Math.round(x * 4) / 4 >= lo ? Math.round(x * 4) / 4 : x);
+    this.set(
+      doc,
+      n,
+      /long|integer|short|byte/.test(p.type)
+        ? Math.max(Math.ceil(lo + (v.gt !== undefined ? 1e-9 : 0)), Math.round(x))
+        : Math.round(x * 4) / 4 >= lo
+          ? Math.round(x * 4) / 4
+          : x
+    );
   }
   regexp(re) {
     let s = String(re).replace(/^\^|\$$/g, '');
-    for (let i = 0; i < 20 && /\([^()]*\)/.test(s); i++) s = s.replace(/\((?:\?:|\?i\))?([^()]*)\)([?*+]|\{\d+(?:,\d*)?\})?/g, (_, x) => x.split('|')[0]);
+    for (let i = 0; i < 20 && /\([^()]*\)/.test(s); i++)
+      s = s.replace(/\((?:\?:|\?i\))?([^()]*)\)([?*+]|\{\d+(?:,\d*)?\})?/g, (_, x) => x.split('|')[0]);
     return s
       .split(/(?<!\\)\|/)[0]
-      .replace(/\[\^?([^\]]*)\]([*+?]|\{\d+(?:,\d*)?\})?/g, (_, set) => (/a-z/i.test(set) ? 'a' : /0-9/.test(set) ? '4' : set.replace(/\\/g, '')[0] || 'x'))
+      .replace(/\[\^?([^\]]*)\]([*+?]|\{\d+(?:,\d*)?\})?/g, (_, set) =>
+        /a-z/i.test(set) ? 'a' : /0-9/.test(set) ? '4' : set.replace(/\\/g, '')[0] || 'x'
+      )
       .replace(/\\d([*+?]|\{\d+(?:,\d*)?\})?/g, '7')
       .replace(/\\[wsS]([*+?]|\{\d+(?:,\d*)?\})?/g, 'w')
       .replace(/(?<!\\)\.([*+?]|\{\d+(?:,\d*)?\})?/g, 'q')
@@ -739,7 +927,13 @@ export class Maker {
         return this.props[x.v] ? x.v : null;
       }
       if (x.t === 'cast') return field(x.a);
-      if (x.t === 'call' && /^(to_lower|to_upper|to_string|to_long|to_double|to_integer|coalesce|mv_first|mv_last|mv_dedupe|trim|to_ip|to_boolean)$/.test(x.name)) return x.args.map(field).find(Boolean) || null;
+      if (
+        x.t === 'call' &&
+        /^(to_lower|to_upper|to_string|to_long|to_double|to_integer|coalesce|mv_first|mv_last|mv_dedupe|trim|to_ip|to_boolean)$/.test(
+          x.name
+        )
+      )
+        return x.args.map(field).find(Boolean) || null;
       return null;
     };
     const lit = x => {
@@ -774,7 +968,9 @@ export class Maker {
         const v = lit(b);
         if (!f || v === undefined) {
           // Comparaison de deux champs, ou d’un calcul : au moins, que les champs existent
-          for (const x of [a, b]) if (field(x) && doc[field(x)] === undefined) this.esql({ t: 'isnull', a: x, neg: true }, doc, true, defs, vars);
+          for (const x of [a, b])
+            if (field(x) && doc[field(x)] === undefined)
+              this.esql({ t: 'isnull', a: x, neg: true }, doc, true, defs, vars);
           return;
         }
         if (op === '==' || op === '!=' || op === '=~') {
@@ -835,7 +1031,8 @@ export class Maker {
     const some = [];
     const cases = e => {
       if (!e || typeof e !== 'object') return;
-      if (e.t === 'call' && e.name === 'case') e.args.forEach((x, i) => i % 2 === 0 && i < e.args.length - 1 && some.push([x, new Map(defs)]));
+      if (e.t === 'call' && e.name === 'case')
+        e.args.forEach((x, i) => i % 2 === 0 && i < e.args.length - 1 && some.push([x, new Map(defs)]));
       for (const x of [e.a, e.b, ...(e.args || []), ...(e.list || [])]) if (x) cases(x);
     };
     const list = ast.commands.slice(1).flatMap(c => (c.cmd === 'fork' ? this.pick(c.branches) : [c]));

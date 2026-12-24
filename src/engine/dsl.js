@@ -321,8 +321,7 @@ export function makeDslCtx(cfg) {
  */
 export const ATTR_REF = /^([A-Za-z_][A-Za-z0-9_]*)\[\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\]$/;
 // labels.* rangé dans « labels », a.labels.* dans « a__labels » (voir mappingColumns) : la colonne tient l’objet entier
-const ownKeys = (column, p) =>
-  p.endsWith('.*') && (p.slice(0, -2) === column || flatName(p.slice(0, -2)) === column);
+const ownKeys = (column, p) => p.endsWith('.*') && (p.slice(0, -2) === column || flatName(p.slice(0, -2)) === column);
 function fieldTarget(ctx, field) {
   const name = String(field).replace(/\.keyword$/, '');
   if (!ctx.targets) ctx.targets = new Map();
@@ -775,7 +774,11 @@ function luceneRegex(v, flags) {
       out += `(?:${escRe(v.slice(i + 1, end))})`;
       i = end;
     } else {
-      left = left || (c === '~' && on('COMPLEMENT')) || (c === '&' && on('INTERSECTION')) || (on('INTERVAL') && /^<\d+-\d+>/.test(v.slice(i)));
+      left =
+        left ||
+        (c === '~' && on('COMPLEMENT')) ||
+        (c === '&' && on('INTERSECTION')) ||
+        (on('INTERVAL') && /^<\d+-\d+>/.test(v.slice(i)));
       out += c;
     }
     bare = false;
@@ -800,7 +803,9 @@ function textFieldsOr(ctx, pattern, value) {
     .map(c => (c.startsWith(prefix) ? c.slice(prefix.length) : c))
     .filter(c => {
       const t = columnType(ctx.cfg, ctx.table, c);
-      return t && (!like || like.test(c)) && (t.kind === 'string' || (number && (t.kind === 'int' || t.kind === 'float')));
+      return (
+        t && (!like || like.test(c)) && (t.kind === 'string' || (number && (t.kind === 'int' || t.kind === 'float')))
+      );
     });
   if (names.length <= SEARCHED_MAX) return names.length ? names : ['message'];
   const known = tf.filter(f => names.includes(f) && (!like || like.test(f)));
@@ -1379,7 +1384,8 @@ function rangeClause(ctx, field, spec0) {
     } else if (typeof v === 'string' && /^now|\|\|/.test(v.trim())) {
       // Elasticsearch refuse aussi une expression de date qu’il ne sait pas lire
       throw new Error(fr`expression de date non reconnue pour ${field} : ${v}`);
-    } else sql = ip ? ip.literal(v) : ctx.runtime[String(field)] || colType?.presence ? chVal(v) : valueFor(ctx, field, v);
+    } else
+      sql = ip ? ip.literal(v) : ctx.runtime[String(field)] || colType?.presence ? chVal(v) : valueFor(ctx, field, v);
     if (date) isDate = true;
     const lhs = multi ? 'x' : f;
     parts.push(`${ip ? ip.read(lhs) : lhs} ${s} ${sql}`);
@@ -1630,7 +1636,11 @@ function indexCond(ctx, type, raw) {
   const conds = list.map(name => {
     const m = /^(?:\.ds-)?(logs|metrics|traces|synthetics|profiling)-([^-]+)(?:-(.+))?$/.exec(name);
     if (!m || !known('data_stream.dataset')) return null;
-    const parts = [['data_stream.type', m[1]], ['data_stream.dataset', m[2]], ...(m[3] && !name.startsWith('.ds-') ? [['data_stream.namespace', m[3]]] : [])];
+    const parts = [
+      ['data_stream.type', m[1]],
+      ['data_stream.dataset', m[2]],
+      ...(m[3] && !name.startsWith('.ds-') ? [['data_stream.namespace', m[3]]] : [])
+    ];
     return {
       bool: {
         filter: parts
@@ -2420,7 +2430,11 @@ function metricDef(ctx, name, type, body, parent) {
   // Valeur de tri d’un groupe sans valeur : voir pathOrder. sum et les comptages valent 0 et ne sont jamais NULL
   const emptySort = (fn, x) =>
     EMPTY_SORT[fn]
-      ? { empty: EMPTY_SORT[fn], nan: fn !== 'min' && fn !== 'max', nullable: mayBeNull(ctx, x) || !!(colType && (colType.histogram || colType.array)) }
+      ? {
+          empty: EMPTY_SORT[fn],
+          nan: fn !== 'min' && fn !== 'max',
+          nullable: mayBeNull(ctx, x) || !!(colType && (colType.histogram || colType.array))
+        }
       : {};
   // Sur un champ multivalué, avg, sum, min et max portent sur toutes les valeurs : combinateur -Array
   const simple = (fn, x) => [
@@ -2513,14 +2527,23 @@ function metricDef(ctx, name, type, body, parent) {
       const value = valueExpr(ctx, body, 'num');
       // Champ histogram : des valeurs et leur poids. Une colonne Decimal se lit en Float64
       const pre = !!(colType && colType.histogram);
-      const x = pre ? `${value}.values, ${value}.counts` : colType && colType.decimal && !colType.array ? `toFloat64(${value})` : value;
+      const x = pre
+        ? `${value}.values, ${value}.counts`
+        : colType && colType.decimal && !colType.array
+          ? `toFloat64(${value})`
+          : value;
       const ps = (body.percents || [1, 5, 25, 50, 75, 95, 99]).map(percentFraction);
-      if (!pre) ctx.notes.add(
-        'info',
-        'percentiles → quantilesTDigest()',
-        fr`Même algorithme (t-digest) qu’Elasticsearch : résultats comparables. Le résultat est un tableau dans l’ordre des percentiles demandés.`
-      );
-      const fnq = pre ? 'quantilesExactWeightedInterpolatedArray' : colType && colType.array ? 'quantilesTDigestArray' : 'quantilesTDigest';
+      if (!pre)
+        ctx.notes.add(
+          'info',
+          'percentiles → quantilesTDigest()',
+          fr`Même algorithme (t-digest) qu’Elasticsearch : résultats comparables. Le résultat est un tableau dans l’ordre des percentiles demandés.`
+        );
+      const fnq = pre
+        ? 'quantilesExactWeightedInterpolatedArray'
+        : colType && colType.array
+          ? 'quantilesTDigestArray'
+          : 'quantilesTDigest';
       // Groupe qui peut être vide (mesure globale ou filtrée) : quantilesTDigest rend nan là où Elasticsearch rend null
       return [
         {
@@ -2639,7 +2662,13 @@ function metricDef(ctx, name, type, body, parent) {
          */
         const one = c => {
           // Sans schéma, la colonne est supposée Nullable
-          const kept = (mt ? list || (mt.nullable && !mt.array) : assumedNullable(ctx, fieldColumn(ctx, m.field)) && !ctx.runtime[String(m.field)]) && ![c || '', ...(ctx.baseWhere || []), ...((parent && parent.where) || [])].some(w => w.includes(list ? `notEmpty(${list})` : `isNotNull(${f})`));
+          const kept =
+            (mt
+              ? list || (mt.nullable && !mt.array)
+              : assumedNullable(ctx, fieldColumn(ctx, m.field)) && !ctx.runtime[String(m.field)]) &&
+            ![c || '', ...(ctx.baseWhere || []), ...((parent && parent.where) || [])].some(w =>
+              w.includes(list ? `notEmpty(${list})` : `isNotNull(${f})`)
+            );
           const call = `${fn}${c ? 'If' : ''}(${kept ? `tuple(${f})` : f}, ${s}${c ? `, ${c}` : ''})`;
           return kept ? `${call}.1` : call;
         };
@@ -2980,7 +3009,11 @@ function buildLevel(ctx, name, def) {
       ? mapField(ctx, body.field)
       : null;
   // Un booléen n’a que deux valeurs : sans coupe possible, le groupe « Autre » n’existe jamais
-  const twoValues = typeof body.field === 'string' && !body.script && (body.size ?? 10) >= (body.missing === undefined ? 2 : 3) && (fieldType(ctx, body.field) || {}).kind === 'bool';
+  const twoValues =
+    typeof body.field === 'string' &&
+    !body.script &&
+    (body.size ?? 10) >= (body.missing === undefined ? 2 : 3) &&
+    (fieldType(ctx, body.field) || {}).kind === 'bool';
   const other = (!twoValues && ctx.view && ctx.view.other && ctx.view.other[name]) || null;
   // La clé d’un groupe « Autre » n’est plus la colonne : elle ne peut pas en garder le nom
   const A =
@@ -3006,15 +3039,18 @@ function buildLevel(ctx, name, def) {
     case 'rare_terms':
     case 'significant_text': {
       // Destination d’une carte de flux : Kibana regroupe sur le texte « latitude, longitude » du point
-      const point = body.script && /^doc\[(['"])([^'"]+)\1\]\.value\.toString\(\)$/.exec(String(body.script.source || body.script).trim());
-      let k = point && isPoint(ctx, point[2])
-        ? (p => `concat(toString(${p}.2), ', ', toString(${p}.1))`)(mapField(ctx, point[2]))
-        : body.script
-        ? painlessToSQL(ctx, body.script.source || body.script, {
-            mode: 'expr',
-            params: (body.script && body.script.params) || {}
-          }).sql
-        : mapField(ctx, body.field);
+      const point =
+        body.script &&
+        /^doc\[(['"])([^'"]+)\1\]\.value\.toString\(\)$/.exec(String(body.script.source || body.script).trim());
+      let k =
+        point && isPoint(ctx, point[2])
+          ? (p => `concat(toString(${p}.2), ', ', toString(${p}.1))`)(mapField(ctx, point[2]))
+          : body.script
+            ? painlessToSQL(ctx, body.script.source || body.script, {
+                mode: 'expr',
+                params: (body.script && body.script.params) || {}
+              }).sql
+            : mapField(ctx, body.field);
       if (body.field && !ctx.runtime[String(body.field).replace(/\.keyword$/, '')]) groupColumn(ctx, body.field);
       const computed = !!body.script || !!ctx.runtime[String(body.field || '').replace(/\.keyword$/, '')];
       const colType = computed ? null : fieldType(ctx, body.field);
@@ -3193,7 +3229,8 @@ function buildLevel(ctx, name, def) {
       }
       const key = bucket(f);
       // Un document sans cette date n’a pas de tranche : ClickHouse en ferait une, de clé NULL
-      if (body.missing === undefined && !body.script && fieldMayBeNull(ctx, body.field)) L.where.push(`isNotNull(${f})`);
+      if (body.missing === undefined && !body.script && fieldMayBeNull(ctx, body.field))
+        L.where.push(`isNotNull(${f})`);
       if (body.hard_bounds) {
         if (body.hard_bounds.min !== undefined) L.where.push(`${f} >= ${dateBoundSQL(ctx, body.hard_bounds.min, tz)}`);
         if (body.hard_bounds.max !== undefined) L.where.push(`${f} <= ${dateBoundSQL(ctx, body.hard_bounds.max, tz)}`);
@@ -3245,7 +3282,13 @@ function buildLevel(ctx, name, def) {
       const ft = typeof body.field === 'string' && !body.script ? fieldType(ctx, body.field) : null;
       const key = ft && ft.array ? `arrayJoin(arrayDistinct(arrayMap(v -> ${bucket('v')}, ${f})))` : bucket(f);
       const rt = ctx.runtime[String(body.field || '').replace(/\.keyword$/, '')];
-      if (body.field && !body.script && body.missing === undefined && !(ft && ft.array) && (rt ? rt.nullable !== false : fieldMayBeNull(ctx, body.field)))
+      if (
+        body.field &&
+        !body.script &&
+        body.missing === undefined &&
+        !(ft && ft.array) &&
+        (rt ? rt.nullable !== false : fieldMayBeNull(ctx, body.field))
+      )
         L.where.push(`isNotNull(${f})`);
       L.keys.push({ sql: key, alias: A });
       L.order = withKeyTiebreak(parseOrder(body.order, [{ by: '_key', dir: 'asc' }]));
@@ -3744,7 +3787,8 @@ const restricts = L =>
     L.having.length > 0 ||
     L.pipes.some(p => STAGE_PIPES.has(p.type)));
 // Ordre dit par la clé, ou par la déclaration des plages et des filtres : il se lit dans chaque ligne
-const ordersByKey = L => !L.pipes.some(p => p.type === 'bucket_sort') && L.order.every(o => (o.raw && !o.score) || o.by === '_key');
+const ordersByKey = L =>
+  !L.pipes.some(p => p.type === 'bucket_sort') && L.order.every(o => (o.raw && !o.score) || o.by === '_key');
 // Un parent rangé par nombre de documents ou par mesure : la requête de l’enfant n’a pas toutes ses lignes (champ absent,
 // filtre, champ multivalué, niveau limité), elle ne peut pas recalculer cet ordre. Il se lit dans la liste de ses groupes
 const ranked = (path, i) => i < path.length - 1 && path[i].keys.length > 0 && !ordersByKey(path[i]);
@@ -3784,7 +3828,10 @@ function autoStepSQL(ctx, tz, min) {
   // Durée de la période, en millisecondes
   ctx.constants.set('duree', `dateDiff('millisecond', ${a}, ${b})`);
   const d = 'duree';
-  if (min) return `multiIf(${wider(min).map(step => `${d} >= ${step * 1000000}, ${step}`).join(', ')}, ${min})`;
+  if (min)
+    return `multiIf(${wider(min)
+      .map(step => `${d} >= ${step * 1000000}, ${step}`)
+      .join(', ')}, ${min})`;
   return `multiIf(${AUTO_BOUNDS.map(([bound, step]) => `${d} < ${bound * 50000}, ${step}`).join(', ')}, 86400)`;
 }
 /*
@@ -3833,7 +3880,9 @@ function significance(ctx, name, key, alias, body) {
   const tuple = list => (list.length > 1 ? `(${list.join(', ')})` : list[0]);
   ctx.constants.set(
     `total_${n}`,
-    above.length ? counts(tuple(above.map(k => k.sql)), within) : scalar({ select: ['count()'], from: ctx.table, where: within })
+    above.length
+      ? counts(tuple(above.map(k => k.sql)), within)
+      : scalar({ select: ['count()'], from: ctx.table, where: within })
   );
   ctx.constants.set(`total_${n}_partout`, scalar({ select: ['count()'], from: ctx.table }));
   ctx.constants.set(`partout_${n}`, counts(key, []));
@@ -3886,7 +3935,10 @@ function withOther(ctx, env, path, scope) {
       where: L.list ? where.filter(w => !/^isNotNull\(arrayJoin/.test(w)).concat(`notEmpty(${L.list})`) : where,
       size: null,
       limitable: false,
-      order: [{ raw: true, by: `${at} = 0` }, { raw: true, by: at }].concat(keys.map(k => ({ raw: true, by: k.alias })))
+      order: [
+        { raw: true, by: `${at} = 0` },
+        { raw: true, by: at }
+      ].concat(keys.map(k => ({ raw: true, by: k.alias })))
     });
   });
   return out;
@@ -3931,8 +3983,7 @@ function groupsCte(ctx, env, path, j, scope) {
     },
     deep
   );
-  if (byValue)
-    sub = sqlSelect({ select: names, from: `(\n${sub}\n${pad})`, orderBy: ranking, ...cut(L.size) }, pad);
+  if (byValue) sub = sqlSelect({ select: names, from: `(\n${sub}\n${pad})`, orderBy: ranking, ...cut(L.size) }, pad);
   if (stage)
     sub = sqlSelect(
       {
@@ -3991,11 +4042,12 @@ function parentOrdering(ctx, env, path, scope) {
       const group = groupKey(keyLevels(path.slice(0, i + 1)).flatMap(l => l.keys.map(x => x.alias)));
       order.push(`indexOf(${rankOf(ctx, env, path, i, scope)}, ${group})`, ...own);
     } else if (pl.order.some(o => o.raw)) {
-      // La clé ne s’ajoute que si l’ordre ne la désigne pas déjà
-      const said = x => pl.order.some(o => o.by === x || o.by.startsWith(`${x} `) || o.by.startsWith('indexOf(['));
+      // La clé s’ajoute si l’ordre ne la désigne pas déjà,
+      // ou qu’une date suit : WITH FILL ne comble les tranches d’un groupe que si l’ordre nomme ce groupe
+      const filled = path[path.length - 1].fill;
+      const said = x => pl.order.some(o => o.by === x || o.by.startsWith(`${x} `) || (!filled && o.by.startsWith('indexOf([')));
       order.push(...pl.order.map(o => o.by), ...own.filter(x => !said(x)));
-    }
-    else order.push(...own.map(x => `${x} ${pl.order[0] ? pl.order[0].dir.toUpperCase() : 'ASC'}`));
+    } else order.push(...own.map(x => `${x} ${pl.order[0] ? pl.order[0].dir.toUpperCase() : 'ASC'}`));
   });
   return order;
 }
@@ -4016,7 +4068,15 @@ function parentOrdering(ctx, env, path, scope) {
  */
 // Tranches sans document d’un histogramme parent : tous les groupes y sont, vides
 function emptySteps(H, keys, columns) {
-  if (!H || !H.fill || H.pipes.length || !H.keys.length || !H.order[0] || H.order[0].by !== '_key' || H.order[0].dir !== 'asc')
+  if (
+    !H ||
+    !H.fill ||
+    H.pipes.length ||
+    !H.keys.length ||
+    !H.order[0] ||
+    H.order[0].by !== '_key' ||
+    H.order[0].dir !== 'asc'
+  )
     return {};
   const own = H.keys[H.keys.length - 1].alias;
   const bounds = `${H.fillFrom ? ` FROM ${H.fillFrom}` : ''}${H.fillTo ? ` TO ${H.fillTo}` : ''}`;
@@ -4162,18 +4222,23 @@ function tableQuery(ctx, table, { ctes, core, path, order }) {
     : date.fillFrom && date.fillTo
       ? `${date.fillFrom} + ${env.step} = ${date.fillTo}`
       : 'tranches = 1';
-  const where = table.partial && date ? [`((${env.date} >= ${from} AND ${env.date} + ${env.step} <= ${to}) OR ${only})`] : [];
-  if (where.length && only === 'tranches = 1')
-{
+  const where =
+    table.partial && date ? [`((${env.date} >= ${from} AND ${env.date} + ${env.step} <= ${to}) OR ${only})`] : [];
+  if (where.length && only === 'tranches = 1') {
     const outer = levels.slice(0, levels.indexOf(date)).flatMap(l => l.keys.map(k => k.alias));
     const many = levels[levels.length - 1] === date ? 'count()' : `uniqExact(${env.date})`;
-    core = core.replace(/^SELECT\n/m, `SELECT\n    ${many} OVER (${outer.length ? `PARTITION BY ${outer.join(', ')}` : ''}) AS tranches,\n`);
+    core = core.replace(
+      /^SELECT\n/m,
+      `SELECT\n    ${many} OVER (${outer.length ? `PARTITION BY ${outer.join(', ')}` : ''}) AS tranches,\n`
+    );
   }
   let source = 'lignes';
   const parts = ctes.concat(`lignes AS (\n${indent(core, '        ')}\n    )`);
   layers.forEach((cols, i) => {
     const n = `calculs_${i + 1}`;
-    parts.push(`${n} AS (\n${sqlSelect({ select: ['*', ...cols], from: source, where: i ? [] : where }, '        ')}\n    )`);
+    parts.push(
+      `${n} AS (\n${sqlSelect({ select: ['*', ...cols], from: source, where: i ? [] : where }, '        ')}\n    )`
+    );
     source = n;
   });
   const select = keys.concat(
@@ -4338,7 +4403,10 @@ function aggQuery(ctx, env, path) {
   const best = (!stage && emptyGroups(ctx, L)) || null;
   const pick = q => {
     if (!best) return sqlSelect(Object.assign({ from: scope.from }, q));
-    const first = sqlSelect({ ...q, from: scope.from, with: undefined, orderBy: nullsLast(orderBy), ...cut(L.shard, 0) }, '    ');
+    const first = sqlSelect(
+      { ...q, from: scope.from, with: undefined, orderBy: nullsLast(orderBy), ...cut(L.shard, 0) },
+      '    '
+    );
     return sqlSelect({ with: q.with, select: ['*'], from: `(\n${first}\n)`, orderBy, ...cut(L.size, 0) });
   };
   if (table && !twoSteps) {
@@ -4927,7 +4995,9 @@ export function resolveTable(ctx, index) {
   if (exact) return { table: exact[1], index: whole, matched: exact[0] };
   const idx = parts[0] || '';
   if (idx) {
-    const tables = new Set(parts.map(x => (map.find(([pat]) => pat === x || new RegExp(globToRe(pat)).test(x)) || [])[1]));
+    const tables = new Set(
+      parts.map(x => (map.find(([pat]) => pat === x || new RegExp(globToRe(pat)).test(x)) || [])[1])
+    );
     if (tables.size > 1)
       ctx.notes.add(
         'warn',
@@ -4976,7 +5046,9 @@ function withClause(ctx, sql) {
   const cites = (s, n) => new RegExp(`(^|[^A-Za-z0-9_.])${n}($|[^A-Za-z0-9_])`).test(s);
   // Valeurs constantes de la requête (pas automatique) : en tête, chacune avant celles qui la lisent
   const consts = [...(ctx.constants || [])];
-  const kept = consts.filter(([n], i) => cites(sql, n) || consts.slice(i + 1).some(([m, x]) => cites(sql, m) && cites(x, n)));
+  const kept = consts.filter(
+    ([n], i) => cites(sql, n) || consts.slice(i + 1).some(([m, x]) => cites(sql, m) && cites(x, n))
+  );
   const head = kept.map(([n, x]) => `${x} AS ${n}`);
   if (sql.includes(RUNTIME_COLUMNS)) {
     sql = sql.replace(RUNTIME_COLUMNS, () => defs.map(d => `,\n            ${d}`).join(''));
@@ -5069,7 +5141,9 @@ function translateRequest(input, cfg, opts, columns) {
   // Au-delà, la traduction récursive épuiserait la pile ; Elasticsearch limite lui aussi l’imbrication
   if (jsonDepth(dsl) > MAX_DSL_DEPTH)
     return { error: fr`Requête refusée : imbriquée sur plus de ${MAX_DSL_DEPTH} niveaux.` };
-  for (const [, f] of JSON.stringify(dsl.aggs || dsl.aggregations || {}).matchAll(/"(?:geo(?:tile|hash|hex)_grid|geo_centroid|geo_bounds|point)":\{"field":"([^"]+)"/g))
+  for (const [, f] of JSON.stringify(dsl.aggs || dsl.aggregations || {}).matchAll(
+    /"(?:geo(?:tile|hash|hex)_grid|geo_centroid|geo_bounds|point)":\{"field":"([^"]+)"/g
+  ))
     ctx.points.add(f);
   const check = checkDSL(dsl);
   if (check.errors.length) {

@@ -29,7 +29,35 @@ export const esqlUnit = name => UNITS.get(String(name).toLowerCase()) || null;
 
 /* ---------- Lexique ---------- */
 const ESC = { n: '\n', r: '\r', t: '\t', '"': '"', '\\': '\\' };
-const OPS = ['==', '!=', '=~', '<=', '>=', '::', '??', '<', '>', '=', '+', '-', '*', '/', '%', '(', ')', '[', ']', ',', '|', ':', ';', '.', '?', '{', '}'];
+const OPS = [
+  '==',
+  '!=',
+  '=~',
+  '<=',
+  '>=',
+  '::',
+  '??',
+  '<',
+  '>',
+  '=',
+  '+',
+  '-',
+  '*',
+  '/',
+  '%',
+  '(',
+  ')',
+  '[',
+  ']',
+  ',',
+  '|',
+  ':',
+  ';',
+  '.',
+  '?',
+  '{',
+  '}'
+];
 function lex(src) {
   const out = [];
   let i = 0;
@@ -180,7 +208,8 @@ export function esqlParse(text) {
     if (t.k === 'num') {
       p++;
       // « 15 minutes », « 30days »
-      if (at('id') && esqlUnit(T[p].v) && /^\d+$/.test(t.v)) return mk(start, { t: 'span', n: +t.v, unit: esqlUnit(T[p++].v) });
+      if (at('id') && esqlUnit(T[p].v) && /^\d+$/.test(t.v))
+        return mk(start, { t: 'span', n: +t.v, unit: esqlUnit(T[p++].v) });
       return mk(start, { t: 'num', v: t.v });
     }
     if (t.k === 'str') {

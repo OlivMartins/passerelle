@@ -34,10 +34,12 @@ export function histogramStep(min, max, maxBars, integer) {
 function bucketFilter(def, key, bucket) {
   if (bucket.__filter) return bucket.__filter;
   if (def.terms) {
-    if (def.terms.missing !== undefined && key === def.terms.missing) return { bool: { must_not: [{ exists: { field: def.terms.field } }] } };
+    if (def.terms.missing !== undefined && key === def.terms.missing)
+      return { bool: { must_not: [{ exists: { field: def.terms.field } }] } };
     return { match_phrase: { [def.terms.field]: bucket.key_as_string !== undefined ? bucket.key_as_string : key } };
   }
-  if (def.multi_terms) return { bool: { filter: def.multi_terms.terms.map((t, i) => ({ match_phrase: { [t.field]: bucket.key[i] } })) } };
+  if (def.multi_terms)
+    return { bool: { filter: def.multi_terms.terms.map((t, i) => ({ match_phrase: { [t.field]: bucket.key[i] } })) } };
   if (def.filters) return def.filters.filters[key];
   if (def.date_histogram) {
     const step = stepOf(def.date_histogram);
@@ -51,8 +53,18 @@ function bucketFilter(def, key, bucket) {
       }
     };
   }
-  if (def.histogram) return { range: { [def.histogram.field]: { gte: bucket.key, lt: bucket.key + def.histogram.interval } } };
-  if (def.range) return { range: { [def.range.field]: Object.assign({}, bucket.from === undefined ? {} : { gte: bucket.from }, bucket.to === undefined ? {} : { lt: bucket.to }) } };
+  if (def.histogram)
+    return { range: { [def.histogram.field]: { gte: bucket.key, lt: bucket.key + def.histogram.interval } } };
+  if (def.range)
+    return {
+      range: {
+        [def.range.field]: Object.assign(
+          {},
+          bucket.from === undefined ? {} : { gte: bucket.from },
+          bucket.to === undefined ? {} : { lt: bucket.to }
+        )
+      }
+    };
   return { match_all: {} };
 }
 const UNIT_MS = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000, w: 604800000 };
@@ -107,7 +119,8 @@ export async function kibanaReplay(q, bound, search, opts) {
       if (!a) return;
       const list = Array.isArray(a.buckets) ? a.buckets.map(b => [b.key, b]) : Object.entries(a.buckets || {});
       if (i < level) {
-        for (const [k, b] of list) walk(b, i + 1, [...path, bucketFilter(defs[i], k, b)], `${key}/${b.key === undefined ? k : b.key}`);
+        for (const [k, b] of list)
+          walk(b, i + 1, [...path, bucketFilter(defs[i], k, b)], `${key}/${b.key === undefined ? k : b.key}`);
         return;
       }
       if (!list.length) return;
@@ -115,9 +128,15 @@ export async function kibanaReplay(q, bound, search, opts) {
       const missing = def.terms ? def.terms.missing : undefined;
       const fields = def.terms ? [def.terms.field] : def.multi_terms.terms.map(t => t.field);
       const must = path.slice();
-      if (missing === undefined || list.some(([k]) => k === missing)) must.push(...fields.map(f => ({ exists: { field: f } })));
+      if (missing === undefined || list.some(([k]) => k === missing))
+        must.push(...fields.map(f => ({ exists: { field: f } })));
       filters[key || '/'] = {
-        bool: { filter: must, must_not: list.filter(([k]) => missing === undefined || k !== missing).map(([k, b]) => bucketFilter(def, k, b)) }
+        bool: {
+          filter: must,
+          must_not: list
+            .filter(([k]) => missing === undefined || k !== missing)
+            .map(([k, b]) => bucketFilter(def, k, b))
+        }
       };
       targets.set(key || '/', a.buckets);
     })(body.aggregations, 0, [], '');
@@ -147,7 +166,15 @@ export async function kibanaReplay(q, bound, search, opts) {
       {},
       r.keys,
       labels(r, defs, names),
-      Object.fromEntries(joint.map(n => [n, Object.entries(r.keys).filter(([k]) => k.startsWith(`${n}_`)).map(([, v]) => v).join('\u0001')])),
+      Object.fromEntries(
+        joint.map(n => [
+          n,
+          Object.entries(r.keys)
+            .filter(([k]) => k.startsWith(`${n}_`))
+            .map(([, v]) => v)
+            .join('\u0001')
+        ])
+      ),
       { doc_count: r.doc_count },
       r.m
     )
@@ -162,12 +189,20 @@ export async function kibanaReplay(q, bound, search, opts) {
     (function walk(aggs, i, keys) {
       const list = Object.entries((aggs && aggs[names[i]] && aggs[names[i]].buckets) || {});
       if (names[i] === t.date) sizes.set(JSON.stringify(keys), list.length);
-      else for (const [k, b] of list) walk(b, i + 1, [...keys, joint.includes(names[i]) ? [].concat(b.key).join('\u0001') : (b.key ?? k)]);
+      else
+        for (const [k, b] of list)
+          walk(b, i + 1, [...keys, joint.includes(names[i]) ? [].concat(b.key).join('\u0001') : (b.key ?? k)]);
     })(body.aggregations, 0, []);
   const out = tableRows(
     rows.map(r => Object.assign({}, r, { read: path => boardColumn(r, path) })),
     t,
-    { from: opts.from, to: opts.to, now: opts.now || Date.now(), step, steps: keys => sizes.get(JSON.stringify(keys)) ?? 2 }
+    {
+      from: opts.from,
+      to: opts.to,
+      now: opts.now || Date.now(),
+      step,
+      steps: keys => sizes.get(JSON.stringify(keys)) ?? 2
+    }
   );
   return {
     estimate,
@@ -183,7 +218,8 @@ export async function kibanaReplay(q, bound, search, opts) {
 function labels(r, defs, names) {
   const out = {};
   names.forEach((n, i) => {
-    if (kindOf(defs[i]) === 'terms' && r.labels && r.labels[n] !== undefined && /^(true|false)$/.test(r.labels[n])) out[n] = r.labels[n];
+    if (kindOf(defs[i]) === 'terms' && r.labels && r.labels[n] !== undefined && /^(true|false)$/.test(r.labels[n]))
+      out[n] = r.labels[n];
   });
   return out;
 }

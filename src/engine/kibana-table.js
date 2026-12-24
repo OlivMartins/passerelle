@@ -85,13 +85,15 @@ export function tableRows(rows, table, env) {
     // Un histogramme d’une seule tranche la garde, même entamée
     const outer = table.path.slice(0, table.path.indexOf(table.date));
     list = list.filter(
-      r => env.steps(outer.map(d => r[d] ?? null)) <= 1 || (r[table.date] >= env.from && r[table.date] + env.step(r[table.date]) <= env.to)
+      r =>
+        env.steps(outer.map(d => r[d] ?? null)) <= 1 ||
+        (r[table.date] >= env.from && r[table.date] + env.step(r[table.date]) <= env.to)
     );
   }
   for (const c of table.cols) {
     const past = new Map();
     const whole = new Map();
-    const group = r => (c.op === 'overall' || c.op === 'cumulative_sum') && !table.date ? '' : keyOf(r);
+    const group = r => ((c.op === 'overall' || c.op === 'cumulative_sum') && !table.date ? '' : keyOf(r));
     if (c.op === 'overall')
       for (const r of list) {
         const v = r[c.of];
@@ -181,8 +183,18 @@ function mathSQL(n, cols) {
   const nul = a.some(x => x.nul);
   const win = a.some(x => x.win);
   const some = list => list.filter(x => x.nul).map(x => `isNull(${x.sql})`);
-  const call = (f, more) => E(`${f}(${a.map(x => x.sql).concat(more || []).join(', ')})`, P.atom, nul, win);
-  const bin = (o, p) => E(a.map((x, i) => wrap(x, p + (i && o !== '+' && o !== '*' ? 1 : 0))).join(` ${o} `), p, nul, win);
+  const call = (f, more) =>
+    E(
+      `${f}(${a
+        .map(x => x.sql)
+        .concat(more || [])
+        .join(', ')})`,
+      P.atom,
+      nul,
+      win
+    );
+  const bin = (o, p) =>
+    E(a.map((x, i) => wrap(x, p + (i && o !== '+' && o !== '*' ? 1 : 0))).join(` ${o} `), p, nul, win);
   switch (n.fn) {
     case 'add':
       return a.length === 1 ? a[0] : bin('+', P.add);
@@ -192,7 +204,12 @@ function mathSQL(n, cols) {
       return bin('*', P.mul);
     case 'divide': {
       const zero = !(typeof n.args[1] === 'number' && n.args[1] !== 0);
-      return E(`${wrap(a[0], P.mul)} / ${zero ? `nullIf(${a[1].sql}, 0)` : wrap(a[1], P.atom)}`, P.mul, nul || zero, win);
+      return E(
+        `${wrap(a[0], P.mul)} / ${zero ? `nullIf(${a[1].sql}, 0)` : wrap(a[1], P.atom)}`,
+        P.mul,
+        nul || zero,
+        win
+      );
     }
     case 'mod':
       return E(`${wrap(a[0], P.mul)} % nullIf(${a[1].sql}, 0)`, P.mul, true, win);
@@ -323,7 +340,12 @@ export function tableSQL(table, env, wanted) {
     switch (c.op) {
       case 'path': {
         const v = env.read(c.path);
-        put(c.id, c.empty ? E(`nullIf(${v.sql}, 0)`, P.atom, true) : Object.assign(E(v.sql, P.atom, v.nul), v.date && { date: true }, v.decimal && { decimal: true }));
+        put(
+          c.id,
+          c.empty
+            ? E(`nullIf(${v.sql}, 0)`, P.atom, true)
+            : Object.assign(E(v.sql, P.atom, v.nul), v.date && { date: true }, v.decimal && { decimal: true })
+        );
         break;
       }
       case 'const':
@@ -351,7 +373,10 @@ export function tableSQL(table, env, wanted) {
         if (!/^\w+$/.test(x.sql)) deeper();
         const v = number(cols.get(c.of));
         const before = `${c.id}_avant`;
-        put(before, E(`lagInFrame(toNullable(${v.sql})) ${w('ROWS BETWEEN 1 PRECEDING AND CURRENT ROW')}`, P.atom, true, true));
+        put(
+          before,
+          E(`lagInFrame(toNullable(${v.sql})) ${w('ROWS BETWEEN 1 PRECEDING AND CURRENT ROW')}`, P.atom, true, true)
+        );
         deeper();
         const prev = cols.get(before).sql;
         const now = number(cols.get(c.of));
@@ -368,7 +393,12 @@ export function tableSQL(table, env, wanted) {
       case 'cumulative_sum':
         put(
           c.id,
-          E(`sum(${x.nul ? `ifNull(${x.sql}, 0)` : x.sql}) ${w('ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW')}`, P.atom, false, true)
+          E(
+            `sum(${x.nul ? `ifNull(${x.sql}, 0)` : x.sql}) ${w('ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW')}`,
+            P.atom,
+            false,
+            true
+          )
         );
         break;
       case 'moving_average':
@@ -382,7 +412,12 @@ export function tableSQL(table, env, wanted) {
                 true,
                 true
               )
-            : E(`avg(toNullable(${x.sql})) ${w(`ROWS BETWEEN ${c.window} PRECEDING AND 1 PRECEDING`)}`, P.atom, true, true)
+            : E(
+                `avg(toNullable(${x.sql})) ${w(`ROWS BETWEEN ${c.window} PRECEDING AND 1 PRECEDING`)}`,
+                P.atom,
+                true,
+                true
+              )
         );
         break;
       case 'overall':
@@ -391,7 +426,11 @@ export function tableSQL(table, env, wanted) {
       case 'scale': {
         const unit = UNIT_SECONDS[c.unit];
         // Durée affichée de la tranche : celles des bords de la période sont incomplètes
-        const a = table.date ? `greatest(${ms(env.date)}, ${ms(env.from)})` : c.last ? `greatest(${ms(env.from)}, ${ms(env.to)} - ${c.last * 1000})` : ms(env.from);
+        const a = table.date
+          ? `greatest(${ms(env.date)}, ${ms(env.from)})`
+          : c.last
+            ? `greatest(${ms(env.from)}, ${ms(env.to)} - ${c.last * 1000})`
+            : ms(env.from);
         const b = table.date ? `least(${ms(`${env.date} + ${env.step}`)}, ${ms(env.to)})` : ms(env.to);
         put(c.id, E(`${wrap(x, P.mul)} / nullIf((${b} - ${a}) / ${unit * 1000}, 0)`, P.mul, true, x.win));
         break;

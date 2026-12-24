@@ -11,7 +11,16 @@ import {
   resolveTable,
   translateDSL
 } from './dsl.js';
-import { analyzeCustom, analyzeLogRate, analyzeMap, analyzePatterns, analyzeSwimlane, analyzeVega, imageText, linksText } from './kibana-panels.js';
+import {
+  analyzeCustom,
+  analyzeLogRate,
+  analyzeMap,
+  analyzePatterns,
+  analyzeSwimlane,
+  analyzeVega,
+  imageText,
+  linksText
+} from './kibana-panels.js';
 import { knownMath } from './kibana-table.js';
 import { esqlSource, translateESQL } from './esql.js';
 import { frDuration } from './schema.js';
@@ -376,7 +385,8 @@ function searchBody(env, parts) {
   for (const q of parts.queries || []) if (q) filter.push(q);
   for (const f of parts.filters || [])
     if (f) {
-      if (isObj(f.bool) && f.bool.must_not && Object.keys(f.bool).length === 1) mustNot.push(...[].concat(f.bool.must_not));
+      if (isObj(f.bool) && f.bool.must_not && Object.keys(f.bool).length === 1)
+        mustNot.push(...[].concat(f.bool.must_not));
       else filter.push(f);
     }
   if (env.timeField && !parts.noTime) filter.unshift(timeRange(env.timeField));
@@ -1360,7 +1370,10 @@ function tsvbQueries(params, base, obj, prefix, views, extra) {
         shape,
         { mark: s.chart_type === 'bar' ? 'bar' : 'line', last: lastValue },
         // Nom de la série dans un texte TSVB : {{ libelle.var_name.last.formatted }}
-        type === 'markdown' && { variable: s.var_name || '', label: s.label || (lastMetric ? metricLabel(lastMetric.type, lastMetric.field) : '') }
+        type === 'markdown' && {
+          variable: s.var_name || '',
+          label: s.label || (lastMetric ? metricLabel(lastMetric.type, lastMetric.field) : '')
+        }
       )
     });
   }
@@ -1427,8 +1440,7 @@ function lensLooks(attrs) {
             : bucketIds.length > 1 && !l.xAccessor && cols[id].operationType === 'date_histogram'
               ? 'x'
               : undefined,
-      values: order =>
-        order.filter(id => !cols[id].isBucketed && (shown.size ? shown.has(id) : !inner.has(id)))
+      values: order => order.filter(id => !cols[id].isBucketed && (shown.size ? shown.has(id) : !inner.has(id)))
     };
   };
 }
@@ -1440,7 +1452,9 @@ function lensLooks(attrs) {
 function lensPeriods(layer) {
   const cols = Object.entries(layer.columns);
   const cited = new Set(cols.flatMap(([, c]) => (isObj(c) && c.references) || []));
-  const shifts = [...new Set(cols.filter(([id, c]) => isObj(c) && c.timeShift && !cited.has(id)).map(([, c]) => c.timeShift))];
+  const shifts = [
+    ...new Set(cols.filter(([id, c]) => isObj(c) && c.timeShift && !cited.has(id)).map(([, c]) => c.timeShift))
+  ];
   if (!shifts.length) return [[layer, null]];
   const only = keep => {
     const columns = Object.fromEntries(cols.filter(([, c]) => c.isBucketed || keep(c)));
@@ -1465,7 +1479,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
   const formBased = ds.formBased || ds.indexpattern || null;
   const out = [];
   const looks = lensLooks(attrs);
-  const textLayers = ds.textBased && isObj(ds.textBased.layers) ? Object.entries(ds.textBased.layers).filter(([, l]) => isObj(l)) : [];
+  const textLayers =
+    ds.textBased && isObj(ds.textBased.layers) ? Object.entries(ds.textBased.layers).filter(([, l]) => isObj(l)) : [];
   if (textLayers.length || (isObj(st.query) && st.query.esql !== undefined)) {
     const list = textLayers.length ? textLayers : [['', { query: st.query, columns: [] }]];
     for (const [layerId, layer] of list) {
@@ -1569,10 +1584,14 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       switch (c.operationType) {
         case 'formula':
           if (ref) ids.set(id, of(ref));
-          else if (Number.isFinite(Number(p.formula)) && p.formula !== undefined) step(id, { op: 'const', value: Number(p.formula) });
+          else if (Number.isFinite(Number(p.formula)) && p.formula !== undefined)
+            step(id, { op: 'const', value: Number(p.formula) });
           return;
         case 'static_value':
-          step(id, { op: 'const', value: Number(p.value === undefined || p.value === null || p.value === '' ? 100 : p.value) });
+          step(id, {
+            op: 'const',
+            value: Number(p.value === undefined || p.value === null || p.value === '' ? 100 : p.value)
+          });
           return;
         case 'math':
           if (p.tinymathAst === undefined) throw new Error(fr`formule sans arbre de calcul (tinymathAst)`);
@@ -1582,7 +1601,11 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         case 'counter_rate':
         case 'moving_average':
           if (!hasHistogram) throw new Error(fr`« ${c.label || c.operationType} » demande un histogramme de dates`);
-          step(id, { op: c.operationType, of: of(ref), ...(c.operationType === 'moving_average' && { window: p.window || 5 }) });
+          step(id, {
+            op: c.operationType,
+            of: of(ref),
+            ...(c.operationType === 'moving_average' && { window: p.window || 5 })
+          });
           return;
         case 'cumulative_sum':
           step(id, { op: 'cumulative_sum', of: of(ref) });
@@ -1615,8 +1638,7 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       if (c.filter && c.filter.query) filters.push(queryDSL(c.filter, env, env.issues) || { match_all: {} });
       // Plage de temps réduite : les dernières minutes de la période, sauf avec un histogramme de dates, où Lens l’ignore
       const last = !hasHistogram && env.timeField ? durationOf(c.reducedTimeRange) : null;
-      if (last)
-        filters.push({ range: { [env.timeField]: { gte: `${TIME_TO}||-${last}s`, lte: TIME_TO } } });
+      if (last) filters.push({ range: { [env.timeField]: { gte: `${TIME_TO}||-${last}s`, lte: TIME_TO } } });
       const empty = !!p.emptyAsNull && /^(count|sum|unique_count|cardinality)$/.test(c.operationType);
       if (filters.length) {
         const q = filters.length > 1 ? { bool: { filter: filters } } : filters[0];
@@ -1634,10 +1656,18 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     for (const id of order)
       if (cols[id].timeScale && TIME_SCALED.has(cols[id].operationType) && ids.has(id)) {
         const n = `c${steps.length + 1}`;
-        steps.push({ id: n, op: 'scale', of: ids.get(id), unit: cols[id].timeScale, last: durationOf(cols[id].reducedTimeRange) });
+        steps.push({
+          id: n,
+          op: 'scale',
+          of: ids.get(id),
+          unit: cols[id].timeScale,
+          last: durationOf(cols[id].reducedTimeRange)
+        });
         scaled.set(id, n);
       }
-    const partial = bucketIds.some(id => cols[id].operationType === 'date_histogram' && (cols[id].params || {}).dropPartials);
+    const partial = bucketIds.some(
+      id => cols[id].operationType === 'date_histogram' && (cols[id].params || {}).dropPartials
+    );
     const shownIds = look.values(order).filter(id => ids.has(id));
     const table = partial || steps.some(x => x.op !== 'path');
     const byId = new Map(steps.map(x => [x.id, x]));
@@ -1693,7 +1723,9 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
           // Dans un tri, le nombre de documents d’un filtre s’écrit « filtre » (« filtre._count » est réservé aux pipelines)
           order = { [path ? sortPath(path, metrics) : '_key']: dir };
           const own = path && path !== '_count' ? path.split('>')[0].replace(/\._count$/, '') : null;
-          const top = own && (metrics[own] ? own : Object.keys(metrics).find(k => own.startsWith(`${k}.`) || own.startsWith(`${k}[`)));
+          const top =
+            own &&
+            (metrics[own] ? own : Object.keys(metrics).find(k => own.startsWith(`${k}.`) || own.startsWith(`${k}[`)));
           if (top) sorts = { [top]: metrics[top] };
         } else if (ob.type === 'rare')
           def = { rare_terms: { field: c.sourceField, max_doc_count: ob.maxDocCount || 1 } };
@@ -1708,7 +1740,9 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
                   terms: Object.assign(
                     { field: c.sourceField, size: p.size || 5, order },
                     // Lens ne montre les documents sans valeur qu’avec le groupe « Autre »
-                    p.missingBucket && p.otherBucket && (!c.dataType || c.dataType === 'string') ? { missing: fr`(vide)` } : {},
+                    p.missingBucket && p.otherBucket && (!c.dataType || c.dataType === 'string')
+                      ? { missing: fr`(vide)` }
+                      : {},
                     p.include && p.include.length
                       ? { include: p.includeIsRegex ? String(list(p.include)) : p.include }
                       : {},
@@ -1774,7 +1808,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       path.unshift(name);
       aggs = { [name]: def };
     }
-    if (table) env.added.table = { path, date: dateDim, by: path.filter(n => n !== dateDim), partial, cols: steps, show };
+    if (table)
+      env.added.table = { path, date: dateDim, by: path.filter(n => n !== dateDim), partial, cols: steps, show };
     const body = searchBody(env, {
       queries: [queryDSL(st.query, env, env.issues)].concat(extra.queries || []),
       filters: (st.filters || []).map(f => filterDSL(f, env.issues)).concat(extra.filters || []),
@@ -1814,20 +1849,47 @@ function esqlShape(layer, layerId, attrs) {
   const dim = (id, role) => {
     const c = cols.get(id);
     if (!c || shape.dims.some(d => d.name === c.fieldName)) return;
-    shape.dims.push(Object.assign({ name: c.fieldName, column: c.fieldName, kind: kind(c), label: c.label || c.fieldName }, role ? { role } : {}));
+    shape.dims.push(
+      Object.assign(
+        { name: c.fieldName, column: c.fieldName, kind: kind(c), label: c.label || c.fieldName },
+        role ? { role } : {}
+      )
+    );
   };
   const val = id => {
     const c = cols.get(id);
     if (!c || shape.values.some(v => v.column === c.fieldName)) return;
     const f = isObj(c.params) && isObj(c.params.format) ? c.params.format.id : null;
-    shape.values.push({ path: c.fieldName, column: c.fieldName, label: c.label || c.fieldName, format: f === 'percent' || f === 'bytes' ? f : undefined });
+    shape.values.push({
+      path: c.fieldName,
+      column: c.fieldName,
+      label: c.label || c.fieldName,
+      format: f === 'percent' || f === 'bytes' ? f : undefined
+    });
   };
   if (attrs.visualizationType === 'lnsDatatable') {
-    for (const c of viz.columns || []) if (!c.hidden) (cols.has(c.columnId) && kind(cols.get(c.columnId)) === 'number' ? val : dim)(c.columnId);
+    for (const c of viz.columns || [])
+      if (!c.hidden) (cols.has(c.columnId) && kind(cols.get(c.columnId)) === 'number' ? val : dim)(c.columnId);
   } else {
     dim(l.xAccessor, 'x');
-    for (const id of [].concat(l.splitAccessors || l.splitAccessor || [], l.yAccessor || [], l.breakdownByAccessor || [], l.primaryGroups || l.groups || [], l.secondaryGroups || [], l.tagAccessor || [], l.regionAccessor || [])) dim(id, 'by');
-    for (const id of [].concat(l.accessors || [], l.metrics || l.metric || [], l.metricAccessor || [], l.secondaryMetricAccessor || [], l.valueAccessor || [])) val(id);
+    for (const id of [].concat(
+      l.splitAccessors || l.splitAccessor || [],
+      l.yAccessor || [],
+      l.breakdownByAccessor || [],
+      l.primaryGroups || l.groups || [],
+      l.secondaryGroups || [],
+      l.tagAccessor || [],
+      l.regionAccessor || []
+    ))
+      dim(id, 'by');
+    for (const id of [].concat(
+      l.accessors || [],
+      l.metrics || l.metric || [],
+      l.metricAccessor || [],
+      l.secondaryMetricAccessor || [],
+      l.valueAccessor || []
+    ))
+      val(id);
   }
   // Une visualisation sans accesseurs lisibles : toutes les colonnes, dans l’ordre du résultat
   if (!shape.values.length && !shape.dims.length) shape.all = true;
@@ -2384,7 +2446,8 @@ export function addQuery(entry, src, cfg, decorate, board) {
     if (d) q.sql = fr`-- ${chComment(r.statements[0].title)}, avec la décision de la règle\n${d};`;
   }
   // Ce que Kibana ajoute à la réponse d’Elasticsearch, quand le panneau en dépend
-  if (src.view && (src.view.table || ['other', 'auto', 'steps'].some(k => Object.keys(src.view[k] || {}).length))) q.view = src.view;
+  if (src.view && (src.view.table || ['other', 'auto', 'steps'].some(k => Object.keys(src.view[k] || {}).length)))
+    q.view = src.view;
   if (board) Object.assign(q, { shape: src.shape || null, statements: r.statements || [] });
   dslFields(src.dsl, entry.fields);
   if (q.table && !entry.tables.includes(q.table)) entry.tables.push(q.table);
@@ -2520,8 +2583,17 @@ function controlQueries(entry, controls, o, base, views, cfg, board) {
         pattern: env.pattern,
         dsl: searchBody(env, { queries: [], filters: [], extra: { size: 0, aggs } }),
         shape: range
-          ? { dims: [], values: [{ path: 'minimum', label: fr`Minimum` }, { path: 'maximum', label: fr`Maximum` }] }
-          : { dims: [{ name: 'valeurs', kind: 'category', label: title }], values: [{ path: '_count', label: fr`Documents` }] }
+          ? {
+              dims: [],
+              values: [
+                { path: 'minimum', label: fr`Minimum` },
+                { path: 'maximum', label: fr`Maximum` }
+              ]
+            }
+          : {
+              dims: [{ name: 'valeurs', kind: 'category', label: title }],
+              values: [{ path: '_count', label: fr`Documents` }]
+            }
       },
       cfg,
       null,
@@ -2598,7 +2670,11 @@ function analyzeSearch(o, ctx, opts) {
     if (ta.isTextBasedQuery || (isObj(src.query) && src.query.esql !== undefined)) {
       const q = isObj(src.query) && src.query.esql ? String(src.query.esql) : '';
       if (!q) {
-        e.issues.push({ kind: 'todo', label: fr`recherche ES|QL`, detail: fr`La recherche n’a pas de requête lisible.` });
+        e.issues.push({
+          kind: 'todo',
+          label: fr`recherche ES|QL`,
+          detail: fr`La recherche n’a pas de requête lisible.`
+        });
         continue;
       }
       const cols = (ta.columns || []).filter(c => c && c !== '_source');
@@ -2629,7 +2705,9 @@ function analyzeSearch(o, ctx, opts) {
     if (!sortDSL.length && env.timeField) sortDSL.push({ [env.timeField]: { order: 'desc' } });
     const size = +ta.sampleSize || 500;
     const extra = { size, sort: sortDSL };
-    const shown = columns.length ? (env.timeField && !columns.includes(env.timeField) ? [env.timeField] : []).concat(columns) : [];
+    const shown = columns.length
+      ? (env.timeField && !columns.includes(env.timeField) ? [env.timeField] : []).concat(columns)
+      : [];
     if (shown.length) {
       // Un champ calculé par la vue de données n’est pas dans le document : il se demande par fields
       extra._source = shown.filter(c => !env.runtime[c]);
@@ -2697,7 +2775,13 @@ function analyzeVisualization(o, ctx, opts) {
   const extra = { queries: opts.queries || [], filters: opts.filters || [] };
   if (type === 'markdown') return [e];
   if (type === 'vega') {
-    return analyzeVega(o, ctx, Object.assign({}, opts, { title: e.title }), kit, params.spec !== undefined ? params.spec : a.spec);
+    return analyzeVega(
+      o,
+      ctx,
+      Object.assign({}, opts, { title: e.title }),
+      kit,
+      params.spec !== undefined ? params.spec : a.spec
+    );
   }
   if (type === 'timelion') {
     e.issues.push({
@@ -3029,10 +3113,10 @@ function controlViewRef(o, id, x) {
 function allControls(o) {
   const inside = flattenPanels(jsonAttr((o.attributes || {}).panelsJSON) || (o.attributes || {}).panels)
     .filter(p => ['esqlControl', 'optionsListControl'].includes(kbPanelType(p.type)))
-    .map(p => Object.assign({ type: p.type, id: p.panelIndex || p.id }, { config: p.embeddableConfig || p.config || {} }));
-  return readControls(o).concat(
-    readControls({ attributes: { pinned_panels: inside }, references: o.references })
-  );
+    .map(p =>
+      Object.assign({ type: p.type, id: p.panelIndex || p.id }, { config: p.embeddableConfig || p.config || {} })
+    );
+  return readControls(o).concat(readControls({ attributes: { pinned_panels: inside }, references: o.references }));
 }
 function readControls(o) {
   const a = o.attributes || {};
@@ -3053,26 +3137,25 @@ function readControls(o) {
   return pairs.map(([id, c]) => readControl(o, id, c));
 }
 function readControl(o, id, c) {
-    const x = Object.assign({}, isObj(c.explicitInput) ? c.explicitInput : {}, isObj(c.config) ? c.config : {}, c);
-    const esqlQuery = pickKey(x, 'esqlQuery');
-    const source = pickKey(x, 'valuesSource');
-    // Un contrôle dont les valeurs viennent d’ES|QL n’a pas de champ à interroger : il se réécrit à la main
-    const esql =
-      kbPanelType(c.type) === 'esqlControl' || /^esql$/i.test(String(source)) || typeof esqlQuery === 'string';
-    return {
-      type: esql ? 'esqlControl' : kbPanelType(c.type),
-      rawType: c.type,
-      fieldName: pickKey(x, 'fieldName'),
-      title: x.title,
-      selectedOptions: pickKey(x, 'selectedOptions'),
-      value: x.value,
-      dataViewId: pickKey(x, 'dataViewId'),
-      ref: esql ? null : controlViewRef(o, id, x),
-      esqlQuery: typeof esqlQuery === 'string' ? esqlQuery : null,
-      variable: pickKey(x, 'variableName') || null,
-      single: pickKey(x, 'singleSelect'),
-      options: pickKey(x, 'availableOptions') || []
-    };
+  const x = Object.assign({}, isObj(c.explicitInput) ? c.explicitInput : {}, isObj(c.config) ? c.config : {}, c);
+  const esqlQuery = pickKey(x, 'esqlQuery');
+  const source = pickKey(x, 'valuesSource');
+  // Un contrôle dont les valeurs viennent d’ES|QL n’a pas de champ à interroger : il se réécrit à la main
+  const esql = kbPanelType(c.type) === 'esqlControl' || /^esql$/i.test(String(source)) || typeof esqlQuery === 'string';
+  return {
+    type: esql ? 'esqlControl' : kbPanelType(c.type),
+    rawType: c.type,
+    fieldName: pickKey(x, 'fieldName'),
+    title: x.title,
+    selectedOptions: pickKey(x, 'selectedOptions'),
+    value: x.value,
+    dataViewId: pickKey(x, 'dataViewId'),
+    ref: esql ? null : controlViewRef(o, id, x),
+    esqlQuery: typeof esqlQuery === 'string' ? esqlQuery : null,
+    variable: pickKey(x, 'variableName') || null,
+    single: pickKey(x, 'singleSelect'),
+    options: pickKey(x, 'availableOptions') || []
+  };
 }
 function analyzeDashboard(o, ctx) {
   const a = o.attributes;
@@ -3111,7 +3194,16 @@ function analyzeDashboard(o, ctx) {
     }
     // Panneau par valeur : il vit dans le tableau de bord, qui lui transmet sa requête et ses filtres
     const key = `${o.id}/${prefix}`;
-    const opts = { key, parent: e.key, prefix, defaultRange: range, queries: dq ? [dq] : [], filters: df, vars, config: cfgP };
+    const opts = {
+      key,
+      parent: e.key,
+      prefix,
+      defaultRange: range,
+      queries: dq ? [dq] : [],
+      filters: df,
+      vars,
+      config: cfgP
+    };
     const synth = (t, attrs, refs) => ({
       type: t,
       id: key,
@@ -3156,7 +3248,11 @@ function analyzeDashboard(o, ctx) {
       );
     else if (OTHER_PANELS.has(type))
       entries = OTHER_PANELS.get(type)(
-        synth(type, isObj(cfgP.attributes) ? cfgP.attributes : cfgP, isObj(cfgP.attributes) ? cfgP.attributes.references : null),
+        synth(
+          type,
+          isObj(cfgP.attributes) ? cfgP.attributes : cfgP,
+          isObj(cfgP.attributes) ? cfgP.attributes.references : null
+        ),
         ctx,
         Object.assign(opts, {
           title: ptitle || cfgP.panelTitle || (isObj(cfgP.attributes) && cfgP.attributes.title) || fr`Panneau ${i + 1}`
@@ -3164,7 +3260,11 @@ function analyzeDashboard(o, ctx) {
         kit
       );
     else if (CONTROL_PANELS.has(type))
-      entries = analyzeControlPanel(synth(type, cfgP), ctx, Object.assign(opts, { title: ptitle || cfgP.title || fr`Panneau ${i + 1}` }));
+      entries = analyzeControlPanel(
+        synth(type, cfgP),
+        ctx,
+        Object.assign(opts, { title: ptitle || cfgP.title || fr`Panneau ${i + 1}` })
+      );
     // Texte, liens, image : du contenu, sans donnée à traduire ; le rendu du tableau de bord les affiche
     else if (type === 'links' || type === 'image' || type === 'DASHBOARD_MARKDOWN') return;
     else if (PANEL_CONTENT.has(type)) {
@@ -3257,14 +3357,35 @@ const OTHER_PANELS = new Map([
 ]);
 const STATIC_PANELS = new Set(['links', 'image']);
 // Contrôle posé comme un panneau : sa liste de valeurs
-const CONTROL_PANELS = new Set(['optionsListControl', 'rangeSliderControl', 'esqlControl', 'timeSlider', 'timeSliderControl', 'options_list_control', 'range_slider_control', 'esql_control', 'time_slider_control']);
-const camel = t => String(t || '').replace(/_(.)/g, (_, c) => c.toUpperCase());
+const CONTROL_PANELS = new Set([
+  'optionsListControl',
+  'rangeSliderControl',
+  'esqlControl',
+  'timeSlider',
+  'timeSliderControl',
+  'options_list_control',
+  'range_slider_control',
+  'esql_control',
+  'time_slider_control'
+]);
 function analyzeControlPanel(o, ctx, opts) {
   opts = opts || {};
-  const e = makeEntry('other', opts.key || o.id, opts.title || o.attributes.title, { kind: fr`contrôles`, parent: opts.parent || null, byValue: !!opts.parent });
+  const e = makeEntry('other', opts.key || o.id, opts.title || o.attributes.title, {
+    kind: fr`contrôles`,
+    parent: opts.parent || null,
+    byValue: !!opts.parent
+  });
   const base = kbEnv(ctx, null, opts.defaultRange);
   base.issues = e.issues;
-  controlQueries(e, [readControl(o, opts.prefix || '', Object.assign({}, o.attributes, { type: o.type }))], o, base, ctx.views, ctx.cfg, ctx.board);
+  controlQueries(
+    e,
+    [readControl(o, opts.prefix || '', Object.assign({}, o.attributes, { type: o.type }))],
+    o,
+    base,
+    ctx.views,
+    ctx.cfg,
+    ctx.board
+  );
   return [e];
 }
 
@@ -3341,7 +3462,11 @@ export function kibanaInventory(text, cfg, opts) {
       else if (t === 'visualization') list = analyzeVisualization(o, ctx, opt);
       else if (t === 'markdown' || t === 'vega') {
         // Visualisations enregistrées sous leur propre type (Kibana 9.x) : lues comme une visualisation de ce type
-        const attrs = { title: o.attributes.title || o.attributes.name, spec: o.attributes.spec, visState: { type: t, params: o.attributes.params } };
+        const attrs = {
+          title: o.attributes.title || o.attributes.name,
+          spec: o.attributes.spec,
+          visState: { type: t, params: o.attributes.params }
+        };
         list = analyzeVisualization(
           { type: 'visualization', id: o.id, attributes: attrs, references: o.references },
           ctx,
@@ -3469,13 +3594,16 @@ export function kibanaBoard(text, cfg, opts) {
   };
   // Un panneau, quel que soit l’objet : son analyse, puis son apparence
   const draw = (obj, extra) => {
-    const run = {
-      visualization: analyzeVisualization,
-      markdown: analyzeVisualization,
-      vega: analyzeVisualization,
-      lens: analyzeLens,
-      search: analyzeSearch
-    }[obj.type] || (OTHER_PANELS.has(obj.type) && ((x, c, y) => OTHER_PANELS.get(obj.type)(x, c, y, kit))) || (CONTROL_PANELS.has(obj.type) && analyzeControlPanel);
+    const run =
+      {
+        visualization: analyzeVisualization,
+        markdown: analyzeVisualization,
+        vega: analyzeVisualization,
+        lens: analyzeLens,
+        search: analyzeSearch
+      }[obj.type] ||
+      (OTHER_PANELS.has(obj.type) && ((x, c, y) => OTHER_PANELS.get(obj.type)(x, c, y, kit))) ||
+      (CONTROL_PANELS.has(obj.type) && analyzeControlPanel);
     const src =
       obj.type === 'markdown' || obj.type === 'vega'
         ? Object.assign({}, obj, {
@@ -3495,7 +3623,8 @@ export function kibanaBoard(text, cfg, opts) {
     }
     if (!e) {
       e = makeEntry(obj.type, obj.id, obj.attributes.title);
-      if (!STATIC_PANELS.has(obj.type)) e.issues.push({ kind: 'todo', label: fr`panneau ${obj.type}`, detail: fr`Type à recréer.` });
+      if (!STATIC_PANELS.has(obj.type))
+        e.issues.push({ kind: 'todo', label: fr`panneau ${obj.type}`, detail: fr`Type à recréer.` });
     }
     scoreEntry(e);
     const look = boardLook(src, linkTitle);
@@ -3624,7 +3753,9 @@ function boardLook(o, linkTitle) {
   if (OTHER_PANELS.has(o.type) || CONTROL_PANELS.has(o.type)) {
     const c = CONTROL_PANELS.has(o.type) ? readControl(o, '', Object.assign({}, a, { type: o.type })) : null;
     // Contrôle dont les choix sont écrits dans l’objet : rien à demander à la base
-    return c && c.esqlQuery === null && c.options.length ? { chart: 'text', text: c.options.map(x => `- ${isObj(x) ? x.text || x.value || x.key : x}`).join('\n') } : { chart: 'table' };
+    return c && c.esqlQuery === null && c.options.length
+      ? { chart: 'text', text: c.options.map(x => `- ${isObj(x) ? x.text || x.value || x.key : x}`).join('\n') }
+      : { chart: 'table' };
   }
   if (o.type === 'lens') {
     const t = a.visualizationType;
@@ -3652,7 +3783,8 @@ function boardLook(o, linkTitle) {
     case 'markdown':
       return { chart: 'text', text: String(p.markdown || '') };
     case 'metrics':
-      if (p.type === 'markdown') return { chart: 'text', text: String(p.markdown || ''), template: /\{\{/.test(p.markdown || '') };
+      if (p.type === 'markdown')
+        return { chart: 'text', text: String(p.markdown || ''), template: /\{\{/.test(p.markdown || '') };
       return {
         chart:
           { timeseries: 'xy', top_n: 'hbar', gauge: 'metric', metric: 'metric', table: 'table' }[

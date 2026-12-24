@@ -24,7 +24,15 @@ const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /* ---------- Forme canonique d’une recherche ---------- */
 const sorted = v =>
-  Array.isArray(v) ? v.map(sorted) : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
+  Array.isArray(v)
+    ? v.map(sorted)
+    : isObj(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map(k => [k, sorted(v[k])])
+        )
+      : v;
 const text = v => JSON.stringify(sorted(v));
 // Conditions à plat : bool imbriqués, must et filter confondus, écritures courtes
 function clause(q) {
@@ -45,7 +53,14 @@ function clause(q) {
   if (k === 'range') {
     const [f] = Object.keys(b);
     const { format, boost, ...r } = b[f];
-    const at = v => (typeof v !== 'string' ? v : /^\d{4}-\d\d-\d\dT/.test(v) ? Date.parse(v) : /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v);
+    const at = v =>
+      typeof v !== 'string'
+        ? v
+        : /^\d{4}-\d\d-\d\dT/.test(v)
+          ? Date.parse(v)
+          : /^-?\d+(\.\d+)?$/.test(v)
+            ? Number(v)
+            : v;
     return [text({ range: { [f]: Object.fromEntries(Object.entries(r).map(([x, v]) => [x, at(v)])) } })];
   }
   if (/^(match_phrase|match|term)$/.test(k)) {
@@ -72,9 +87,15 @@ function agg(d) {
   let b = JSON.parse(JSON.stringify(d[t] || {}));
   if (t === 'filter') b = clause(b).sort();
   if (t === 'filters') b = Object.values(b.filters || {}).map(f => clause(f).sort());
-  if (b.order) b.order = [].concat(b.order).map(o => Object.entries(o).map(([k, v]) => `${ref(k)} ${v}`).join());
+  if (b.order)
+    b.order = [].concat(b.order).map(o =>
+      Object.entries(o)
+        .map(([k, v]) => `${ref(k)} ${v}`)
+        .join()
+    );
   for (const k of ['shard_size', 'time_zone', 'format', 'keyed', 'precision_threshold', 'value_type']) delete b[k];
-  if (b.extended_bounds) for (const k of ['min', 'max']) b.extended_bounds[k] = Date.parse(b.extended_bounds[k]) || b.extended_bounds[k];
+  if (b.extended_bounds)
+    for (const k of ['min', 'max']) b.extended_bounds[k] = Date.parse(b.extended_bounds[k]) || b.extended_bounds[k];
   // Valeurs par défaut : 1 pour un terms, 0 pour un histogramme
   if (b.min_doc_count === (/histogram$/.test(t) ? 0 : 1)) delete b.min_doc_count;
   if (t === 'top_metrics') b.metrics = [].concat(b.metrics);
@@ -85,8 +106,18 @@ function agg(d) {
 export function canonical(dsl) {
   const a = Object.values(aggs(dsl.aggs || dsl.aggregations)).sort();
   return JSON.stringify({
-    query: clause(dsl.query || {}).filter((x, i, l) => l.indexOf(x) === i).sort(),
-    ...(a.length ? { aggs: a } : { size: dsl.size, sort: [].concat(dsl.sort || []).map(s => Object.keys(s)[0]).filter(f => f !== '_doc') })
+    query: clause(dsl.query || {})
+      .filter((x, i, l) => l.indexOf(x) === i)
+      .sort(),
+    ...(a.length
+      ? { aggs: a }
+      : {
+          size: dsl.size,
+          sort: []
+            .concat(dsl.sort || [])
+            .map(s => Object.keys(s)[0])
+            .filter(f => f !== '_doc')
+        })
   });
 }
 
@@ -97,14 +128,30 @@ async function importAll(pkg) {
     const a = Object.fromEntries(
       Object.entries(attributes).map(([k, v]) => [k, type === 'index-pattern' && isObj(v) ? JSON.stringify(v) : v])
     );
-    return JSON.stringify({ id, type, attributes: a, references: references || [], coreMigrationVersion, typeMigrationVersion, migrationVersion });
+    return JSON.stringify({
+      id,
+      type,
+      attributes: a,
+      references: references || [],
+      coreMigrationVersion,
+      typeMigrationVersion,
+      migrationVersion
+    });
   });
   const form = new FormData();
   form.append('file', new Blob([`${list.join('\n')}\n`], { type: 'application/x-ndjson' }), 'export.ndjson');
-  const r = await fetch(`${KB}/api/saved_objects/_import?overwrite=true`, { method: 'POST', headers: { 'kbn-xsrf': 'passerelle' }, body: form });
+  const r = await fetch(`${KB}/api/saved_objects/_import?overwrite=true`, {
+    method: 'POST',
+    headers: { 'kbn-xsrf': 'passerelle' },
+    body: form
+  });
   const b = await r.json();
-  const bad = (b.errors || []).map(e => `${e.type}:${e.id} ${e.error.type}${e.error.references ? ` ${e.error.references.map(x => x.id)}` : ''}`);
-  console.log(`${pkg} : ${b.successCount} objets importés${bad.length ? `, refusés : ${bad.slice(0, 5).join(' ; ')}` : ''}${r.ok ? '' : ` HTTP ${r.status} ${JSON.stringify(b).slice(0, 300)}`}`);
+  const bad = (b.errors || []).map(
+    e => `${e.type}:${e.id} ${e.error.type}${e.error.references ? ` ${e.error.references.map(x => x.id)}` : ''}`
+  );
+  console.log(
+    `${pkg} : ${b.successCount} objets importés${bad.length ? `, refusés : ${bad.slice(0, 5).join(' ; ')}` : ''}${r.ok ? '' : ` HTTP ${r.status} ${JSON.stringify(b).slice(0, 300)}`}`
+  );
 }
 const searches = post => {
   const b = JSON.parse(post);
@@ -115,7 +162,12 @@ async function visit(page, b, win, png) {
   const listen = q => {
     if (q.method() !== 'POST' || !/\/internal\/(b?search)/.test(q.url())) return;
     try {
-      for (const s of searches(q.postData() || '{}')) seen.push({ esql: typeof s.query === 'string' ? s.query : null, dsl: s, url: q.url().replace(/^.*\/internal/, '') });
+      for (const s of searches(q.postData() || '{}'))
+        seen.push({
+          esql: typeof s.query === 'string' ? s.query : null,
+          dsl: s,
+          url: q.url().replace(/^.*\/internal/, '')
+        });
     } catch {
       seen.push({ dsl: null, url: q.url() });
     }
@@ -123,9 +175,14 @@ async function visit(page, b, win, png) {
   page.on('request', listen);
   const iso = t => new Date(t).toISOString();
   const g = `(filters:!(),refreshInterval:(pause:!t,value:60000),time:(from:'${iso(win.from)}',to:'${iso(win.to - 1)}'))`;
-  await page.goto(`${KB}/app/dashboards#/view/${encodeURIComponent(b.key.replace(/^dashboard:/, ''))}?embed=true&hide-filter-bar=true&_g=${encodeURIComponent(g)}`, { waitUntil: 'domcontentloaded' });
+  await page.goto(
+    `${KB}/app/dashboards#/view/${encodeURIComponent(b.key.replace(/^dashboard:/, ''))}?embed=true&hide-filter-bar=true&_g=${encodeURIComponent(g)}`,
+    { waitUntil: 'domcontentloaded' }
+  );
   // Kibana dit combien de panneaux le tableau attend, et lesquels sont dessinés
-  await page.waitForSelector('[data-shared-items-count], .dshDashboardViewport, .dashboardViewport', { timeout: 60000 }).catch(() => {});
+  await page
+    .waitForSelector('[data-shared-items-count], .dshDashboardViewport, .dashboardViewport', { timeout: 60000 })
+    .catch(() => {});
   const total = b.groups.flatMap(x => x.panels).length;
   for (let i = 0, still = 0, last = -1; i < 60 && still < 4; i++) {
     await page.waitForTimeout(1000);
@@ -153,7 +210,10 @@ for (const [pkg, ids] of wanted) {
   const now = Math.floor(Date.now() / 60000) * 60000;
   try {
     await runPackage(pkg, now, null, {
-      naming: pattern => (pattern ? pattern.split(',')[0].replace(/\*+/g, pkg.replace(/_/g, '')).toLowerCase() : `logs-${pkg.replace(/_/g, '')}`),
+      naming: pattern =>
+        pattern
+          ? pattern.split(',')[0].replace(/\*+/g, pkg.replace(/_/g, '')).toLowerCase()
+          : `logs-${pkg.replace(/_/g, '')}`,
       ready: () => importAll(pkg),
       board: async (b, p) => {
         const id = b.key.replace(/^dashboard:/, '');
@@ -168,7 +228,9 @@ for (const [pkg, ids] of wanted) {
           const c = canonical(E.eqBindTime(q.dsl, p.win.from, p.win.to));
           dsls.set(c, (dsls.get(c) || []).concat(title));
         }
-        const theirs = new Set(seen.filter(x => x.dsl && !x.esql && (x.dsl.aggs || x.dsl.query)).map(x => canonical(x.dsl)));
+        const theirs = new Set(
+          seen.filter(x => x.dsl && !x.esql && (x.dsl.aggs || x.dsl.query)).map(x => canonical(x.dsl))
+        );
         const same = [...dsls].filter(([c]) => theirs.has(c));
         const missing = [...dsls].filter(([c]) => !theirs.has(c));
         const extra = [...theirs].filter(c => !dsls.has(c));
@@ -180,7 +242,9 @@ for (const [pkg, ids] of wanted) {
         total.missing += missing.length;
         total.esql += esql.length;
         total.esqlSame += esqlSame.length;
-        console.log(`${pkg} › ${b.title} : ${seen.length} recherches de Kibana ; ${same.length}/${dsls.size} requêtes reconstruites à l’identique${esql.length ? `, ES|QL ${esqlSame.length}/${esql.length}` : ''}`);
+        console.log(
+          `${pkg} › ${b.title} : ${seen.length} recherches de Kibana ; ${same.length}/${dsls.size} requêtes reconstruites à l’identique${esql.length ? `, ES|QL ${esqlSame.length}/${esql.length}` : ''}`
+        );
         if (process.argv.includes('--ecarts')) {
           for (const [c, t] of missing.slice(0, 6)) console.log(`  − ${t[0]} : ${c.slice(0, 900)}`);
           for (const c of extra.slice(0, 6)) console.log(`  + ${c.slice(0, 900)}`);
@@ -193,4 +257,6 @@ for (const [pkg, ids] of wanted) {
 }
 await browser.close();
 writeFileSync(join(OUT, 'requetes.json'), JSON.stringify(total));
-console.log(`Bilan : ${total.same} requêtes identiques à celles de Kibana, ${total.missing} non retrouvées ; ES|QL ${total.esqlSame}/${total.esql}`);
+console.log(
+  `Bilan : ${total.same} requêtes identiques à celles de Kibana, ${total.missing} non retrouvées ; ES|QL ${total.esqlSame}/${total.esql}`
+);

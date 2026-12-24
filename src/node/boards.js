@@ -74,7 +74,8 @@ async function viewRun(q, cfg, win, io, out) {
   }
   out.es = es.rows;
   if (got.error) return { state: 'error', reason: got.error };
-  if (!es.rows.length && boardBlank(q, got.rows)) return { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` };
+  if (!es.rows.length && boardBlank(q, got.rows))
+    return { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` };
   const approx = q.shape.values.some(v => v.approx);
   const diffs = boardCompareRows(q, es.rows, got.rows, 1e-9);
   if (diffs.length && exactQuantiles(main.sql) !== main.sql) {
@@ -84,7 +85,10 @@ async function viewRun(q, cfg, win, io, out) {
   }
   // Un terms réparti sur plusieurs index : Elasticsearch additionne les meilleurs groupes de chacun et annonce sa marge
   if (diffs.length && es.estimate)
-    return { state: 'inconclusive', reason: fr`Elasticsearch estime ces comptes, à ${es.estimate} près (doc_count_error_upper_bound) ; ClickHouse les compte tous` };
+    return {
+      state: 'inconclusive',
+      reason: fr`Elasticsearch estime ces comptes, à ${es.estimate} près (doc_count_error_upper_bound) ; ClickHouse les compte tous`
+    };
   return { state: diffs.length ? 'different' : 'identical', reason: '', diffs, approx };
 }
 // Une requête ES|QL, avec ce que Kibana y joint : période, filtres du tableau de bord et valeurs de ses contrôles
@@ -99,8 +103,7 @@ async function esqlRun(q, cfg, win, io, out) {
   if (!io.search) return got.error ? { state: 'error', reason: got.error } : { state: 'not_compared', reason: '' };
   const params = [];
   const values = Object.assign({ _tstart: time.from, _tend: time.to }, q.vars);
-  for (const [k, v] of Object.entries(values))
-    if (new RegExp(`\\?${k}\\b`).test(q.esql)) params.push({ [k]: v });
+  for (const [k, v] of Object.entries(values)) if (new RegExp(`\\?${k}\\b`).test(q.esql)) params.push({ [k]: v });
   const r = await io.esql({ query: q.esql, ...(filter && { filter }), ...(params.length && { params }) });
   if (r.status !== 200) {
     out.es_error = eqEsError(r);
@@ -123,13 +126,30 @@ async function esqlRun(q, cfg, win, io, out) {
   const approx = /\buniq\w*\(/.test(sql);
   if (diffs.length && approx) diffs = boardCompareEsql(r.body.columns, out.es, out.ch, t.order, APPROX);
   if (diffs.length && out.es.length >= Math.min(t.limit, out.ch.length)) {
-    const wide = translateESQL(q.esql, cfg, { index: q.pattern, filter, vars: q.vars, bindVars: true, time, peers: true });
+    const wide = translateESQL(q.esql, cfg, {
+      index: q.pattern,
+      filter,
+      vars: q.vars,
+      bindVars: true,
+      time,
+      peers: true
+    });
     const all = wide.statements && (await io.sql(wide.statements[0].sql));
-    if (all && all.rows && boardPeers(r.body.columns, out.es, all.rows, t.limit, t.order, approx ? APPROX : fine)) diffs = [];
+    if (all && all.rows && boardPeers(r.body.columns, out.es, all.rows, t.limit, t.order, approx ? APPROX : fine))
+      diffs = [];
   }
-  if (diffs.length && t.random) return { state: 'inconclusive', reason: fr`SAMPLE tire au hasard, et CATEGORIZE est approché : deux résultats ne se comparent pas ligne à ligne` };
-  if (diffs.length && t.unordered) return { state: 'inconclusive', reason: fr`VALUES n’a pas d’ordre : MV_FIRST et MV_LAST rendent l’une ou l’autre de ses valeurs` };
-  if (diffs.length && t.loose) return { state: 'inconclusive', reason: fr`LIMIT sans SORT : chaque moteur garde d’autres documents` };
+  if (diffs.length && t.random)
+    return {
+      state: 'inconclusive',
+      reason: fr`SAMPLE tire au hasard, et CATEGORIZE est approché : deux résultats ne se comparent pas ligne à ligne`
+    };
+  if (diffs.length && t.unordered)
+    return {
+      state: 'inconclusive',
+      reason: fr`VALUES n’a pas d’ordre : MV_FIRST et MV_LAST rendent l’une ou l’autre de ses valeurs`
+    };
+  if (diffs.length && t.loose)
+    return { state: 'inconclusive', reason: fr`LIMIT sans SORT : chaque moteur garde d’autres documents` };
   return { state: diffs.length ? 'different' : 'identical', reason: '', diffs, approx };
 }
 
@@ -203,7 +223,10 @@ export async function boardRun(board, cfg, win, io, onPanel) {
               : !out.es.length && !out.ch.length
                 ? { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` }
                 : diffs.length && q.shape.top && !/"sort"/.test(JSON.stringify(dsl.aggs))
-                  ? { state: 'inconclusive', reason: fr`un document par entité, sans ordre : chaque moteur garde le sien` }
+                  ? {
+                      state: 'inconclusive',
+                      reason: fr`un document par entité, sans ordre : chaque moteur garde le sien`
+                    }
                   : { state: diffs.length ? 'different' : 'identical', reason: '', diffs }
           );
           continue;
@@ -220,7 +243,13 @@ export async function boardRun(board, cfg, win, io, onPanel) {
         if (st.state === 'different' && out.es && !out.es.length && out.ch && boardBlank(q, out.ch))
           st = { state: 'inconclusive', reason: fr`aucun document dans la fenêtre` };
         // Sans filtre de période, les tranches vides aux extrémités n’ont pas le même début ni la même fin
-        if (st.state === 'different' && out.es && out.ch && boardLoose(q) && !boardCompareRows(q, out.es, out.ch, approx ? APPROX : 1e-9).length)
+        if (
+          st.state === 'different' &&
+          out.es &&
+          out.ch &&
+          boardLoose(q) &&
+          !boardCompareRows(q, out.es, out.ch, approx ? APPROX : 1e-9).length
+        )
           st = { state: 'identical', reason: '' };
         if (st.state === 'different' && main && exactQuantiles(main.sql) !== main.sql) {
           const again = eqStateOf(await compare(s => sql(exactQuantiles(s))));
@@ -315,7 +344,11 @@ export async function verifyDashboards(o, { esClient, clickhouseReader }) {
   const ver = await chr.query('SELECT version() AS v');
   if (ver.error) fail(ver.error);
   engines.ClickHouse = `${ver.rows[0] ? ver.rows[0].v : '?'}, base ${expand(cfg.clickhouse.database) || 'default'}`;
-  const io = { search: es ? (index, dsl) => es.search(o.index || index, dsl) : null, esql: es && es.esql, sql: s => chr.query(s) };
+  const io = {
+    search: es ? (index, dsl) => es.search(o.index || index, dsl) : null,
+    esql: es && es.esql,
+    sql: s => chr.query(s)
+  };
   const boards = [];
   for (const d of dashes) {
     process.stderr.write(`${d.title}\n`);

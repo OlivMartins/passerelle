@@ -32,7 +32,10 @@ const ES = process.env.ES_URL;
 const REJEU = opt('rejeu');
 const GARDE = opt('garde');
 if (!SRC || !CH || !(ES || REJEU || flag('sans-es'))) {
-  if (process.argv[1] === fileURLToPath(import.meta.url)) console.log('Banc des tableaux d’Elastic ignoré : ELASTIC_INTEGRATIONS, CLICKHOUSE_URL et ES_URL sont nécessaires.');
+  if (process.argv[1] === fileURLToPath(import.meta.url))
+    console.log(
+      'Banc des tableaux d’Elastic ignoré : ELASTIC_INTEGRATIONS, CLICKHOUSE_URL et ES_URL sont nécessaires.'
+    );
   if (process.argv[1] === fileURLToPath(import.meta.url)) process.exit(flag('require') ? 1 : 0);
 }
 const ecs = ecsFields(process.env.ELASTIC_ECS ? join(process.env.ELASTIC_ECS, 'generated/csv/fields.csv') : '');
@@ -54,7 +57,15 @@ async function ch(sql, body) {
   const r = await fetch(`${CH}/?${q}`, { method: 'POST', body: body !== undefined ? body : sql });
   const text = await r.text();
   if (!r.ok) return { error: (/Code: \d+\. DB::Exception: [^\n]*/.exec(text) || [text])[0].slice(0, 700) };
-  return { rows: text ? text.trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : [] };
+  return {
+    rows: text
+      ? text
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map(l => JSON.parse(l))
+      : []
+  };
 }
 async function es(method, path, body, type) {
   for (let essai = 0; ; essai++)
@@ -67,7 +78,16 @@ async function es(method, path, body, type) {
       });
       return { status: r.status, body: await r.json() };
     } catch (e) {
-      if (essai >= 2) return { status: 0, body: { error: { type: 'connexion', reason: `${e.message}${e.cause ? ` (${e.cause.code || e.cause.message})` : ''}, ${method} ${path.slice(0, 200)}, ${String(body && JSON.stringify(body)).length} octets` } } };
+      if (essai >= 2)
+        return {
+          status: 0,
+          body: {
+            error: {
+              type: 'connexion',
+              reason: `${e.message}${e.cause ? ` (${e.cause.code || e.cause.message})` : ''}, ${method} ${path.slice(0, 200)}, ${String(body && JSON.stringify(body)).length} octets`
+            }
+          }
+        };
     }
 }
 
@@ -83,7 +103,8 @@ function lensHints(list) {
         return undefined;
       }
     if (!o || typeof o !== 'object') return undefined;
-    if (o.sourceField && o.dataType && o.operationType && !/^(count|unique_count)$/.test(o.operationType)) out.set(o.sourceField.replace(/\.keyword$/, ''), o.dataType);
+    if (o.sourceField && o.dataType && o.operationType && !/^(count|unique_count)$/.test(o.operationType))
+      out.set(o.sourceField.replace(/\.keyword$/, ''), o.dataType);
     for (const x of Object.values(o)) walk(x);
     return undefined;
   };
@@ -91,7 +112,8 @@ function lensHints(list) {
   return out;
 }
 const WINDOWS = [900, 3600, 86400, 604800];
-const HEAD = /^((?:\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|SET[^;]*;))*\s*(?:FROM|TS)\s+)((?:"[^"]*"|[^\s|,])+(?:\s*,\s*[^\s|,]+)*)/i;
+const HEAD =
+  /^((?:\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|SET[^;]*;))*\s*(?:FROM|TS)\s+)((?:"[^"]*"|[^\s|,])+(?:\s*,\s*[^\s|,]+)*)/i;
 
 // naming(motif) : nom de l’index qui reçoit les documents du motif (kibana.mjs veut des noms que ses vues retrouvent)
 export function prepare(pkg, now, naming) {
@@ -103,7 +125,10 @@ export function prepare(pkg, now, naming) {
   const read = cfg => {
     const boards = dashes.map(key => E.kibanaBoard([text], cfg, { key, seconds })).filter(Boolean);
     for (const b of boards) {
-      const qs = b.groups.flatMap(g => g.panels).flatMap(p => p.queries).filter(q => q.esql !== undefined);
+      const qs = b.groups
+        .flatMap(g => g.panels)
+        .flatMap(p => p.queries)
+        .filter(q => q.esql !== undefined);
       const asts = qs.map(q => esqlOf(q.esql)).filter(Boolean);
       const vars = choose(asts, Object.assign({}, ...qs.map(q => q.vars)));
       for (const q of qs) q.vars = vars;
@@ -118,13 +143,15 @@ export function prepare(pkg, now, naming) {
     for (const q of b.groups.flatMap(g => g.panels).flatMap(p => p.queries)) {
       // Sans index : la vue de données par défaut de Kibana. ROW, lui, ne lit rien
       if (!q.pattern && q.esql !== undefined) continue;
-      if (!sources.has(q.pattern)) sources.set(q.pattern, { pattern: q.pattern, u: new Usage(), queries: [], ts: false });
+      if (!sources.has(q.pattern))
+        sources.set(q.pattern, { pattern: q.pattern, u: new Usage(), queries: [], ts: false });
       const s = sources.get(q.pattern);
       const dsl = E.eqBindTime(q.dsl, win.from, win.to);
       const ast = q.esql !== undefined ? esqlOf(q.esql) : null;
       s.queries.push({ dsl, ast, vars: q.vars || {} });
       useDSL(s.u, dsl);
-      if (/"_index"/.test(JSON.stringify(dsl))) ['data_stream.type', 'data_stream.dataset'].forEach(f => s.u.want(f, 'str'));
+      if (/"_index"/.test(JSON.stringify(dsl)))
+        ['data_stream.type', 'data_stream.dataset'].forEach(f => s.u.want(f, 'str'));
       if (ast) {
         useESQL(s.u, ast, q.vars || {});
         if (ast.commands[0].cmd === 'ts') s.ts = true;
@@ -133,11 +160,21 @@ export function prepare(pkg, now, naming) {
   // Un tableau lit logs-* en filtrant sur _index, un autre lit cet index directement : ce sont les mêmes documents
   const inside = new Map();
   for (const s of [...sources.values()])
-    for (const name of new Set(s.queries.flatMap(q => [...JSON.stringify(q.dsl || {}).matchAll(/"_index":"([^"]+)"/g)].map(m => m[1])))) {
+    for (const name of new Set(
+      s.queries.flatMap(q => [...JSON.stringify(q.dsl || {}).matchAll(/"_index":"([^"]+)"/g)].map(m => m[1]))
+    )) {
       const own = sources.get(name);
       if (!own || own === s) continue;
       for (const q of own.queries) {
-        s.queries.push({ ...q, dsl: { ...q.dsl, query: { bool: { filter: [(q.dsl && q.dsl.query) || { match_all: {} }, { match_phrase: { _index: name } }] } } } });
+        s.queries.push({
+          ...q,
+          dsl: {
+            ...q.dsl,
+            query: {
+              bool: { filter: [(q.dsl && q.dsl.query) || { match_all: {} }, { match_phrase: { _index: name } }] }
+            }
+          }
+        });
         useDSL(s.u, q.dsl);
         if (q.ast) useESQL(s.u, q.ast, q.vars);
       }
@@ -172,9 +209,18 @@ export function prepare(pkg, now, naming) {
     for (const [i, c] of ast.commands.entries()) {
       if (c.cmd !== 'join' || sources.has(c.index)) continue;
       const key = c.on[0].v;
-      const taken = new Set([...JSON.stringify(ast.commands.slice(i + 1)).matchAll(/"t":"field","v":"([^"]+)"/g)].map(m => m[1]).filter(f => f !== key && f.includes('.')));
-      const mapping = { subobjects: false, properties: Object.fromEntries([key, ...taken].map(f => [f, { type: 'keyword' }])) };
-      const values = /_key$/.test(key) ? [...'abcdef'].flatMap(a => [...'abcde'].map(b => `id-${a}::id-${b}`)) : [...'abcdef'].map(a => `id-${a}`);
+      const taken = new Set(
+        [...JSON.stringify(ast.commands.slice(i + 1)).matchAll(/"t":"field","v":"([^"]+)"/g)]
+          .map(m => m[1])
+          .filter(f => f !== key && f.includes('.'))
+      );
+      const mapping = {
+        subobjects: false,
+        properties: Object.fromEntries([key, ...taken].map(f => [f, { type: 'keyword' }]))
+      };
+      const values = /_key$/.test(key)
+        ? [...'abcdef'].flatMap(a => [...'abcde'].map(b => `id-${a}::id-${b}`))
+        : [...'abcdef'].map(a => `id-${a}`);
       const name = `${pkg.replace(/\W/g, '_')}_${n++}`;
       sources.set(c.index, {
         pattern: c.index,
@@ -182,14 +228,23 @@ export function prepare(pkg, now, naming) {
         table: `${DB}.${name}`,
         queries: [],
         mapping,
-        docs: values.map((v, k) => Object.assign({ [key]: v }, Object.fromEntries([...taken].map(f => [f, `${f.split('.').pop()}-ref-${k % 7}`])))),
+        docs: values.map((v, k) =>
+          Object.assign(
+            { [key]: v },
+            Object.fromEntries([...taken].map(f => [f, `${f.split('.').pop()}-ref-${k % 7}`]))
+          )
+        ),
         body: { settings: { 'index.mode': 'lookup' }, mappings: mapping }
       });
     }
   // La table et son profil sont tirés du mapping par Passerelle, comme le ferait un utilisateur
   const conf = { index_mapping: {}, tables: {} };
   for (const s of sources.values()) {
-    const r = E.schemaFromElastic(JSON.stringify({ [s.index]: { mappings: s.mapping } }), E.mergeConfig(E.DEFAULT_CONFIG, { clickhouse: { index_mapping: { [s.index]: s.table } } }), {});
+    const r = E.schemaFromElastic(
+      JSON.stringify({ [s.index]: { mappings: s.mapping } }),
+      E.mergeConfig(E.DEFAULT_CONFIG, { clickhouse: { index_mapping: { [s.index]: s.table } } }),
+      {}
+    );
     const t = (r.tables || [])[0];
     if (!t || t.error) throw new Error(`${s.pattern} : ${r.error || (t && t.error)}`);
     s.ddl = t.sql;
@@ -198,16 +253,32 @@ export function prepare(pkg, now, naming) {
     conf.tables[s.table] = t.profile;
     s.profile = t.profile;
     // Index de destination d’un transform : sa propre table, avec les seuls documents qu’il reçoit
-    s.apart = [...new Set(s.docs.map(d => d.__index).filter(n => /_latest/.test(n || '') || [...inside.keys()].some(k => indexName(k) === n)))].map((name, i) => {
+    s.apart = [
+      ...new Set(
+        s.docs
+          .map(d => d.__index)
+          .filter(n => /_latest/.test(n || '') || [...inside.keys()].some(k => indexName(k) === n))
+      )
+    ].map((name, i) => {
       const table = `${s.table}_apart${i}`;
-      const pattern = s.queries.flatMap(q => [...JSON.stringify(q.dsl).matchAll(/"_index":"([^"]+)"/g)].map(m => m[1])).find(p => indexName(p) === name);
+      const pattern = s.queries
+        .flatMap(q => [...JSON.stringify(q.dsl).matchAll(/"_index":"([^"]+)"/g)].map(m => m[1]))
+        .find(p => indexName(p) === name);
       conf.index_mapping[pattern] = table;
       conf.tables[table] = t.profile;
       return { name, table };
     });
   }
   const cfg = E.mergeConfig(E.DEFAULT_CONFIG, { clickhouse: conf });
-  return { pkg, seconds, win, sources: [...sources.values()], inside: [...inside.keys()].map(k => [k, { index: indexName(k) }]), cfg, boards: read(cfg) };
+  return {
+    pkg,
+    seconds,
+    win,
+    sources: [...sources.values()],
+    inside: [...inside.keys()].map(k => [k, { index: indexName(k) }]),
+    cfg,
+    boards: read(cfg)
+  };
 }
 
 /* ---------- Documents ---------- */
@@ -233,7 +304,8 @@ function documents(s, win, seed) {
     if (q.dsl.query) m.dsl(q.dsl.query, doc, true);
     // Date de tri d’un top_metrics : toujours là. Sans elle, Elasticsearch 9.5.4 coupe la connexion en écrivant sa réponse
     for (const [, f] of JSON.stringify(q.dsl.aggs || {}).matchAll(/"top_metrics":\{[^}]*\}\],"sort":\{"([^"]+)"/g))
-      if (doc[f] === undefined && s.mapping.properties[f] && s.mapping.properties[f].type === 'date') doc[f] = m.random(f);
+      if (doc[f] === undefined && s.mapping.properties[f] && s.mapping.properties[f].type === 'date')
+        doc[f] = m.random(f);
     delete doc['@timestamp'];
     m.stream(doc);
     return doc;
@@ -255,7 +327,9 @@ function documents(s, win, seed) {
     // Instants tous différents, plus denses vers la fin ; un document sur trente tombe avant la fenêtre
     out.forEach(d => {
       const old = m.r() < 1 / 30;
-      d['@timestamp'] = old ? win.from - 1 - Math.floor(m.r() * span) : win.now - 1 - Math.floor(m.r() ** 1.3 * (span - 2));
+      d['@timestamp'] = old
+        ? win.from - 1 - Math.floor(m.r() * span)
+        : win.now - 1 - Math.floor(m.r() ** 1.3 * (span - 2));
       d['@timestamp'] -= shifts.get(d);
     });
     const used = new Set();
@@ -297,7 +371,8 @@ function documents(s, win, seed) {
         if (level[f] !== null) {
           level[f] = m.r() < 0.06 ? Math.floor(m.r() * 40) : level[f] + Math.floor(m.r() * 900);
           d[f] = level[f];
-        } else d[f] = k === 0 && doc[f] !== undefined ? doc[f] : k % 4 === 0 && doc[f] !== undefined ? doc[f] : m.random(f);
+        } else
+          d[f] = k === 0 && doc[f] !== undefined ? doc[f] : k % 4 === 0 && doc[f] !== undefined ? doc[f] : m.random(f);
       }
       out.push(d);
     }
@@ -318,7 +393,13 @@ function rowOf(doc, s) {
     const col = (p.field_mapping || {})[f] || f;
     const t = p.columns[col];
     if (t === undefined) continue;
-    out[col] = /^Array\(/.test(t) ? [].concat(v) : t === 'Point' ? [v.lon, v.lat] : v && v.scale !== undefined ? weights(v) : v;
+    out[col] = /^Array\(/.test(t)
+      ? [].concat(v)
+      : t === 'Point'
+        ? [v.lon, v.lat]
+        : v && v.scale !== undefined
+          ? weights(v)
+          : v;
   }
   return JSON.stringify(out);
 }
@@ -328,7 +409,8 @@ const id = x => createHash('sha1').update(JSON.stringify(x)).digest('base64url')
 const slim = b => {
   const o = {};
   for (const k of ['aggregations', 'hits', 'columns', 'values', 'error', 'status']) if (b[k] !== undefined) o[k] = b[k];
-  if (o.hits && o.hits.hits) o.hits = { total: o.hits.total, hits: o.hits.hits.map(h => ({ _source: h._source, fields: h.fields })) };
+  if (o.hits && o.hits.hits)
+    o.hits = { total: o.hits.total, hits: o.hits.hits.map(h => ({ _source: h._source, fields: h.fields })) };
   return o;
 };
 async function pool(list, n, fn) {
@@ -342,14 +424,40 @@ async function pool(list, n, fn) {
 function show(x, r, p) {
   console.log(`## ${x.title} — ${x.kind}, ${x.verdict} : ${r.state} ${r.reason || ''}\n${(r.diffs || []).join('\n')}`);
   x.queries.forEach((q, i) => {
-    console.log(q.esql !== undefined ? `${q.esql}\n${JSON.stringify(q.vars)}` : JSON.stringify(q.dsl), '\nvue', JSON.stringify(q.view), '\nforme', JSON.stringify(q.shape));
+    console.log(
+      q.esql !== undefined ? `${q.esql}\n${JSON.stringify(q.vars)}` : JSON.stringify(q.dsl),
+      '\nvue',
+      JSON.stringify(q.view),
+      '\nforme',
+      JSON.stringify(q.shape)
+    );
     const time = { from: new Date(p.win.from).toISOString(), to: new Date(p.win.to - 1).toISOString() };
-    const t = q.esql !== undefined
-      ? E.translateESQL(q.esql, p.cfg, { index: q.pattern, filter: q.filter ? E.eqBindTime(q.filter, p.win.from, p.win.to) : null, vars: q.vars, bindVars: true, time })
-      : E.translateDSL(JSON.stringify(E.eqBindTime(q.dsl, p.win.from, p.win.to)), p.cfg, { index: q.pattern, view: q.view ? { ...q.view, time } : undefined });
+    const t =
+      q.esql !== undefined
+        ? E.translateESQL(q.esql, p.cfg, {
+            index: q.pattern,
+            filter: q.filter ? E.eqBindTime(q.filter, p.win.from, p.win.to) : null,
+            vars: q.vars,
+            bindVars: true,
+            time
+          })
+        : E.translateDSL(JSON.stringify(E.eqBindTime(q.dsl, p.win.from, p.win.to)), p.cfg, {
+            index: q.pattern,
+            view: q.view ? { ...q.view, time } : undefined
+          });
     console.log(t.sql || t.error || t.unsupported);
     const out = r.queries[i] || {};
-    for (const k of ['es', 'ch']) console.log(k, (out[k] || []).length, out[`${k}_error`] || '', '\n' + (out[k] || []).slice(0, +(process.env.LIGNES || 8)).map(l => JSON.stringify(l)).join('\n'));
+    for (const k of ['es', 'ch'])
+      console.log(
+        k,
+        (out[k] || []).length,
+        out[`${k}_error`] || '',
+        '\n' +
+          (out[k] || [])
+            .slice(0, +(process.env.LIGNES || 8))
+            .map(l => JSON.stringify(l))
+            .join('\n')
+      );
   });
 }
 export async function runPackage(pkg, now, kept, hooks = {}) {
@@ -368,7 +476,13 @@ export async function runPackage(pkg, now, kept, hooks = {}) {
     for (const x of s.apart) {
       await ch(`DROP TABLE IF EXISTS ${x.table}`);
       await ch(`CREATE TABLE ${x.table} AS ${s.table}`);
-      await ch(`INSERT INTO ${x.table} FORMAT JSONEachRow`, s.docs.filter(d => d.__index === x.name).map(d => rowOf(d, s)).join('\n'));
+      await ch(
+        `INSERT INTO ${x.table} FORMAT JSONEachRow`,
+        s.docs
+          .filter(d => d.__index === x.name)
+          .map(d => rowOf(d, s))
+          .join('\n')
+      );
     }
     if (!ES) continue;
     await es('DELETE', `/${s.index}`);
@@ -376,14 +490,22 @@ export async function runPackage(pkg, now, kept, hooks = {}) {
     for (const name of [s.index, ...s.others]) {
       if (name !== s.index) await es('DELETE', `/${name}`);
       const c = await es('PUT', `/${name}`, s.body);
-      if (c.status !== 200) throw new Error(`${pkg} ${s.pattern} : index refusé : ${JSON.stringify(c.body.error).slice(0, 500)}`);
+      if (c.status !== 200)
+        throw new Error(`${pkg} ${s.pattern} : index refusé : ${JSON.stringify(c.body.error).slice(0, 500)}`);
     }
     for (let i = 0; i < s.docs.length; i += 1000) {
-      const lines = s.docs.slice(i, i + 1000).map(d => `{"create":{"_index":"${d.__index || s.index}"}}\n${JSON.stringify(Object.assign({}, d, { __index: undefined }))}\n`);
+      const lines = s.docs
+        .slice(i, i + 1000)
+        .map(
+          d =>
+            `{"create":{"_index":"${d.__index || s.index}"}}\n${JSON.stringify(Object.assign({}, d, { __index: undefined }))}\n`
+        );
       const r = await es('POST', `/${s.index}/_bulk`, lines.join(''), 'application/x-ndjson');
       if (r.body.errors !== false) {
         const bad = (r.body.items || []).map(x => x.create).filter(x => x.error);
-        throw new Error(`${pkg} ${s.pattern} : ${bad.length} documents refusés, ex. ${JSON.stringify(bad[0] || r.body).slice(0, 500)}`);
+        throw new Error(
+          `${pkg} ${s.pattern} : ${bad.length} documents refusés, ex. ${JSON.stringify(bad[0] || r.body).slice(0, 500)}`
+        );
       }
     }
     await es('POST', `/${[s.index, ...s.others].join(',')}/_refresh`);
@@ -411,13 +533,25 @@ export async function runPackage(pkg, now, kept, hooks = {}) {
       : (pattern, dsl) => {
           const s = at.get(pattern);
           const body = Object.assign({ track_total_hits: true }, E.eqPinNow(dsl, now).dsl);
-          return ask(id([s.index, body]), () => es('POST', `/${[s.index, ...(s.others || [])].join(',')}/_search?allow_partial_search_results=false`, body));
+          return ask(id([s.index, body]), () =>
+            es('POST', `/${[s.index, ...(s.others || [])].join(',')}/_search?allow_partial_search_results=false`, body)
+          );
         },
     esql: async body => {
-      const query = body.query.replace(HEAD, (_, a, b) => {
-        const whole = at.get(b.replace(/["\s]/g, ''));
-        return a + (whole ? whole.index : b.split(',').map(x => (at.get(x.trim().replace(/"/g, '')) || { index: x }).index).join(','));
-      }).replace(/\bNOW\(\)/gi, `TO_DATETIME("${iso}")`);
+      const query = body.query
+        .replace(HEAD, (_, a, b) => {
+          const whole = at.get(b.replace(/["\s]/g, ''));
+          return (
+            a +
+            (whole
+              ? whole.index
+              : b
+                  .split(',')
+                  .map(x => (at.get(x.trim().replace(/"/g, '')) || { index: x }).index)
+                  .join(','))
+          );
+        })
+        .replace(/\bNOW\(\)/gi, `TO_DATETIME("${iso}")`);
       const run = async q => {
         const full = Object.assign({}, body, { query: q });
         return ask(id(['esql', full]), () => es('POST', '/_query?allow_partial_results=false', full));
@@ -432,7 +566,8 @@ export async function runPackage(pkg, now, kept, hooks = {}) {
   if (hooks.ready) await hooks.ready(p);
   const one = opt('panneau');
   if (one) {
-    for (const b of p.boards) for (const g of b.groups) g.panels = g.panels.filter(x => x.key.includes(one) || x.title === one);
+    for (const b of p.boards)
+      for (const g of b.groups) g.panels = g.panels.filter(x => x.key.includes(one) || x.title === one);
     p.boards = p.boards.filter(b => b.groups.some(g => g.panels.length));
   }
   await pool(p.boards, hooks.board ? 1 : ES ? 6 : 4, async b => {
@@ -443,7 +578,21 @@ export async function runPackage(pkg, now, kept, hooks = {}) {
     for (const x of b.groups.flatMap(g => g.panels)) {
       const r = res[x.key];
       if (one) show(x, r, p);
-      lines.push({ pkg, board: b.title, key: x.key, title: x.title, kind: x.kind, chart: x.chart, verdict: x.verdict, state: r.state || (x.chart === 'text' ? 'text' : 'not_compared'), reason: r.reason || '', diffs: (r.diffs || []).slice(0, 2), rows: r.queries.map(q => [q.es ? q.es.length : null, q.ch ? q.ch.length : null]), err: r.queries.map(q => q.ch_error).filter(Boolean)[0], issues: x.issues.filter(i => i.kind === 'todo').map(i => i.label) });
+      lines.push({
+        pkg,
+        board: b.title,
+        key: x.key,
+        title: x.title,
+        kind: x.kind,
+        chart: x.chart,
+        verdict: x.verdict,
+        state: r.state || (x.chart === 'text' ? 'text' : 'not_compared'),
+        reason: r.reason || '',
+        diffs: (r.diffs || []).slice(0, 2),
+        rows: r.queries.map(q => [q.es ? q.es.length : null, q.ch ? q.ch.length : null]),
+        err: r.queries.map(q => q.ch_error).filter(Boolean)[0],
+        issues: x.issues.filter(i => i.kind === 'todo').map(i => i.label)
+      });
     }
   });
   for (const s of p.sources) {
@@ -485,7 +634,8 @@ async function main() {
   const all = [];
   const broken = [];
   // Un instant fixe rend les documents, donc les résultats, identiques d’un passage à l’autre ; « maintenant » en explore d’autres
-  const base = opt('instant') === 'maintenant' ? Math.floor(Date.now() / 60000) * 60000 : Date.parse(opt('instant') || INSTANT);
+  const base =
+    opt('instant') === 'maintenant' ? Math.floor(Date.now() / 60000) * 60000 : Date.parse(opt('instant') || INSTANT);
   for (const pkg of list) {
     let now = base;
     let kept = null;
@@ -500,7 +650,9 @@ async function main() {
       const { lines } = await runPackage(pkg, now, kept);
       all.push(...lines);
       const n = s => lines.filter(l => l.state === s).length;
-      console.log(`${pkg} : ${lines.length} panneaux, ${n('identical')} identiques, ${n('different')} différents, ${n('error')} erreurs, ${n('inconclusive')} sans conclusion, ${n('not_compared')} non comparés, ${n('text')} textes`);
+      console.log(
+        `${pkg} : ${lines.length} panneaux, ${n('identical')} identiques, ${n('different')} différents, ${n('error')} erreurs, ${n('inconclusive')} sans conclusion, ${n('not_compared')} non comparés, ${n('text')} textes`
+      );
     } catch (e) {
       broken.push(`${pkg} : ${e.message}`);
       console.log(`✗ ${pkg} : ${process.env.TRACE ? e.stack : e.message}`);
@@ -509,8 +661,15 @@ async function main() {
   if (opt('bilan')) writeFileSync(opt('bilan'), JSON.stringify(all));
   const count = {};
   for (const l of all) count[l.state] = (count[l.state] || 0) + 1;
-  if (flag('ecarts')) for (const l of all) if (l.state === 'different' || l.state === 'error') console.log(`${l.state === 'error' ? '✗' : '≠'} ${l.pkg} › ${l.board} › ${l.title} [${l.key}] : ${l.reason || l.diffs.map(d => d.slice(0, 300)).join(' || ')}`);
-  console.log(`Bilan : ${all.length} panneaux ${JSON.stringify(count)}${broken.length ? `, ${broken.length} paquets en échec` : ''}`);
+  if (flag('ecarts'))
+    for (const l of all)
+      if (l.state === 'different' || l.state === 'error')
+        console.log(
+          `${l.state === 'error' ? '✗' : '≠'} ${l.pkg} › ${l.board} › ${l.title} [${l.key}] : ${l.reason || l.diffs.map(d => d.slice(0, 300)).join(' || ')}`
+        );
+  console.log(
+    `Bilan : ${all.length} panneaux ${JSON.stringify(count)}${broken.length ? `, ${broken.length} paquets en échec` : ''}`
+  );
   process.exit(broken.length || count.different || (count.error && !flag('sans-es')) ? 1 : 0);
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

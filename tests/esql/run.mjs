@@ -67,12 +67,22 @@ function cells(line) {
   out.push(cur);
   return out.map(x => x.trim());
 }
-const clean = s => s.replace(/^"([\s\S]*)"$/, '$1').replace(/""/g, '"').replace(/\\([,|[\]])/g, '$1');
+const clean = s =>
+  s
+    .replace(/^"([\s\S]*)"$/, '$1')
+    .replace(/""/g, '"')
+    .replace(/\\([,|[\]])/g, '$1');
 function value(s, t) {
   if (s === '' || s === undefined || s === 'null') return null;
   const x = clean(s);
   if (/Int|Float/.test(CH(t))) return Number(x);
-  if (/^Date/.test(CH(t))) return /^\d+$/.test(x) ? Number(x) / 1000 : x.replace('T', ' ').replace(/(\.\d{3})\d*/, '$1').replace('Z', '');
+  if (/^Date/.test(CH(t)))
+    return /^\d+$/.test(x)
+      ? Number(x) / 1000
+      : x
+          .replace('T', ' ')
+          .replace(/(\.\d{3})\d*/, '$1')
+          .replace('Z', '');
   if (t === 'boolean') return x === 'true';
   return x;
 }
@@ -83,10 +93,14 @@ const odd = new Set();
 const config = { index_mapping: {}, tables: {} };
 async function load() {
   await fetch(`${URL_}/`, { method: 'POST', body: 'CREATE DATABASE IF NOT EXISTS esql_oracle' });
-  const have = new Set((await ch("SELECT name FROM system.tables WHERE database = 'esql_oracle' AND total_rows > 0")).split('\n'));
+  const have = new Set(
+    (await ch("SELECT name FROM system.tables WHERE database = 'esql_oracle' AND total_rows > 0")).split('\n')
+  );
   for (const f of readdirSync(join(RES, 'data')).filter(f => f.endsWith('.csv'))) {
     const name = f.slice(0, -4);
-    const lines = readFileSync(join(RES, 'data', f), 'utf8').split('\n').filter(l => l.trim() && !l.startsWith('//'));
+    const lines = readFileSync(join(RES, 'data', f), 'utf8')
+      .split('\n')
+      .filter(l => l.trim() && !l.startsWith('//'));
     const head = cells(lines[0]).map(h => {
       const [, n, t] = /^"?(.+?)"?\s*:\s*([\w]+)$/.exec(h) || [];
       return { n, t };
@@ -94,9 +108,16 @@ async function load() {
     if (head.some(h => !h.n)) continue;
     if (head.some(h => /histogram|digest|vector|flattened|aggregate_metric|range|semantic/.test(h.t))) odd.add(name);
     const rows = lines.slice(1).map(l => cells(l));
-    const multi = head.map((h, i) => rows.some(r => r[i] && r[i][0] === '[' && r[i].endsWith(']') && !/geo|shape|vector|histogram|digest|flattened/.test(h.t)));
+    const multi = head.map((h, i) =>
+      rows.some(
+        r => r[i] && r[i][0] === '[' && r[i].endsWith(']') && !/geo|shape|vector|histogram|digest|flattened/.test(h.t)
+      )
+    );
     const columns = Object.fromEntries(
-      head.map((h, i) => [h.n === '@timestamp' ? 'timestamp' : h.n, multi[i] ? `Array(${CH(h.t)})` : `Nullable(${CH(h.t)})`])
+      head.map((h, i) => [
+        h.n === '@timestamp' ? 'timestamp' : h.n,
+        multi[i] ? `Array(${CH(h.t)})` : `Nullable(${CH(h.t)})`
+      ])
     );
     const table = name.replace(/[^\w]/g, '_');
     tables.set(name, table);
@@ -104,7 +125,9 @@ async function load() {
     let dimensions = [];
     if (existsSync(mapping)) {
       const walk = (p, pre) =>
-        Object.entries(p || {}).flatMap(([k, v]) => (v.properties ? walk(v.properties, `${pre}${k}.`) : v.time_series_dimension ? [`${pre}${k}`] : []));
+        Object.entries(p || {}).flatMap(([k, v]) =>
+          v.properties ? walk(v.properties, `${pre}${k}.`) : v.time_series_dimension ? [`${pre}${k}`] : []
+        );
       const m = JSON.parse(readFileSync(mapping, 'utf8'));
       dimensions = walk(m.properties || (m.mappings || {}).properties, '');
     }
@@ -114,14 +137,28 @@ async function load() {
       dimensions.length ? { dimensions } : {}
     );
     if (have.has(table)) continue;
-    await ch(`CREATE OR REPLACE TABLE ${table} (${Object.entries(columns).map(([c, t]) => `\`${c}\` ${t}`).join(', ')}) ENGINE = Memory`);
+    await ch(
+      `CREATE OR REPLACE TABLE ${table} (${Object.entries(columns)
+        .map(([c, t]) => `\`${c}\` ${t}`)
+        .join(', ')}) ENGINE = Memory`
+    );
     const json = rows
       .map(r =>
         JSON.stringify(
           Object.fromEntries(
             head.map((h, i) => {
               const c = h.n === '@timestamp' ? 'timestamp' : h.n;
-              if (multi[i]) return [c, !r[i] ? [] : r[i][0] === '[' ? list(r[i]).map(x => value(x, h.t)).filter(x => x !== null) : [value(r[i], h.t)]];
+              if (multi[i])
+                return [
+                  c,
+                  !r[i]
+                    ? []
+                    : r[i][0] === '['
+                      ? list(r[i])
+                          .map(x => value(x, h.t))
+                          .filter(x => x !== null)
+                      : [value(r[i], h.t)]
+                ];
               return [c, value(r[i], h.t)];
             })
           )
@@ -182,7 +219,8 @@ function got(t, v) {
   if (v === null || v === undefined) return null;
   if (Array.isArray(v)) return v.length === 0 ? null : v.length === 1 ? got(t, v[0]) : v.map(x => got(t, x));
   if (/long|integer|double|float/.test(t)) return Number(v);
-  if (/^date/.test(t)) return typeof v === 'number' ? v : Date.parse(`${String(v).replace(' ', 'T')}${/Z$/.test(v) ? '' : 'Z'}`);
+  if (/^date/.test(t))
+    return typeof v === 'number' ? v : Date.parse(`${String(v).replace(' ', 'T')}${/Z$/.test(v) ? '' : 'Z'}`);
   if (t === 'boolean') return v === true || v === 1 || v === 'true';
   return String(v);
 }
@@ -190,13 +228,21 @@ const same = (a, b, t) => {
   if (Array.isArray(a) || Array.isArray(b)) {
     const x = [].concat(a).map(String).sort();
     const y = [].concat(b).map(String).sort();
-    return x.length === y.length && x.every((v, i) => v === y[i] || Math.abs(Number(v) - Number(y[i])) <= 1e-6 * Math.abs(Number(v)));
+    return (
+      x.length === y.length &&
+      x.every((v, i) => v === y[i] || Math.abs(Number(v) - Number(y[i])) <= 1e-6 * Math.abs(Number(v)))
+    );
   }
   if (a === null || b === null) return a === b;
-  if (typeof a === 'number') return a === b || Math.abs(a - b) <= Math.max(1e-9, (/double|float/.test(t) ? 1e-6 : 0) * Math.max(Math.abs(a), Math.abs(b)));
+  if (typeof a === 'number')
+    return (
+      a === b ||
+      Math.abs(a - b) <= Math.max(1e-9, (/double|float/.test(t) ? 1e-6 : 0) * Math.max(Math.abs(a), Math.abs(b)))
+    );
   return a === b;
 };
-const key = r => JSON.stringify(r.map(v => (typeof v === 'number' ? +v.toPrecision(7) : Array.isArray(v) ? v.map(String).sort() : v)));
+const key = r =>
+  JSON.stringify(r.map(v => (typeof v === 'number' ? +v.toPrecision(7) : Array.isArray(v) ? v.map(String).sort() : v)));
 
 await load();
 const cfg = E.mergeConfig(E.DEFAULT_CONFIG, { clickhouse: config });
@@ -226,8 +272,16 @@ for (const f of readdirSync(RES).filter(f => f.endsWith('.csv-spec'))) {
       const src = E.esqlSource(t.query.replace(/;\s*$/, ''));
       const names = src.split(',').filter(Boolean);
       // Un seul jeu à la fois, présent dans data/, et d’un type que ClickHouse a aussi
-      const cited = [...t.query.matchAll(/\b(?:from|ts|join)\s+([\w*.,"-]+)/gi)].flatMap(m => m[1].replace(/"/g, '').split(','));
-      if (/\bpromql\b/i.test(t.query) || names.length > 1 || cited.some(n => n && !tables.has(n)) || cited.some(n => odd.has(n)) || /\b_(index|id|version|score|source|ignored|index_mode|tier|size)\b/.test(t.query)) {
+      const cited = [...t.query.matchAll(/\b(?:from|ts|join)\s+([\w*.,"-]+)/gi)].flatMap(m =>
+        m[1].replace(/"/g, '').split(',')
+      );
+      if (
+        /\bpromql\b/i.test(t.query) ||
+        names.length > 1 ||
+        cited.some(n => n && !tables.has(n)) ||
+        cited.some(n => odd.has(n)) ||
+        /\b_(index|id|version|score|source|ignored|index_mode|tier|size)\b/.test(t.query)
+      ) {
         sum.hors++;
         continue;
       }
@@ -246,7 +300,9 @@ for (const f of readdirSync(RES).filter(f => f.endsWith('.csv-spec'))) {
     let bad = null;
     try {
       // Centiles : même calcul, estimateur exact, pour ne comparer que la traduction
-      const text = await ch(`${q.statements[0].sql.replace(/quantileTDigest\(/g, 'quantileExactInclusive(').replace(/quantileTDigest(?=\w*\()/g, 'quantileExactInclusive')}\nFORMAT JSONCompact`);
+      const text = await ch(
+        `${q.statements[0].sql.replace(/quantileTDigest\(/g, 'quantileExactInclusive(').replace(/quantileTDigest(?=\w*\()/g, 'quantileExactInclusive')}\nFORMAT JSONCompact`
+      );
       const j = JSON.parse(text);
       const cols = j.meta.map(m => m.name);
       const at = head.map(h => {
@@ -276,11 +332,17 @@ for (const f of readdirSync(RES).filter(f => f.endsWith('.csv-spec'))) {
     else if (admis.has(id)) sum.admis++;
     else {
       sum.ecart++;
-      if (verbose || only) console.log(`✗ ${id} : ${bad.slice(0, 500)}${only && only.includes('/') ? `\n${t.query}\n${q.statements[0].sql}` : ''}`);
+      if (verbose || only)
+        console.log(
+          `✗ ${id} : ${bad.slice(0, 500)}${only && only.includes('/') ? `\n${t.query}\n${q.statements[0].sql}` : ''}`
+        );
       else console.log(`✗ ${id}`);
     }
   }
 }
-if (process.argv.includes('--refus')) for (const [k, n] of [...why].sort((a, b) => b[1] - a[1]).slice(0, 60)) console.log(`${String(n).padStart(5)} ${k}`);
-console.log(`Bilan ES|QL : ${sum.ok} identiques, ${sum.ecart} écarts, ${sum.admis} écarts connus, ${sum.refus} hors de portée de la traduction, ${sum.hors} sans jeu ou sans attendu.`);
+if (process.argv.includes('--refus'))
+  for (const [k, n] of [...why].sort((a, b) => b[1] - a[1]).slice(0, 60)) console.log(`${String(n).padStart(5)} ${k}`);
+console.log(
+  `Bilan ES|QL : ${sum.ok} identiques, ${sum.ecart} écarts, ${sum.admis} écarts connus, ${sum.refus} hors de portée de la traduction, ${sum.hors} sans jeu ou sans attendu.`
+);
 process.exit(sum.ecart ? 1 : 0);

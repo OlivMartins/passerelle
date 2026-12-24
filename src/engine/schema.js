@@ -1095,7 +1095,11 @@ function buildOtelTable(cfg, src, opts) {
   if (Object.keys(cols).length) profile.columns = cols;
   const fm = {};
   for (const [f, col] of Object.entries(mc.fieldMap))
-    if (!P.field_mapping[f] && /\./.test(f) && mc.cols.some(c => c.name === col && (c.kind === 'text' || arrays.includes(c))))
+    if (
+      !P.field_mapping[f] &&
+      /\./.test(f) &&
+      mc.cols.some(c => c.name === col && (c.kind === 'text' || arrays.includes(c)))
+    )
       fm[f] = col === 'message' ? 'Body' : col;
   if (Object.keys(fm).length) profile.field_mapping = fm;
   stats.ok++;

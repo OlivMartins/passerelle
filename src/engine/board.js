@@ -62,15 +62,23 @@ function keyOf(row, d) {
   if (d.column !== undefined) {
     const k = row[d.column];
     if (k === null || k === undefined || k === '') return d.kind === 'time' ? NaN : fr`(vide)`;
-    return d.kind === 'time' ? timeOf(k) : d.kind === 'number' ? Number(k) : Array.isArray(k) ? k.join(', ') : String(k);
+    return d.kind === 'time'
+      ? timeOf(k)
+      : d.kind === 'number'
+        ? Number(k)
+        : Array.isArray(k)
+          ? k.join(', ')
+          : String(k);
   }
   if (d.fields)
-    return d.fields
-      .map(f => cell(row, `${d.name}_${rawAlias(f)}`) ?? cell(row, `${d.name}_${f}`))
-      .map(x => (x === null || x === undefined ? '—' : x))
-      // Groupe « Autre » : une seule étiquette pour tous les champs
-      .filter((x, i) => !i || x !== '')
-      .join(' › ');
+    return (
+      d.fields
+        .map(f => cell(row, `${d.name}_${rawAlias(f)}`) ?? cell(row, `${d.name}_${f}`))
+        .map(x => (x === null || x === undefined ? '—' : x))
+        // Groupe « Autre » : une seule étiquette pour tous les champs
+        .filter((x, i) => !i || x !== '')
+        .join(' › ')
+    );
   const k = cell(row, d.name);
   // Période décalée : sa tranche se pose sur celle qu’elle éclaire
   if (d.kind === 'time') return timeOf(k) + (d.shift || 0);
@@ -107,18 +115,18 @@ export function boardEsRows(q, body) {
   const total = body.hits && isObj(body.hits.total) ? body.hits.total.value : 0;
   const path = sh.path || (sh.dims || []).map(d => d.name);
   if (!path.length) return [Object.assign({ doc_count: total }, eqLeafMetrics(body.aggregations || {}, defs))];
-  return eqBucketRows(
-    body.aggregations || {},
-    defs,
-    path
-  ).map(r => Object.assign({}, r.keys, { doc_count: r.doc_count }, r.m));
+  return eqBucketRows(body.aggregations || {}, defs, path).map(r =>
+    Object.assign({}, r.keys, { doc_count: r.doc_count }, r.m)
+  );
 }
 // Ligne d’un SELECT de documents → valeurs sous les noms de champs : la table peut nommer ses colonnes autrement
 export function docRow(sh, row) {
   const read = [...new Set(sh.read || sh.docs)];
   if (read.every(f => f in row)) return row;
   // Derniers documents par entité : la clé de l’entité vient en premier, en plus des colonnes demandées
-  const values = Object.entries(row).filter(([k]) => !sh.top || k !== sh.top[0]).map(([, v]) => v);
+  const values = Object.entries(row)
+    .filter(([k]) => !sh.top || k !== sh.top[0])
+    .map(([, v]) => v);
   return Object.fromEntries(read.map((f, i) => [f, values[i]]));
 }
 /*
@@ -127,7 +135,10 @@ export function docRow(sh, row) {
  */
 export function pointOf(v) {
   const x = Array.isArray(v) && v.length === 1 ? v[0] : v;
-  const pair = (lon, lat) => (Number.isFinite(+lon) && Number.isFinite(+lat) && lon !== null && lat !== null && (+lon || +lat) ? [+lon, +lat] : null);
+  const pair = (lon, lat) =>
+    Number.isFinite(+lon) && Number.isFinite(+lat) && lon !== null && lat !== null && (+lon || +lat)
+      ? [+lon, +lat]
+      : null;
   if (Array.isArray(x)) return x.length === 2 && !Array.isArray(x[0]) ? pair(x[0], x[1]) : null;
   if (isObj(x)) return Array.isArray(x.coordinates) ? pair(...x.coordinates) : pair(x.lon, x.lat);
   const wkt = /^POINT\s*\((-?[\d.eE+-]+) (-?[\d.eE+-]+)\)$/.exec(String(x));
@@ -151,7 +162,9 @@ export function boardCompareDocs(q, es, ch) {
   const norm = v => {
     const x = Array.isArray(v) && v.length === 1 ? v[0] : v;
     if (typeof x === 'string' && /^\d{4}-\d\d-\d\d[T ]/.test(x)) return timeOf(x);
-    return x === undefined || x === '' || (isObj(x) && !Object.keys(x).length) || (Array.isArray(x) && !x.length) ? null : x;
+    return x === undefined || x === '' || (isObj(x) && !Object.keys(x).length) || (Array.isArray(x) && !x.length)
+      ? null
+      : x;
   };
   const geo = new Set(q.shape.geo || []);
   const line = row => JSON.stringify(q.shape.docs.map(c => (geo.has(c) ? pointText(row[c]) : norm(row[c]))));
@@ -172,17 +185,23 @@ export function boardCompareDocs(q, es, ch) {
  */
 // Aucun document : ClickHouse comble quand même les tranches de la période, sans nom de groupe et sans valeur
 export const boardBlank = (q, rows) =>
-  rows.every(r => (q.shape.dims || []).every(d => d.kind === 'time' || [null, undefined, '', 0].includes(cell(r, d.name))) && boardBlankRow(q, r));
+  rows.every(
+    r =>
+      (q.shape.dims || []).every(d => d.kind === 'time' || [null, undefined, '', 0].includes(cell(r, d.name))) &&
+      boardBlankRow(q, r)
+  );
 // counted : la ligne dit combien de documents elle réunit ; un tableau à calculs, lui, n’a que ses valeurs
 const boardBlankRow = (q, r, counted = true) =>
-  (!counted || !Number(cell(r, 'doc_count') || 0)) && (q.shape.values || []).every(v => [].concat(valueOf(r, v)).every(x => !Number(x)));
+  (!counted || !Number(cell(r, 'doc_count') || 0)) &&
+  (q.shape.values || []).every(v => [].concat(valueOf(r, v)).every(x => !Number(x)));
 /*
  * Tranches vides (ni document, ni valeur) qui ne disent rien de juste ou de faux : sans filtre de période, Elasticsearch
  * comble chaque groupe entre ses propres dates, et ClickHouse entre celles de toute la table ; deux dates imbriquées se
  * comblent l’une dans l’autre dans Elasticsearch, et pas dans ClickHouse.
  */
 export const boardLoose = q =>
-  !/time_from/.test(JSON.stringify((q.dsl && q.dsl.query) || '')) || (q.shape.dims || []).filter(d => d.kind === 'time').length > 1;
+  !/time_from/.test(JSON.stringify((q.dsl && q.dsl.query) || '')) ||
+  (q.shape.dims || []).filter(d => d.kind === 'time').length > 1;
 export function boardCompareRows(q, es, ch, tol) {
   const counted = !ch.length || 'doc_count' in ch[0];
   if (boardLoose(q)) {
@@ -192,7 +211,10 @@ export function boardCompareRows(q, es, ch, tol) {
   const sh = q.shape || {};
   const out = [];
   const add = (text, safe) => out.push({ text, safe: safe || text });
-  const count = { text: fr`ES ${es.length} lignes / CH ${ch.length}`, safe: fr`ES ${es.length} lignes / CH ${ch.length}` };
+  const count = {
+    text: fr`ES ${es.length} lignes / CH ${ch.length}`,
+    safe: fr`ES ${es.length} lignes / CH ${ch.length}`
+  };
   const values = sh.values || [];
   const key = r => JSON.stringify((sh.dims || []).map(d => keyOf(r, d)));
   const at = new Map();
@@ -208,7 +230,11 @@ export function boardCompareRows(q, es, ch, tol) {
     for (const v of values) {
       const [a, b] = [valueOf(r, v), valueOf(c, v)].map(x => (Array.isArray(x) && x.length === 1 ? x[0] : x));
       if (sameValue(a, b, v, v.approx ? Math.max(tol, 0.05) : tol)) continue;
-      if (++wrong <= 3) add(fr`${key(r)} ${v.label} : ES ${JSON.stringify(a)} / CH ${JSON.stringify(b)}`, fr`${v.label} : valeurs différentes`);
+      if (++wrong <= 3)
+        add(
+          fr`${key(r)} ${v.label} : ES ${JSON.stringify(a)} / CH ${JSON.stringify(b)}`,
+          fr`${v.label} : valeurs différentes`
+        );
     }
   }
   if (wrong > 3) add(fr`${wrong} valeurs différentes`);
@@ -221,20 +247,29 @@ export function boardCompareRows(q, es, ch, tol) {
   missing = missing.filter(r => !blank.has(group(r))).map(key);
   const listed = es.filter(r => !blank.has(group(r)));
   if (listed.length !== ch.length) out.unshift(count);
-  if (missing.length) add(fr`${missing.length} absentes côté CH, ex. ${missing.slice(0, 3).join(' ')}`, fr`${missing.length} absentes côté CH`);
+  if (missing.length)
+    add(
+      fr`${missing.length} absentes côté CH, ex. ${missing.slice(0, 3).join(' ')}`,
+      fr`${missing.length} absentes côté CH`
+    );
   if (!out.length && !(sh.dims || []).some(d => d.tied) && listed.map(key).join() !== ch.map(key).join()) {
     const i = listed.findIndex((r, n) => key(r) !== key(ch[n]));
     // Deux groupes que rien ne départage peuvent sortir dans un ordre ou dans l’autre
-    if (!values.some(v => v.approx)) add(fr`ordre différent à partir de la ligne ${i + 1} : ES ${key(listed[i])} / CH ${key(ch[i])}`);
+    if (!values.some(v => v.approx))
+      add(fr`ordre différent à partir de la ligne ${i + 1} : ES ${key(listed[i])} / CH ${key(ch[i])}`);
   }
   return out;
 }
 function sameValue(a, b, v, tol) {
-  const none = x => x === null || x === undefined || x === '' || (Array.isArray(x) && !x.length) || (v.empty && Number(x) === 0);
+  const none = x =>
+    x === null || x === undefined || x === '' || (Array.isArray(x) && !x.length) || (v.empty && Number(x) === 0);
   if (none(a) || none(b)) return none(a) && none(b);
   if (Array.isArray(a) || Array.isArray(b)) {
     const [x, y] = [[].concat(a), [].concat(b)].map(l => l.map(z => String(z)).sort());
-    return x.length === y.length && x.every((z, i) => z === y[i] || Math.abs(Number(z) - Number(y[i])) <= tol * Math.abs(Number(z)));
+    return (
+      x.length === y.length &&
+      x.every((z, i) => z === y[i] || Math.abs(Number(z) - Number(y[i])) <= tol * Math.abs(Number(z)))
+    );
   }
   if (typeof a === 'boolean' || typeof b === 'boolean') return String(a) === String(b);
   if (typeof a === 'string' && /^\d{4}-\d\d-\d\d[T ]/.test(a)) return timeOf(a) === timeOf(b);
@@ -255,7 +290,9 @@ export function boardCompareEsql(columns, es, ch, ordered, tol) {
   const out = [];
   const add = (text, safe) => out.push({ text, safe: safe || text });
   // Le sous-champ .keyword d’un texte n’est pas une colonne de plus : c’est la même valeur
-  const names = columns.map(c => c.name).filter((n, _, all) => !(n.endsWith('.keyword') && all.includes(n.slice(0, -8)) && ch.length && !(n in ch[0])));
+  const names = columns
+    .map(c => c.name)
+    .filter((n, _, all) => !(n.endsWith('.keyword') && all.includes(n.slice(0, -8)) && ch.length && !(n in ch[0])));
   const absent = ch.length ? names.filter(n => !(n in ch[0])) : [];
   if (absent.length) add(fr`colonnes absentes côté CH : ${absent.join(', ')}`);
   if (es.length !== ch.length) add(fr`ES ${es.length} lignes / CH ${ch.length}`);
@@ -266,9 +303,14 @@ export function boardCompareEsql(columns, es, ch, ordered, tol) {
     if (typeof x === 'string' && /^\d{4}-\d\d-\d\d[T ]\d\d:/.test(x)) return timeOf(x);
     if (typeof x === 'string' && x.startsWith('POINT')) return pointText(x);
     if (Array.isArray(x)) return x.map(plain).map(String).sort();
-    return typeof x === 'string' && x !== '' && !Number.isNaN(Number(x)) ? Number(x) : typeof x === 'boolean' ? String(x) : x;
+    return typeof x === 'string' && x !== '' && !Number.isNaN(Number(x))
+      ? Number(x)
+      : typeof x === 'boolean'
+        ? String(x)
+        : x;
   };
-  const key = r => JSON.stringify(names.map(n => plain(r[n])).map(x => (typeof x === 'number' ? +x.toPrecision(6) : x)));
+  const key = r =>
+    JSON.stringify(names.map(n => plain(r[n])).map(x => (typeof x === 'number' ? +x.toPrecision(6) : x)));
   const near = (a, b) => names.every(n => sameValue(plain(a[n]), plain(b[n]), {}, tol));
   const show = r => JSON.stringify(names.map(n => r[n] ?? null)).slice(0, 200);
   // D’abord les lignes identiques à l’arrondi près, puis les restantes, comparées une à une avec la tolérance
@@ -293,7 +335,10 @@ export function boardCompareEsql(columns, es, ch, ordered, tol) {
     else place[i] = free.splice(j, 1)[0];
   }
   if (wrong.length) {
-    add(fr`${wrong.length} lignes différentes, ex. ES ${show(es[wrong[0]])} / CH ${show(ch[free[0]])}`, fr`${wrong.length} lignes différentes`);
+    add(
+      fr`${wrong.length} lignes différentes, ex. ES ${show(es[wrong[0]])} / CH ${show(ch[free[0]])}`,
+      fr`${wrong.length} lignes différentes`
+    );
     return out;
   }
   if (ordered) {
@@ -338,10 +383,16 @@ const visible = dims => (dims || []).filter(d => !d.hidden);
  */
 function pictureOf(panel, q, rows, asTable) {
   const sh = q.shape || {};
-  if (panel.chart === 'map' && !asTable && sh.map) return { type: 'layer', kind: sh.map.kind, look: sh.map, marks: layerMarks(sh, rows) };
+  if (panel.chart === 'map' && !asTable && sh.map)
+    return { type: 'layer', kind: sh.map.kind, look: sh.map, marks: layerMarks(sh, rows) };
   if (sh.docs) {
     const head = sh.docs.length ? sh.docs : Object.keys(rows[0] || {}).slice(0, 6);
-    return { type: 'table', head, num: [], rows: rows.map(r => (sh.docs.length ? docRow(sh, r) : r)).map(r => head.map(h => r[h])) };
+    return {
+      type: 'table',
+      head,
+      num: [],
+      rows: rows.map(r => (sh.docs.length ? docRow(sh, r) : r)).map(r => head.map(h => r[h]))
+    };
   }
   if (sh.esql && sh.all) {
     const head = Object.keys(rows[0] || {}).filter(k => !sh.only || !sh.only.length || sh.only.includes(k));
@@ -453,13 +504,34 @@ function layerMarks(sh, rows) {
       .filter(x => x.at);
   if (m.kind === 'path')
     return rows
-      .map(r => ({ line: [].concat(valueOf(r, { path: m.at, geo: true }) || []).map(pointOf).filter(Boolean), name: String(keyOf(r, sh.dims[0])), value: of(r), tip: tip(r) }))
+      .map(r => ({
+        line: []
+          .concat(valueOf(r, { path: m.at, geo: true }) || [])
+          .map(pointOf)
+          .filter(Boolean),
+        name: String(keyOf(r, sh.dims[0])),
+        value: of(r),
+        tip: tip(r)
+      }))
       .filter(x => x.line.length);
   if (m.kind === 'flow')
     return rows
-      .map(r => ({ from: at(r), to: pointOf(cell(r, m.to)), value: of(r), name: fr`vers ${keyOf(r, sh.dims[0])}`, tip: tip(r) }))
+      .map(r => ({
+        from: at(r),
+        to: pointOf(cell(r, m.to)),
+        value: of(r),
+        name: fr`vers ${keyOf(r, sh.dims[0])}`,
+        tip: tip(r)
+      }))
       .filter(x => x.from && x.to);
-  if (m.kind === 'area') return rows.map(r => ({ zone: String(keyOf(r, sh.dims[0])), by: m.by, value: of(r), name: String(keyOf(r, sh.dims[0])), tip: tip(r) }));
+  if (m.kind === 'area')
+    return rows.map(r => ({
+      zone: String(keyOf(r, sh.dims[0])),
+      by: m.by,
+      value: of(r),
+      name: String(keyOf(r, sh.dims[0])),
+      tip: tip(r)
+    }));
   return rows.map(r => ({ at: at(r), value: of(r), name: m.label, tip: tip(r) })).filter(x => x.at);
 }
 
@@ -731,7 +803,9 @@ const mercator = lat => {
  * celle qui contient toutes les marques, la même des deux côtés d’une comparaison (o.bounds).
  */
 export function mapBounds(layers) {
-  const pts = layers.flatMap(l => (l.kind === 'area' ? [] : l.marks.flatMap(m => m.line || [m.at, m.from, m.to].filter(Boolean))));
+  const pts = layers.flatMap(l =>
+    l.kind === 'area' ? [] : l.marks.flatMap(m => m.line || [m.at, m.from, m.to].filter(Boolean))
+  );
   if (!pts.length) return { x0: -170, x1: 190, y0: mercator(-56), y1: mercator(74) };
   const xs = pts.map(p => p[0]);
   const ys = pts.map(p => mercator(p[1]));
@@ -753,7 +827,8 @@ function drawMap(layers, o) {
   const byZone = new Map(areas.flatMap(l => l.marks.map(m => [m.zone.toLowerCase(), m])));
   const land = COUNTRIES()
     .map(c => {
-      const m = byZone.get(c.iso2.toLowerCase()) || byZone.get(c.iso3.toLowerCase()) || byZone.get(c.name.toLowerCase());
+      const m =
+        byZone.get(c.iso2.toLowerCase()) || byZone.get(c.iso3.toLowerCase()) || byZone.get(c.name.toLowerCase());
       // Un panneau large montre le monde plus d’une fois, comme dans Kibana
       const d = [-360, 0, 360]
         .flatMap(by => c.rings.map(r => r.map(([x, y]) => [X(x + by), Y(y)])))
@@ -762,7 +837,9 @@ function drawMap(layers, o) {
         .join('');
       if (!d) return '';
       const q = m && m.value ? Math.max(1, Math.ceil((m.value / top) * 6)) : 0;
-      return q ? `<path class="bd-land bd-q${q}" ${tipAttr(c.name, m.tip)} d="${d}"/>` : `<path class="bd-land" d="${d}"/>`;
+      return q
+        ? `<path class="bd-land bd-q${q}" ${tipAttr(c.name, m.tip)} d="${d}"/>`
+        : `<path class="bd-land" d="${d}"/>`;
     })
     .join('');
   const marks = layers.map((l, i) => {
@@ -772,7 +849,12 @@ function drawMap(layers, o) {
     // Au-delà, les points se recouvrent sans rien ajouter à l’image ; le tableau les garde
     const list = l.marks.slice(0, 1500);
     if (l.kind === 'path')
-      return list.map(m => `<path class="bd-l${i % 8}" ${tipAttr(m.name, m.tip)} d="M${m.line.map(p => `${X(p[0])} ${Y(p[1])}`).join('L')}"/>`).join('');
+      return list
+        .map(
+          m =>
+            `<path class="bd-l${i % 8}" ${tipAttr(m.name, m.tip)} d="M${m.line.map(p => `${X(p[0])} ${Y(p[1])}`).join('L')}"/>`
+        )
+        .join('');
     if (l.kind === 'flow')
       return list
         .map(m => {
@@ -783,7 +865,10 @@ function drawMap(layers, o) {
         .join('');
     const r = m => (l.kind === 'heat' ? 6 + share(m) * 14 : m.value === null ? 4 : 3.5 + share(m) * 9);
     return list
-      .map(m => `<circle class="${l.kind === 'heat' ? 'bd-warm' : `bd-dot bd-s${i % 8}`}" ${tipAttr(m.name, m.tip)} cx="${X(m.at[0])}" cy="${Y(m.at[1])}" r="${f1(r(m))}"/>`)
+      .map(
+        m =>
+          `<circle class="${l.kind === 'heat' ? 'bd-warm' : `bd-dot bd-s${i % 8}`}" ${tipAttr(m.name, m.tip)} cx="${X(m.at[0])}" cy="${Y(m.at[1])}" r="${f1(r(m))}"/>`
+      )
       .join('');
   });
   const n = layers.reduce((t, l) => t + l.marks.length, 0);
@@ -1015,7 +1100,9 @@ export function boardPanel(panel, data, o) {
   const n = drawn.length;
   const w = Math.max(120, Math.floor((o.w - (sides.length - 1) * 16) / sides.length));
   const parts = drawn.map(({ q, d }) => {
-    const pics = Object.fromEntries(sides.filter(s => Array.isArray(d[s])).map(s => [s, pictureOf(panel, q, d[s], !!o.table)]));
+    const pics = Object.fromEntries(
+      sides.filter(s => Array.isArray(d[s])).map(s => [s, pictureOf(panel, q, d[s], !!o.table)])
+    );
     const list = Object.values(pics);
     const colors = colorsOf(list);
     const legend =
@@ -1046,12 +1133,20 @@ export function boardPanel(panel, data, o) {
 function mapPanel(panel, drawn, sides, o, none) {
   const w = Math.max(120, Math.floor((o.w - (sides.length - 1) * 16) / sides.length));
   const layers = Object.fromEntries(
-    sides.map(s => [s, drawn.filter(x => Array.isArray(x.d[s]) && x.q.shape.map && !x.q.shape.map.hidden).map(x => pictureOf(panel, x.q, x.d[s]))])
+    sides.map(s => [
+      s,
+      drawn
+        .filter(x => Array.isArray(x.d[s]) && x.q.shape.map && !x.q.shape.map.hidden)
+        .map(x => pictureOf(panel, x.q, x.d[s]))
+    ])
   );
   const all = sides.flatMap(s => layers[s]);
   const bounds = mapBounds(all);
   const names = [...new Set(drawn.filter(x => x.q.shape.map && !x.q.shape.map.hidden).map(x => x.q.shape.map.label))];
-  const legend = names.length > 1 ? `<ul class="bd-legend">${names.map((n, i) => `<li><i class="bd-k${i % 8}"></i>${escHTML(n)}</li>`).join('')}</ul>` : '';
+  const legend =
+    names.length > 1
+      ? `<ul class="bd-legend">${names.map((n, i) => `<li><i class="bd-k${i % 8}"></i>${escHTML(n)}</li>`).join('')}</ul>`
+      : '';
   const h = Math.max(60, Math.floor(o.h) - (legend ? 22 : 0) - (sides.length > 1 ? 21 : 0));
   const col = s => {
     const head = sides.length > 1 ? `<p class="bd-h">${s === 'es' ? 'Elasticsearch' : 'ClickHouse'}</p>` : '';
@@ -1068,8 +1163,25 @@ function mapPanel(panel, drawn, sides, o, none) {
 
 /* ---------- Données fictives ---------- */
 // Villes d’exemple d’une carte, (longitude, latitude), et pays
-const SAMPLE_PLACES = [[2.35, 48.86], [-74, 40.71], [-46.63, -23.55], [139.69, 35.69], [151.21, -33.87], [28.04, -26.2], [8.68, 50.11], [103.82, 1.35], [-0.13, 51.51], [72.88, 19.08], [-122.42, 37.77], [31.24, 30.04]];
-const SAMPLE_COUNTRIES = { iso2: ['US', 'FR', 'BR', 'DE', 'IN', 'AU'], iso3: ['USA', 'FRA', 'BRA', 'DEU', 'IND', 'AUS'], name: ['United States of America', 'France', 'Brazil', 'Germany', 'India', 'Australia'] };
+const SAMPLE_PLACES = [
+  [2.35, 48.86],
+  [-74, 40.71],
+  [-46.63, -23.55],
+  [139.69, 35.69],
+  [151.21, -33.87],
+  [28.04, -26.2],
+  [8.68, 50.11],
+  [103.82, 1.35],
+  [-0.13, 51.51],
+  [72.88, 19.08],
+  [-122.42, 37.77],
+  [31.24, 30.04]
+];
+const SAMPLE_COUNTRIES = {
+  iso2: ['US', 'FR', 'BR', 'DE', 'IN', 'AU'],
+  iso3: ['USA', 'FRA', 'BRA', 'DEU', 'IND', 'AUS'],
+  name: ['United States of America', 'France', 'Brazil', 'Germany', 'India', 'Australia']
+};
 const SAMPLE_NAMES = lazy(() => [
   [/method/i, ['GET', 'POST', 'PUT', 'DELETE']],
   [/status|code/i, ['200', '404', '500', '301', '503']],
@@ -1103,9 +1215,9 @@ export function boardSample(board, panel, end) {
           (sh.geo || []).includes(f)
             ? SAMPLE_PLACES[i % SAMPLE_PLACES.length]
             : /time|date/i.test(f)
-            ? new Date(end - i * 61000).toISOString()
-            : ((SAMPLE_NAMES.find(([re]) => re.test(f)) || [])[1] || [fr`exemple`])[Math.floor(rnd() * 3) % 3] ||
-              fr`exemple`;
+              ? new Date(end - i * 61000).toISOString()
+              : ((SAMPLE_NAMES.find(([re]) => re.test(f)) || [])[1] || [fr`exemple`])[Math.floor(rnd() * 3) % 3] ||
+                fr`exemple`;
         return { ch: Array.from({ length: 12 }, (_, i) => Object.fromEntries(cols.map(f => [f, value(f, i)]))) };
       }
       const keysOf = d => {
