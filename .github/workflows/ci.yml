@@ -160,6 +160,12 @@ jobs:
           CLICKHOUSE_URL: http://127.0.0.1:8123
           ES_URL: http://127.0.0.1:9200
         run: node tests/elastic/run.mjs --require --ecarts --part=${{ matrix.part }}/6
+      # Le rapport sans données : ces mêmes requêtes masquées gardent leur verdict, et rien ne s’en échappe
+      - name: Rapport sans données
+        if: matrix.part == 1
+        env:
+          ELASTIC_INTEGRATIONS: ${{ runner.temp }}/integrations
+        run: npm run test:partage
 
   # Les tests ES|QL d’Elasticsearch lui-même, rejoués par la traduction
   esql:

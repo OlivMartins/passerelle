@@ -15,6 +15,7 @@ import {
 } from './base.js';
 import { remark } from './remarques.js';
 import { globToRe, makeDslCtx, mayBeNull, preprocessDSL } from './dsl.js';
+import { sortKeyLines } from './tri.js';
 import { toYAML } from './logstash.js';
 import { aihHolesFromNotes } from './aihelp/holes.js';
 import { fr, french } from '../i18n/index.js';
@@ -742,7 +743,16 @@ function buildTable(cfg, src, opts) {
   const byField = f => cols.find(c => c.field === f || c.name === f);
   let sortCols = [];
   const indexSort = [].concat(settings['sort.field'] || []).map(String);
-  if (indexSort.length) {
+  // Les requêtes fournies (schema ddl --queries) disent ce que la table servira : elles passent avant le tri de l’index
+  const advice = (opts.sortKeys || {})[table];
+  if (advice) {
+    sortCols = advice.keys[0].columns.map(byField).filter(c => c && !c.array && !c.map && !c.nested);
+    note(
+      'info',
+      fr`Clé de tri d’après vos requêtes`,
+      `${sortKeyLines(advice, x => x).join(' ')} ${fr`Le nombre de valeurs de chaque colonne est supposé : passerelle verify le mesure une fois la table chargée.`}`
+    );
+  } else if (indexSort.length) {
     sortCols = indexSort.map(byField).filter(c => c && !c.array && !c.map && !c.nested);
     note(
       'info',

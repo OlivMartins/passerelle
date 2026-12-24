@@ -9,7 +9,7 @@ SELECT
     toStartOfDay(timestamp, 'UTC') AS d,
     http.method AS m,
     count() AS doc_count,
-    avg(latency_ms) AS lat,
+    avg(toFloat64(latency_ms)) AS lat,
     sum(bytes) AS octets
 FROM logs.events
 WHERE timestamp >= parseDateTime64BestEffort('2026-03-08T12:00:00Z', 3, 'UTC')

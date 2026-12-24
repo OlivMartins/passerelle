@@ -3,7 +3,7 @@
  * lesquelles l’onglet ne répondait plus. Le travailleur reçoit le script de la page elle-même : rien ne s’ajoute à
  * son poids, et cela marche aussi quand elle est ouverte depuis un fichier.
  */
-import { kibanaInventory, lang, setLang } from '../engine/index.js';
+import { kibanaInventory, lang, setLang, shareInventory, traceTexts } from '../engine/index.js';
 
 const LARGE = 1024 * 1024;
 export const isLarge = files => files.reduce((n, f) => n + f.text.length, 0) > LARGE;
@@ -14,6 +14,16 @@ const compute = (files, cfg) =>
     cfg,
     { names: files.map(f => f.name) }
   );
+
+// Le même inventaire, sans aucune donnée : refait, car ses textes doivent être suivis dès leur écriture
+const share = (files, cfg, version) => {
+  traceTexts(true);
+  try {
+    return shareInventory(compute(files, cfg), cfg, version);
+  } finally {
+    traceTexts(false);
+  }
+};
 
 /* ---------- Côté travailleur ---------- */
 const STOP = 'passerelle : travailleur prêt';
@@ -26,7 +36,9 @@ export function inventoryWorker() {
   self.onmessage = ({ data }) => {
     try {
       setLang(data.lang);
-      self.postMessage({ inv: compute(data.files, data.cfg) });
+      self.postMessage({
+        inv: data.share ? share(data.files, data.cfg, data.version) : compute(data.files, data.cfg)
+      });
     } catch (e) {
       self.postMessage({ error: e.message });
     }
@@ -71,8 +83,11 @@ export function inventoryAsync(files, cfg) {
   running = job;
   return job.promise;
 }
-function inWorker(job, files, cfg) {
-  const inPlace = () => compute(files, cfg);
+// Rapport sans données d’un export : au calme pour un gros fichier, sur place sinon. Rend une promesse
+export const shareAsync = (files, cfg, version) =>
+  isLarge(files) ? inWorker({}, files, cfg, { version }) : Promise.resolve().then(() => share(files, cfg, version));
+function inWorker(job, files, cfg, shared) {
+  const inPlace = () => (shared ? share(files, cfg, shared.version) : compute(files, cfg));
   return new Promise((resolve, reject) => {
     let worker;
     try {
@@ -100,7 +115,12 @@ function inWorker(job, files, cfg) {
         reject(err);
       }
     };
-    worker.postMessage({ files: files.map(f => ({ name: f.name, text: f.text })), cfg, lang: lang() });
+    worker.postMessage({
+      files: files.map(f => ({ name: f.name, text: f.text })),
+      cfg,
+      lang: lang(),
+      ...(shared && { share: true, version: shared.version })
+    });
   });
 }
 // Abandonne le calcul en cours : sa promesse rend null

@@ -10,6 +10,7 @@ import {
   eqBindTime,
   eqBoundWindow,
   eqComparePipelineOutputs,
+  eqEsError,
   eqLogstashSource,
   eqOutName,
   eqPinNow,
@@ -19,6 +20,8 @@ import {
   eqReportMarkdown,
   eqRunCase,
   eqSentence,
+  eqSpeed,
+  eqSpeedText,
   eqStateOf,
   eqSummarize,
   eqTimeField,
@@ -29,6 +32,11 @@ import {
   kibanaInventory,
   mergeConfig,
   preprocessDSL,
+  shareAbout,
+  shareReport,
+  sortKeyAdvice,
+  sortKeyColumns,
+  sortUsage,
   translateDSL,
   translateLogstash,
   verdictOf
@@ -36,7 +44,7 @@ import {
 import { verifyDashboards } from './boards.js';
 import { collect, expand, fail, outDir, VERSION, withoutDelay } from './common.js';
 import { loadCfgOrFail } from './config.js';
-import { fr } from '../i18n/index.js';
+import { fr, traceTexts } from '../i18n/index.js';
 
 /*
  * Le banc différentiel prouve la traduction sur un jeu de données de test. « passerelle verify » rejoue la même
@@ -80,6 +88,7 @@ export function esClient(cfg, override) {
       throw new Error(
         `${fr`appel Elasticsearch refusé : ${method} ${route} (lecture seule : GET /, POST /`}<index>${fr`/_search, POST /_query et POST /_watcher/_query/watches)`}`
       );
+    const t0 = performance.now();
     try {
       const r = await fetch(endpoint + path, {
         method,
@@ -94,7 +103,7 @@ export function esClient(cfg, override) {
       } catch {
         parsed = { error: { type: fr`réponse illisible`, reason: text.slice(0, 160) } };
       }
-      return { status: r.status, body: parsed };
+      return { status: r.status, body: parsed, elapsed: performance.now() - t0 };
     } catch (e) {
       return {
         status: 0,
@@ -131,6 +140,53 @@ export function esClient(cfg, override) {
   };
 }
 
+/* ---------- Temps passé ---------- */
+// Mesures que ClickHouse joint à sa réponse ; sans elles, la durée vue d’ici, réseau compris
+function chSpent(header, elapsed) {
+  let s = {};
+  try {
+    s = JSON.parse(header || '{}');
+  } catch {
+    /* en-tête coupé par un proxy */
+  }
+  const n = k => (s[k] === undefined ? null : Number(s[k]));
+  return { ms: n('elapsed_ns') ? n('elapsed_ns') / 1e6 : elapsed, rows: n('read_rows'), bytes: n('read_bytes') };
+}
+/*
+ * Compte ce que coûte une requête sur chaque moteur. first : ne garder côté ClickHouse que la première instruction, celle du
+ * panneau (les suivantes ne servent qu’à la comparaison). Rend { es, ch, cost(), errors }.
+ */
+export function eqMeter(first) {
+  const es = { ms: 0, calls: 0 };
+  // rows et bytes : null tant que ClickHouse ne les a pas donnés
+  const ch = { ms: 0, rows: null, bytes: null, statements: 0 };
+  const errors = [];
+  const round = x => Math.round(x * 10) / 10;
+  return {
+    errors,
+    es(r) {
+      es.calls++;
+      if (r.status === 200) es.ms += typeof r.body.took === 'number' ? r.body.took : r.elapsed || 0;
+      else errors.push({ engine: 'elasticsearch', text: eqEsError(r) });
+      return r;
+    },
+    ch(r) {
+      if (first && ch.statements) return r;
+      ch.statements++;
+      if (r.error) errors.push({ engine: 'clickhouse', text: r.error });
+      else if (r.spent)
+        for (const k of ['ms', 'rows', 'bytes']) if (r.spent[k] !== null) ch[k] = (ch[k] || 0) + r.spent[k];
+      return r;
+    },
+    cost: () => ({
+      ...(es.calls && { elasticsearch: { ms: round(es.ms), calls: es.calls } }),
+      ...(ch.statements && {
+        clickhouse: { ms: round(ch.ms), rows: ch.rows, bytes: ch.bytes, statements: ch.statements }
+      })
+    })
+  };
+}
+
 /* ---------- ClickHouse (lecture seule) ---------- */
 function clickhouseReader(cfg) {
   const ch = cfg.clickhouse;
@@ -147,6 +203,8 @@ function clickhouseReader(cfg) {
     url.searchParams.set('date_time_output_format', 'iso');
     url.searchParams.set('output_format_json_quote_64bit_integers', '0');
     url.searchParams.set('output_format_json_quote_denormals', '1');
+    // La réponse part une fois la requête finie : une erreur survenue en route a son code HTTP, et les mesures sont définitives
+    url.searchParams.set('wait_end_of_query', '1');
     const headers = { 'content-type': 'text/plain; charset=utf-8' };
     const user = expand(ch.user);
     if (user) {
@@ -154,6 +212,7 @@ function clickhouseReader(cfg) {
       headers['x-clickhouse-key'] = expand(ch.password);
     }
     let r;
+    const t0 = performance.now();
     try {
       r = await fetch(url, {
         method: 'POST',
@@ -171,8 +230,10 @@ function clickhouseReader(cfg) {
       const m = /Code: \d+\. DB::Exception: [^\n]*/.exec(text);
       return { error: (m ? m[0] : `HTTP ${r.status} ${text}`).slice(0, 260) };
     }
+    const spent = chSpent(r.headers.get('x-clickhouse-summary'), performance.now() - t0);
     try {
       return {
+        spent,
         rows: text
           .split('\n')
           .filter(Boolean)
@@ -185,9 +246,42 @@ function clickhouseReader(cfg) {
   return { query };
 }
 
+/* ---------- Clé de tri ---------- */
+/*
+ * Ce que ClickHouse dit des tables lues, pour choisir leur clé : lignes de la table et de la période, valeurs distinctes des
+ * colonnes que les requêtes filtrent, clé en place. Une seule lecture par table, sur la période comparée. Un droit qui manque
+ * laisse la mesure de côté : le conseil repose alors sur les types.
+ */
+export async function sortFacts(chr, usages, win) {
+  const facts = {};
+  const id = c => `\`${String(c).replace(/[\\`]/g, '\\$&')}\``;
+  const str = v => `'${String(v).replace(/[\\']/g, '\\$&')}'`;
+  for (const [table, { time, columns }] of Object.entries(sortKeyColumns(usages))) {
+    const [db, name] = table.includes('.')
+      ? [str(table.split('.')[0]), str(table.split('.').slice(1).join('.'))]
+      : ['currentDatabase()', str(table)];
+    const own = await chr.query(
+      `SELECT total_rows, sorting_key FROM system.tables WHERE database = ${db} AND name = ${name}`
+    );
+    const f = (facts[table] = {});
+    if (own.rows && own.rows[0])
+      Object.assign(f, { total: own.rows[0].total_rows || 0, sorting_key: own.rows[0].sorting_key });
+    if (!columns.length) continue;
+    const got = await chr.query(
+      `SELECT count() AS n, ${columns.map((c, i) => `uniq(${id(c)}) AS d${i}`).join(', ')} FROM ${table} WHERE ${id(time)} >= fromUnixTimestamp64Milli(${win.from}) AND ${id(time)} < fromUnixTimestamp64Milli(${win.to})`
+    );
+    if (got.rows && got.rows[0] && got.rows[0].n)
+      Object.assign(f, {
+        rows: got.rows[0].n,
+        distinct: Object.fromEntries(columns.map((c, i) => [c, got.rows[0][`d${i}`]]))
+      });
+  }
+  return facts;
+}
+
 /* ---------- Les requêtes à comparer ---------- */
 // Texte d’une requête (JSON, ou « GET index/_search » suivi du JSON, ou le corps d’un client) → { index, dsl } ou { error }
-function verifyParseQuery(text, index) {
+export function verifyParseQuery(text, index) {
   let body = String(text || '').trim();
   let idx = index || '';
   const m = /^(GET|POST)\s+(\S+)[^\n]*\n?/i.exec(body);
@@ -263,7 +357,8 @@ const verifyStamp = d =>
     .replace(/\.\d+Z$/, 'Z')
     .replace('T', '-');
 
-function verifyWriteReport(rep, o) {
+// share : le même rapport, sans aucune donnée, à côté des autres
+function verifyWriteReport(rep, o, share) {
   const render = {
     md: eqReportMarkdown,
     html: eqReportHTML,
@@ -280,6 +375,13 @@ function verifyWriteReport(rep, o) {
   const base = path.join(o.out, `equivalence-${rep.kind}-${verifyStamp(new Date(rep.generated_at))}`);
   for (const f of ['md', 'html', 'csv', 'json']) fs.writeFileSync(`${base}.${f}`, render[f](rep));
   process.stderr.write(fr`rapport → ${base}.{md,html,csv,json}\n`);
+  if (share) writeShare(o.out, share, rep.generated_at);
+}
+// Rapport sans données : le seul fichier fait pour sortir de l’entreprise
+export function writeShare(dir, share, at) {
+  const file = path.join(dir, `a-partager-${verifyStamp(new Date(at))}.json`);
+  fs.writeFileSync(file, `${JSON.stringify(share, null, 1)}\n`);
+  process.stderr.write(fr`rapport sans données, à partager → ${file}\n`);
 }
 function verifyExit(rep, o) {
   const s = rep.summary.byState;
@@ -334,6 +436,9 @@ async function verifyQueries(o) {
   if (ver.error) fail(ver.error);
 
   const items = [];
+  // La même chose, pour le rapport sans données ; et ce que chaque requête demande à sa table, pour la clé de tri
+  const shared = [];
+  const usages = [];
   const fields = new Set();
   for (const q of queries) {
     // Un panneau Kibana attend la période de son sélecteur : c’est la fenêtre comparée
@@ -341,8 +446,16 @@ async function verifyQueries(o) {
     const t0 = Date.now();
     const item = { title: q.title, source: q.source, index: q.index || '' };
     items.push(item);
+    const share = { state: '', reason: '', docs: null, queries: [{ q, notes: [] }] };
+    shared.push(share);
     const finish = (state, reason, extra) => {
       Object.assign(item, { state, reason: reason || '', elapsed_ms: Date.now() - t0 }, extra || {});
+      Object.assign(share, { state, reason: reason || '', docs: item.docs ?? null });
+      Object.assign(share.queries[0], {
+        table: item.table,
+        verdict: item.translation ? item.translation.verdict : null,
+        cost: item.cost
+      });
       process.stderr.write(fr`${VERIFY_MARK[state]} ${EQ_STATES[state]} : ${q.title}${reason ? ` — ${reason}` : ''}\n`);
     };
     if (q.error) {
@@ -364,6 +477,7 @@ async function verifyQueries(o) {
       finish('error', fr`traduction : ${first.error}`, { translation: { verdict: 'unrecognized' } });
       continue;
     }
+    share.queries[0].notes = first.notes;
     if (first.parameters && first.parameters.length) {
       finish('not_compared', fr`paramètres à fournir : ${first.parameters.map(p => p.source).join(', ')}`, {
         table: first.table,
@@ -394,14 +508,17 @@ async function verifyQueries(o) {
       noProbe: true
     };
     if (composite && !c.dsl.aggs) c.dsl = Object.assign({}, dsl, { aggs: dsl.aggregations });
+    const meter = eqMeter(false);
+    usages.push(sortUsage({ dsl }, cfg, first.table));
     const res = await eqRunCase(c, {
       translate,
-      search: d => es.search(index, d),
+      search: async d => meter.es(await es.search(index, d)),
       searchPit: () => ({ status: 0, body: {} }),
-      sql: s => chr.query(s)
+      sql: async s => meter.ch(await chr.query(s))
     });
     const st = eqStateOf(res);
     const t = res.t || first;
+    Object.assign(share.queries[0], { diffs: res.diffs || [], errors: meter.errors });
     finish(st.state, st.reason, {
       table: t.table,
       translation: {
@@ -409,6 +526,7 @@ async function verifyQueries(o) {
         coverage: t.stats ? coverage(t.stats).percent : null
       },
       docs: res.docs === undefined ? null : res.docs,
+      cost: meter.cost(),
       diffs: verifyDiffs(
         res.diffs || (res.detail && res.verdict === '≠' ? [{ text: res.detail, safe: res.safe || res.detail }] : []),
         cfg,
@@ -447,8 +565,29 @@ async function verifyQueries(o) {
     items
   };
   rep.summary = eqSummarize(items);
+  rep.sort_keys = sortKeyAdvice(usages, cfg, await sortFacts(chr, usages, win));
   process.stderr.write(`${eqSentence(rep.summary, fr`requête`)}\n`);
-  verifyWriteReport(rep, o);
+  const speed = eqSpeed(items);
+  if (speed) process.stderr.write(`${eqSpeedText(speed)}\n`);
+  verifyWriteReport(
+    rep,
+    o,
+    shareReport(
+      {
+        about: shareAbout(),
+        passerelle: VERSION,
+        kind: 'queries',
+        engines: {
+          elasticsearch: info.body.version ? info.body.version.number : '?',
+          clickhouse: ver.rows[0] ? ver.rows[0].v : '?'
+        },
+        days: Math.round((win.to - win.from) / 864e4) / 10,
+        summary: rep.summary,
+        items: shared
+      },
+      cfg
+    )
+  );
   verifyExit(rep, o);
 }
 
@@ -720,9 +859,14 @@ async function verifyPipelines(o) {
 }
 
 export function verifyCommand(o) {
+  // Le rapport sans données ne garde des textes que les mots de Passerelle : il faut les suivre dès la traduction
+  traceTexts(true);
   const sub = o._.shift();
   if (sub === 'queries') return verifyQueries(o).catch(e => fail(e.message));
   if (sub === 'pipelines') return verifyPipelines(o).catch(e => fail(e.message));
-  if (sub === 'dashboards') return verifyDashboards(o, { esClient, clickhouseReader }).catch(e => fail(e.message));
+  if (sub === 'dashboards')
+    return verifyDashboards(o, { esClient, clickhouseReader, eqMeter, sortFacts, writeShare }).catch(e =>
+      fail(e.message)
+    );
   return fail(fr`sous-commande inconnue : verify ${sub || ''}`.trim() + fr` (queries, dashboards ou pipelines)`);
 }

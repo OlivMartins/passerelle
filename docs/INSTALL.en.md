@@ -1,4 +1,4 @@
-# Passerelle 1.16.1 — Linux x86_64
+# Passerelle 1.17.0 — Linux x86_64
 
 [Version française](INSTALL.md)
 
@@ -40,13 +40,13 @@ SHA256SUMS                     checksums
 ## Installation
 
 ```bash
-sha256sum -c passerelle-1.16.1-linux-x86_64.tar.gz.sha256
-tar xzf passerelle-1.16.1-linux-x86_64.tar.gz
-cd passerelle-1.16.1-linux-x86_64
+sha256sum -c passerelle-1.17.0-linux-x86_64.tar.gz.sha256
+tar xzf passerelle-1.17.0-linux-x86_64.tar.gz
+cd passerelle-1.17.0-linux-x86_64
 sudo ./install.sh --lang en
 ```
 
-The checksum detects a damaged file. To check as well that the archive was built by the CI of the repository, from the tag of the release: `gh attestation verify passerelle-1.16.1-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
+The checksum detects a damaged file. To check as well that the archive was built by the CI of the repository, from the tag of the release: `gh attestation verify passerelle-1.17.0-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
 
 The script checks the architecture, the glibc and the integrity of the files. It then creates the system user `passerelle` and installs `/usr/local/bin/passerelle`, `/etc/passerelle/` and the systemd unit. A random API token is written to `/etc/passerelle/passerelle.env`, then the service starts.
 
@@ -159,7 +159,7 @@ POST _security/role/passerelle_verify
 { "cluster": ["monitor"], "indices": [{ "names": ["logs-*"], "privileges": ["read"] }] }
 ```
 
-**ClickHouse account**: the validation account above is fine (`SELECT` on the tables of `index_mapping`). Each query runs under `readonly = 1` and `max_execution_time = verify.timeout`.
+**ClickHouse account**: the validation account above is fine (`SELECT` on the tables of `index_mapping`). Each query runs under `readonly = 1` and `max_execution_time = verify.timeout`. For the sorting key advice, `verify` also reads `system.tables` and counts, once per table, the distinct values of at most eight columns over the compared period.
 
 Choose the window in a period when both engines received the same documents. If Elasticsearch and ClickHouse are fed in parallel, keep a `lag` longer than the delay of the slower of the two ingestion chains. Otherwise the last minutes differ for a reason that has nothing to do with the translation.
 

@@ -1,6 +1,8 @@
 /* Passerelle — moteur : équivalence de deux moteurs (Elasticsearch / ClickHouse, Logstash / Vector) */
 import { csvCell, isObj, tableConfig, VERDICTS } from './base.js';
 import { parseDateMath } from './dsl.js';
+import { eqCount, eqHtml, eqMd, eqMs } from './texte.js';
+import { sortKeysHTML, sortKeysMarkdown } from './tri.js';
 import { fr, french, lang, lazy, tr } from '../i18n/index.js';
 
 // Le message par lequel le SQL d’un élément non traduit s’arrête, dans les deux langues (throwIf)
@@ -188,10 +190,27 @@ const eqShort = v => {
   return s.length > 120 ? s.slice(0, 120) + '…' : s;
 };
 
+// Écart relatif entre deux valeurs, de 0 à 1 (1 : l’une manque, ou elles n’ont pas le même signe) ; null s’il ne se mesure pas
+export function eqGap(a, b) {
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length ? a.reduce((m, x, i) => Math.max(m, eqGap(x, b[i]) || 0), 0) : 1;
+  const none = x => x === null || x === undefined || x === '' || x === 'nan';
+  if (none(a) || none(b)) return none(a) && none(b) ? 0 : 1;
+  if (typeof a === 'boolean' || typeof b === 'boolean') return null;
+  const [x, y] = [Number(a), Number(b)];
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return x === y ? 0 : Math.min(1, Math.abs(x - y) / Math.max(Math.abs(x), Math.abs(y)));
+}
+const largest = gaps => {
+  const known = gaps.filter(g => g !== null);
+  return known.length ? { gap: Math.max(...known) } : {};
+};
+
 /*
  * Écarts entre les lignes d’Elasticsearch { keys, doc_count, m } et celles de ClickHouse.
  * Chaque écart porte deux textes : « text » (avec des exemples de clés et de valeurs, pour qui lit le banc)
- * et « safe » (comptes seulement, sans aucune valeur : pour un rapport qui quitte la machine du client).
+ * et « safe » (comptes seulement, sans aucune valeur : pour un rapport qui quitte la machine du client). Et ce qu’en dit un
+ * programme : kind (rows, missing, extra, values, order), n, of, gap (le plus grand écart relatif), columns.
  */
 export function eqCompareRowsDetailed(esRows, chRows, tol, unordered) {
   const keyNames = [...new Set(esRows.flatMap(r => Object.keys(r.keys)))];
@@ -235,36 +254,53 @@ export function eqCompareRowsDetailed(esRows, chRows, tol, unordered) {
   const missing = esKeys.filter(k => !chByKey.has(k));
   const extra = chKeys.filter(k => !esSet.has(k));
   const diffs = [];
+  const gaps = [];
+  const wrong = new Set();
+  const off = (i, m, a, b) => {
+    diffs.push(`${esKeys[i]} ${m} ES ${eqShort(a)} / CH ${eqShort(b)}`);
+    gaps.push(eqGap(a, b));
+    wrong.add(m);
+  };
   esRows.forEach((r, i) => {
     const c = chByKey.get(esKeys[i]);
     if (!c) return;
-    if (!eqSame(r.doc_count, c.doc_count)) diffs.push(`${esKeys[i]} doc_count ES ${r.doc_count} / CH ${c.doc_count}`);
-    for (const m of metricNames)
-      if (!eqSame(r.m[m], col(c, m), tol))
-        diffs.push(`${esKeys[i]} ${m} ES ${eqShort(r.m[m])} / CH ${eqShort(col(c, m))}`);
+    if (!eqSame(r.doc_count, c.doc_count)) off(i, 'doc_count', r.doc_count, c.doc_count);
+    for (const m of metricNames) if (!eqSame(r.m[m], col(c, m), tol)) off(i, m, r.m[m], col(c, m));
   });
   const common = new Set(esKeys.filter(k => chByKey.has(k)));
   const sameOrder =
     JSON.stringify(esKeys.filter(k => common.has(k))) === JSON.stringify(chKeys.filter(k => common.has(k)));
   const out = [];
-  const both = text => out.push({ text, safe: text });
-  if (esRows.length !== chRows.length) both(fr`ES ${esRows.length} lignes / CH ${chRows.length}`);
+  const both = (text, more) => out.push({ text, safe: text, ...more });
+  if (esRows.length !== chRows.length)
+    both(fr`ES ${esRows.length} lignes / CH ${chRows.length}`, { kind: 'rows', rows: [esRows.length, chRows.length] });
   if (missing.length)
     out.push({
       text: fr`${missing.length} absentes côté CH, ex. ${missing.slice(0, 3).join(' ')}`,
-      safe: fr`${missing.length} absentes côté CH`
+      safe: fr`${missing.length} absentes côté CH`,
+      kind: 'missing',
+      n: missing.length,
+      of: esRows.length
     });
   if (extra.length)
     out.push({
       text: fr`${extra.length} en trop côté CH, ex. ${extra.slice(0, 3).join(' ')}`,
-      safe: fr`${extra.length} en trop côté CH`
+      safe: fr`${extra.length} en trop côté CH`,
+      kind: 'extra',
+      n: extra.length,
+      of: chRows.length
     });
   if (diffs.length)
     out.push({
       text: fr`${diffs.length} valeurs ≠, ex. ${diffs.slice(0, 2).join(fr` ; `)}`,
-      safe: fr`${diffs.length} valeurs ≠`
+      safe: fr`${diffs.length} valeurs ≠`,
+      kind: 'values',
+      n: diffs.length,
+      of: esRows.length * (metricNames.length + 1),
+      ...largest(gaps),
+      columns: [...wrong]
     });
-  if (!sameOrder && !unordered) both(fr`ordre différent`);
+  if (!sameOrder && !unordered) both(fr`ordre différent`, { kind: 'order' });
   return out;
 }
 export const eqCompareRows = (esRows, chRows, tol, unordered) =>
@@ -277,7 +313,9 @@ export function eqCompareIdsDetailed(label, esIds, chIds, safeLabel) {
   return [
     {
       text: fr`[${label}] ${sameSet ? fr`mêmes documents, ordre différent` : fr`documents différents`} : ES ${esIds.slice(0, 6).join(',')}… / CH ${chIds.slice(0, 6).join(',')}…`,
-      safe: `[${safeLabel === undefined ? label : safeLabel}] ${sameSet ? fr`mêmes documents, ordre différent` : fr`documents différents (ES ${esIds.length}, CH ${chIds.length})`}`
+      safe: `[${safeLabel === undefined ? label : safeLabel}] ${sameSet ? fr`mêmes documents, ordre différent` : fr`documents différents (ES ${esIds.length}, CH ${chIds.length})`}`,
+      kind: sameSet ? 'order' : 'documents',
+      rows: [esIds.length, chIds.length]
     }
   ];
 }
@@ -313,6 +351,7 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
       diffs.push({
         text: fr`[${s.title}] ClickHouse : ${q.error}`,
         safe: fr`[${s.title}] ClickHouse : erreur`,
+        kind: 'error',
         error: q.error
       });
       continue;
@@ -327,7 +366,7 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
         esRows.keyed || /"(significant_terms|geo\w+_grid)"/.test(JSON.stringify(defs))
       );
       compared++;
-      add(d.map(x => ({ text: `[${m[1]}] ${x.text}`, safe: `[${m[1]}] ${x.safe}` })));
+      add(d.map(x => ({ ...x, where: m[1], text: `[${m[1]}] ${x.text}`, safe: `[${m[1]}] ${x.safe}` })));
     } else if ((m = /^Top hits (.+)$/.exec(s.title))) {
       // Les documents sont comparés groupe par groupe, dans l’ordre ; l’ordre des groupes entre eux
       // est celui du regroupement parent, déjà vérifié par sa propre requête.
@@ -352,7 +391,7 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
     } else if (title === 'Mesures globales') {
       const d = eqCompareRowsDetailed([{ keys: {}, m: eqLeafMetrics(esBody.aggregations, defs) }], q.rows, tol);
       compared++;
-      add(d.map(x => ({ text: fr`[mesures] ${x.text}`, safe: fr`[mesures] ${x.safe}` })));
+      add(d.map(x => ({ ...x, text: fr`[mesures] ${x.text}`, safe: fr`[mesures] ${x.safe}` })));
     } else if ((m = /^Pipeline (.+)$/.exec(title))) {
       const d = eqCompareRowsDetailed(
         [{ keys: {}, m: eqMetricColumns(m[1], esBody.aggregations[m[1]], null) || {} }],
@@ -360,7 +399,7 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
         tol
       );
       compared++;
-      add(d.map(x => ({ text: `[${m[1]}] ${x.text}`, safe: `[${m[1]}] ${x.safe}` })));
+      add(d.map(x => ({ ...x, where: m[1], text: `[${m[1]}] ${x.text}`, safe: `[${m[1]}] ${x.safe}` })));
     } else if (s.title === 'Documents' && q.rows.length && q.rows.every(x => x._id === undefined)) {
       // Sans l’identifiant des documents (colonnes choisies par _source, table sans _id), rien ne les apparie ici ;
       // verify dashboards les compare par leurs colonnes
@@ -379,7 +418,12 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
       const n = row.total !== undefined ? row.total : row.count;
       compared++;
       if (esBody.hits.total.value !== n)
-        diffs.push({ text: `[total] ES ${esBody.hits.total.value} / CH ${n}`, safe: fr`[total] comptes différents` });
+        diffs.push({
+          text: `[total] ES ${esBody.hits.total.value} / CH ${n}`,
+          safe: fr`[total] comptes différents`,
+          kind: 'total',
+          ...largest([eqGap(esBody.hits.total.value, n)])
+        });
     } else skipped.push(s.title);
   }
   return { failed, diffs, skipped, compared };
@@ -767,15 +811,60 @@ export function eqSentence(sum, what) {
   return fr`${sum.total} ${what}${sum.total > 1 ? 's' : ''} : ${parts.join(', ')}.`;
 }
 
-export const eqMd = s =>
-  String(s === undefined || s === null ? '' : s)
-    .replace(/\|/g, '\\|')
-    .replace(/\n/g, ' ');
-export const eqHtml = s =>
-  String(s === undefined || s === null ? '' : s).replace(
-    /[&<>"']/g,
-    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
-  );
+/* ---------- Vitesse ---------- */
+// cost : { elasticsearch: { ms }, clickhouse: { ms, rows } }, l’un ou l’autre absent ; rows : null si ClickHouse ne l’a pas dit
+const readText = n =>
+  n === null || n === undefined ? '' : fr`, ${eqCount(n)} ligne${n > 1 ? 's' : ''} lue${n > 1 ? 's' : ''}`;
+export function eqCostText(cost) {
+  const { elasticsearch: es, clickhouse: ch } = cost || {};
+  const parts = [];
+  if (es) parts.push(`Elasticsearch ${eqMs(es.ms)}`);
+  if (ch) parts.push(`ClickHouse ${eqMs(ch.ms)}${readText(ch.rows)}`);
+  return parts.join(' · ');
+}
+export function eqAddCosts(costs) {
+  const out = {};
+  for (const c of costs)
+    for (const [engine, v] of Object.entries(c || {})) {
+      const o = (out[engine] = out[engine] || {});
+      for (const [k, x] of Object.entries(v)) o[k] = x === null ? (o[k] ?? null) : (o[k] || 0) + x;
+    }
+  return Object.keys(out).length ? out : null;
+}
+// Une requête nettement plus lente après la migration : deux fois le temps d’Elasticsearch, et au moins 100 ms de plus
+const slower = c =>
+  !!c &&
+  !!c.elasticsearch &&
+  !!c.clickhouse &&
+  c.clickhouse.ms > 2 * c.elasticsearch.ms &&
+  c.clickhouse.ms - c.elasticsearch.ms >= 100;
+/*
+ * items : [{ title, cost }]. Rend { es, ch, rows, slow: [items] } sur les requêtes mesurées des deux côtés, ou null. slow :
+ * les plus lentes côté ClickHouse d’abord, dix au plus ; slower : leur nombre.
+ */
+export function eqSpeed(items) {
+  const both = items.filter(it => it.cost && it.cost.elasticsearch && it.cost.clickhouse);
+  if (!both.length) return null;
+  const sum = f => both.reduce((n, it) => n + f(it.cost), 0);
+  const slow = both.filter(it => slower(it.cost)).sort((a, b) => b.cost.clickhouse.ms - a.cost.clickhouse.ms);
+  return {
+    count: both.length,
+    es: sum(c => c.elasticsearch.ms),
+    ch: sum(c => c.clickhouse.ms),
+    rows: both.some(it => it.cost.clickhouse.rows !== null) ? sum(c => c.clickhouse.rows || 0) : null,
+    slower: slow.length,
+    slow: slow.slice(0, 10)
+  };
+}
+export function eqSpeedText(v) {
+  const late = v.slower
+    ? fr`${v.slower} ${v.slower > 1 ? fr`sont nettement plus lentes` : fr`est nettement plus lente`} sur ClickHouse.`
+    : fr`Aucune n’est nettement plus lente sur ClickHouse.`;
+  return fr`Temps cumulé de ${v.count} requête${v.count > 1 ? 's' : ''} : Elasticsearch ${eqMs(v.es)}, ClickHouse ${eqMs(v.ch)}${readText(v.rows)}. ${late}`;
+}
+const speedNote = () =>
+  fr`Durées annoncées par chaque moteur (took, elapsed), une seule exécution, l’un après l’autre : un ordre de grandeur, que les caches font varier. « Nettement plus lente » : deux fois plus, et au moins 100 ms de plus.`;
+
 export const eqFrDate = iso =>
   new Date(iso)
     .toISOString()
@@ -788,6 +877,11 @@ function eqSorted(items) {
     .sort((a, b) => EQ_STATE_ORDER.indexOf(a[0].state) - EQ_STATE_ORDER.indexOf(b[0].state) || a[1] - b[1])
     .map(x => x[0]);
 }
+const costCells = c => [
+  c && c.elasticsearch ? eqMs(c.elasticsearch.ms) : '',
+  c && c.clickhouse ? eqMs(c.clickhouse.ms) : '',
+  c && c.clickhouse && c.clickhouse.rows !== null ? eqCount(c.clickhouse.rows) : ''
+];
 export function eqReportMarkdown(rep) {
   const L = [];
   const what = rep.kind === 'pipelines' ? 'pipeline' : fr`requête`;
@@ -813,14 +907,22 @@ export function eqReportMarkdown(rep) {
   L.push(
     pipelines
       ? fr`| Pipeline | Traduction | État | Événements | Durée |`
-      : fr`| Requête | Traduction | État | Documents | Durée |`,
-    '|---|---|---|---:|---:|'
+      : fr`| Requête | Traduction | État | Documents | Elasticsearch | ClickHouse | Lignes lues |`,
+    pipelines ? '|---|---|---|---:|---:|' : '|---|---|---|---:|---:|---:|---:|'
   );
   for (const it of eqSorted(rep.items))
     L.push(
-      `| ${eqMd(it.title)} | ${it.translation ? eqMd(VERDICTS[it.translation.verdict] || it.translation.verdict) : ''} | ${EQ_STATES[it.state]} | ${it.docs === null || it.docs === undefined ? '' : it.docs} | ${it.elapsed_ms === undefined ? '' : `${(it.elapsed_ms / 1000).toFixed(1).replace('.', ',')} s`} |`
+      `| ${eqMd(it.title)} | ${it.translation ? eqMd(VERDICTS[it.translation.verdict] || it.translation.verdict) : ''} | ${EQ_STATES[it.state]} | ${it.docs === null || it.docs === undefined ? '' : it.docs} | ${(pipelines ? [it.elapsed_ms === undefined ? '' : eqMs(it.elapsed_ms)] : costCells(it.cost)).join(' | ')} |`
     );
   L.push('');
+  const speed = eqSpeed(rep.items);
+  if (speed) {
+    L.push(fr`## Vitesse`, '', eqSpeedText(speed), '');
+    for (const it of speed.slow) L.push(fr`- ${eqMd(it.title)} : ${eqCostText(it.cost)}`);
+    if (speed.slow.length) L.push('');
+    L.push(speedNote(), '');
+  }
+  if ((rep.sort_keys || []).length) L.push(...sortKeysMarkdown(rep.sort_keys));
   const detailed = eqSorted(rep.items).filter(it => it.state !== 'identical');
   if (detailed.length) {
     L.push(fr`## À lire`, '');
@@ -843,9 +945,23 @@ export function eqReportMarkdown(rep) {
 }
 export function eqReportCSV(rep) {
   const rows = [
-    ['titre', 'source', 'verdict_traduction', 'etat', 'documents', 'duree_ms', 'raison', 'ecarts'].join(';')
+    [
+      'titre',
+      'source',
+      'verdict_traduction',
+      'etat',
+      'documents',
+      'duree_ms',
+      'raison',
+      'ecarts',
+      'elasticsearch_ms',
+      'clickhouse_ms',
+      'clickhouse_lignes_lues',
+      'clickhouse_octets_lus'
+    ].join(';')
   ];
-  for (const it of rep.items)
+  for (const it of rep.items) {
+    const { elasticsearch: es = {}, clickhouse: ch = {} } = it.cost || {};
     rows.push(
       [
         it.title,
@@ -855,12 +971,24 @@ export function eqReportCSV(rep) {
         it.docs,
         it.elapsed_ms,
         it.reason,
-        (it.diffs || []).join(' | ')
+        (it.diffs || []).join(' | '),
+        es.ms,
+        ch.ms,
+        ch.rows,
+        ch.bytes
       ]
         .map(csvCell)
         .join(';')
     );
+  }
   return '﻿' + rows.join('\r\n') + '\r\n';
+}
+// Section « Vitesse » d’un rapport HTML ; vide si rien n’a été mesuré des deux côtés
+export function speedHTML(items) {
+  const v = eqSpeed(items);
+  if (!v) return '';
+  const list = v.slow.map(it => `<li>${fr`${eqHtml(it.title)} : ${eqHtml(eqCostText(it.cost))}`}</li>`).join('');
+  return `<h2>${fr`Vitesse`}</h2><p>${eqHtml(eqSpeedText(v))}</p>${list ? `<ul>${list}</ul>` : ''}<p class="muted">${speedNote()}</p>`;
 }
 export function eqReportHTML(rep) {
   const h = eqHtml;
@@ -876,7 +1004,7 @@ export function eqReportHTML(rep) {
   const rows = eqSorted(rep.items)
     .map(
       it =>
-        `<tr><td>${h(it.title)}</td><td>${it.translation ? h(VERDICTS[it.translation.verdict] || it.translation.verdict) : ''}</td><td>${badge(it.state)}</td><td class="n">${it.docs === null || it.docs === undefined ? '' : it.docs}</td><td class="n">${it.elapsed_ms === undefined ? '' : `${(it.elapsed_ms / 1000).toFixed(1).replace('.', ',')} s`}</td></tr>`
+        `<tr><td>${h(it.title)}</td><td>${it.translation ? h(VERDICTS[it.translation.verdict] || it.translation.verdict) : ''}</td><td>${badge(it.state)}</td><td class="n">${it.docs === null || it.docs === undefined ? '' : it.docs}</td>${(rep.kind === 'pipelines' ? [it.elapsed_ms === undefined ? '' : eqMs(it.elapsed_ms)] : costCells(it.cost)).map(x => `<td class="n">${x}</td>`).join('')}</tr>`
     )
     .join('');
   const details = eqSorted(rep.items)
@@ -918,7 +1046,8 @@ code{background:var(--code);border-radius:4px;padding:0 4px;font-size:13px}
 <div class="bar">${bar}</div>
 <h2>${fr`Conditions de la comparaison`}</h2><ul>${lines.map(l => `<li>${l}</li>`).join('')}</ul>
 <h2>${fr`Détail par ${what}`}</h2>
-<div class="tw"><table><thead><tr><th>${rep.kind === 'pipelines' ? fr`Pipeline` : fr`Requête`}</th><th>${fr`Traduction`}</th><th>${fr`État`}</th><th class="n">${rep.kind === 'pipelines' ? fr`Événements` : 'Documents'}</th><th class="n">${fr`Durée`}</th></tr></thead><tbody>${rows}</tbody></table></div>
+<div class="tw"><table><thead><tr><th>${rep.kind === 'pipelines' ? fr`Pipeline` : fr`Requête`}</th><th>${fr`Traduction`}</th><th>${fr`État`}</th><th class="n">${rep.kind === 'pipelines' ? fr`Événements` : 'Documents'}</th>${rep.kind === 'pipelines' ? `<th class="n">${fr`Durée`}</th>` : `<th class="n">Elasticsearch</th><th class="n">ClickHouse</th><th class="n">${fr`Lignes lues`}</th>`}</tr></thead><tbody>${rows}</tbody></table></div>
+${speedHTML(rep.items)}${sortKeysHTML(rep.sort_keys)}
 ${details ? `<h2>${fr`À lire`}</h2>${details}` : ''}
 <p class="muted">${rep.values_hidden ? fr`Les valeurs des données sont masquées : le rapport ne contient que des comptes.` : fr`Ce rapport peut citer des valeurs des données comparées. Relancez avec --no-values avant de le partager hors de l’organisation.`}</p>
 </main></body></html>

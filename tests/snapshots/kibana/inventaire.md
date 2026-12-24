@@ -276,7 +276,7 @@ Prête. courbes. Identifiant : `9c1f0a2e-0000-4000-8000-00000000v002`. Vue de do
 SELECT
     toStartOfHour(timestamp, 'Europe/Paris') AS periode,
     count() AS doc_count,
-    avg(event.duration) AS Latence_moyenne,
+    avg(toFloat64(event.duration)) AS Latence_moyenne,
     quantilesTDigest(0.95)(event.duration) AS percentiles_event_duration
 FROM logs.web
 WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC')
@@ -546,7 +546,7 @@ FROM
     SELECT
         service.name AS groupe,
         count() AS doc_count,
-        avg(event.duration) AS valeur
+        avg(toFloat64(event.duration)) AS valeur
     FROM logs.web
     WHERE service.environment = 'production'
       AND timestamp >= now() - INTERVAL 15 MINUTE

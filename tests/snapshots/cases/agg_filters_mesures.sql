@@ -15,10 +15,10 @@ FROM (
             countIf(NOT (level = 'AUCUN' OR status >= 500 OR latency_ms > 2000))
         ] AS doc_count_values,
         [
-            avgIfOrNull(bytes, level = 'AUCUN'),
-            avgIfOrNull(bytes, status >= 500),
-            avgIfOrNull(bytes, latency_ms > 2000),
-            avgIfOrNull(bytes, NOT (level = 'AUCUN' OR status >= 500 OR latency_ms > 2000))
+            avgIfOrNull(toFloat64(bytes), level = 'AUCUN'),
+            avgIfOrNull(toFloat64(bytes), status >= 500),
+            avgIfOrNull(toFloat64(bytes), latency_ms > 2000),
+            avgIfOrNull(toFloat64(bytes), NOT (level = 'AUCUN' OR status >= 500 OR latency_ms > 2000))
         ] AS moy_values,
         [
             countIf(env, level = 'AUCUN'),

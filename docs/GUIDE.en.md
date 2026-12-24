@@ -272,7 +272,7 @@ clickhouse:
 
 In these cases, ClickHouse returns a value other than Elasticsearch **without the query being flagged**. They are rare, and `tests/esql/admis.txt` lists them with their reason (in French):
 
-- **Sum or computation beyond a 64-bit integer**: Elasticsearch returns `null`, ClickHouse wraps around. `sum` and `avg` in a DSL query are concerned too. A duration in nanoseconds gets there after 292 years in total: in that case, sum `toFloat64(column)`.
+- **Sum or computation beyond a 64-bit integer**: Elasticsearch returns `null`, ClickHouse wraps around. Averages do not have this flaw, nor does the sum of a field whose name says it is a duration (`event.duration`): such a sum gets there after 292 years in total, in nanoseconds. For another field with huge values, sum `toFloat64(column)`.
 - **Dates out of range**: before 1970 for a `date_nanos` field, before 1900 or after 2299 for the others.
 - **List stored in a `flattened` field**: in a `Map(String, String)`, it is a single text.
 - **`REVERSE` on a composed emoji, badly encoded base64 or URL text.**
@@ -383,7 +383,7 @@ Passerelle also reads what surrounds the queries, with the same verdicts.
 - **Kibana inventory** (`passerelle kibana export.ndjson`): the catalog of saved objects (index patterns, searches, visualizations, Lens, maps, dashboards, alerts, security rules, connectors, canvas, graphs), object by object, in Markdown, HTML, CSV or JSON. The KQL, Lucene and DSL queries they carry are translated into SQL.
 - **Grafana dashboards** (`passerelle grafana dashboard.json`): the panels whose source is Elasticsearch become ClickHouse queries, with a report per panel.
 - **Elasticsearch watches** (`passerelle watcher watches.json`, or `passerelle watcher pull` on the cluster): query and condition in SQL, schedule as cron, actions to recreate, one verdict per watch ([details](#elasticsearch-watches)).
-- **Schema** (`passerelle schema ddl mapping.json`): the ClickHouse `CREATE TABLE` deduced from an Elasticsearch mapping, including the OpenTelemetry presets `otel` (attributes as `Map`) and `otel-json` (typed `JSON` columns). `passerelle schema pull` reads the tables that already exist so that translations adapt to them.
+- **Schema** (`passerelle schema ddl mapping.json`): the ClickHouse `CREATE TABLE` deduced from an Elasticsearch mapping, including the OpenTelemetry presets `otel` (attributes as `Map`) and `otel-json` (typed `JSON` columns). With `--queries`, the sorting key follows your queries ([details](#choosing-the-sorting-key)). `passerelle schema pull` reads the tables that already exist so that translations adapt to them.
 - **Elasticsearch ingest pipelines** (`passerelle ingest pipeline.yml`): each processor becomes a VRL step for Vector (`append`, `convert`, `date`, `dissect`, `dot_expander`, `foreach`, `geoip`, `grok`, `gsub`, `json`, `kv`, `pipeline`, `rename`, `script` in Painless, `set`, `user_agent`, and about twenty others). Vector refuses the whole configuration if a single VRL does not compile, so the CI compiles the translations with `vector validate`.
 - **ClickHouse output**: with `vector.elasticsearch_output: clickhouse`, the `elasticsearch` output of a Logstash pipeline becomes a ClickHouse sink. It writes with its own account, `clickhouse.sink_user` ([account of the Vector output](INSTALL.en.md)).
 - **Several pipelines**: `passerelle ls2vector pipelines.yml` links the pipelines that call each other.
@@ -404,9 +404,41 @@ passerelle verify pipelines pipelines/web.conf --sample sample.ndjson \
   --logstash-bin /usr/share/logstash/bin/logstash --out report/
 ```
 
-Each query or pipeline gets a state: **identical**, **different** (with the difference and both values), **inconclusive** (not enough to conclude), **not compared** (translation to rework, point-in-time, pipeline linked to others) or **failed**. Nothing is ever “identical” without proof: two empty results, a partial answer from Elasticsearch or a sample that produces no event are reported as such. For a report that leaves the organization, `--no-values` removes every value of the data (group keys, identifiers, fields, cluster name) and only keeps counts.
+Each query or pipeline gets a state: **identical**, **different** (with the difference and both values), **inconclusive** (not enough to conclude), **not compared** (translation to rework, point-in-time, pipeline linked to others) or **failed**. Nothing is ever “identical” without proof: two empty results, a partial answer from Elasticsearch or a sample that produces no event are reported as such. For a report that leaves the organization, `--no-values` removes every value of the data (group keys, identifiers, fields, cluster name) and only keeps counts. It keeps titles and file names; the [data-free report](#sending-a-data-free-report) removes them too.
 
 Both engines are only read: Elasticsearch only receives `GET /`, `POST /<index>/_search` and `POST /_query` (ES|QL), ClickHouse only `SELECT` under `readonly = 1`. The recommended accounts are described in the [installation guide](INSTALL.en.md#equivalence-on-your-data).
+
+### Speed
+
+For each query or panel, the report gives the time announced by each engine and the rows ClickHouse read. It names the ones that are clearly slower after the migration: twice as long, and at least 100 ms more. This is a single run, one engine after the other: an order of magnitude, which caches make vary.
+
+### Choosing the sorting key
+
+ClickHouse stores a table in the order of its key (`ORDER BY`) and only reads the useful blocks. A key that serves one query hurts another: with `(service, date)`, a service reads fast, but “the last 100 logs” read the whole period. Changing the key means copying the table, so it is best chosen before filling it.
+
+```bash
+# Before: the table is created with the key that suits these queries and dashboards
+passerelle schema ddl mapping.json --queries queries/ --queries export.ndjson
+
+# After: verify compares the current key with the others, from the number of values in each column
+passerelle verify dashboards export.ndjson --last 24h --out report/
+```
+
+The advice covers all the queries together, each counted once. It is an estimate: the CI checks on a real ClickHouse that the recommended key reads about as few rows as the best of the six it tries, on made-up data. `verify` only suggests changing it if the queries as a whole would read at least two times less.
+
+### Sending a data-free report
+
+A translation looks wrong, and you cannot show your data? `verify` also writes `a-partager-….json`, and `passerelle kibana export.ndjson --out inventory/` writes `a-partager.json`, without any engine. The page offers it under “Kibana”, overview, “Summary” tab.
+
+| What it keeps | What it removes |
+|---|---|
+| The shape of each query, and its options (sizes, intervals, time zones) | The names of fields, indices, tables and aggregations: `service.name` becomes `c1.c2` (`@timestamp` stays) |
+| The type of the columns the queries read | The values: a word becomes `v1`, a number its rank, a date a day of January 2020 |
+| Verdicts, remarks, differences in percent, durations, and some counts: documents found, rows read | Titles, file names, server addresses, and the text of errors (their code stays) |
+
+Everything is masked except what is in a public vocabulary (the words of the DSL, ES\|QL and Painless), and a last pass removes anything that slipped through. The masked query translates like the original: that is what makes it possible to fix it. Read the file before sending it, it is plain text; then attach it to an [issue](https://github.com/OlivMartins/passerelle/issues).
+
+Logstash pipelines are not in it: their `grok` patterns and scripts say too much.
 
 ## Help with the cases to rework
 

@@ -60,6 +60,10 @@ Each string and each key of the DSL cases, the pipelines and the examples is rep
 
 Tries each query or aggregation option that the translation accepts, with a value that changes the result in Elasticsearch. The option must change the SQL or produce a remark; otherwise it is declared without effect in this file, with its reason.
 
+### Data-free report: `npm run test:partage`
+
+`tests/partage/run.mjs` (part of `npm test`) puts a recognizable name, text and number in every option of every clause and aggregation, in scripts, searches and ES|QL: none may come out. Each query of the differential bench, once masked, must keep its verdict and its remarks. With `ELASTIC_INTEGRATIONS`, the queries of Elastic’s public dashboards go through the same check; the CI does it. `node scripts/partage.mjs a-partager.json` reads a report you received and translates its queries again.
+
 ### Dashboards: `tests/boards/run.mjs`
 
 Reads a Kibana dashboard, draws each type of chart, then compares each panel before (Elasticsearch) and after (ClickHouse). Thirty shapes (`formes.mjs`) come on top of the public example: Lens operations and visualization types. Without `ES_URL`, a stand-in (`doublure.mjs`) takes the place of Elasticsearch: it tests the bench and the rendering, **not the translation**. The CI plays it against the three versions of Elasticsearch:
@@ -193,7 +197,7 @@ The bench compares the answer of Elasticsearch to a query that Passerelle rebuil
 
 ## ES|QL: `npm run test:esql`
 
-`tests/esql/run.mjs` plays the official ES|QL tests (elastic/elasticsearch repository, `.csv-spec` files) on ClickHouse, and compares with the result those tests expect. Tally for 1.16.1: 3,854 identical results, 127 explained differences, 1,872 refused queries (“to redo”), and 2,255 tests that cannot be compared here, for lack of a dataset or of an expected result. `admis.txt` lists the differences, each with the announced verdict and its reason: the bench fails on a difference that is new, without a reason, or whose verdict changes. `--admettre` adds the new ones and removes those that disappeared, without touching the reasons.
+`tests/esql/run.mjs` plays the official ES|QL tests (elastic/elasticsearch repository, `.csv-spec` files) on ClickHouse, and compares with the result those tests expect. Tally for 1.17.0: 3,858 identical results, 123 explained differences, 1,872 refused queries (“to redo”), and 2,255 tests that cannot be compared here, for lack of a dataset or of an expected result. `admis.txt` lists the differences, each with the announced verdict and its reason: the bench fails on a difference that is new, without a reason, or whose verdict changes. `--admettre` adds the new ones and removes those that disappeared, without touching the reasons.
 
 ```bash
 ELASTICSEARCH_SRC=…/elasticsearch CLICKHOUSE_URL=http://127.0.0.1:8123 npm run test:esql
@@ -343,6 +347,7 @@ Without Elasticsearch, with the `clickhouse local` binary (`CLICKHOUSE_LOCAL`, e
 
 - `test:attributes`: OpenTelemetry attributes (`Map`, `JSON`) give the result of the flat table.
 - `test:clickhouse`: what Passerelle generates for its examples (schema, Kibana inventory, watches) runs with the expected values, and the decision of each watch is computed again by hand on the same documents. It also measures what each form of aggregation reads from the table, in rows and in bytes; `tests/clickhouse/analyseurs.mjs` replays the chain of the analyzers (table created from a mapping, rows inserted, plan applied, searches checked), and `tests/clickhouse/grafana.mjs` the queries of the Grafana dashboards.
+- `tests/clickhouse/tri.mjs` (part of `test:clickhouse`) stores three million made-up rows in six orders, runs the same queries on each, and checks that the recommended sorting key reads about as few rows as the best of the six.
 
 ## AI help: `npm run test:ai-help` and `npm run test:ai-help:local`
 

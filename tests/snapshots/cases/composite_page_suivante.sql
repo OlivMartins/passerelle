@@ -9,7 +9,7 @@ SELECT
     toStartOfDay(timestamp, 'UTC') AS d,
     http.method AS m,
     count() AS doc_count,
-    avg(latency_ms) AS lat
+    avg(toFloat64(latency_ms)) AS lat
 FROM logs.events
 WHERE (
          svc > 'cart'

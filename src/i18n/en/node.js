@@ -813,5 +813,13 @@ export default catalogue({
     'one document per entity, without order: each engine keeps its own',
   // src/node/verify.js
   '/_search, POST /_query et POST /_watcher/_query/watches)':
-    '/_search, POST /_query and POST /_watcher/_query/watches)'
+    '/_search, POST /_query and POST /_watcher/_query/watches)',
+  // src/server.js
+  '--queries ne s’applique pas à --preset : la table garde la clé de l’exportateur OpenTelemetry':
+    '--queries does not apply with --preset: the table keeps the key of the OpenTelemetry exporter',
+  '--queries : aucun fichier .json, .txt, .es ou .ndjson trouvé':
+    '--queries: no .json, .txt, .es or .ndjson file found',
+  'attention : {0} : moins de deux requêtes la lisent, sa clé de tri n’en tient pas compte\n':
+    'warning: {0}: fewer than two queries read it, its sorting key ignores them\n',
+  'rapport sans données, à partager → {0}\n': 'data-free report, to share → {0}\n'
 });

@@ -272,7 +272,7 @@ clickhouse:
 
 Dans ces cas, ClickHouse rend une autre valeur qu’Elasticsearch **sans que la requête soit signalée**. Ils sont rares, et `tests/esql/admis.txt` les liste avec leur raison :
 
-- **Somme ou calcul au-delà d’un entier de 64 bits** : Elasticsearch rend `null`, ClickHouse repart de l’autre bout. `sum` et `avg` d’une requête DSL sont concernés aussi. Une durée en nanosecondes y arrive après 292 ans cumulés : sommez alors `toFloat64(colonne)`.
+- **Somme ou calcul au-delà d’un entier de 64 bits** : Elasticsearch rend `null`, ClickHouse repart de l’autre bout. Les moyennes n’ont pas ce défaut, ni la somme d’un champ dont le nom dit une durée (`event.duration`) : une telle somme l’atteint après 292 ans cumulés, en nanosecondes. Pour un autre champ aux valeurs énormes, sommez `toFloat64(colonne)`.
 - **Dates hors limites** : avant 1970 pour un champ `date_nanos`, avant 1900 ou après 2299 pour les autres.
 - **Liste rangée dans un champ `flattened`** : dans une `Map(String, String)`, elle est un seul texte.
 - **`REVERSE` sur un émoji composé, texte en base64 ou en URL mal encodé.**
@@ -383,7 +383,7 @@ Passerelle lit aussi ce qui entoure les requêtes, avec les mêmes verdicts.
 - **Inventaire Kibana** (`passerelle kibana export.ndjson`) : le catalogue des objets sauvegardés (index patterns, recherches, visualisations, Lens, cartes, tableaux de bord, alertes, règles de sécurité, connecteurs, canvas, graphes), objet par objet, en Markdown, HTML, CSV ou JSON. Les requêtes KQL, Lucene et DSL qu’ils portent sont traduites en SQL.
 - **Tableaux de bord Grafana** (`passerelle grafana tableau.json`) : les panneaux dont la source est Elasticsearch deviennent des requêtes ClickHouse, avec un rapport par panneau.
 - **Watches Elasticsearch** (`passerelle watcher watches.json`, ou `passerelle watcher pull` sur le cluster) : requête et condition en SQL, planification en cron, actions à recréer, verdict par watch ([détails](#watches-elasticsearch)).
-- **Schéma** (`passerelle schema ddl mapping.json`) : le `CREATE TABLE` ClickHouse déduit d’un mapping Elasticsearch, y compris les préréglages OpenTelemetry `otel` (attributs en `Map`) et `otel-json` (colonnes `JSON` typées). `passerelle schema pull` lit les tables déjà créées pour que les traductions s’y adaptent.
+- **Schéma** (`passerelle schema ddl mapping.json`) : le `CREATE TABLE` ClickHouse déduit d’un mapping Elasticsearch, y compris les préréglages OpenTelemetry `otel` (attributs en `Map`) et `otel-json` (colonnes `JSON` typées). Avec `--queries`, la clé de tri suit vos requêtes ([détails](#choisir-la-clé-de-tri)). `passerelle schema pull` lit les tables déjà créées pour que les traductions s’y adaptent.
 - **Pipelines d’ingestion Elasticsearch** (`passerelle ingest pipeline.yml`) : chaque processeur devient une étape VRL pour Vector (`append`, `convert`, `date`, `dissect`, `dot_expander`, `foreach`, `geoip`, `grok`, `gsub`, `json`, `kv`, `pipeline`, `rename`, `script` Painless, `set`, `user_agent`, et une vingtaine d’autres). Vector refuse toute la configuration si un seul VRL ne compile pas : la CI compile donc les traductions avec `vector validate`.
 - **Sortie ClickHouse** : avec `vector.elasticsearch_output: clickhouse`, la sortie `elasticsearch` d’un pipeline Logstash devient un puits ClickHouse. Il écrit avec son propre compte, `clickhouse.sink_user` ([compte de la sortie Vector](INSTALL.md)).
 - **Plusieurs pipelines** : `passerelle ls2vector pipelines.yml` relie les pipelines qui s’appellent entre eux.
@@ -404,9 +404,41 @@ passerelle verify pipelines pipelines/web.conf --sample echantillon.ndjson \
   --logstash-bin /usr/share/logstash/bin/logstash --out rapport/
 ```
 
-Chaque requête ou pipeline reçoit un état : **identique**, **différent** (avec l’écart et les deux valeurs), **non concluant** (pas de quoi conclure), **non comparé** (traduction à reprendre, point-in-time, pipeline relié à d’autres) ou **en erreur**. Rien n’est jamais « identique » sans preuve : deux résultats vides, une réponse partielle d’Elasticsearch ou un échantillon qui ne produit aucun événement sont signalés comme tels. Pour un rapport qui quitte l’organisation, `--no-values` retire toute valeur des données (clés de groupe, identifiants, champs, nom du cluster) et ne garde que des comptes.
+Chaque requête ou pipeline reçoit un état : **identique**, **différent** (avec l’écart et les deux valeurs), **non concluant** (pas de quoi conclure), **non comparé** (traduction à reprendre, point-in-time, pipeline relié à d’autres) ou **en erreur**. Rien n’est jamais « identique » sans preuve : deux résultats vides, une réponse partielle d’Elasticsearch ou un échantillon qui ne produit aucun événement sont signalés comme tels. Pour un rapport qui quitte l’organisation, `--no-values` retire toute valeur des données (clés de groupe, identifiants, champs, nom du cluster) et ne garde que des comptes. Il garde les titres et les noms de fichiers ; le [rapport sans données](#envoyer-un-rapport-sans-données) les retire aussi.
 
 Les deux moteurs ne sont lus qu’en lecture seule : Elasticsearch ne reçoit que `GET /`, `POST /<index>/_search` et `POST /_query` (ES|QL), ClickHouse que des `SELECT` sous `readonly = 1`. Les comptes conseillés sont décrits dans le [guide d’installation](INSTALL.md#équivalence-sur-vos-données).
+
+### Vitesse
+
+Le rapport donne, pour chaque requête ou panneau, le temps annoncé par chaque moteur et les lignes que ClickHouse a lues. Il cite celles qui sont nettement plus lentes après la migration : deux fois plus, et au moins 100 ms de plus. C’est une seule exécution, l’un après l’autre : un ordre de grandeur, que les caches font varier.
+
+### Choisir la clé de tri
+
+ClickHouse range une table dans l’ordre de sa clé (`ORDER BY`) et n’en lit que les blocs utiles. Une clé qui sert une requête en dessert une autre : avec `(service, date)`, un service se lit vite, mais « les 100 derniers logs » lisent toute la période. Changer de clé oblige à recopier la table, donc mieux vaut choisir avant de la remplir.
+
+```bash
+# Avant : la table est créée avec la clé qui convient à ces requêtes et à ces tableaux de bord
+passerelle schema ddl mapping.json --queries requetes/ --queries export.ndjson
+
+# Après : verify compare la clé en place aux autres, d’après le nombre de valeurs de chaque colonne
+passerelle verify dashboards export.ndjson --last 24h --out rapport/
+```
+
+Le conseil porte sur l’ensemble des requêtes, chacune comptée une fois. C’est une estimation : la CI vérifie sur un vrai ClickHouse que la clé conseillée lit à peu près aussi peu de lignes que la meilleure des six essayées, sur des données fabriquées. `verify` ne propose d’en changer que si l’ensemble lirait au moins deux fois moins.
+
+### Envoyer un rapport sans données
+
+Une traduction vous semble fausse, et vous ne pouvez pas montrer vos données ? `verify` écrit aussi `a-partager-….json`, et `passerelle kibana export.ndjson --out inventaire/` écrit `a-partager.json`, sans aucun moteur. La page le propose dans « Kibana », vue d’ensemble, onglet « Synthèse ».
+
+| Ce qu’il garde | Ce qu’il retire |
+|---|---|
+| La forme de chaque requête, et ses options (tailles, intervalles, fuseaux) | Les noms de champs, d’index, de tables et d’agrégations : `service.name` devient `c1.c2` (`@timestamp` reste) |
+| Le type des colonnes que les requêtes lisent | Les valeurs : un mot devient `v1`, un nombre son rang, une date un jour de janvier 2020 |
+| Verdicts, remarques, écarts en pourcentage, durées, et des comptes : documents trouvés, lignes lues | Les titres, noms de fichiers, adresses de serveurs, et le texte des erreurs (leur code reste) |
+
+Tout est masqué sauf ce qui figure dans un vocabulaire public (mots du DSL, d’ES\|QL, de Painless), et une dernière lecture retire ce qui aurait échappé. La requête masquée se traduit comme l’originale : c’est ce qui permet de la corriger. Relisez le fichier avant de l’envoyer, c’est du texte ; joignez-le ensuite à une [issue](https://github.com/OlivMartins/passerelle/issues).
+
+Les pipelines Logstash n’y sont pas : leurs motifs `grok` et leurs scripts en disent trop.
 
 ## Aide aux cas à reprendre
 

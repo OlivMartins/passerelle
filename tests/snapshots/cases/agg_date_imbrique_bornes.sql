@@ -22,7 +22,7 @@ SELECT
     service AS svc,
     toStartOfInterval(timestamp, INTERVAL 12 HOUR, 'UTC') AS d,
     count() AS doc_count,
-    avgOrNull(latency_ms) AS lat
+    avgOrNull(toFloat64(latency_ms)) AS lat
 FROM base
 WHERE service IN (SELECT arrayJoin(ordre_svc))
 GROUP BY svc, d

@@ -56,7 +56,7 @@ import {
   watcherTranslate
 } from '../engine/index.js';
 // Les exemples (examples/) sont lus à la construction, par scripts/bundle.mjs
-import { inventoryAsync, inventoryStop, inventoryWorker, isLarge } from './inventaire.js';
+import { inventoryAsync, inventoryStop, inventoryWorker, isLarge, shareAsync } from './inventaire.js';
 import { examplesOf, sameExample } from './exemples.js';
 import { fr, isLang, lang, lazy, locale, pickLang, readBack, setLang, tr } from '../i18n/index.js';
 import '../i18n/en/ui.js';
@@ -2859,7 +2859,7 @@ function renderKbOut(view) {
   else if (tab === 'dsl') out.innerHTML = kbQueriesHTML(sel, 'dsl');
   else if (tab === 'notes') out.innerHTML = notesHTML(notes);
   else if (tab === 'anatomy') out.innerHTML = kbAnatomyHTML(sel);
-  else if (tab === 'synth') out.innerHTML = mdHTML(kbSynthesisMD(st.inv));
+  else if (tab === 'synth') out.innerHTML = kbShareHTML() + mdHTML(kbSynthesisMD(st.inv));
 }
 // AI help : les trous de la sélection (tous ceux de l’inventaire en vue d’ensemble, sinon ceux de l’objet et de ses panneaux)
 function kbHoles(sel) {
@@ -2985,6 +2985,21 @@ function kbAnatomyHTML(sel) {
   ].filter(([, list]) => list && list.length);
   return `<dl class="anatomy">${rows.map(([k, list]) => `<dt>${k}</dt><dd>${list.map(y => `<span class="chip">${esc(y)}</span>`).join('')}</dd>`).join('')}</dl>`;
 }
+// Le rapport sans données : le seul fichier de la page fait pour être envoyé
+const kbShareHTML = () =>
+  `<div class="kb-share"><p>${fr`Une traduction à faire corriger ? Ce rapport garde la forme des requêtes et les remarques, sans vos noms ni vos valeurs.`}</p><button class="btn" type="button" data-kb-share>${fr`Rapport sans données`}</button></div>`;
+async function kbShare() {
+  const st = S.kibana;
+  const files = st.files.filter(f => f.text.trim());
+  try {
+    const version = ($('.version') || {}).textContent || '';
+    const text = `${JSON.stringify(await shareAsync(files, cfg, version), null, 1)}\n`;
+    if (downloads) saveFile('a-partager.json', text);
+    else copyText(text, fr`Rapport`);
+  } catch (e) {
+    toast(fr`Erreur interne de l’inventaire : ${e.message}`);
+  }
+}
 // Synthèse de l’inventaire : son rapport, sans le détail objet par objet que l’arbre montre déjà
 function kbSynthesisMD(inv) {
   return inventoryMarkdown(inv)
@@ -3085,7 +3100,7 @@ function setupKibana() {
   });
   view.addEventListener('click', e => {
     const t = e.target.closest(
-      '[data-bd],[data-bd-side],[data-bd-table],[data-key],[data-go],[data-tab],[data-mode],[data-file],[data-close],[data-kb-copy],[data-kb-bench],[data-load-example],[data-kb-stop],[data-kb-retry]'
+      '[data-bd],[data-bd-side],[data-bd-table],[data-key],[data-go],[data-tab],[data-mode],[data-file],[data-close],[data-kb-copy],[data-kb-bench],[data-load-example],[data-kb-stop],[data-kb-retry],[data-kb-share]'
     );
     if (!t) return;
     if (t.dataset.kbStop !== undefined) {
@@ -3093,6 +3108,10 @@ function setupKibana() {
       st.stopped = true;
       inventoryStop();
       renderKibana();
+      return;
+    }
+    if (t.dataset.kbShare !== undefined) {
+      kbShare();
       return;
     }
     if (t.dataset.kbRetry !== undefined) {

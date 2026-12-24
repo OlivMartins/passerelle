@@ -7,7 +7,7 @@ FROM (
     SELECT
         host AS h,
         count() AS doc_count,
-        avg(latency_ms) AS lat,
+        avg(toFloat64(latency_ms)) AS lat,
         lat * doc_count AS d
     FROM logs.events
     GROUP BY h

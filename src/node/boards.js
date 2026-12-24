@@ -12,16 +12,23 @@ import {
   boardEsRows,
   boardReportHTML,
   boardStatement,
+  eqAddCosts,
   eqBindTime,
   eqPanelWindow,
   eqEsError,
   eqRunCase,
+  eqSpeed,
+  eqSpeedText,
   eqStateOf,
   eqWindow,
   esqlRows,
   kibanaBoard,
   kibanaInventory,
   kibanaReplay,
+  shareAbout,
+  shareReport,
+  sortKeyAdvice,
+  sortUsage,
   translateDSL,
   translateESQL,
   verdictOf
@@ -162,13 +169,26 @@ async function esqlRun(q, cfg, win, io, out) {
  */
 export async function boardRun(board, cfg, win, io, onPanel) {
   const results = {};
+  // Ce que la requête en cours coûte à chaque moteur, si l’appelant le mesure (io.meter)
+  let meter = null;
+  const plain = io;
+  io = !plain.meter
+    ? plain
+    : {
+        search: plain.search && (async (index, d) => meter.es(await plain.search(index, d))),
+        esql: plain.esql && (async b => meter.es(await plain.esql(b))),
+        sql: async s => meter.ch(await plain.sql(s))
+      };
   for (const group of board.groups)
     for (const p of group.panels) {
       const res = { queries: [] };
       const states = [];
-      for (const q of p.queries) {
+      for (const [n, q] of p.queries.entries()) {
         const out = {};
         res.queries.push(out);
+        // La requête d’avant a fini : ses mesures sont complètes
+        if (n && meter) res.queries[n - 1].meter = meter;
+        meter = plain.meter ? plain.meter() : null;
         if (!q.shape) {
           states.push({ state: 'not_compared', reason: fr`requête sans rendu` });
           continue;
@@ -267,6 +287,17 @@ export async function boardRun(board, cfg, win, io, onPanel) {
             : { state: st.state, reason: st.reason, diffs: c.diffs, approx }
         );
       }
+      if (meter && res.queries.length) res.queries.at(-1).meter = meter;
+      for (const [i, out] of res.queries.entries()) {
+        if (!out.meter) continue;
+        out.cost = out.meter.cost();
+        // Pour le rapport sans données : l’état et les écarts de chaque requête, pas seulement ceux du panneau
+        Object.defineProperty(out, 'told', {
+          value: { ...states[i], errors: out.meter.errors },
+          enumerable: false
+        });
+        delete out.meter;
+      }
       // Le panneau vaut sa pire requête ; un panneau que la traduction laisse à reprendre n’est jamais « identique »
       const order = ['error', 'different', 'not_compared', 'inconclusive', 'identical'];
       const worst = order.map(s => states.find(x => x.state === s)).find(Boolean);
@@ -302,7 +333,52 @@ export function boardSummary(boards) {
   return { panels, byState };
 }
 
-export async function verifyDashboards(o, { esClient, clickhouseReader }) {
+// Les tableaux de bord pour le rapport sans données : un élément par panneau, sans titre
+function sharedBoards(rep, boards, win) {
+  return {
+    about: shareAbout(),
+    passerelle: rep.passerelle,
+    kind: 'dashboards',
+    engines: {
+      ...(rep.engines.Elasticsearch && { elasticsearch: rep.engines.Elasticsearch }),
+      clickhouse: rep.engines.ClickHouse.split(',')[0]
+    },
+    days: Math.round((win.to - win.from) / 864e4) / 10,
+    summary: rep.summary,
+    items: boards.flatMap((b, i) =>
+      b.groups
+        .flatMap(g => g.panels)
+        .map((p, j) => {
+          const res = b.results[p.key] || { queries: [] };
+          return {
+            board: i + 1,
+            panel: j + 1,
+            chart: p.chart,
+            verdict: p.verdict,
+            state: res.state || 'not_compared',
+            reason: res.reason || '',
+            issues: p.issues,
+            queries: p.queries.map((q, n) => {
+              const out = res.queries[n] || {};
+              const told = out.told || {};
+              return {
+                q: { index: q.pattern, dsl: q.dsl, esql: q.esql, filter: q.filter, vars: q.vars, view: q.view },
+                table: q.table,
+                verdict: q.verdict,
+                notes: q.notes,
+                state: told.state,
+                reason: told.reason,
+                diffs: told.diffs,
+                errors: told.errors,
+                cost: out.cost
+              };
+            })
+          };
+        })
+    )
+  };
+}
+export async function verifyDashboards(o, { esClient, clickhouseReader, eqMeter, sortFacts, writeShare }) {
   const files = collect(o._, /\.ndjson$/i);
   if (!files.length)
     fail(
@@ -351,7 +427,8 @@ export async function verifyDashboards(o, { esClient, clickhouseReader }) {
   const io = {
     search: es ? (index, dsl) => es.search(o.index || index, dsl) : null,
     esql: es && es.esql,
-    sql: s => chr.query(s)
+    sql: s => chr.query(s),
+    meter: () => eqMeter(true)
   };
   const boards = [];
   for (const d of dashes) {
@@ -380,6 +457,21 @@ export async function verifyDashboards(o, { esClient, clickhouseReader }) {
     boards
   };
   rep.summary = boardSummary(boards);
+  // Le temps de chaque panneau : la somme de ses requêtes
+  rep.items = boards.flatMap(b =>
+    b.groups.flatMap(g =>
+      g.panels.map(p => ({
+        title: `${b.title} › ${p.title || p.key}`,
+        cost: eqAddCosts((b.results[p.key] || { queries: [] }).queries.map(q => q.cost))
+      }))
+    )
+  );
+  const usages = boards.flatMap(b =>
+    b.groups.flatMap(g => g.panels.flatMap(p => p.queries.filter(q => q.table).map(q => sortUsage(q, cfg, q.table))))
+  );
+  rep.sort_keys = sortKeyAdvice(usages, cfg, await sortFacts(chr, usages, win));
+  const speed = eqSpeed(rep.items);
+  if (speed) process.stderr.write(`${eqSpeedText(speed)}\n`);
   outDir(o.out);
   const base = path.join(o.out, `tableaux-${rep.generated_at.replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}`);
   // Le JSON se rouvre dans la page (Autres › Kibana, onglet Rendu) : mêmes panneaux, mêmes valeurs
@@ -388,10 +480,11 @@ export async function verifyDashboards(o, { esClient, clickhouseReader }) {
   fs.writeFileSync(`${base}.html`, boardReportHTML(rep), { mode: 0o600 });
   fs.writeFileSync(
     `${base}.json`,
-    `${JSON.stringify(Object.assign({}, rep, { notes: undefined, remarks: rep.notes }), slim)}\n`,
+    `${JSON.stringify(Object.assign({}, rep, { notes: undefined, remarks: rep.notes, items: undefined }), slim)}\n`,
     { mode: 0o600 }
   );
   process.stderr.write(fr`rapport → ${base}.{html,json} (des données y figurent : fichiers lisibles par vous seul)\n`);
+  writeShare(o.out, shareReport(sharedBoards(rep, boards, win), cfg), rep.generated_at);
   const s = rep.summary.byState;
   if (s.different) process.exit(2);
   if (s.error) process.exit(1);

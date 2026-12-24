@@ -6,7 +6,7 @@ SELECT
     count() AS doc_count,
     countIf(level = 'AUCUN') AS vide_doc_count,
     maxIfOrNull(latency_ms, level = 'AUCUN') AS vide_mx,
-    avgIfOrNull(latency_ms, level = 'AUCUN') AS vide_av
+    avgIfOrNull(toFloat64(latency_ms), level = 'AUCUN') AS vide_av
 FROM logs.events
 GROUP BY svc
 ORDER BY doc_count DESC, svc ASC

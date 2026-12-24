@@ -20,6 +20,7 @@ import {
   dateMathSQL,
   fieldType,
   indent,
+  LONG_SUM,
   makeDslCtx,
   mapField,
   oldStart,
@@ -2150,6 +2151,9 @@ function extreme(fn, q, a, l, agg) {
   const by = v.arr ? `arrayMap(x -> ${q.rank(v, 'x')}, ${v.sql})` : q.rank(v);
   return Object.assign(aggSQL(q, fn === 'min' ? 'argMin' : 'argMax', [v.sql, by], v, agg), { k: v.k });
 }
+// Entier de 64 bits : une colonne déclarée telle, le résultat d’un calcul, ou peut-être une colonne de type inconnu
+const isLong = (q, v) =>
+  !v.konst && ((v.t === 'int' && (!v.name || q.width(v.name).w === 64)) || (v.t === 'any' && !!v.name));
 const pct = (q, n) => {
   const v = Number(n.t === 'num' ? n.v : NaN);
   if (!Number.isFinite(v)) unsupported(fr`un centile calculé`);
@@ -2172,8 +2176,21 @@ const AGG = {
     if (v.t === 'null') return V('0', 'int');
     return aggSQL(q, 'uniqExact', [v.sql], v, agg, { zero: true, t: 'int' });
   },
-  sum: simple('sum'),
-  avg: simple('avg', { t: 'float' }),
+  // Une somme d’entiers de 64 bits qui déborde vaut NULL ; ClickHouse repartirait de l’autre bout. Seule une durée y arrive
+  sum: (q, a, l, agg) => {
+    const v = arg(q, a[0], l);
+    if (v.t !== 'int' || !isLong(q, v) || v.arr || !v.name || !LONG_SUM.test(v.name) || q.width(v.name).u || agg.over)
+      return simple('sum')(q, a, l, agg);
+    const s = aggSQL(q, 'sum', [`toInt128(${v.sql})`], v, agg);
+    return Object.assign(s, { sql: `accurateCastOrNull(${s.sql}, 'Int64')`, nul: true });
+  },
+  // Elasticsearch convertit un entier long avant de l’additionner : la moyenne ne déborde pas
+  avg: (q, a, l, agg) => {
+    const v = arg(q, a[0], l);
+    if (!isLong(q, v)) return simple('avg', { t: 'float' })(q, a, l, agg);
+    const x = v.arr ? `arrayMap(x -> toFloat64(x), ${v.sql})` : `toFloat64(${v.sql})`;
+    return aggSQL(q, 'avg', [x], v, agg, { t: 'float' });
+  },
   min: (q, a, l, agg) => extreme('min', q, a, l, agg),
   max: (q, a, l, agg) => extreme('max', q, a, l, agg),
   std_dev: simple('stddevPop', { t: 'float' }),
@@ -3020,6 +3037,9 @@ const ARITY = Object.assign(
     latest: [1, 2]
   }
 );
+
+// Noms des fonctions connues, en minuscules
+export const ESQL_FUNCTIONS = [...Object.keys(ARITY), ...Object.keys(OVER_TIME)];
 
 /* ---------- Motifs ---------- */
 function likePattern(p) {

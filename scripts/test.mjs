@@ -2662,7 +2662,7 @@ check(
   kbVFiltAvg.verdict === 'ready' &&
     kbVLabels(kbVFiltAvg).length === 0 &&
     kbVSql(kbVFiltAvg).includes(
-      'avgIfOrNull(event.duration, http.response.status_code >= 500) AS filtre_avg_event_duration'
+      'avgIfOrNull(toFloat64(event.duration), http.response.status_code >= 500) AS filtre_avg_event_duration'
     ) &&
     kbVSql(kbVFiltAvg).includes('countIf(http.response.status_code >= 500) AS filtre_doc_count') &&
     kbVSql(kbVFiltAvg).includes("countIf(event.outcome = 'failure') AS filtre_2_doc_count"),
@@ -2748,7 +2748,7 @@ const kbVOrderedParent = kbVOne(
 check(
   kbVOrderedParent.verdict === 'ready' &&
     /ORDER BY indexOf\(ordre_service_name, service_name\)/.test(kbVSql(kbVOrderedParent)) &&
-    /ORDER BY avgIfOrNull\(event\.duration, http\.response\.status_code >= 500\) DESC NULLS FIRST, service_name ASC\n\s+LIMIT 3/.test(
+    /ORDER BY avgIfOrNull\(toFloat64\(event\.duration\), http\.response\.status_code >= 500\) DESC NULLS FIRST, service_name ASC\n\s+LIMIT 3/.test(
       kbVSql(kbVOrderedParent)
     ),
   'visualisation : mesure qui trie un niveau parent → calculée aussi sur ce niveau, et le top N la lit (jamais de colonne absente)'
@@ -2764,7 +2764,7 @@ const kbVOrderedPlainParent = kbVOne(
 check(
   kbVOrderedPlainParent.verdict === 'ready' &&
     /ORDER BY max\(event\.duration\) DESC, service_name ASC\n\s+LIMIT 3/.test(kbVSql(kbVOrderedPlainParent)) &&
-    /avg\(event\.duration\) AS avg_event_duration,\n\s+max\(event\.duration\) AS max_event_duration\nFROM[^;]*GROUP BY service_name, host_name/.test(
+    /avg\(toFloat64\(event\.duration\)\) AS avg_event_duration,\n\s+max\(event\.duration\) AS max_event_duration\nFROM[^;]*GROUP BY service_name, host_name/.test(
       kbVSql(kbVOrderedPlainParent)
     ),
   'visualisation : mesure simple qui trie un niveau parent → même chose, et les mesures du dernier niveau gardent leur rang'
@@ -3013,7 +3013,7 @@ const chMixte = chemin(
   chTri({ 'f>m': 'desc' }, { f: { filter: chErr, aggs: { m: chAvg, h: { terms: { field: 'host' } } } } })
 );
 check(
-  chMixte.sql.includes('ORDER BY avgIfOrNull(latency_ms, status >= 500) DESC NULLS FIRST, svc ASC') &&
+  chMixte.sql.includes('ORDER BY avgIfOrNull(toFloat64(latency_ms), status >= 500) DESC NULLS FIRST, svc ASC') &&
     JSON.stringify(chMixte.stats) === JSON.stringify(chSansTri.stats),
   'chemin de tri : filtre qui porte un regroupement → calculé pour le tri, sans fausser la couverture'
 );
@@ -3029,13 +3029,13 @@ const chImbriques = chemin(
   )
 );
 check(
-  chImbriques.sql.includes("ORDER BY avgIfOrNull(latency_ms, (status >= 500) AND (level = 'ERROR')) DESC") ||
-    chImbriques.sql.includes("ORDER BY avgIfOrNull(latency_ms, status >= 500 AND level = 'ERROR') DESC"),
+  chImbriques.sql.includes("ORDER BY avgIfOrNull(toFloat64(latency_ms), (status >= 500) AND (level = 'ERROR')) DESC") ||
+    chImbriques.sql.includes("ORDER BY avgIfOrNull(toFloat64(latency_ms), status >= 500 AND level = 'ERROR') DESC"),
   'chemin de tri : filtres imbriqués → conditions réunies'
 );
 const chMissing = chemin(chTri({ 'a>m': 'desc' }, { a: { missing: { field: 'env' }, aggs: { m: chAvg } } }));
 check(
-  chMissing.sql.includes('ORDER BY avgIfOrNull(latency_ms, isNull(env)) DESC'),
+  chMissing.sql.includes('ORDER BY avgIfOrNull(toFloat64(latency_ms), isNull(env)) DESC'),
   'chemin de tri : missing se traverse comme un filtre'
 );
 const chVide = (path, dir, aggs) => chemin(chTri({ [path]: dir }, chFiltre(aggs))).sql;

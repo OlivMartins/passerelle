@@ -4,7 +4,7 @@
 SELECT
     toStartOfInterval(timestamp, INTERVAL 12 HOUR, 'UTC') AS d,
     count() AS doc_count,
-    avgOrNull(latency_ms) AS lat,
+    avgOrNull(toFloat64(latency_ms)) AS lat,
     minOrNull(latency_ms) AS mn,
     sum(bytes) AS s
 FROM logs.events

@@ -8,7 +8,7 @@ FROM (
         ifNull(service, 'aucun') AS svc,
         count() AS doc_count,
         countIf(service != 'api') AS f_doc_count,
-        avgIfOrNull(latency_ms, service != 'api') AS f_m
+        avgIfOrNull(toFloat64(latency_ms), service != 'api') AS f_m
     FROM logs.events
     GROUP BY svc
     ORDER BY f_m DESC, svc ASC

@@ -1,4 +1,4 @@
-# Passerelle 1.16.1 — Linux x86_64
+# Passerelle 1.17.0 — Linux x86_64
 
 [English version](INSTALL.en.md)
 
@@ -40,13 +40,13 @@ SHA256SUMS                     sommes de contrôle
 ## Installation
 
 ```bash
-sha256sum -c passerelle-1.16.1-linux-x86_64.tar.gz.sha256
-tar xzf passerelle-1.16.1-linux-x86_64.tar.gz
-cd passerelle-1.16.1-linux-x86_64
+sha256sum -c passerelle-1.17.0-linux-x86_64.tar.gz.sha256
+tar xzf passerelle-1.17.0-linux-x86_64.tar.gz
+cd passerelle-1.17.0-linux-x86_64
 sudo ./install.sh
 ```
 
-La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.16.1-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
+La somme de contrôle détecte un fichier abîmé. Pour vérifier aussi que l’archive a été construite par la CI du dépôt, à partir de l’étiquette de la release : `gh attestation verify passerelle-1.17.0-linux-x86_64.tar.gz -R OlivMartins/passerelle`.
 
 Le script vérifie l’architecture, la glibc et l’intégrité des fichiers. Il crée ensuite l’utilisateur système `passerelle` et installe `/usr/local/bin/passerelle`, `/etc/passerelle/` et l’unité systemd. Un jeton d’API aléatoire est écrit dans `/etc/passerelle/passerelle.env`, puis le service est démarré.
 
@@ -159,7 +159,7 @@ POST _security/role/passerelle_verify
 { "cluster": ["monitor"], "indices": [{ "names": ["logs-*"], "privileges": ["read"] }] }
 ```
 
-**Compte ClickHouse** : le compte de validation ci-dessus convient (`SELECT` sur les tables de `index_mapping`). Chaque requête part sous `readonly = 1` et `max_execution_time = verify.timeout`.
+**Compte ClickHouse** : le compte de validation ci-dessus convient (`SELECT` sur les tables de `index_mapping`). Chaque requête part sous `readonly = 1` et `max_execution_time = verify.timeout`. Pour le conseil de clé de tri, `verify` lit aussi `system.tables` et compte, une fois par table, les valeurs distinctes de huit colonnes au plus sur la période comparée.
 
 Choisissez la fenêtre dans une période où les deux moteurs ont reçu les mêmes documents. Si Elasticsearch et ClickHouse sont alimentés en parallèle, gardez un retard (`lag`) supérieur au délai de la plus lente des deux chaînes d’ingestion, sans quoi les dernières minutes diffèrent pour une raison qui n’a rien à voir avec la traduction.
 

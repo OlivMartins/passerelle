@@ -7,7 +7,7 @@ SELECT
     count(latency_ms) AS st_count,
     min(latency_ms) AS st_min,
     max(latency_ms) AS st_max,
-    avg(latency_ms) AS st_avg,
+    avg(toFloat64(latency_ms)) AS st_avg,
     sum(latency_ms) AS st_sum
 FROM logs.events
 GROUP BY h
@@ -25,7 +25,7 @@ FROM (
         count(latency_ms) AS st_count,
         min(latency_ms) AS st_min,
         max(latency_ms) AS st_max,
-        avg(latency_ms) AS st_avg,
+        avg(toFloat64(latency_ms)) AS st_avg,
         sum(latency_ms) AS st_sum
     FROM logs.events
     GROUP BY h

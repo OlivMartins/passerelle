@@ -58,6 +58,7 @@ const CODES = [
   ['SIGNIFICANCE_NOT_COMPUTED', /^significant_\w+ approximé/],
   ['EMPTY_BUCKETS_MISSING', /^Tranches vides non comblées|^min_doc_count: 0/],
   ['EMPTY_BUCKETS_FILLED', /^Tranches vides comblées/],
+  ['FLOAT_AVERAGES', /^Moyennes et sommes en Float64/],
   ['AUTO_INTERVAL', /^auto_date_histogram/],
   ['RANGE_KEY', /^Clé de plage de dates/],
   ['WEIGHTED_AVERAGE', / : moyenne simple$/],

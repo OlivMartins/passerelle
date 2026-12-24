@@ -494,6 +494,19 @@ const COMPOSITE_SOURCES = {
   geotile_grid: ['field', 'precision', 'bounds', 'missing_bucket', 'missing_order', 'order']
 };
 const AGG_CONTAINER = new Set(['aggs', 'aggregations', 'meta']);
+// Tous les mots du DSL que ces listes connaissent : un vocabulaire public (masque.js), qui ne dit rien d’une requête
+export const DSL_WORDS = new Set([
+  ...BODY_TRANSLATED,
+  ...BODY_NO_EFFECT,
+  ...Object.keys(BODY_TODO),
+  ...COMMON_PARAMS,
+  ...BOOL_KEYS,
+  ...AGG_CONTAINER,
+  ...[QUERY_SPECS, AGG_SPECS].flatMap(specs =>
+    Object.entries(specs).flatMap(([type, spec]) => [type, ...(spec.params || [])])
+  ),
+  ...Object.values(COMPOSITE_SOURCES).flat()
+]);
 
 /* ---------- Parcours ---------- */
 export function checkDSL(dsl) {

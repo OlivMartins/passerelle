@@ -48,6 +48,8 @@ Il ne prouve pas la traduction : ce sont les bancs, qui demandent Docker, et `pa
 
 `npm test` lance aussi `tests/options/run.mjs`, le banc des options. Il essaie chaque option de requête ou d’agrégation que la traduction accepte, avec une valeur qui change le résultat dans Elasticsearch. L’option doit changer le SQL ou produire une remarque ; sinon, elle est déclarée sans effet dans ce fichier, avec sa raison.
 
+`tests/partage/run.mjs` (`npm run test:partage`, compris dans `npm test`) éprouve le rapport sans données. Un nom, un texte et un nombre reconnaissables sont placés dans chaque option de chaque clause et de chaque agrégation, dans les scripts, les recherches et ES|QL : aucun ne doit ressortir. Chaque requête du banc différentiel, une fois masquée, doit garder son verdict et ses remarques. Avec `ELASTIC_INTEGRATIONS`, les requêtes des tableaux publics d’Elastic passent la même épreuve ; la CI le fait. `node scripts/partage.mjs a-partager.json` relit un rapport reçu et retraduit ses requêtes.
+
 `npm test` lance aussi `tests/boards/run.mjs`, le banc des tableaux de bord : lecture d’un tableau Kibana, tracé de chaque type de graphique, puis comparaison de chaque panneau avant (Elasticsearch) et après (ClickHouse). À l’exemple public s’ajoutent trente formes (`formes.mjs`) : opérations de Lens et types de visualisation. Sans `ES_URL`, une doublure (`doublure.mjs`) tient la place d’Elasticsearch : elle éprouve le banc et le rendu, **pas la traduction**. La CI le joue contre les trois versions d’Elasticsearch :
 
 ```bash
@@ -171,7 +173,7 @@ Le banc compare la réponse d’Elasticsearch à une requête que Passerelle rec
 
 ## ES|QL : `npm run test:esql`
 
-`tests/esql/run.mjs` joue les tests officiels d’ES|QL (dépôt elastic/elasticsearch, fichiers `.csv-spec`) sur ClickHouse, et compare au résultat que ces tests attendent. Bilan de la 1.16.1 : 3 854 résultats identiques, 127 écarts expliqués, 1 872 requêtes refusées (« à reprendre »), et 2 255 tests qui ne se comparent pas ici, faute de jeu de données ou de résultat attendu. `admis.txt` liste les écarts, chacun avec le verdict annoncé et sa raison : le banc échoue sur un écart nouveau, sans raison, ou dont le verdict change. `--admettre` ajoute les nouveaux et retire les disparus, sans toucher aux raisons.
+`tests/esql/run.mjs` joue les tests officiels d’ES|QL (dépôt elastic/elasticsearch, fichiers `.csv-spec`) sur ClickHouse, et compare au résultat que ces tests attendent. Bilan de la 1.17.0 : 3 858 résultats identiques, 123 écarts expliqués, 1 872 requêtes refusées (« à reprendre »), et 2 255 tests qui ne se comparent pas ici, faute de jeu de données ou de résultat attendu. `admis.txt` liste les écarts, chacun avec le verdict annoncé et sa raison : le banc échoue sur un écart nouveau, sans raison, ou dont le verdict change. `--admettre` ajoute les nouveaux et retire les disparus, sans toucher aux raisons.
 
 ```bash
 ELASTICSEARCH_SRC=…/elasticsearch CLICKHOUSE_URL=http://127.0.0.1:8123 npm run test:esql
@@ -314,6 +316,7 @@ Sans Elasticsearch, avec le binaire `clickhouse local` (`CLICKHOUSE_LOCAL`, extr
 
 - `test:attributes` : les attributs OpenTelemetry (`Map`, `JSON`) donnent le résultat de la table plate.
 - `test:clickhouse` : ce que Passerelle génère pour ses exemples (schéma, inventaire Kibana, watches) s’exécute avec les valeurs attendues, et la décision de chaque watch est recalculée à la main sur les mêmes documents. Il mesure aussi ce que chaque forme d’agrégation lit de la table, en lignes et en octets ; `tests/clickhouse/analyseurs.mjs` rejoue la chaîne des analyseurs (table créée depuis un mapping, lignes insérées, plan appliqué, recherches vérifiées), et `tests/clickhouse/grafana.mjs` les requêtes des tableaux Grafana.
+- `tests/clickhouse/tri.mjs` (compris dans `test:clickhouse`) range trois millions de lignes fabriquées de six façons, y joue les mêmes requêtes, et vérifie que la clé de tri conseillée lit à peu près aussi peu que la meilleure des six.
 
 ## AI help : `npm run test:ai-help` et `npm run test:ai-help:local`
 

@@ -518,6 +518,15 @@ function fieldTarget(ctx, field) {
   ctx.targets.set(name, target);
   return target;
 }
+// Colonne d’un champ, hors de toute traduction. cfg : la configuration de la table (tableConfig)
+export function columnOf(cfg, table, field) {
+  const t = fieldTarget({ cfg, table }, field);
+  return {
+    column: t.column,
+    attr: t.kind === 'attr',
+    type: t.kind === 'attr' ? t.type : columnType(cfg, table, t.column)
+  };
+}
 // Chemin d’une colonne JSON : chaque segment est un identifiant (ClickHouse range « a.b » et { a: { b } } au même chemin)
 const jsonPath = (column, key) =>
   `${chIdent(column)}.${String(key)
@@ -569,7 +578,7 @@ function attrTarget(ctx, column, key, field) {
     // Une clé absente d’une Map rend la valeur par défaut (chaîne vide, 0) : seul mapContains dit si le champ existe
     Object.assign(t, {
       sql: conv || raw,
-      type: { array: false, nullable: !!conv, kind },
+      type: { array: false, nullable: !!conv, kind, wide: conv ? parseColumnType(declared).wide : vt.wide },
       presence: `mapContains(${chIdent(column)}, ${chStr(key)})`
     });
   }
@@ -2745,6 +2754,15 @@ function aggCall(fn, args, cond, mayBeEmpty) {
   const orNull = mayBeEmpty && NULL_WHEN_EMPTY.has(fn.replace(/Array$/, '')) ? 'OrNull' : '';
   return cond ? `${fn}If${orNull}(${args}, ${cond})` : `${fn}${orNull}(${args})`;
 }
+/*
+ * Elasticsearch calcule sommes et moyennes en Float64. ClickHouse additionne un entier de 64 bits dans 64 bits, et repart de
+ * l’autre bout sans le dire : la moyenne d’une taille de disque de 4 To est fausse dès 2,3 millions de documents, la somme
+ * de durées en nanosecondes après 292 ans cumulés. Une moyenne se calcule donc en Float64, une somme aussi quand le nom du
+ * champ dit une durée ; une autre somme (des octets) n’atteint pas ces grandeurs, et reste écrite simplement.
+ */
+export const LONG_SUM = /duration|nanos|(?:^|[._])ns$/i;
+const isRuntime = (ctx, field) => !!ctx.runtime[String(field).replace(/\.keyword$/, '')];
+const asFloat = (x, array) => (array ? `arrayMap(v -> toFloat64(v), ${x})` : `toFloat64(${x})`);
 // Mesures d’un champ histogram (des valeurs et leur poids) : chaque valeur compte autant que son poids
 function histogramMetric(alias, type, x) {
   const total = `arraySum((v, n) -> v * n, ${x}.values, ${x}.counts)`;
@@ -2782,6 +2800,20 @@ function metricDef(ctx, name, type, body, parent) {
     }
   ];
   const fieldName = body.field || (body.script ? 'script' : '?');
+  const own = typeof body.field === 'string' && !body.script ? fieldType(ctx, body.field) : null;
+  // Type inconnu : peut-être un entier de 64 bits
+  const wide = own
+    ? !!own.wide
+    : typeof body.field === 'string' && !body.script && !isRuntime(ctx, body.field) && !isDateField(ctx, body.field);
+  const inFloat = (fn, x) => {
+    if (!wide || !(fn === 'avg' || (fn === 'sum' && LONG_SUM.test(body.field)))) return x;
+    ctx.notes.add(
+      'info',
+      fr`Moyennes et sommes en Float64`,
+      fr`Elasticsearch calcule ses moyennes et ses sommes en Float64. ClickHouse additionne un entier de 64 bits dans 64 bits et repart de l’autre bout quand il déborde, sans le dire : la moyenne d’une taille de disque de 4 To est fausse dès 2,3 millions de documents. toFloat64() l’évite ; sur une colonne de 32 bits ou déjà décimale, il ne change rien et peut être retiré.`
+    );
+    return asFloat(x, own && own.array);
+  };
   if (HM[type]) H(ctx, 'metrics', fr`${HM[type]} de ${fieldName}`);
   switch (type) {
     case 'avg':
@@ -2792,7 +2824,8 @@ function metricDef(ctx, name, type, body, parent) {
       const x = valueExpr(ctx, body, 'num');
       if (colType && colType.histogram) return histogramMetric(A, type, x);
       // Une somme sans valeur vaut 0 pour Elasticsearch ; sum() d’une expression Nullable rend NULL
-      return simple(type, type === 'sum' && !(colType && colType.array) && mayBeNull(ctx, x) ? `ifNull(${x}, 0)` : x);
+      const v = type === 'sum' && !(colType && colType.array) && mayBeNull(ctx, x) ? `ifNull(${x}, 0)` : x;
+      return [{ ...simple(type, v)[0], render: simple(type, inFloat(type, v))[0].render }];
     }
     case 'value_count': {
       if (fieldName !== 'script' && body.missing === undefined && !fieldType(ctx, fieldName))
@@ -2847,7 +2880,7 @@ function metricDef(ctx, name, type, body, parent) {
         render: (c, e) =>
           arr && fn === 'count'
             ? aggCall('sum', `length(${x})`, c)
-            : aggCall(arr ? `${fn}Array` : fn, fn === 'sum' ? sumArg : x, c, e)
+            : aggCall(arr ? `${fn}Array` : fn, inFloat(fn, fn === 'sum' ? sumArg : x), c, e)
       }));
       // Sans document, Elasticsearch renvoie 0 pour sum mais null pour sum_of_squares
       // pow rend un Float64, comme Elasticsearch : le carré d’un entier de 64 bits (durée en nanosecondes) déborderait
