@@ -4,6 +4,47 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.16.1] - 2026-12-24
+
+**Des requêtes annoncées « prête » rendaient un autre résultat qu’Elasticsearch.** Cette version les corrige, ou les signale. Côté ES|QL, les tests officiels d’Elasticsearch passent de 2 740 à 3 853 résultats identiques, et de 732 à 128 écarts, chacun avec sa raison. Côté DSL, 86 cas de plus sont comparés à Elasticsearch 7.17, 8.19 et 9.5, et rendent le même résultat. Six d’entre eux demandent une colonne `Nullable`.
+
+### À retraduire
+
+Si une de vos requêtes DSL utilise ce qui suit, traduisez-la de nouveau. Rien ne le signalait :
+
+- **Date incomplète** : `@timestamp: "2026-03-10"` ne trouvait que les documents de minuit. Elle désigne maintenant toute la journée, comme dans Elasticsearch. De même pour une heure, une minute, une seconde ou une année seule, dans `term`, `terms`, `match`, une plage ou KQL.
+- **`query_string`, donc la barre de recherche de Kibana en Lucene** : `a OR b AND c` y vaut « b et c », car Lucene n’a pas de priorité entre AND et OR. `équipe:(Support Engineer)` cherche « Support Engineer » d’un bloc dans un mot-clé.
+- **`terms` sur un champ texte** : chaque valeur se compare à un mot, et non au texte entier.
+- **Options d’agrégation ignorées, ou mal appliquées** : `missing` et `min_doc_count` (`histogram`, `multi_terms`), `missing` (`date_histogram`, plages), `hard_bounds`, `missing_bucket` dans un `composite`, `from` dans un `top_hits`.
+- **Plages (`range`, `date_range`, `ip_range`)** : rendues dans l’ordre de leurs bornes. Sur un champ multivalué, la requête échouait.
+- **Pagination par `search_after`** : les documents sans la valeur de tri n’étaient jamais rendus.
+- **Adresses IP rangées en texte** : `10.0.0.9` se trie avant `10.0.0.10`, y compris pour choisir les premiers d’un top N à égalité. Les champs `version` suivent leur ordre propre.
+- **Champ texte à plusieurs valeurs**, rangé dans un `Array` : la recherche plein texte échouait.
+- **Dates d’avant 1970** (naissance, embauche) : un `date_histogram` les réunissait toutes au 1er janvier 1970.
+
+### Signalé
+
+- **Recherche sans tri** : Elasticsearch rend les documents les mieux notés, SQL en garde d’autres. La requête est maintenant « à vérifier ».
+- **`fuzziness` dans un `match`** : elle est traduite, « à vérifier ». Elle était ignorée, avec une remarque.
+- Un script dans `histogram`, `date_histogram` ou une plage, et les options `type` et `escape` de `query_string`, sont « à reprendre » : ils étaient ignorés.
+- `term` et `terms` avec une valeur `null` : refusés, comme par Elasticsearch.
+
+### ES|QL
+
+- **Champs à plusieurs valeurs** : tris, regroupements, comparaisons, `MV_EXPAND`, `FIRST` et `LAST` suivent les règles d’Elasticsearch.
+- **`LOOKUP JOIN`** quand les deux tables ont des colonnes du même nom, `IN` avec une sous-requête, `FORK` et sous-requêtes dont les colonnes diffèrent.
+- **Conversions** : une valeur qui dépasse le type rend `null`. Dates en nanosecondes, adresses et versions gardent leur nature d’une étape à l’autre.
+- **`SET time_zone`** vaut pour toute la requête.
+- Un argument ou une option que la traduction ne connaît pas fait refuser la requête, au lieu d’être ignoré.
+
+Le guide dit dans quels cas rares le résultat diffère encore sans être signalé : sommes au-delà de 64 bits, dates hors limites, listes dans un champ `flattened`.
+
+### Bancs
+
+- `npm run test:options` essaie chaque option acceptée : elle doit changer le SQL ou produire une remarque.
+- Le banc ES|QL lit les tests d’Elastic comme Elasticsearch les lit. Il en comptait mal une partie.
+- Le banc différentiel passe de 475 à 561 cas.
+
 ## [1.16.0] - 2026-12-24
 
 **Tous les tableaux de bord publics d’Elastic, comparés à un vrai Elasticsearch.** Les 1 476 tableaux des intégrations Elastic (16 049 panneaux) se traduisent, et chaque panneau est joué des deux côtés sur les mêmes documents. 13 867 panneaux rendent le même résultat des deux côtés et 1 884 sont du texte. Pour 265, on ne peut pas conclure : centiles sur très peu de documents, ou panneau vide des deux côtés. 29 s’écartent pour une raison relue et listée, et 4 citent un objet qu’Elastic n’a pas publié. Les documents sont fabriqués : ils remplissent les panneaux, ils n’imitent pas une vraie production.
@@ -1053,6 +1094,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.16.1]: https://github.com/OlivMartins/passerelle/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/OlivMartins/passerelle/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/OlivMartins/passerelle/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/OlivMartins/passerelle/compare/v1.13.1...v1.14.0

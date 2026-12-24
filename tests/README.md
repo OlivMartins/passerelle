@@ -46,6 +46,8 @@ Il ne prouve pas la traduction : ce sont les bancs, qui demandent Docker, et `pa
 
 `npm test` lance aussi `tests/injection/run.mjs`, le banc d’injection. Chaque chaîne et chaque clé des cas DSL, des pipelines et des exemples est remplacée par des charges qui cherchent à sortir d’une chaîne, d’un identifiant ou d’un commentaire. `lexeurs.mjs` relit la sortie sans rien reprendre du moteur : le témoin de la charge ne doit jamais se trouver dans du code SQL ou VRL. `npm test` regroupe les positions de même forme ; la CI les joue toutes (`npm run test:injection -- --tout`, quelques minutes).
 
+`npm test` lance aussi `tests/options/run.mjs`, le banc des options. Il essaie chaque option de requête ou d’agrégation que la traduction accepte, avec une valeur qui change le résultat dans Elasticsearch. L’option doit changer le SQL ou produire une remarque ; sinon, elle est déclarée sans effet dans ce fichier, avec sa raison.
+
 `npm test` lance aussi `tests/boards/run.mjs`, le banc des tableaux de bord : lecture d’un tableau Kibana, tracé de chaque type de graphique, puis comparaison de chaque panneau avant (Elasticsearch) et après (ClickHouse). À l’exemple public s’ajoutent trente formes (`formes.mjs`) : opérations de Lens et types de visualisation. Sans `ES_URL`, une doublure (`doublure.mjs`) tient la place d’Elasticsearch : elle éprouve le banc et le rendu, **pas la traduction**. La CI le joue contre les trois versions d’Elasticsearch :
 
 ```bash
@@ -169,7 +171,7 @@ Le banc compare la réponse d’Elasticsearch à une requête que Passerelle rec
 
 ## ES|QL : `npm run test:esql`
 
-`tests/esql/run.mjs` joue les tests officiels d’ES|QL (dépôt elastic/elasticsearch, fichiers `.csv-spec`) sur ClickHouse, et compare au résultat que ces tests attendent. `admis.txt` liste les écarts connus ; `--admettre` la réécrit.
+`tests/esql/run.mjs` joue les tests officiels d’ES|QL (dépôt elastic/elasticsearch, fichiers `.csv-spec`) sur ClickHouse, et compare au résultat que ces tests attendent. Bilan de la 1.16.1 : 3 853 résultats identiques, 128 écarts expliqués, 1 872 requêtes refusées (« à reprendre »), et 2 255 tests qui ne se comparent pas ici, faute de jeu de données ou de résultat attendu. `admis.txt` liste les écarts, chacun avec le verdict annoncé et sa raison : le banc échoue sur un écart nouveau, sans raison, ou dont le verdict change. `--admettre` ajoute les nouveaux et retire les disparus, sans toucher aux raisons.
 
 ```bash
 ELASTICSEARCH_SRC=…/elasticsearch CLICKHOUSE_URL=http://127.0.0.1:8123 npm run test:esql

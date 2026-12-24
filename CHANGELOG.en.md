@@ -4,6 +4,47 @@
 
 The notable changes of Passerelle. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [semantic versioning](https://semver.org/). English notes start with 1.13.0; the earlier versions are described in French in [CHANGELOG.md](CHANGELOG.md).
 
+## [1.16.1] - 2026-12-24
+
+**Some queries reported as “ready” returned a result other than Elasticsearch.** This version fixes them, or flags them. On the ES|QL side, the official Elasticsearch tests go from 2,740 to 3,853 identical results, and from 732 to 128 differences, each with its reason. On the DSL side, 86 more cases are compared to Elasticsearch 7.17, 8.19 and 9.5, and return the same result. Six of them need a `Nullable` column.
+
+### To translate again
+
+If one of your DSL queries uses any of the following, translate it again. Nothing reported it:
+
+- **Incomplete date**: `@timestamp: "2026-03-10"` only found the documents of midnight. It now means the whole day, as in Elasticsearch. The same goes for an hour, a minute, a second or a year alone, in `term`, `terms`, `match`, a range or KQL.
+- **`query_string`, hence the Kibana search bar in Lucene**: `a OR b AND c` means “b and c” there, because Lucene has no precedence between AND and OR. `team:(Support Engineer)` searches for “Support Engineer” as a whole in a keyword.
+- **`terms` on a text field**: each value is compared to a word, not to the whole text.
+- **Aggregation options that were ignored, or wrongly applied**: `missing` and `min_doc_count` (`histogram`, `multi_terms`), `missing` (`date_histogram`, ranges), `hard_bounds`, `missing_bucket` in a `composite`, `from` in a `top_hits`.
+- **Ranges (`range`, `date_range`, `ip_range`)**: returned in the order of their bounds. On a multivalued field, the query failed.
+- **Pagination with `search_after`**: documents without the sort value were never returned.
+- **IP addresses stored as text**: `10.0.0.9` sorts before `10.0.0.10`, including when a top N has to break a tie. `version` fields follow their own order.
+- **Text field with several values**, stored in an `Array`: full-text search failed.
+- **Dates before 1970** (birth, hiring): a `date_histogram` gathered them all on 1 January 1970.
+
+### Flagged
+
+- **Search without a sort**: Elasticsearch returns the best-scored documents, SQL keeps others. The query is now “to check”.
+- **`fuzziness` in a `match`**: it is translated, “to check”. It used to be ignored, with a remark.
+- A script in `histogram`, `date_histogram` or a range, and the `type` and `escape` options of `query_string`, are “to redo”: they used to be ignored.
+- `term` and `terms` with a `null` value: refused, as Elasticsearch does.
+
+### ES|QL
+
+- **Fields with several values**: sorts, groups, comparisons, `MV_EXPAND`, `FIRST` and `LAST` follow the rules of Elasticsearch.
+- **`LOOKUP JOIN`** when both tables have columns of the same name, `IN` with a subquery, `FORK` and subqueries whose columns differ.
+- **Conversions**: a value beyond the type returns `null`. Dates in nanoseconds, addresses and versions keep their nature from one step to the next.
+- **`SET time_zone`** applies to the whole query.
+- An argument or an option that the translation does not know makes it refuse the query, instead of being ignored.
+
+The guide says in which rare cases the result still differs without being flagged: sums beyond 64 bits, dates out of range, lists in a `flattened` field.
+
+### Benches
+
+- `npm run test:options` tries each accepted option: it must change the SQL or produce a remark.
+- The ES|QL bench reads the Elastic tests the way Elasticsearch reads them. It miscounted some of them.
+- The differential bench goes from 475 to 561 cases.
+
 ## [1.16.0] - 2026-12-24
 
 **Every public Elastic dashboard, compared to a real Elasticsearch.** The 1,476 dashboards of the Elastic integrations (16,049 panels) translate, and each panel is played on both sides over the same documents. 13,867 panels return the same result on both sides and 1,884 are text. For 265, no conclusion is possible: percentiles over very few documents, or a panel empty on both sides. 29 differ for a reason that was reviewed and listed, and 4 refer to an object Elastic did not publish. The documents are made up: they fill the panels, they do not imitate a real production.
@@ -176,6 +217,7 @@ These constructs were reported as “ready” and gave another result. **If your
 - One more development dependency, for these checks: `acorn`. The delivered program still has no dependency.
 - The page weighs 1.8 MB instead of 1.6 (504 KB compressed instead of 420).
 
+[1.16.1]: https://github.com/OlivMartins/passerelle/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/OlivMartins/passerelle/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/OlivMartins/passerelle/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/OlivMartins/passerelle/compare/v1.13.1...v1.14.0

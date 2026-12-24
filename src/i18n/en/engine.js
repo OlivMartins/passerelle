@@ -320,7 +320,6 @@ export default catalogue({
   'parenthèse fermante inattendue': 'unexpected closing parenthesis',
   'opérateur {0} inattendu': 'unexpected operator {0}',
   'parenthèse fermante en trop': 'extra closing parenthesis',
-  'fin de requête inattendue': 'unexpected end of query',
   // src/engine/batch.js
   'Ingestion › Logstash': 'Ingest › Logstash',
   'Ingestion › Elasticsearch': 'Ingest › Elasticsearch',
@@ -519,9 +518,6 @@ export default catalogue({
   'Recherche plein texte par tokens': 'Full-text search by tokens',
   'Chaque mot est cherché par hasToken() dans la colonne mise en minuscules, ce qu’un index text sait exploiter. Un mot simple trouve aussi ses occurrences collées à un autre par « _ », « . » ou une apostrophe (user dans user_id), ce qu’Elasticsearch ne fait pas. Pour une équivalence stricte, clickhouse.text_match: strict ajoute à chaque mot une vérification par expression régulière.':
     'Each word is searched by hasToken() in the lowercased column, which a text index can use. A plain word also matches where it is joined to another one by “_”, “.” or an apostrophe (user in user_id), which Elasticsearch does not do. For strict equivalence, clickhouse.text_match: strict adds a regular expression check to each word.',
-  'Fuzziness ignorée': 'Fuzziness ignored',
-  'La tolérance aux fautes de frappe sur « {0} » est ignorée : recherche exacte par token. Voir ngramDistance() si nécessaire.':
-    'Typo tolerance on “{0}” is ignored: exact search by token. See ngramDistance() if needed.',
   '{0} contient « {1} »': '{0} contains “{1}”',
   'Proximité (slop {0}) sur {1}': 'Proximity (slop {0}) on {1}',
   'Les mots sont cherchés dans l’ordre, avec au plus ': 'Words are searched in order, with at most ',
@@ -3048,7 +3044,6 @@ export default catalogue({
   'une tranche de plusieurs mois ou années': 'a bucket of several months or years',
   'une limite lue dans une variable': 'a limit read from a variable',
   'la commande {0}': 'the {0} command',
-  'un index et une sous-requête dans le même FROM': 'an index and a subquery in the same FROM',
   'STATS sans mesure ni regroupement': 'STATS without metric or grouping',
   'la mesure {0} hors de STATS': 'metric {0} outside STATS',
   'la fonction {0}': 'function {0}',
@@ -3061,7 +3056,6 @@ export default catalogue({
   'USER_AGENT approché': 'Approximate USER_AGENT',
   'Elasticsearch lit l’en-tête avec la base de ua-parser ; la traduction reconnaît les navigateurs et les systèmes courants par leurs marques. Pour une base complète, chargez ua-parser dans un dictionnaire regexp_tree de ClickHouse.':
     'Elasticsearch reads the header with the ua-parser database; the translation recognizes common browsers and systems by their marks. For a full database, load ua-parser into a ClickHouse regexp_tree dictionary.',
-  'des branches dont une seule choisit ses colonnes': 'branches of which only one selects its columns',
   'une jointure sur une condition': 'a join on a condition',
   'LOOKUP JOIN sans schéma': 'LOOKUP JOIN without schema',
   'Les colonnes de {0}, chargée avec les documents de l’index {1}, ne sont pas connues : toutes sont ajoutées. Un champ présent des deux côtés est ambigu ; déclarez clickhouse.tables.{2}.columns pour que celui de la table de référence l’emporte, comme dans ES|QL.':
@@ -3221,5 +3215,64 @@ export default catalogue({
   // src/engine/kibana.js
   'groupes repliés': 'collapsed groups',
   'Lens réunit les groupes de {0} après la requête (« Collapse by ») : le SQL le fait aussi.':
-    'Lens merges the groups of {0} after the query (“Collapse by”): the SQL does it too.'
+    'Lens merges the groups of {0} after the query (“Collapse by”): the SQL does it too.',
+  // src/engine/dsl.js
+  'term sans valeur pour {0}': 'term without a value for {0}',
+  'terms avec une valeur null pour {0}': 'terms with a null value for {0}',
+  'Mots sans opérateur sur {0}': 'Words without an operator on {0}',
+  'Elasticsearch lit « {0} » comme une seule valeur : sur un nombre, une date ou un booléen, il refuse la requête ou ne trouve rien. La traduction cherche chaque valeur. Écrivez l’opérateur : {1}:({2}).':
+    'Elasticsearch reads “{0}” as a single value: on a number, a date or a boolean, it refuses the query or finds nothing. The translation searches for each value. Write the operator: {1}:({2}).',
+  'Elasticsearch cherche « {0} » d’un bloc dans un mot-clé, et mot à mot dans un champ texte. Sans schéma, rien ne dit lequel : la traduction cherche chaque mot. Mettez des guillemets pour le bloc, ou fournissez le mapping.':
+    'Elasticsearch searches for “{0}” as a whole in a keyword, and word by word in a text field. Without a schema, nothing says which one it is: the translation searches for each word. Add quotes to search for the whole, or provide the mapping.',
+  'Documents choisis par pertinence': 'Documents chosen by relevance',
+  'Elasticsearch rend les {0} documents les mieux notés pour cette recherche. SQL n’a pas de score : la traduction trouve les mêmes documents, mais en garde d’autres dès qu’il y en a plus de {1}. Ajoutez un tri (sort) si l’ordre ne dépend pas du score.':
+    'Elasticsearch returns the {0} best-scored documents for this search. SQL has no score: the translation finds the same documents, but keeps different ones as soon as there are more than {1}. Add a sort if the order does not depend on the score.',
+  // src/engine/esql.js
+  '« {0} », dont le type change d’une branche à l’autre': '“{0}”, whose type changes from one branch to another',
+  'la métadonnée {0}, qu’une table ClickHouse ne garde pas': 'the {0} metadata, which a ClickHouse table does not keep',
+  'une sous-requête qui rend un autre type que la valeur cherchée':
+    'a subquery that returns a type other than the searched value',
+  'une recherche dont le texte est calculé ({0})': 'a search whose text is computed ({0})',
+  'des branches dont les colonnes diffèrent, sans schéma pour les nommer':
+    'branches whose columns differ, without a schema to name them',
+  'une ligne par objet (champ flattened)': 'one row per object (flattened field)',
+  'INLINE STATS regroupé par un champ multivalué': 'INLINE STATS grouped by a multivalued field',
+  '{0} avec {1} argument(s)': '{0} with {1} argument(s)',
+  'l’option « {0} » de {1}': 'the “{0}” option of {1}',
+  '{0} sur un objet entier (champ flattened)': '{0} on a whole object (flattened field)',
+  'une mesure de série sur un champ multivalué': 'a series metric on a multivalued field',
+  '{0} sur un champ multivalué': '{0} on a multivalued field',
+  'un nom converti et répété dans GROK': 'a name both converted and repeated in GROK',
+  'l’option « {0} » de USER_AGENT': 'the “{0}” option of USER_AGENT',
+  'une jointure sur une valeur calculée': 'a join on a computed value',
+  '« {0} », dont la lecture demande un calcul, dans une table de référence':
+    '“{0}”, which needs a computation to be read, in a reference table',
+  'une jointure entre deux types différents': 'a join between two different types',
+  'Jointure entre deux types numériques': 'Join between two numeric types',
+  '{0} et {1} n’ont pas le même type. Elasticsearch convertit l’un dans le type de l’autre et peut rapprocher deux nombres voisins ; ClickHouse ne rapproche que des valeurs égales. Donnez le même type aux deux colonnes si elles portent la même clé.':
+    '{0} and {1} do not have the same type. Elasticsearch converts one to the type of the other and may match two neighbouring numbers; ClickHouse only matches equal values. Give both columns the same type if they carry the same key.',
+  'un centile hors de 0 à 100': 'a percentile outside 0 to 100',
+  'TOP avec un nombre ou un ordre calculé': 'TOP with a computed number or order',
+  'un ordre qui ne range rien ({0})': 'an order that sorts nothing ({0})',
+  '{0} d’adresses ou de versions': '{0} of addresses or versions',
+  'SPLIT avec un séparateur calculé': 'SPLIT with a computed separator',
+  'JSON_EXTRACT avec un chemin calculé': 'JSON_EXTRACT with a computed path',
+  'le chemin « {0} » de JSON_EXTRACT': 'the path “{0}” of JSON_EXTRACT',
+  'CIDR_MATCH avec un réseau calculé': 'CIDR_MATCH with a computed network',
+  '{0} dans une autre base que 10': '{0} in a base other than 10',
+  'TO_IP qui relit les zéros de tête': 'TO_IP that rereads leading zeros',
+  'DATE_PARSE avec un fuseau écrit x, X, V, O ou z': 'DATE_PARSE with a time zone written x, X, V, O or z',
+  'DATE_PARSE avec un format calculé': 'DATE_PARSE with a computed format',
+  'DATE_PARSE avec un jour sans mois': 'DATE_PARSE with a day but no month',
+  'MV_SORT avec un ordre calculé': 'MV_SORT with a computed order',
+  'MV_CONCAT avec un séparateur calculé': 'MV_CONCAT with a computed separator',
+  '{0} sur une expression': '{0} on an expression',
+  'le format de date nommé « {0} »': 'the named date format “{0}”',
+  'l’option SET {0}': 'the SET option {0}',
+  'Mesures exactes au lieu d’approchées': 'Exact measures instead of approximate ones',
+  'SET approximation demande une estimation sur un échantillon, avec un intervalle de confiance par mesure. La traduction lit toutes les lignes : ses valeurs sont exactes, et les colonnes d’intervalle manquent. Pour aller plus vite, lisez un échantillon avec SAMPLE sur une table MergeTree qui a une clé d’échantillonnage.':
+    'SET approximation asks for an estimate on a sample, with a confidence interval for each measure. The translation reads every row: its values are exact, and the interval columns are missing. To go faster, read a sample with SAMPLE on a MergeTree table that has a sampling key.',
+  'Colonnes inconnues du schéma': 'Columns unknown to the schema',
+  '{0} : le schéma de {1} ne les décrit pas, et ClickHouse refusera la requête si elles n’existent pas. Complétez clickhouse.columns, ou vérifiez leur nom.':
+    '{0}: the schema of {1} does not describe them, and ClickHouse will refuse the query if they do not exist. Complete clickhouse.columns, or check their name.'
 });

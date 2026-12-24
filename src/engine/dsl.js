@@ -31,6 +31,8 @@ import {
   tableConfig,
   topHas,
   tzArg,
+  versionKey,
+  versionRank,
   zoneOf
 } from './base.js';
 import { aihHoles, aihSqlNull, aihSqlStop, aihTableColumns } from './aihelp/holes.js';
@@ -100,17 +102,21 @@ export function parseDateMath(v) {
     round: rounds.length ? rounds[rounds.length - 1].round : null
   });
 }
+// Sur un champ date, « 2026 » est une année, pas un instant en millisecondes
+const dateIn = v =>
+  parseDateMath(v) ||
+  (typeof v === 'string' && /^\d{4}$/.test(v.trim()) ? { abs: v.trim(), steps: [], ops: [], round: null } : null);
 /*
  * Expression SQL d’une date « date math » d’Elasticsearch (now-7d/d, 2026-03-10||+1M/M…).
  * Décalages calendaires et arrondis se calculent dans le fuseau de la requête, UTC par défaut (voir zoneOf).
  * Le fuseau est porté par la valeur de départ, now('UTC') ou date analysée en UTC : les fonctions d’arrondi le reprennent.
  */
-export function dateMathSQL(ctx, dm, tz, roundUp) {
+export function dateMathSQL(ctx, dm, tz, roundUp, scale) {
   const zone = zoneOf(ctx.cfg, tz);
   const calendar = !!dm.round || dm.ops.some(op => 'yMwd'.includes(op.unit));
   let e;
   if (dm.now) e = zone && calendar ? `now(${chStr(zone)})` : 'now()';
-  else e = `parseDateTime64BestEffort(${chStr(dm.abs)}, 3${zone ? `, ${chStr(zone)}` : ''})`;
+  else e = `parseDateTime64BestEffort(${chStr(dm.abs)}, ${scale || 3}${zone ? `, ${chStr(zone)}` : ''})`;
   for (const step of dm.steps || dm.ops) {
     if (!step.round) {
       e = `${e} ${step.sign} INTERVAL ${step.n} ${DM_UNIT[step.unit]}`;
@@ -124,6 +130,41 @@ export function dateMathSQL(ctx, dm, tz, roundUp) {
     if (roundUp) e += ` + INTERVAL 1 ${DM_UNIT[step.round]}`;
   }
   return e;
+}
+/*
+ * Les fonctions d’arrondi de ClickHouse rendent un Date ou un DateTime, qui commencent en 1970. Une autre date que celle des
+ * événements (naissance, embauche) peut être plus ancienne : la requête demande alors les types étendus.
+ */
+function mayPredate(ctx, field) {
+  const cols = ctx.cfg.clickhouse.columns || {};
+  const col = fieldColumn(ctx, field);
+  const time = ctx.cfg.clickhouse.time_field;
+  return (
+    !!time &&
+    col !== time &&
+    (!ctx.schema ||
+      fieldTarget(ctx, field).kind === 'attr' ||
+      /DateTime64|Date32/.test(String(cols[`${ctx.table}.${col}`] || cols[col] || '')))
+  );
+}
+// Champ date_nanos : sa colonne garde neuf décimales, et la valeur comparée aussi
+function dateScale(ctx, field) {
+  const cols = ctx.cfg.clickhouse.columns || {};
+  const col = fieldColumn(ctx, field);
+  return /DateTime64\(9/.test(String(cols[`${ctx.table}.${col}`] || cols[col] || '')) ? 9 : 3;
+}
+/*
+ * Ce que la date écrite ne précise pas : Elasticsearch le complète jusqu’au bout pour gt et lte. « 2026-03-10 » va jusqu’à
+ * 23:59:59.999, « 10:00 » jusqu’à 10:00:59.999, « 10:00:05 » jusqu’à 10:00:05.999. Un mois ou un jour absent vaut le premier.
+ * null : la date est écrite à la milliseconde.
+ */
+function dateGap(abs) {
+  const m =
+    /^\d{4}(?:-\d{2}(?:-\d{2}(?:[T ](\d{2})(:?\d{2})?(:?\d{2})?([.,]\d+)?)?)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?$/i.exec(
+      String(abs).trim()
+    );
+  if (!m || m[4]) return null;
+  return m[3] ? 'SECOND' : m[2] ? 'MINUTE' : m[1] ? 'HOUR' : 'DAY';
 }
 // Le champ est-il une date ? Faute de schéma : colonne temporelle de la configuration, champ runtime de type date, ou nom évocateur
 function isDateField(ctx, field) {
@@ -145,11 +186,116 @@ function dateBoundSQL(ctx, v, tz) {
   }
   return dateMathSQL(ctx, parseDateMath(String(v)) || { abs: String(v), steps: [], ops: [], round: null }, tz);
 }
+/*
+ * Champ d’un regroupement par tranches ou par plages. missing : la valeur que prend un document qui n’en a pas. Sur un champ
+ * multivalué, le document compte une fois dans chaque tranche où tombe au moins une de ses valeurs.
+ */
+const orNull = (body, list, sql) => (body.missing_bucket ? `if(empty(${list}), [NULL], ${sql})` : sql);
+function binned(ctx, body, f, missing) {
+  const t = typeof body.field === 'string' && !body.script ? fieldType(ctx, body.field) : null;
+  const array = !!(t && t.array);
+  const rt = ctx.runtime[String(body.field || '').replace(/\.keyword$/, '')];
+  const nullable = rt ? rt.nullable !== false : fieldMayBeNull(ctx, body.field);
+  const sql =
+    missing === undefined
+      ? f
+      : array
+        ? `if(empty(${f}), [${missing}], ${f})`
+        : nullable
+          ? `ifNull(${f}, ${missing})`
+          : f;
+  return {
+    sql,
+    array,
+    // missing_bucket (source d’un composite) : les documents sans valeur forment un groupe, de clé null
+    present: missing === undefined && !body.missing_bucket && !array && nullable ? `isNotNull(${f})` : null,
+    // tranche d’une valeur, éventuellement limitée à celles que garde keep
+    key: (bucket, keep) =>
+      array
+        ? `arrayJoin(${orNull(body, sql, `${keep ? `arrayFilter(k -> ${keep('k')}, ` : ''}arrayDistinct(arrayMap(v -> ${bucket('v')}, ${sql}))${keep ? ')' : ''}`)})`
+        : bucket(sql),
+    any: cond => (array ? `arrayExists(x -> ${cond('x')}, ${sql})` : cond(sql))
+  };
+}
+/*
+ * Elasticsearch rend les plages dans l’ordre de leur borne basse, puis de leur borne haute, quel que soit celui de la requête.
+ * Une borne qui ne se lit pas ici (paramètre, format propre) laisse l’ordre écrit.
+ */
+function sortedRanges(ranges, type) {
+  const DAYS = { y: 365, M: 30, w: 7, d: 1, h: 1 / 24, H: 1 / 24, m: 1 / 1440, s: 1 / 86400 };
+  const at = v => {
+    if (type === 'range' || typeof v === 'number') return Number(v);
+    if (type === 'ip_range') {
+      const ip = parseIP(String(v));
+      return !ip ? Number.NaN : ip.family === 4 ? (0xffffn << 32n) | ip.value : ip.value;
+    }
+    const dm = dateIn(v);
+    if (!dm) return Number.NaN;
+    return dm.steps.reduce(
+      (t, s) => (s.round ? t : t + (s.sign === '-' ? -1 : 1) * s.n * DAYS[s.unit] * 86400000),
+      dm.now ? Date.now() : Date.parse(dm.abs)
+    );
+  };
+  const bounds = ranges.map(r => {
+    const net = r.mask && parseCIDR(r.mask);
+    const { from, to } = net ? { from: net.first, to: net.last } : r;
+    return [
+      from === undefined || from === null ? -Infinity : at(from),
+      to === undefined || to === null ? Infinity : at(to)
+    ];
+  });
+  if (bounds.flat().some(x => Number.isNaN(x))) return ranges;
+  return ranges
+    .map((r, i) => ({ r, b: bounds[i] }))
+    .sort((x, y) => (x.b[0] < y.b[0] ? -1 : x.b[0] > y.b[0] ? 1 : x.b[1] < y.b[1] ? -1 : x.b[1] > y.b[1] ? 1 : 0))
+    .map(x => x.r);
+}
+/*
+ * WITH FILL ne comble que de FROM à TO. Des documents qui débordent des bornes demandées étendent la série : elle part du
+ * premier et va jusqu’au dernier, sauf si la requête filtre déjà ce champ sur cette borne.
+ */
+function fillReach(ctx, L, name, f, key, bounds, edge, step) {
+  const [from, last] = [edge(bounds.min), edge(bounds.max)];
+  // Le filtre s’arrête-t-il à la borne demandée, ou avant ? Deux valeurs écrites se comparent, le reste doit être identique
+  const value = x => {
+    const literal = /'([^']+)'/.exec(x);
+    return literal
+      ? Number.isNaN(Date.parse(literal[1]))
+        ? literal[1]
+        : Date.parse(literal[1])
+      : Number.parseFloat(x);
+  };
+  const within = (way, limit, edge, raw) => {
+    if (edge.includes(limit)) return true;
+    const [a, b] = [value(limit), value(typeof raw === 'number' ? String(raw) : chStr(String(raw)))];
+    if (typeof a === 'string' || typeof b === 'string') return a === b;
+    return way === '>' ? a >= b : a <= b;
+  };
+  const bounded = (way, edge, raw) =>
+    (ctx.baseWhere || []).some(
+      w =>
+        !topHas(w, /^\sOR\s/) &&
+        w.split(/\s+AND\s+/).some(p => {
+          const m = p.startsWith(`${f} ${way}`) && /^=? ?([\s\S]+)$/.exec(p.slice(f.length + way.length + 1));
+          return m && within(way, m[1].trim(), edge, raw);
+        })
+    );
+  const reach = (n, fn, edge, pick) => {
+    ctx.constants.set(
+      n,
+      `${pick}(${edge}, ifNull((\n${sqlSelect({ select: [`${fn}OrNull(${key})`], from: ctx.table, where: (ctx.baseWhere || []).concat(L.where) }, '        ')}\n    ), ${edge}))`
+    );
+    return n;
+  };
+  if (from) L.fillFrom = bounded('>', from, bounds.min) ? from : reach(`debut_${rawAlias(name)}`, 'min', from, 'least');
+  if (last)
+    L.fillTo = `${bounded('<', last, bounds.max) ? last : reach(`fin_${rawAlias(name)}`, 'max', last, 'greatest')} + ${step}`;
+}
 // Valeur de curseur d’une clé de regroupement : la clé d’un date_histogram arrive d’Elasticsearch en epoch millis
 function cursorValueSQL(key, v) {
   if (!key.date || !isEpoch(v)) return chVal(v);
   return key.date.asDate
-    ? `toDate(${epochMillisSQL(v)}${key.date.zone ? `, ${chStr(key.date.zone)}` : ''})`
+    ? `${key.date.old ? 'toDate32' : 'toDate'}(${epochMillisSQL(v)}${key.date.zone ? `, ${chStr(key.date.zone)}` : ''})`
     : epochMillisSQL(v);
 }
 /* ---------- La période, en une phrase ---------- */
@@ -261,6 +407,7 @@ export function makeDslCtx(cfg) {
     cap: [],
     humanOff: 0,
     dateFields: new Set(),
+    oldDates: new Set(),
     // Champs lus par une agrégation géographique de la requête
     points: new Set(),
     textCols: new Set(),
@@ -270,6 +417,8 @@ export function makeDslCtx(cfg) {
     table: null,
     schema: hasSchema(cfg),
     nullableCols: new Set(),
+    // Colonnes Array lues par la requête : un champ multivalué d’Elasticsearch
+    arrayCols: new Set(),
     schemaGaps: new Set(),
     // Listes de valeurs sorties du SQL (clickhouse.lists.threshold), par nom
     lists: new Map(),
@@ -322,7 +471,10 @@ export function makeDslCtx(cfg) {
 export const ATTR_REF = /^([A-Za-z_][A-Za-z0-9_]*)\[\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\]$/;
 // labels.* rangé dans « labels », a.labels.* dans « a__labels » (voir mappingColumns) : la colonne tient l’objet entier
 const ownKeys = (column, p) => p.endsWith('.*') && (p.slice(0, -2) === column || flatName(p.slice(0, -2)) === column);
+// Une colonne nommée « x.keyword » dans le schéma se lit elle-même ; sinon ce n’est que le sous-champ exact de x
+const ownKeyword = (ctx, field) => /\.keyword$/.test(field) && !!columnType(ctx.cfg, ctx.table, field);
 function fieldTarget(ctx, field) {
+  if (ownKeyword(ctx, String(field))) return { kind: 'column', column: String(field) };
   const name = String(field).replace(/\.keyword$/, '');
   if (!ctx.targets) ctx.targets = new Map();
   if (ctx.targets.has(name)) return ctx.targets.get(name);
@@ -441,6 +593,19 @@ const fieldMayBeNull = (ctx, field) => {
   const t = fieldType(ctx, field);
   return t ? t.nullable : assumedNullable(ctx, fieldColumn(ctx, field));
 };
+// Objets de premier niveau de la convention ECS : « exists: http » porte sur leurs champs
+const ECS_OBJECTS = new Set(
+  (
+    'agent client cloud container data_stream destination device dns ecs email error event faas file geo group hash host http ' +
+    'kubernetes log network observer orchestrator organization os package process registry related rule server service source ' +
+    'span threat tls trace transaction url user user_agent vulnerability x509'
+  ).split(' ')
+);
+// Colonnes d’un objet que la table range à plat : http → http.method, http.code
+const columnsUnder = (ctx, column) => {
+  const base = `${String(column).replace(/`/g, '')}.`;
+  return Object.keys(ctx.cfg.clickhouse.columns || {}).filter(c => c.startsWith(base));
+};
 // Présence ou absence du champ : une colonne sans NULL ne la garde pas, et rien ne dit ici si c’est le cas
 const absenceGap = (ctx, field) => {
   if (!ctx.schema && !ctx.runtime[String(field).replace(/\.keyword$/, '')]) ctx.schemaGaps.add('absence');
@@ -487,6 +652,58 @@ function valueFor(ctx, field, v) {
   )
     return chStr(String(v));
   return chVal(v);
+}
+/*
+ * Valeur cherchée parmi celles d’une colonne Array : has() et hasAny() comparent sans convertir, là où « = » lit un texte
+ * comme un nombre, une date ou un booléen.
+ */
+function itemFor(ctx, field, v) {
+  const t = fieldType(ctx, field);
+  const text = typeof v === 'string' ? v.trim() : null;
+  if (t && text !== null) {
+    if ((t.kind === 'int' || t.kind === 'float') && /^-?\d+(\.\d+)?$/.test(text))
+      return t.kind === 'int' ? text.replace(/\.0+$/, '') : text;
+    if (t.kind === 'bool' && /^(true|false)$/i.test(text)) return text.toLowerCase();
+  }
+  return valueFor(ctx, field, v);
+}
+/*
+ * Une date égale à une valeur : Elasticsearch cherche l’intervalle que la valeur couvre (« 2026-03-10 » : tout le jour ;
+ * « now/d » : la journée en cours), et non le seul instant où il commence. null : la valeur est un instant précis.
+ */
+function dateSpan(ctx, field, v) {
+  if (typeof v !== 'string' || !isDateField(ctx, field) || isParamMark(v)) return null;
+  const dm = dateIn(v);
+  if (!dm || !(dm.now || dm.round || dateGap(dm.abs))) return null;
+  const { ok } = ctx.stats;
+  const { dateFields } = ctx;
+  // Une égalité n’est pas la période de la requête : ni son résumé, ni son tri n’en dépendent
+  ctx.dateFields = new Set();
+  ctx.humanOff++;
+  try {
+    return rangeClause(ctx, field, { gte: v, lte: v });
+  } finally {
+    ctx.humanOff--;
+    ctx.dateFields = dateFields;
+    ctx.stats.ok = ok;
+  }
+}
+// Instant écrit en nombre ou en clair, là où ClickHouse ne lit pas un texte comme une date (IN, has) ; null pour un autre champ
+function dateItem(ctx, field, v) {
+  if (!isDateField(ctx, field) || isParamMark(v)) return null;
+  if (typeof v === 'number') return epochMillisSQL(v);
+  const dm = parseDateMath(v);
+  return dm ? dateMathSQL(ctx, dm, null, false, dateScale(ctx, field)) : null;
+}
+// Le champ vaut v, ou l’une de ses valeurs vaut v
+function equals(ctx, field, f, v) {
+  if (isArrayField(ctx, field)) return `has(${f}, ${dateItem(ctx, field, v) || itemFor(ctx, field, v)})`;
+  if (typeof v === 'number' && isDateField(ctx, field)) return `${f} = ${epochMillisSQL(v)}`;
+  const t = fieldType(ctx, field);
+  // « 200.0 » sur une colonne entière : ClickHouse refuse le texte, Elasticsearch y lit 200
+  if (t && t.kind === 'int' && typeof v === 'string' && /^-?\d+\.0+$/.test(v.trim()))
+    return `${f} = ${itemFor(ctx, field, v)}`;
+  return `${f} = ${valueFor(ctx, field, v)}`;
 }
 /*
  * « Le champ n’a pas de valeur » et son contraire, selon le type de la colonne :
@@ -538,6 +755,22 @@ function ipColumn(ctx, field, family, sure) {
   };
   return { read, literal: v => `${four ? 'toIPv4' : 'toIPv6'}(${chStr(v)})` };
 }
+/*
+ * Champ rangé en texte que l’ordre alphabétique trie mal : « 10.0.0.10 » y passe avant « 10.0.0.9 », « 1.10.0 » avant « 1.9.0 ».
+ * rank donne l’expression à trier, value la valeur à lui comparer ; null pour tout autre champ.
+ */
+function collation(ctx, field) {
+  const name = String(field || '').replace(/\.keyword$/, '');
+  const t = fieldType(ctx, field);
+  if (ctx.runtime[name] || (t && (t.kind !== 'string' || t.ip))) return null;
+  const listed = key => (ctx.cfg.clickhouse[key] || []).includes(name);
+  if (listed('ip_fields')) return { rank: x => `toIPv6OrNull(${x})`, value: v => `toIPv6(${chStr(v)})` };
+  if (listed('version_fields')) return { rank: versionRank, value: v => chStr(versionKey(v)) };
+  return null;
+}
+const isVersion = (ctx, field) =>
+  (ctx.cfg.clickhouse.version_fields || []).includes(String(field).replace(/\.keyword$/, ''));
+const keyRank = k => (k.ranked ? k.ranked.rank(k.alias) : k.alias);
 function cidrClause(ctx, field, net) {
   const ip = ipColumn(ctx, field, net.family);
   return onValues(ctx, field, x => `${ip.read(x)} BETWEEN ${ip.literal(net.first)} AND ${ip.literal(net.last)}`);
@@ -566,7 +799,7 @@ function H(ctx, kind, text) {
 }
 export function mapField(ctx, field) {
   let name = String(field);
-  if (name.endsWith('.keyword')) {
+  if (name.endsWith('.keyword') && !ownKeyword(ctx, name)) {
     const base = name.slice(0, -8);
     ctx.notes.add(
       'info',
@@ -610,6 +843,7 @@ export function mapField(ctx, field) {
   ctx.columns.add(name);
   const type = columnType(ctx.cfg, ctx.table, name);
   if (type ? type.nullable : assumedNullable(ctx, name)) ctx.nullableCols.add(chIdent(name));
+  if (type && type.array) ctx.arrayCols.add(chIdent(name));
   // Schéma déclaré : une colonne qu’il ne connaît pas ferait échouer la requête (UNKNOWN_IDENTIFIER)
   if (!type && ctx.schema && ctx.table) {
     if (!ctx.unknownCols) ctx.unknownCols = new Set();
@@ -630,6 +864,11 @@ function groupColumn(ctx, field) {
   const sql = mapField(ctx, field);
   if (fieldTarget(ctx, field).kind !== 'attr') ctx.groupCols.add(sql);
 }
+// Champ texte multivalué : un mot ou une phrase se cherche à l’intérieur d’une valeur, jamais à cheval sur deux
+const inValues = (ctx, f, predicate) =>
+  ctx.arrayCols.has(f) ? `arrayExists(x -> ${predicate('x')}, ${f})` : predicate(f);
+const wordsOf = (ctx, f) =>
+  ctx.arrayCols.has(f) ? `arrayFlatten(arrayMap(x -> tokens(lowerUTF8(x)), ${f}))` : `tokens(lowerUTF8(${f}))`;
 // Le mot est cherché dans la colonne mise en minuscules : lowerUTF8() traite aussi les lettres accentuées, là où
 // hasTokenCaseInsensitive() et lower() ne connaissent que l’ASCII (« échec » ne trouverait pas « Échec »)
 function hasTok(f, t) {
@@ -1284,11 +1523,14 @@ function rangeClause(ctx, field, spec0) {
     ['lte', '<=', '≤'],
     ['lt', '<', '<']
   ];
+  // Une version se compare par rang : 1.10.0 est après 1.9.0
+  const ranks = isVersion(ctx, field) ? collation(ctx, field) : null;
   // Champ date : connu comme tel, ou comparé à une date. Un nombre y est alors un instant en epoch millis.
   const dateField =
-    isDateField(ctx, field) ||
-    !!fmt ||
-    OPS.some(([op]) => typeof spec[op] === 'string' && parseDateMath(spec[op]) !== null);
+    !ranks &&
+    (isDateField(ctx, field) ||
+      !!fmt ||
+      OPS.some(([op]) => typeof spec[op] === 'string' && parseDateMath(spec[op]) !== null));
   // Attribut rangé en chaîne : converti en date ou en nombre selon les bornes, comme Elasticsearch compare selon le type du champ
   const numeric = OPS.some(
     ([op]) => typeof spec[op] === 'number' || (typeof spec[op] === 'string' && /^-?\d+(\.\d+)?$/.test(spec[op]))
@@ -1300,7 +1542,7 @@ function rangeClause(ctx, field, spec0) {
     !dateField && bounds.length && addresses.every(Boolean) && (!colType || colType.kind === 'string')
       ? ipColumn(ctx, field, addresses.some(a => a.family === 6) ? 6 : 4)
       : null;
-  const f = fieldAs(ctx, field, dateField ? 'date' : numeric ? 'num' : null);
+  const f = fieldAs(ctx, field, dateField ? 'date' : numeric && !ranks ? 'num' : null);
   // Tableau de bord Grafana : la période entière ($__from, $__to) devient la macro $__timeFilter du plugin ClickHouse,
   // à la milliseconde sur une colonne DateTime64
   const gt = v => (isParamMark(v) && ctx.opts && ctx.opts.grafana ? grafanaTime(paramSource(ctx, v)) : null);
@@ -1331,7 +1573,7 @@ function rangeClause(ctx, field, spec0) {
     let sql,
       s = sym,
       date = false;
-    const dm = parseDateMath(v);
+    const dm = dateField && (!fmt || /date_optional_time|year/.test(fmt)) ? dateIn(v) : parseDateMath(v);
     const pattern = customDateFormat(fmt);
     if (pattern && typeof v === 'string') {
       // Format personnalisé (dd/MM/yyyy) : ClickHouse lit la date avec le même motif. Sans heure dans le motif,
@@ -1339,23 +1581,27 @@ function rangeClause(ctx, field, spec0) {
       if (/\|\||^now/.test(v)) throw new Error(fr`calcul de date avec le format ${fmt} : à traduire à la main (${v})`);
       const zone = zoneOf(ctx.cfg, tz);
       sql = `parseDateTime64InJodaSyntax(${chStr(v)}, ${chStr(pattern)}${zone ? `, ${chStr(zone)}` : ''})`;
-      if ((op === 'gt' || op === 'lte') && !/[Hhkms]/.test(pattern)) {
-        if (!/d/.test(pattern))
+      const plain = pattern.replace(/'[^']*'/g, '');
+      if ((op === 'gt' || op === 'lte') && !/[Hhkms]/.test(plain)) {
+        if (!/d/.test(plain))
           throw new Error(
             fr`borne ${op} avec le format ${fmt} : l’arrondi au mois ou à l’année est à traduire à la main`
           );
         sql += ' + INTERVAL 1 DAY';
         s = op === 'gt' ? '>=' : '<';
+      } else if ((op === 'gt' || op === 'lte') && !/S/.test(plain)) {
+        sql += ` + INTERVAL 1 ${/s/.test(plain) ? 'SECOND' : /m/.test(plain) ? 'MINUTE' : 'HOUR'}`;
+        s = op === 'gt' ? '>=' : '<';
       }
       date = true;
     } else if (dm) {
       // Bornes « gt » et « lte » : Elasticsearch arrondit vers le haut, jusqu’à la fin de l’unité arrondie (now/d)
-      // ou jusqu’à la fin du jour quand la date est écrite sans heure (2026-03-10).
+      // ou de ce que la date ne précise pas (2026-03-10, 10:00). Avec « || », le calcul part de la date telle quelle.
       const upper2 = op === 'gt' || op === 'lte';
-      const dayOnly = !dm.round && !!dm.abs && /^\d{4}-\d{2}(-\d{2})?$/.test(dm.abs);
-      sql = dateMathSQL(ctx, dm, tz, upper2 && !!dm.round);
-      if (upper2 && dayOnly) sql += ' + INTERVAL 1 DAY';
-      if (upper2 && (dm.round || dayOnly)) s = op === 'gt' ? '>=' : '<';
+      const gap = upper2 && dm.abs && !dm.steps.length && !/\|\|/.test(v) ? dateGap(dm.abs) : null;
+      sql = dateMathSQL(ctx, dm, tz, upper2 && !!dm.round, dateScale(ctx, field));
+      if (gap) sql += ` + INTERVAL 1 ${gap}`;
+      if (upper2 && (dm.round || gap)) s = op === 'gt' ? '>=' : '<';
       date = true;
       if (op[0] === 'g') lower = { op, dm };
       else upper = { op, dm };
@@ -1385,10 +1631,16 @@ function rangeClause(ctx, field, spec0) {
       // Elasticsearch refuse aussi une expression de date qu’il ne sait pas lire
       throw new Error(fr`expression de date non reconnue pour ${field} : ${v}`);
     } else
-      sql = ip ? ip.literal(v) : ctx.runtime[String(field)] || colType?.presence ? chVal(v) : valueFor(ctx, field, v);
+      sql = ip
+        ? ip.literal(v)
+        : ranks
+          ? ranks.value(v)
+          : ctx.runtime[String(field)] || colType?.presence
+            ? chVal(v)
+            : valueFor(ctx, field, v);
     if (date) isDate = true;
     const lhs = multi ? 'x' : f;
-    parts.push(`${ip ? ip.read(lhs) : lhs} ${s} ${sql}`);
+    parts.push(`${ip ? ip.read(lhs) : ranks ? ranks.rank(lhs) : lhs} ${s} ${sql}`);
     // time_key : colonne DateTime égale à toDateTime(time_field), placée dans la clé primaire (TimestampTime des anciens
     // schémas OpenTelemetry). La borne s’y reporte, arrondie à la seconde, pour que ClickHouse écarte les blocs hors période.
     const timeKey = ctx.cfg.clickhouse.time_key;
@@ -1488,6 +1740,7 @@ function wordsRegex(tokens, strict, prefix, slop) {
 }
 // Le document contient ce mot (au sens d’Elasticsearch)
 function wordCond(ctx, f, token) {
+  if (ctx.arrayCols.has(f)) return inValues(ctx, f, x => wordCond(ctx, x, token));
   const parts = hasTokenParts(token);
   const pre = [...new Set(parts)].map(p => hasTok(f, p));
   if (strictText(ctx)) return andJoin(pre.concat([`match(${f}, ${chStr(wordsRegex([token], true, false))})`]));
@@ -1498,6 +1751,7 @@ function wordCond(ctx, f, token) {
 }
 // Le document contient ces mots à la suite ; prefix : le dernier n’est qu’un début de mot
 function phraseCond(ctx, f, tokens, prefix, slop) {
+  if (ctx.arrayCols.has(f)) return inValues(ctx, f, x => phraseCond(ctx, x, tokens, prefix, slop));
   if (tokens.length === 1 && !prefix) return wordCond(ctx, f, tokens[0]);
   const complete = prefix ? tokens.slice(0, -1) : tokens;
   const pre = [...new Set(complete.flatMap(hasTokenParts))].map(p => hasTok(f, p));
@@ -1516,8 +1770,9 @@ function matchClause(ctx, field, o, type) {
     H(ctx, 'filters', `${field} = ${q}`);
     const net = cidrOf(ctx, field, q);
     if (net) return cidrClause(ctx, field, net);
-    if (isArrayField(ctx, field)) return `has(${f}, ${valueFor(ctx, field, q)})`;
-    return `${f} = ${valueFor(ctx, field, q)}`;
+    const span = dateSpan(ctx, field, q);
+    if (span) return span;
+    return equals(ctx, field, f, q);
   }
   textIndexNote(ctx, f);
   const words = esTokens(q);
@@ -1533,16 +1788,22 @@ function matchClause(ctx, field, o, type) {
       fr`Chaque mot est cherché par hasToken() dans la colonne mise en minuscules, ce qu’un index text sait exploiter. Un mot simple trouve aussi ses occurrences collées à un autre par « _ », « . » ou une apostrophe (user dans user_id), ce qu’Elasticsearch ne fait pas. Pour une équivalence stricte, clickhouse.text_match: strict ajoute à chaque mot une vérification par expression régulière.`
     );
   if (type === 'match') {
-    if (o.fuzziness !== undefined && String(o.fuzziness) !== '0') {
-      ctx.stats.approx++;
-      ctx.notes.add(
-        'warn',
-        fr`Fuzziness ignorée`,
-        fr`La tolérance aux fautes de frappe sur « ${field} » est ignorée : recherche exacte par token. Voir ngramDistance() si nécessaire.`
-      );
-    } else ctx.stats.ok++;
     const unique = [...new Set(words)];
-    const conds = unique.map(w => wordCond(ctx, f, w));
+    const fuzzy = o.fuzziness !== undefined && String(o.fuzziness) !== '0';
+    if (!fuzzy) ctx.stats.ok++;
+    // Tolérance aux fautes : chaque mot se cherche à une ou deux lettres près, comme dans une clause fuzzy
+    const near = w => {
+      const spec = { value: w, fuzziness: o.fuzziness };
+      if (o.prefix_length !== undefined) spec.prefix_length = o.prefix_length;
+      if (o.fuzzy_transpositions !== undefined) spec.transpositions = o.fuzzy_transpositions;
+      ctx.humanOff++;
+      try {
+        return clauseSQL(ctx, { fuzzy: { [field]: spec } });
+      } finally {
+        ctx.humanOff--;
+      }
+    };
+    const conds = unique.map(w => (fuzzy ? near(w) : wordCond(ctx, f, w)));
     const op = String(o.operator || 'or').toLowerCase();
     H(ctx, 'text', fr`${field} contient ${unique.map(t => fr`« ${t} »`).join(op === 'and' ? fr` et ` : fr` ou `)}`);
     if (op === 'and') return andJoin(conds);
@@ -1687,6 +1948,7 @@ function clauseSQL(ctx, q) {
         v = raw.value;
         ci = !!raw.case_insensitive;
       }
+      if (v === null) throw esRefusal(fr`term sans valeur pour ${field}`);
       H(ctx, 'filters', `${field} = ${v}`);
       const sources = ci ? undefined : runtimeFilter(ctx, field, [v]);
       if (sources !== undefined) {
@@ -1704,13 +1966,12 @@ function clauseSQL(ctx, q) {
       const net = cidrOf(ctx, field, v);
       if (net) return cidrClause(ctx, field, net);
       if (ci) return onValues(ctx, field, x => `lower(${x}) = ${chStr(asciiLower(v))}`);
-      // Date donnée en epoch millis, comme dans range
-      if (typeof v === 'number' && isDateField(ctx, field)) return `${f} = ${epochMillisSQL(v)}`;
-      if (isArrayField(ctx, field)) return `has(${f}, ${chVal(v)})`;
+      const span = dateSpan(ctx, field, v);
+      if (span) return span;
       // Attribut d’une Map : la chaîne vide est aussi la valeur d’une clé absente
       const ft = fieldType(ctx, field);
       if (v === '' && ft && ft.presence) return `${ft.presence} AND ${f} = ''`;
-      return `${f} = ${valueFor(ctx, field, v)}`;
+      return equals(ctx, field, f, v);
     }
     case 'terms': {
       const [field, vals] = fieldEntry(body);
@@ -1721,11 +1982,21 @@ function clauseSQL(ctx, q) {
           fr`La recherche de termes dans un autre index demande une sous-requête ClickHouse (IN (SELECT …)) écrite à la main.`,
           { assist: 'explain' }
         );
+      if (vals.includes(null)) throw esRefusal(fr`terms avec une valeur null pour ${field}`);
+      if (!vals.length) {
+        ctx.stats.ok++;
+        return 'false';
+      }
       H(ctx, 'filters', `${field} ∈ {${vals.slice(0, 4).join(', ')}${vals.length > 4 ? '…' : ''}}`);
       const sources = runtimeFilter(ctx, field, vals);
       if (sources !== undefined) {
         ctx.stats.ok++;
         return sources;
+      }
+      // Champ texte : comme term, chaque valeur se compare à un mot, pas au texte entier
+      if (isTextField(ctx, field)) {
+        const found = vals.map(v => clauseSQL(ctx, { term: { [field]: v } })).filter(x => x !== 'false');
+        return found.length ? orJoin(found) : 'false';
       }
       const f = mapField(ctx, field);
       const nets = vals.map(v => cidrOf(ctx, field, v));
@@ -1736,14 +2007,24 @@ function clauseSQL(ctx, q) {
         else ctx.stats.ok++;
         return orJoin(clauses);
       }
+      const spans = vals.map(v => dateSpan(ctx, field, v));
+      if (spans.some(Boolean)) {
+        const alone = vals.filter((_, i) => !spans[i]);
+        const clauses = spans.filter(Boolean);
+        if (alone.length) clauses.unshift(tq(ctx, { terms: { [field]: alone } }));
+        else ctx.stats.ok++;
+        return orJoin(clauses);
+      }
       ctx.stats.ok++;
-      if (isArrayField(ctx, field))
-        return vals.length === 1 ? `has(${f}, ${chVal(vals[0])})` : `hasAny(${f}, [${vals.map(chVal).join(', ')}])`;
+      if (isArrayField(ctx, field)) {
+        if (vals.length === 1) return equals(ctx, field, f, vals[0]);
+        return `hasAny(${f}, [${vals.map(v => dateItem(ctx, field, v) || itemFor(ctx, field, v)).join(', ')}])`;
+      }
       const ft = fieldType(ctx, field);
       const listed = inList(
         ctx,
         f,
-        vals.map(v => (typeof v === 'number' && isDateField(ctx, field) ? epochMillisSQL(v) : valueFor(ctx, field, v)))
+        vals.map(v => dateItem(ctx, field, v) || valueFor(ctx, field, v))
       );
       // Attribut d’une Map : la chaîne vide est aussi la valeur d’une clé absente
       return vals.includes('') && ft && ft.presence ? `${ft.presence} AND ${paren(listed, 'AND')}` : listed;
@@ -1753,6 +2034,12 @@ function clauseSQL(ctx, q) {
       return rangeClause(ctx, field, spec);
     }
     case 'exists': {
+      // Un objet existe dès qu’un de ses champs a une valeur
+      const parts =
+        !ctx.schema || ctx.runtime[body.field] || fieldType(ctx, body.field)
+          ? []
+          : columnsUnder(ctx, fieldColumn(ctx, body.field));
+      if (parts.length) return orJoin(parts.map(c => clauseSQL(ctx, { exists: { field: c } })));
       const f = mapField(ctx, body.field);
       const type = fieldType(ctx, body.field);
       H(ctx, 'filters', fr`${body.field} renseigné`);
@@ -1764,7 +2051,13 @@ function clauseSQL(ctx, q) {
       // Attribut : clé présente dans la Map, chemin JSON renseigné
       if (type && type.presence) {
         ctx.stats.ok++;
-        return type.presence;
+        const at = fieldTarget(ctx, body.field);
+        if (at.kind !== 'attr' || !ECS_OBJECTS.has(at.key)) return type.presence;
+        // Un objet n’a pas de clé à lui : ce sont celles de ses champs qui le disent présent
+        const keys = columnType(ctx.cfg, ctx.table, `${at.column}Keys`)
+          ? chIdent(`${at.column}Keys`)
+          : `${at.store === 'json' ? 'JSONAllPaths' : 'mapKeys'}(${chIdent(at.column)})`;
+        return `(${type.presence} OR arrayExists(k -> startsWith(k, ${chStr(`${at.key}.`)}), ${keys}))`;
       }
       if (type && !type.nullable && emptyIsMissing(ctx, type)) {
         ctx.stats.ok++;
@@ -1796,7 +2089,7 @@ function clauseSQL(ctx, q) {
       // Champ texte : l’un des mots commence par la valeur, comme pour fuzzy
       if (isTextField(ctx, field)) {
         const f = mapField(ctx, field);
-        return `arrayExists(t -> startsWith(t, ${chStr(ci ? asciiLower(v) : v)}), tokens(lowerUTF8(${f})))`;
+        return `arrayExists(t -> startsWith(t, ${chStr(ci ? asciiLower(v) : v)}), ${wordsOf(ctx, f)})`;
       }
       return onValues(ctx, field, x =>
         ci ? `startsWith(lower(${x}), ${chStr(asciiLower(v))})` : `startsWith(${x}, ${chStr(v)})`
@@ -1841,7 +2134,11 @@ function clauseSQL(ctx, q) {
         const pattern = toks
           .map(t => (t.wild === '*' ? `${W}*` : t.wild === '?' ? W : escRe(t.lit.toLowerCase())))
           .join('');
-        return `match(${f}, ${chStr(`(?i)(?:^|[^\\p{L}\\p{N}_])${pattern}(?:$|[^\\p{L}\\p{N}_])`)})`;
+        return inValues(
+          ctx,
+          f,
+          x => `match(${x}, ${chStr(`(?i)(?:^|[^\\p{L}\\p{N}_])${pattern}(?:$|[^\\p{L}\\p{N}_])`)})`
+        );
       }
       ctx.stats.ok++;
       // ILIKE replie aussi les lettres accentuées, ce qu’Elasticsearch ne fait pas : un motif qui en contient passe par lower()
@@ -1872,7 +2169,7 @@ function clauseSQL(ctx, q) {
       H(ctx, 'filters', fr`${field} correspond à /${v}/`);
       const re = chStr('^(?:' + (ci ? regexFoldCase(plain) : plain) + ')$');
       // Champ texte : l’expression porte sur chacun des mots, comme pour fuzzy
-      if (isTextField(ctx, field)) return `arrayExists(t -> match(t, ${re}), tokens(lowerUTF8(${f})))`;
+      if (isTextField(ctx, field)) return `arrayExists(t -> match(t, ${re}), ${wordsOf(ctx, f)})`;
       return onValues(ctx, field, x => `match(${x}, ${re})`);
     }
     case 'fuzzy': {
@@ -1907,12 +2204,13 @@ function clauseSQL(ctx, q) {
       const near = (x, val) =>
         (n > 0 && d > 0 ? `startsWith(${x}, ${chStr([...val].slice(0, n).join(''))}) AND ` : '') +
         `${dist(x, chStr(val))} <= ${d}`;
-      if (isTextField(ctx, field)) return `arrayExists(t -> ${near('t', v.toLowerCase())}, tokens(lowerUTF8(${f})))`;
-      return near(f, v);
+      if (isTextField(ctx, field)) return `arrayExists(t -> ${near('t', v.toLowerCase())}, ${wordsOf(ctx, f)})`;
+      return onValues(ctx, field, x => near(x, v));
     }
     case 'ids': {
       ctx.stats.ok++;
-      return `${mapField(ctx, '_id')} IN (${(body.values || []).map(chVal).join(', ')})`;
+      if (!(body.values || []).length) return 'false';
+      return `${mapField(ctx, '_id')} IN (${body.values.map(chVal).join(', ')})`;
     }
     case 'match':
     case 'match_phrase':
@@ -2228,6 +2526,23 @@ function simpleLeaf(ctx, field, tok, defaultOp) {
 }
 function luceneLeaf(ctx, field, tok) {
   if (field === '_exists_') return tq(ctx, { exists: { field: tok.v } });
+  if (tok.t === 'words') {
+    if (isTextField(ctx, field))
+      return tq(ctx, { match: { [field]: tok.and ? { query: tok.v, operator: 'and' } : { query: tok.v } } });
+    // Un mot-clé n’est pas découpé : ses mots se cherchent d’un bloc. Sans schéma, rien ne dit que c’en est un
+    const type = fieldType(ctx, field);
+    if (type && type.kind === 'string') return tq(ctx, { term: { [field]: tok.v } });
+    ctx.stats.approx++;
+    ctx.notes.add(
+      'warn',
+      fr`Mots sans opérateur sur ${field}`,
+      type
+        ? fr`Elasticsearch lit « ${tok.v} » comme une seule valeur : sur un nombre, une date ou un booléen, il refuse la requête ou ne trouve rien. La traduction cherche chaque valeur. Écrivez l’opérateur : ${field}:(${tok.list.map(t => t.v).join(' OR ')}).`
+        : fr`Elasticsearch cherche « ${tok.v} » d’un bloc dans un mot-clé, et mot à mot dans un champ texte. Sans schéma, rien ne dit lequel : la traduction cherche chaque mot. Mettez des guillemets pour le bloc, ou fournissez le mapping.`
+    );
+    const each = tok.list.map(t => luceneLeaf(ctx, field, t));
+    return tok.and ? andJoin(each) : anyOf(ctx, each);
+  }
   if (tok.t === 'phrase')
     return tq(ctx, { match_phrase: { [field]: tok.slop ? { query: tok.v, slop: tok.slop } : tok.v } });
   if (tok.t === 'regex') return tq(ctx, { regexp: { [field]: tok.v } });
@@ -2250,7 +2565,7 @@ function luceneLeaf(ctx, field, tok) {
     const x = /^-?\d+(\.\d+)?$/.test(m[2]) ? Number(m[2]) : m[2];
     return tq(ctx, { range: { [field]: { [op]: x } } });
   }
-  if (/[*?]/.test(v)) return tq(ctx, { wildcard: { [field]: { value: v } } });
+  if (tok.wild) return tq(ctx, { wildcard: { [field]: { value: tok.pat.replace(/\^[\d.]+$/, '') } } });
   if (isTextField(ctx, field)) return tq(ctx, { match: { [field]: { query: v } } });
   return tq(ctx, { term: { [field]: /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v } });
 }
@@ -3075,14 +3390,21 @@ function buildLevel(ctx, name, def) {
         if (body.missing === undefined) L.list = k;
         // Champ multivalué : un document compte dans le groupe de chacune de ses valeurs ; un tableau vide ne compte nulle part
         k =
-          body.missing !== undefined ? `arrayJoin(if(empty(${k}), [${chVal(body.missing)}], ${k}))` : `arrayJoin(${k})`;
+          body.missing !== undefined
+            ? `arrayJoin(if(empty(${k}), [${chVal(body.missing)}], ${k}))`
+            : `arrayJoin(${orNull(body, k, k)})`;
       } else if (body.missing !== undefined)
         k = absent
           ? `if(${absent}, ${valueFor(ctx, body.field, body.missing)}, ${k})`
           : `ifNull(${k}, ${chVal(body.missing)})`;
       else if (body.missing_bucket && attrAbsent) k = `if(${attrAbsent}, NULL, ${k})`;
       else if (body.missing_bucket && absent) k = `nullIf(${k}, '')`;
-      L.keys.push({ sql: k, alias: A, text: !!colType && colType.kind === 'string' });
+      L.keys.push({
+        sql: k,
+        alias: A,
+        text: !!colType && colType.kind === 'string',
+        ranked: body.script ? null : collation(ctx, body.field)
+      });
       // Elasticsearch ne crée pas de groupe pour les documents qui n’ont pas le champ,
       // sauf missing_bucket (source d’un composite), qui les réunit sous une clé null
       if (body.missing === undefined && !body.missing_bucket) {
@@ -3149,17 +3471,34 @@ function buildLevel(ctx, name, def) {
     case 'multi_terms': {
       (body.terms || []).forEach(t => {
         const ct = fieldType(ctx, t.field);
+        const given = t.missing === undefined ? undefined : valueFor(ctx, t.field, t.missing);
+        const bins = binned(ctx, t, mapField(ctx, t.field), given);
+        const absent =
+          given === undefined || bins.array
+            ? null
+            : emptyIsMissing(ctx, ct)
+              ? `${bins.sql} = ''`
+              : ct && !ct.nullable && ct.absence
+                ? ct.absence
+                : null;
         // Champ multivalué : un groupe par combinaison de valeurs, comme dans terms
-        const k = ct && ct.array ? `arrayJoin(${mapField(ctx, t.field)})` : mapField(ctx, t.field);
+        const k = bins.array ? `arrayJoin(${bins.sql})` : absent ? `if(${absent}, ${given}, ${bins.sql})` : bins.sql;
         groupColumn(ctx, t.field);
-        L.keys.push({ sql: k, alias: aliasOf(`${name}_${t.field}`), text: !!ct && ct.kind === 'string' });
+        L.keys.push({
+          sql: k,
+          alias: aliasOf(`${name}_${t.field}`),
+          text: !!ct && ct.kind === 'string',
+          ranked: collation(ctx, t.field)
+        });
         // Comme terms : un document sans l’un des champs ne forme pas de groupe
         const rt = ctx.runtime[String(t.field).replace(/\.keyword$/, '')];
+        if (given !== undefined) return;
         if (rt ? rt.nullable !== false : fieldMayBeNull(ctx, t.field)) L.where.push(`isNotNull(${k})`);
         else if (ct && ct.presence) L.where.push(ct.presence);
         else if (emptyIsMissing(ctx, ct)) L.where.push(`${k} != ''`);
       });
       L.size = body.size !== undefined ? chInt(body.size, 'multi_terms.size') : 10;
+      if ((body.min_doc_count || 1) > 1) L.having.push(`doc_count >= ${chInt(body.min_doc_count, 'min_doc_count')}`);
       L.shard = shardSize(L.size, body);
       L.limitable = true;
       L.order = withKeyTiebreak(parseOrder(body.order, L.order));
@@ -3170,6 +3509,7 @@ function buildLevel(ctx, name, def) {
     case 'date_histogram':
     case 'auto_date_histogram': {
       const f = fieldAs(ctx, body.field, 'date');
+      if (mayPredate(ctx, body.field)) ctx.oldDates.add(f);
       const tz = body.time_zone;
       const tzA = tzArg(ctx.cfg, tz);
       let ci = body.calendar_interval || (body.interval && CAL[body.interval] ? body.interval : null);
@@ -3239,23 +3579,32 @@ function buildLevel(ctx, name, def) {
         step = `INTERVAL ${n} ${FIXED_UNIT[u]}`;
         L.rateInfo = { kind: 'fixed', seconds: n * { ms: 0.001, s: 1, m: 60, h: 3600, d: 86400 }[u] };
       }
+      const plain = bucket;
+      let shift = '';
       // offset : les tranches commencent plus tard (ou plus tôt) ; la clé est le début décalé de la tranche
       const off = body.offset ? /^([+-]?)(\d+)(ms|s|m|h|d)$/.exec(String(body.offset)) : null;
       if (body.offset && !off) throw esRefusal(fr`offset inconnu : ${JSON.stringify(body.offset)}`);
       if (off) {
-        const base = bucket,
+        const base = plain,
           by = `INTERVAL ${off[2]} ${FIXED_UNIT[off[3]]}`,
           [minus, plus] = off[1] === '-' ? ['+', '-'] : ['-', '+'];
-        bucket = x => `${base(`${x} ${minus} ${by}`)} ${plus} ${by}`;
+        shift = ` ${plus} ${by}`;
+        bucket = x => `${base(`${x} ${minus} ${by}`)}${shift}`;
       }
-      const key = bucket(f);
+      const bins = binned(ctx, body, f, body.missing === undefined ? undefined : dateBoundSQL(ctx, body.missing, tz));
       // Un document sans cette date n’a pas de tranche : ClickHouse en ferait une, de clé NULL
-      if (body.missing === undefined && !body.script && fieldMayBeNull(ctx, body.field))
-        L.where.push(`isNotNull(${f})`);
-      if (body.hard_bounds) {
-        if (body.hard_bounds.min !== undefined) L.where.push(`${f} >= ${dateBoundSQL(ctx, body.hard_bounds.min, tz)}`);
-        if (body.hard_bounds.max !== undefined) L.where.push(`${f} <= ${dateBoundSQL(ctx, body.hard_bounds.max, tz)}`);
-      }
+      if (bins.present) L.where.push(bins.present);
+      // hard_bounds : les tranches de la borne basse à la borne haute, celle-ci non comprise ; l’offset n’y change rien
+      const hard = body.hard_bounds || {};
+      const inside = x =>
+        andJoin([
+          hard.min === undefined ? null : `${x} >= ${plain(dateBoundSQL(ctx, hard.min, tz))}`,
+          hard.max === undefined ? null : `${x} < ${plain(dateBoundSQL(ctx, hard.max, tz))}`
+        ]);
+      const limited = hard.min !== undefined || hard.max !== undefined;
+      const key = bins.key(bucket, limited && bins.array ? inside : null);
+      // Sans offset, la date elle-même se compare aux bornes : ClickHouse écarte alors des blocs par la clé de tri
+      if (limited && !bins.array) L.where.push(inside(off ? key : bins.sql));
       // Semaine, mois, trimestre et année donnent une clé de type Date ; les autres intervalles, un DateTime
       L.keys.push({
         sql: key,
@@ -3266,6 +3615,7 @@ function buildLevel(ctx, name, def) {
             !off &&
             !!(ci && CAL[ci]) &&
             /^(toMonday|toStartOfMonth|toStartOfQuarter|toStartOfYear)$/.test(CAL[ci][0]),
+          old: mayPredate(ctx, body.field),
           zone: zoneOf(ctx.cfg, tz)
         }
       });
@@ -3275,20 +3625,8 @@ function buildLevel(ctx, name, def) {
         L.fill = step;
         // extended_bounds étend la série de tranches au-delà des données (Kibana y met la période affichée)
         const eb = body.extended_bounds || {};
-        if (eb.min !== undefined && eb.min !== null) L.fillFrom = bucket(dateBoundSQL(ctx, eb.min, tz));
-        if (eb.max !== undefined && eb.max !== null) L.fillTo = `${bucket(dateBoundSQL(ctx, eb.max, tz))} + ${step}`;
-        // Sans filtre sur cette date, des documents débordent des bornes : la série part du premier et va jusqu’au dernier
-        const bounded = way => (ctx.baseWhere || []).some(w => w.includes(`${f} ${way}`));
-        const reach = (n, fn, edge, pick) => {
-          ctx.constants.set(
-            n,
-            `${pick}(${edge}, ifNull((\n${sqlSelect({ select: [`${fn}OrNull(${key})`], from: ctx.table, where: (ctx.baseWhere || []).concat(L.where) }, '        ')}\n    ), ${edge}))`
-          );
-          return n;
-        };
-        if (L.fillFrom && !bounded('>')) L.fillFrom = reach(`debut_${rawAlias(name)}`, 'min', L.fillFrom, 'least');
-        if (L.fillTo && !bounded('<'))
-          L.fillTo = `${reach(`fin_${rawAlias(name)}`, 'max', bucket(dateBoundSQL(ctx, eb.max, tz)), 'greatest')} + ${step}`;
+        const edge = v => (v === undefined || v === null ? null : plain(dateBoundSQL(ctx, v, tz)) + shift);
+        fillReach(ctx, L, name, f, key, eb, edge, step);
       } else if (body.min_doc_count > 1) L.having.push(`doc_count >= ${chInt(body.min_doc_count, 'min_doc_count')}`);
       H(ctx, 'groups', hum);
       break;
@@ -3299,27 +3637,32 @@ function buildLevel(ctx, name, def) {
       const iv = auto ? numberStep(ctx, name, f, auto) : chNum(body.interval || 1, 'histogram.interval');
       const off = chNum(body.offset || 0, 'histogram.offset');
       const bucket = x => (off ? `floor((${x} - ${off}) / ${iv}) * ${iv} + ${off}` : `floor(${x} / ${iv}) * ${iv}`);
-      // Champ multivalué : le document compte une fois dans chaque tranche où tombe au moins une de ses valeurs
-      const ft = typeof body.field === 'string' && !body.script ? fieldType(ctx, body.field) : null;
-      const key = ft && ft.array ? `arrayJoin(arrayDistinct(arrayMap(v -> ${bucket('v')}, ${f})))` : bucket(f);
-      const rt = ctx.runtime[String(body.field || '').replace(/\.keyword$/, '')];
-      if (
-        body.field &&
-        !body.script &&
-        body.missing === undefined &&
-        !(ft && ft.array) &&
-        (rt ? rt.nullable !== false : fieldMayBeNull(ctx, body.field))
-      )
-        L.where.push(`isNotNull(${f})`);
+      const bins = binned(
+        ctx,
+        body,
+        f,
+        body.missing === undefined ? undefined : chNum(body.missing, 'histogram.missing')
+      );
+      if (bins.present) L.where.push(bins.present);
+      // hard_bounds : les tranches dont le début, offset non compris, est entre les bornes
+      const hard = body.hard_bounds || {};
+      const inside = x =>
+        andJoin([
+          hard.min === undefined ? null : `${x} >= ${chNum(hard.min, 'hard_bounds.min')}`,
+          hard.max === undefined ? null : `${x} <= ${chNum(hard.max, 'hard_bounds.max')}`
+        ]);
+      const limited = hard.min !== undefined || hard.max !== undefined;
+      const start = x => (off ? `${x} - ${off}` : x);
+      const key = bins.key(bucket, limited && bins.array ? k => inside(start(k)) : null);
+      if (limited && !bins.array) L.where.push(inside(start(key)));
       L.keys.push({ sql: key, alias: A });
       L.order = withKeyTiebreak(parseOrder(body.order, [{ by: '_key', dir: 'asc' }]));
       if ((body.min_doc_count || 0) === 0) {
         L.fill = String(iv);
         const eb = body.extended_bounds || {};
-        if (eb.min !== undefined && eb.min !== null) L.fillFrom = bucket(chNum(eb.min, 'extended_bounds.min'));
-        if (eb.max !== undefined && eb.max !== null)
-          L.fillTo = `${bucket(chNum(eb.max, 'extended_bounds.max'))} + ${iv}`;
-      }
+        const edge = v => (v === undefined || v === null ? null : bucket(chNum(v, 'extended_bounds')));
+        fillReach(ctx, L, name, f, key, eb, edge, iv);
+      } else if (body.min_doc_count > 1) L.having.push(`doc_count >= ${chInt(body.min_doc_count, 'min_doc_count')}`);
       ctx.stats.ok++;
       H(ctx, 'groups', fr`par tranches de ${iv} sur ${body.field}`);
       break;
@@ -3336,22 +3679,36 @@ function buildLevel(ctx, name, def) {
       };
       const sixes = (body.ranges || []).some(r => [r.from, r.to, r.mask].some(v => /:/.test(String(v))));
       const ip = type === 'ip_range' ? ipColumn(ctx, body.field, sixes ? 6 : 4, true) : null;
-      const lhs = ip ? ip.read(f) : f;
+      const bins = binned(
+        ctx,
+        body,
+        f,
+        body.missing === undefined
+          ? undefined
+          : type === 'date_range'
+            ? dateBoundSQL(ctx, body.missing, tz)
+            : chVal(body.missing)
+      );
+      const read = x => (ip ? ip.read(x) : x);
       // Clé par défaut d’une plage numérique : Elasticsearch écrit ses bornes comme des doubles (« *-100.0 »)
       const edge = v => (v === undefined || v === null ? '*' : type === 'range' ? javaDouble(v) : v);
-      const items = (body.ranges || []).map(r => {
+      const items = sortedRanges(body.ranges || [], type).map(r => {
         const key = r.key || (r.mask ? r.mask : `${edge(r.from)}-${edge(r.to)}`);
         let cond;
         if (r.mask) {
           const net = parseCIDR(r.mask);
           if (!net) throw esRefusal(fr`ip_range : « ${r.mask} » n’est pas un réseau (adresse/préfixe)`);
-          cond = `${lhs} BETWEEN ${ip.literal(net.first)} AND ${ip.literal(net.last)}`;
-        } else
-          cond =
-            andJoin([
-              r.from !== undefined && r.from !== null ? `${lhs} >= ${bound(r.from)}` : null,
-              r.to !== undefined && r.to !== null ? `${lhs} < ${bound(r.to)}` : null
-            ]) || '1';
+          cond = bins.any(x => `${read(x)} BETWEEN ${ip.literal(net.first)} AND ${ip.literal(net.last)}`);
+        } else {
+          const edges = [
+            [r.from, '>='],
+            [r.to, '<']
+          ].filter(([v]) => v !== undefined && v !== null);
+          // Sans borne : tous les documents qui ont une valeur
+          cond = edges.length
+            ? bins.any(x => edges.map(([v, op]) => `${read(x)} ${op} ${bound(v)}`).join(' AND '))
+            : bins.present || (bins.array ? `notEmpty(${bins.sql})` : '1');
+        }
         return { key, cond };
       });
       if (type === 'date_range' && (body.ranges || []).some(r => !r.key))
@@ -3376,6 +3733,7 @@ function buildLevel(ctx, name, def) {
             )
         : [];
       const disjoint =
+        !bins.array &&
         numeric &&
         sorted.every(
           (r, i) =>
@@ -3498,7 +3856,7 @@ function buildLevel(ctx, name, def) {
       }
       L.size = chInt(body.size || 10, 'composite.size');
       L.order = L.keys.map(k => ({
-        by: `${k.alias} ${k.desc ? 'DESC' : 'ASC'}${k.nullable && k.nullsFirst ? ' NULLS FIRST' : ''}`,
+        by: `${keyRank(k)} ${k.desc ? 'DESC' : 'ASC'}${k.nullable && k.nullsFirst ? ' NULLS FIRST' : ''}`,
         raw: true
       }));
       if (body.after) L.where.push(compositeCursor(L.keys, body.after));
@@ -3613,7 +3971,8 @@ function compositeCursor(keys, after) {
   // Groupes strictement après la valeur du curseur pour cette source, null compris ; null si aucun ne peut l’être
   const beyond = k => {
     if (isNull(k)) return k.nullable && k.nullsFirst ? `${k.alias} IS NOT NULL` : null;
-    const cmp = `${k.alias} ${k.desc ? '<' : '>'} ${cursorValueSQL(k, value(k))}`;
+    const at = k.ranked ? k.ranked.value(value(k)) : cursorValueSQL(k, value(k));
+    const cmp = `${keyRank(k)} ${k.desc ? '<' : '>'} ${at}`;
     return k.nullable && !k.nullsFirst ? `(${cmp} OR ${k.alias} IS NULL)` : cmp;
   };
   const branches = [];
@@ -3632,7 +3991,7 @@ function levelOrder(ctx, L) {
     .map(o => {
       if (o.raw) return o.dir ? `${o.by} ${o.dir.toUpperCase()}` : o.by;
       if (o.by === '_count') return `doc_count ${o.dir.toUpperCase()}`;
-      if (o.by === '_key') return L.keys.map(k => `${k.alias} ${o.dir.toUpperCase()}`).join(', ');
+      if (o.by === '_key') return L.keys.map(k => `${keyRank(k)} ${o.dir.toUpperCase()}`).join(', ');
       const t = pathTarget(ctx, L, o.by);
       return pathOrder(t, o.dir, t.sql);
     })
@@ -3643,7 +4002,7 @@ function orderInSub(ctx, L) {
   return L.order.map(o => {
     if (o.raw) return o.dir ? `${o.by} ${o.dir.toUpperCase()}` : o.by;
     if (o.by === '_count') return `count() ${o.dir.toUpperCase()}`;
-    if (o.by === '_key') return L.keys.map(k => `${k.alias} ${o.dir.toUpperCase()}`).join(', ');
+    if (o.by === '_key') return L.keys.map(k => `${keyRank(k)} ${o.dir.toUpperCase()}`).join(', ');
     const t = pathTarget(ctx, L, o.by);
     return pathOrder(t, o.dir, t.inline);
   });
@@ -3737,7 +4096,7 @@ function bucketStage(ctx, L, apart) {
             ? `${o.by} ${o.dir.toUpperCase()}`
             : o.by
           : o.by === '_key'
-            ? L.keys.map(k => `${k.alias} ${o.dir.toUpperCase()}`).join(', ')
+            ? L.keys.map(k => `${keyRank(k)} ${o.dir.toUpperCase()}`).join(', ')
             : o.by === '_count'
               ? `doc_count ${o.dir.toUpperCase()}`
               : pathOrder(pathTarget(ctx, L, o.by), o.dir, read(o.by))
@@ -4611,7 +4970,9 @@ function topHitsQuery(ctx, env, path, th) {
   const cols = selectList(ctx, b);
   const order = sortList(ctx, b.sort);
   ctx.stats.ok++;
-  const n = chInt(b.size || 3, 'top_hits.size');
+  const n = chInt(b.size ?? 3, 'top_hits.size');
+  const offset = chInt(b.from || 0, 'top_hits.from') || undefined;
+  relevanceNote(ctx, b.sort, n);
   /*
    * Lecture légère d’abord : les clés de regroupement et de tri disent quelles lignes garder, puis les autres colonnes ne
    * sont lues que pour elles. Trier d’emblée des lignes entières les lirait toutes. Une ligne à égalité avec la dernière
@@ -4639,7 +5000,7 @@ function topHitsQuery(ctx, env, path, th) {
           from: scope.from,
           where: r ? where.concat(r) : where,
           orderBy: keys.map(k => k.alias).concat(order),
-          limitBy: { n, by: keys.map(k => k.alias) }
+          limitBy: { n: n + (offset || 0), by: keys.map(k => k.alias) }
         },
         pad
       )}\n    )`
@@ -4659,8 +5020,9 @@ function topHitsQuery(ctx, env, path, th) {
     from: scope.from,
     where,
     orderBy: keys.map(k => k.alias).concat(order),
-    limitBy: keys.length ? { n, by: keys.map(k => k.alias) } : null,
-    limit: keys.length ? null : n
+    limitBy: keys.length ? { n, offset, by: keys.map(k => k.alias) } : null,
+    limit: keys.length ? null : n,
+    offset: keys.length ? undefined : offset
   });
 }
 /*
@@ -4927,8 +5289,13 @@ function sortList(ctx, sort) {
         o.mode || (dir === 'desc' ? 'max' : 'min')
       ];
       if (!mode) throw new Error(fr`mode de tri inconnu pour ${f} : ${JSON.stringify(o.mode)}`);
-      e = `if(empty(${e}), NULL, ${mode}(${e}))`;
+      const by = collation(ctx, f);
+      const list = by ? `arrayMap(x -> ${by.rank('x')}, ${e})` : e;
+      e = `if(empty(${e}), NULL, ${mode}(${list}))`;
     }
+    const ranked = collation(ctx, f);
+    // Chaîne vide qui dit l’absence (empty_as_missing) : NULL la renvoie à la fin
+    if (emptyIsMissing(ctx, ft)) e = `nullIf(${e}, '')`;
     // Attribut d’une Map : une clé absente vaut la chaîne vide, qui passerait en tête ; NULL la renvoie à la fin, comme Elasticsearch
     if (ft && ft.presence && !ft.nullable) e = `if(${ft.presence}, ${e}, NULL)`;
     if (ft && ft.attr && ft.kind === 'string' && !ft.declared)
@@ -4939,11 +5306,53 @@ function sortList(ctx, sort) {
       );
     if (o.missing !== undefined && o.missing !== '_last' && o.missing !== '_first')
       e = `ifNull(${e}, ${valueFor(ctx, f, o.missing)})`;
+    if (ranked && !(ft && ft.array)) e = ranked.rank(e);
     out.push(`${e} ${dir.toUpperCase()}${o.missing === '_first' ? ' NULLS FIRST' : ''}`);
     // Clé de tri et position de sa valeur dans search_after (_score, _doc et _shard_doc n’ont pas de colonne)
-    out.keys.push({ expr: e, desc: dir === 'desc', index: arr.indexOf(s), field: f });
+    out.keys.push({
+      expr: e,
+      desc: dir === 'desc',
+      index: arr.indexOf(s),
+      field: f,
+      ranked,
+      nullsFirst: o.missing === '_first',
+      nullable: mayBeNull(ctx, e) || /\bNULL\b|\bnullIf\(/.test(e)
+    });
   }
   return out;
+}
+// Une borne sur la date dit déjà qu’elle est récente
+function extended(ctx, sql) {
+  const old = [...ctx.oldDates].some(f => !ctx.dateFields.has(f) && sql.includes(f));
+  return old && !/\bSETTINGS\b/.test(sql) ? `${sql}\nSETTINGS enable_extended_results_for_datetime_functions = 1` : sql;
+}
+// Clauses dont le score départage les documents : du texte cherché, ou plusieurs conditions facultatives. Un filtre n’en a pas
+const SCORED =
+  /^(match|match_phrase|match_phrase_prefix|match_bool_prefix|multi_match|combined_fields|query_string|simple_query_string|more_like_this|function_score|script_score|rank_feature|distance_feature|fuzzy|semantic|knn|rrf)$/;
+function scored(q, depth = 0) {
+  if (!isObj(q) || depth > MAX_DSL_DEPTH) return false;
+  const [type] = Object.keys(q);
+  const body = q[type];
+  if (SCORED.test(type)) return true;
+  if (!isObj(body)) return false;
+  const list = x => (x === undefined ? [] : [].concat(x));
+  if (type === 'bool')
+    return list(body.should).length > 1 || [...list(body.must), ...list(body.should)].some(x => scored(x, depth + 1));
+  if (type === 'dis_max') return list(body.queries).some(x => scored(x, depth + 1));
+  if (type === 'nested' || type === 'has_child' || type === 'has_parent') return scored(body.query, depth + 1);
+  if (type === 'boosting') return scored(body.positive, depth + 1);
+  return false;
+}
+// Le premier critère d’Elasticsearch est le score : sans lui, les documents gardés par LIMIT ne sont pas les mêmes
+function relevanceNote(ctx, sort, size) {
+  const first = [].concat(sort || '_score')[0];
+  if ((first !== '_score' && !(isObj(first) && '_score' in first)) || !scored(ctx.query)) return;
+  ctx.stats.approx++;
+  ctx.notes.add(
+    'warn',
+    fr`Documents choisis par pertinence`,
+    fr`Elasticsearch rend les ${size} documents les mieux notés pour cette recherche. SQL n’a pas de score : la traduction trouve les mêmes documents, mais en garde d’autres dès qu’il y en a plus de ${size}. Ajoutez un tri (sort) si l’ordre ne dépend pas du score.`
+  );
 }
 function hitsQuery(ctx, env, dsl, where) {
   const size = dsl.size !== undefined ? chInt(dsl.size, 'size') : 10;
@@ -4951,6 +5360,7 @@ function hitsQuery(ctx, env, dsl, where) {
   if (!size) return null;
   const cols = selectList(ctx, dsl);
   let order = sortList(ctx, dsl.sort);
+  if (dsl.size !== undefined || !(dsl.aggs || dsl.aggregations)) relevanceNote(ctx, dsl.sort, size);
   const tf = [...ctx.dateFields][0] || (ctx.cfg.clickhouse.time_field ? chIdent(ctx.cfg.clickhouse.time_field) : null);
   if (!order.length && tf) {
     order = [`${tf} DESC`];
@@ -4968,9 +5378,37 @@ function hitsQuery(ctx, env, dsl, where) {
     // Elasticsearch renvoie la valeur de tri d’une date en epoch millis
     const val = k => {
       const v = dsl.search_after[k.index];
+      if (k.ranked) return k.ranked.value(v);
       return typeof v === 'number' && k.field && isDateField(ctx, k.field) ? epochMillisSQL(v) : chVal(v);
     };
-    if (keys.length && keys.every(k => k.desc === keys[0].desc)) {
+    // Un document sans la valeur de tri : Elasticsearch donne null pour un texte, et la plus grande ou la plus petite
+    // valeur de 64 bits pour un nombre ou une date
+    const none = k => {
+      const v = dsl.search_after[k.index];
+      return v === null || v === undefined || (typeof v === 'number' && Math.abs(v) >= 9223372036854775807);
+    };
+    const same = k => (none(k) ? `isNull(${k.expr})` : `${k.expr} = ${val(k)}`);
+    const after = k => {
+      if (none(k)) return k.nullsFirst ? `isNotNull(${k.expr})` : null;
+      const cmp = `${k.expr} ${k.desc ? '<' : '>'} ${val(k)}`;
+      return k.nullable && !k.nullsFirst ? `(${cmp} OR isNull(${k.expr}))` : cmp;
+    };
+    if (keys.some(k => k.nullable || none(k))) {
+      // Une valeur absente n’est ni avant ni après une autre pour ClickHouse : ses documents se cherchent à part
+      const branches = keys
+        .map((k, i) =>
+          after(k) === null
+            ? null
+            : andJoin(
+                keys
+                  .slice(0, i)
+                  .map(same)
+                  .concat([after(k)])
+              )
+        )
+        .filter(Boolean);
+      w.push(branches.length ? orJoin(branches) : 'false');
+    } else if (keys.length && keys.every(k => k.desc === keys[0].desc)) {
       w.push(`(${keys.map(k => k.expr).join(', ')}) ${keys[0].desc ? '<' : '>'} (${keys.map(val).join(', ')})`);
     } else if (keys.length) {
       // Sens mélangés : la comparaison de tuples ne s’applique plus, on développe clé par clé
@@ -5265,6 +5703,7 @@ function translateRequest(input, cfg, opts, columns) {
   }
   ctx.schema = hasSchema(ctx.cfg);
   ctx.targets = new Map();
+  ctx.query = dsl.query;
   const env = { table, baseWhere: [] };
   // Champs runtime
   // Kibana joint à chaque requête tous les champs runtime de la vue de données : ceux que rien ne lit n’y changent rien
@@ -5460,7 +5899,7 @@ function translateRequest(input, cfg, opts, columns) {
     restoreSQL(grafana ? bindGrafana(s, ctx.params, opts.variables) : bindParams(s, ctx.params), ctx.params);
   const statementsOut = statements.map(s => ({
     title: restoreTemplates(s.title, ctx.params),
-    sql: finish(withClause(ctx, s.sql))
+    sql: finish(withClause(ctx, extended(ctx, s.sql)))
   }));
   // Le titre d’une instruction vient de la requête (nom d’agrégation) : il ne doit pas sortir de son commentaire
   const sql = statementsOut.map(s => `-- ${chComment(s.title)}\n${s.sql};`).join('\n\n');

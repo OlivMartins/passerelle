@@ -102,7 +102,11 @@ const ATTRS = [
   'title',
   'client_ip',
   'sale',
-  'delta'
+  'delta',
+  'poste',
+  'pair_ip',
+  'release',
+  'embauche'
 ];
 const OTEL_DDL = (attributes, extra) => `CREATE DATABASE IF NOT EXISTS otel;
 CREATE DATABASE IF NOT EXISTS logs;
@@ -121,6 +125,7 @@ CREATE TABLE otel.otel_logs (
     EventName String,
     tags Array(String),
     nums Array(Int64),
+    notes Array(String),
     ${attributes === 'JSON' ? 'LogAttributesKeys Array(LowCardinality(String)),' : ''}
     INDEX idx_body lowerUTF8(Body) TYPE text(tokenizer = splitByNonAlpha)
 ) ENGINE = MergeTree ORDER BY (toStartOfFiveMinutes(Timestamp), ServiceName, Timestamp);`;
@@ -140,6 +145,7 @@ function otelRow(d, json) {
   };
   if (flat.tags !== undefined) row.tags = flat.tags;
   if (flat.nums !== undefined) row.nums = flat.nums;
+  if (flat.notes !== undefined) row.notes = flat.notes;
   if (json) row.LogAttributesKeys = Object.keys(attrs);
   return row;
 }
@@ -168,11 +174,12 @@ const otelProfile = (preset, types) => ({
     tables: {
       'otel.otel_logs': {
         preset,
-        text_fields: ['message', 'Body', 'title'],
+        text_fields: ['message', 'Body', 'title', 'notes'],
         columns: {
           _id: 'String',
           tags: 'Array(String)',
           nums: 'Array(Int64)',
+          notes: 'Array(String)',
           ...(preset === 'otel-json' ? { LogAttributes: JSON_LOG } : {})
         },
         attribute_types: types
@@ -183,11 +190,18 @@ const otelProfile = (preset, types) => ({
 // Map : bytes n’est pas déclaré, il est converti à la lecture (avec remarque) ; JSON : ratio non plus
 const mapCfg = E.mergeConfig(
   flatCfg,
-  otelProfile('otel', { status: 'Int64', latency_ms: 'Int64', ratio: 'Float64', retries: 'Int64', delta: 'Int64' })
+  otelProfile('otel', {
+    status: 'Int64',
+    latency_ms: 'Int64',
+    ratio: 'Float64',
+    retries: 'Int64',
+    delta: 'Int64',
+    embauche: 'DateTime64(3)'
+  })
 );
 const jsonCfg = E.mergeConfig(
   flatCfg,
-  otelProfile('otel-json', { bytes: 'Int64', latency_ms: 'Int64', delta: 'Int64' })
+  otelProfile('otel-json', { bytes: 'Int64', latency_ms: 'Int64', delta: 'Int64', embauche: 'DateTime64(3)' })
 );
 
 /* ---------- Comparaison ---------- */

@@ -2997,5 +2997,432 @@ export const CASES = [
   { id: 'mal_forme_clause_vide', dsl: { size: 0, query: { bool: { filter: [{}] } } } },
   { id: 'mal_forme_term_texte', dsl: { size: 0, query: { term: 'x' } } },
   { id: 'mal_forme_aggs_texte', dsl: { size: 0, aggs: 'xxx' } },
-  { id: 'mal_forme_sort_nombre', dsl: { size: 5, sort: 5 } }
+  { id: 'mal_forme_sort_nombre', dsl: { size: 5, sort: 5 } },
+
+  /* ---------- 1.16.1 : fiabilité ---------- */
+  // query_string n’a pas de priorité entre AND et OR : un terme obligatoire rend les autres facultatifs
+  { id: 'qs_ou_et', dsl: total({ query_string: { query: 'level:ERROR OR service:api AND env:prod' } }) },
+  { id: 'qs_et_ou', dsl: total({ query_string: { query: 'service:api AND env:prod OR level:ERROR' } }) },
+  { id: 'qs_non_ou', dsl: total({ query_string: { query: 'NOT env:prod OR level:ERROR' } }) },
+  { id: 'qs_plus', dsl: total({ query_string: { query: 'reset +upstream', default_field: 'message' } }) },
+  { id: 'qs_moins', dsl: total({ query_string: { query: 'reset timeout -upstream', default_field: 'message' } }) },
+  {
+    id: 'qs_ou_defaut_et',
+    dsl: total({
+      query_string: { query: 'service:api OR level:ERROR env:prod', default_operator: 'AND' }
+    })
+  },
+  { id: 'qs_groupe_nie', dsl: total({ query_string: { query: 'service:api AND NOT (level:ERROR env:prod)' } }) },
+  // Des mots qui se suivent forment un seul texte : d’un bloc sur un mot-clé, mot à mot sur un texte
+  { id: 'qs_mots_cle', dsl: total({ query_string: { query: 'poste:(Support Engineer)' } }) },
+  { id: 'qs_mots_cle_et', dsl: total({ query_string: { query: 'poste:(Support Engineer) AND service:api' } }) },
+  { id: 'qs_mots_cle_ou', dsl: total({ query_string: { query: 'poste:(Tech Lead OR Support)' } }) },
+  { id: 'qs_mots_cle_joker', dsl: total({ query_string: { query: 'poste:(Support Eng*)' } }) },
+  { id: 'qs_mots_texte', dsl: total({ query_string: { query: 'title:(payment timeout)' } }) },
+  {
+    id: 'qs_mots_deux_champs_et',
+    dsl: total({ query_string: { query: 'payment timeout', fields: ['message', 'title'], default_operator: 'AND' } })
+  },
+  {
+    id: 'qs_mots_deux_champs_sans',
+    dsl: total({ query_string: { query: 'payment timeout -failed', fields: ['message', 'title'] } })
+  },
+  { id: 'qs_joker_echappe', dsl: total({ query_string: { query: 'sale:a\\*b\\?c' } }) },
+  { id: 'qs_joker_reel', dsl: total({ query_string: { query: 'sale:a*b?c' } }) },
+  // Tolérance aux fautes de frappe d’un match, mot par mot
+  { id: 'match_flou', dsl: total({ match: { message: { query: 'conection tiemout', fuzziness: 'AUTO' } } }) },
+  {
+    id: 'match_flou_et',
+    dsl: total({ match: { message: { query: 'conection rest', fuzziness: 'AUTO', operator: 'and' } } })
+  },
+  { id: 'match_flou_un', dsl: total({ match: { title: { query: 'paymant', fuzziness: 1, prefix_length: 2 } } }) },
+  {
+    id: 'multi_match_flou',
+    dsl: total({ multi_match: { query: 'paymnt', fields: ['message', 'title'], fuzziness: 'AUTO' } })
+  },
+  // Texte à plusieurs valeurs : une colonne Array
+  {
+    id: 'notes_match',
+    sansSchema: 'notes est un tableau hors convention ECS : rien ne le laisse deviner',
+    dsl: total({ match: { notes: 'payment' } })
+  },
+  {
+    id: 'notes_match_et',
+    sansSchema: 'notes est un tableau hors convention ECS : rien ne le laisse deviner',
+    dsl: total({ match: { notes: { query: 'payment card', operator: 'and' } } })
+  },
+  {
+    id: 'notes_phrase',
+    sansSchema: 'notes est un tableau hors convention ECS : rien ne le laisse deviner',
+    dsl: total({ match_phrase: { notes: 'payment retried' } })
+  },
+  {
+    id: 'notes_qs',
+    sansSchema: 'notes est un tableau hors convention ECS : rien ne le laisse deviner',
+    dsl: total({ query_string: { query: 'notes:(payment AND NOT card)' } })
+  },
+  { id: 'notes_absentes', dsl: total({ bool: { must_not: { exists: { field: 'notes' } } } }) },
+  // Valeurs typées dans une colonne Array
+  {
+    id: 'nums_texte',
+    sansSchema: 'nums est un tableau hors convention ECS : rien ne le laisse deviner',
+    dsl: total({ term: { nums: '3' } })
+  },
+  {
+    id: 'nums_liste_texte',
+    sansSchema: 'nums est un tableau hors convention ECS : rien ne le laisse deviner',
+    dsl: total({ terms: { nums: ['3', '5.0'] } })
+  },
+  {
+    id: 'statut_decimal',
+    sansSchema: 'rien ne dit que status est un entier : ClickHouse refuse « 200.0 »',
+    dsl: total({ term: { status: '200.0' } })
+  },
+  // Une date incomplète désigne toute la durée qu’elle couvre
+  { id: 'date_jour', tz: PARIS, dsl: total({ term: { [TS]: '2026-03-10' } }) },
+  { id: 'date_heure', dsl: total({ term: { [TS]: '2026-03-10T10' } }) },
+  { id: 'date_minute', dsl: total({ match: { [TS]: '2026-03-10T10:02' } }) },
+  { id: 'date_liste', dsl: total({ terms: { [TS]: ['2026-03-09', '2026-03-11'] } }) },
+  { id: 'date_qs', dsl: total({ query_string: { query: `\\@timestamp:"2026-03-10"` } }) },
+  { id: 'date_borne_minute', dsl: total({ range: { [TS]: { gte: '2026-03-10', lte: '2026-03-10T10:00' } } }) },
+  {
+    id: 'date_borne_seconde',
+    dsl: total({ range: { [TS]: { gt: '2026-03-10T09:58:00', lte: '2026-03-10T10:02:30' } } })
+  },
+  // Adresses rangées en texte : triées comme des adresses, y compris pour départager les égalités
+  { id: 'ip_texte_terms', dsl: { size: 0, aggs: { ip: { terms: { field: 'pair_ip', size: 12 } } } } },
+  {
+    id: 'ip_texte_cle',
+    dsl: { size: 0, aggs: { ip: { terms: { field: 'pair_ip', size: 15, order: { _key: 'desc' } } } } }
+  },
+  {
+    id: 'ip_texte_imbrique',
+    dsl: {
+      size: 0,
+      aggs: {
+        s: { terms: { field: 'service', size: 3 }, aggs: { ip: { terms: { field: 'pair_ip', size: 4 } } } }
+      }
+    }
+  },
+  {
+    id: 'ip_texte_composite',
+    composite: 'c',
+    dsl: { size: 0, aggs: { c: { composite: { size: 17, sources: [{ ip: { terms: { field: 'pair_ip' } } }] } } } }
+  },
+  { id: 'ip_texte_tri', dsl: { size: 10, sort: [{ pair_ip: 'desc' }, { [TS]: 'asc' }] } },
+  {
+    id: 'ip_texte_suite',
+    dsl: { size: 10, sort: [{ pair_ip: 'asc' }, { [TS]: 'asc' }], search_after: ['192.168.0.9', T10] }
+  },
+  // Versions
+  { id: 'version_plage', dsl: total({ range: { release: { gte: '1.10.0', lt: '10' } } }) },
+  { id: 'version_preversion', dsl: total({ range: { release: { gt: '1.9.0', lt: '1.10.0' } } }) },
+  { id: 'version_cle', dsl: { size: 0, aggs: { v: { terms: { field: 'release', order: { _key: 'asc' } } } } } },
+  { id: 'version_tri', dsl: { size: 10, sort: [{ release: 'desc' }, { [TS]: 'asc' }] } },
+  // Pagination : les documents sans la valeur de tri viennent après tous les autres
+  {
+    id: 'suite_valeur_absente',
+    known: { D: 'sans Nullable, une valeur absente vaut 0' },
+    dsl: { size: 20, sort: [{ retries: 'desc' }, { [TS]: 'asc' }], search_after: [0, EPOCH(2990)] }
+  },
+  {
+    id: 'suite_apres_absente',
+    dsl: { size: 10, sort: [{ poste: 'asc' }, { [TS]: 'asc' }], search_after: [null, T10] }
+  },
+  { id: 'tri_texte_absent', dsl: { size: 10, sort: [{ poste: 'asc' }, { [TS]: 'desc' }], from: 2566 } },
+  // Dates d’avant 1970
+  {
+    id: 'date_ancienne_annee',
+    dsl: { size: 0, aggs: { a: { date_histogram: { field: 'embauche', calendar_interval: 'year' } } } }
+  },
+  {
+    id: 'date_ancienne_mois',
+    dsl: {
+      size: 0,
+      aggs: { a: { date_histogram: { field: 'embauche', calendar_interval: 'month', min_doc_count: 1 } } }
+    }
+  },
+  {
+    id: 'date_ancienne_fixe',
+    dsl: { size: 0, aggs: { a: { date_histogram: { field: 'embauche', fixed_interval: '30d', min_doc_count: 1 } } } }
+  },
+  {
+    id: 'date_ancienne_groupe',
+    dsl: {
+      size: 0,
+      aggs: {
+        s: {
+          terms: { field: 'service', size: 2 },
+          aggs: { a: { date_histogram: { field: 'embauche', calendar_interval: 'year', min_doc_count: 1 } } }
+        }
+      }
+    }
+  },
+  {
+    id: 'date_annee',
+    sansSchema: 'rien ne dit que embauche est une date, ni que 1955 est une année',
+    dsl: total({ range: { embauche: { gte: '1955', lte: '1960' } } })
+  },
+  {
+    id: 'date_annee_seule',
+    sansSchema: 'rien ne dit que embauche est une date, ni que 1955 est une année',
+    dsl: total({ term: { embauche: '1955' } })
+  },
+  // terms sur un texte compare des mots ; une liste vide ne trouve rien, une valeur null est refusée
+  { id: 'terms_texte', dsl: total({ terms: { message: ['reset', 'Timeout', 'payload'] } }) },
+  {
+    id: 'terms_texte_notes',
+    sansSchema: 'notes est un tableau hors convention ECS : rien ne le laisse deviner',
+    dsl: total({ terms: { notes: ['card', 'ok'] } })
+  },
+  { id: 'terms_vide', dsl: total({ terms: { service: [] } }) },
+  { id: 'terms_null', dsl: total({ terms: { service: ['api', null] } }) },
+  { id: 'term_null', dsl: total({ term: { service: null } }) },
+  { id: 'exists_objet', dsl: total({ exists: { field: 'http' } }) },
+  { id: 'fuzzy_tableau', dsl: total({ fuzzy: { tags: { value: 'ab', fuzziness: 1 } } }) },
+  // Options d’agrégation acceptées, et longtemps ignorées sans le dire (tests/options)
+  {
+    id: 'histogramme_absents',
+    known: { D: 'sans Nullable, une valeur absente vaut 0' },
+    dsl: { size: 0, aggs: { h: { histogram: { field: 'retries', interval: 2, missing: 9 } } } }
+  },
+  {
+    id: 'histogramme_bornes_dures',
+    dsl: {
+      size: 0,
+      aggs: { h: { histogram: { field: 'latency_ms', interval: 250, hard_bounds: { min: 500, max: 1500 } } } }
+    }
+  },
+  {
+    id: 'histogramme_bornes_dures_decalage',
+    dsl: {
+      size: 0,
+      aggs: {
+        h: { histogram: { field: 'latency_ms', interval: 250, offset: 100, hard_bounds: { min: 500, max: 1500 } } }
+      }
+    }
+  },
+  {
+    id: 'histogramme_bornes_dures_tableau',
+    dsl: { size: 0, aggs: { h: { histogram: { field: 'nums', interval: 5, hard_bounds: { min: 5, max: 15 } } } } }
+  },
+  {
+    id: 'histogramme_seuil',
+    dsl: { size: 0, aggs: { h: { histogram: { field: 'nums', interval: 5, min_doc_count: 400 } } } }
+  },
+  {
+    id: 'histogramme_deborde',
+    dsl: {
+      size: 0,
+      query: { bool: { should: [{ range: { delta: { lt: -450 } } }, { range: { delta: { gt: 450 } } }] } },
+      aggs: { h: { histogram: { field: 'delta', interval: 100, extended_bounds: { min: -200, max: 200 } } } }
+    }
+  },
+  {
+    id: 'date_histogramme_absents',
+    dsl: {
+      size: 0,
+      aggs: {
+        h: { date_histogram: { field: 'embauche', calendar_interval: 'year', missing: '2010-05-01', min_doc_count: 1 } }
+      }
+    }
+  },
+  {
+    id: 'date_histogramme_bornes_dures',
+    tz: PARIS,
+    dsl: {
+      size: 0,
+      aggs: {
+        h: {
+          date_histogram: {
+            field: TS,
+            fixed_interval: '6h',
+            hard_bounds: { min: '2026-03-09T08:00:00Z', max: '2026-03-10T15:00:00Z' }
+          }
+        }
+      }
+    }
+  },
+  {
+    id: 'date_histogramme_bornes_dures_decalage',
+    dsl: {
+      size: 0,
+      aggs: {
+        h: {
+          date_histogram: {
+            field: TS,
+            fixed_interval: '6h',
+            offset: '+2h',
+            hard_bounds: { min: '2026-03-09T08:00:00Z', max: '2026-03-10T15:00:00Z' }
+          }
+        }
+      }
+    }
+  },
+  {
+    id: 'date_histogramme_bornes_decalage',
+    dsl: {
+      size: 0,
+      query: { range: { [TS]: { gte: '2026-03-09T10:00:00Z', lt: '2026-03-10T04:00:00Z' } } },
+      aggs: {
+        h: {
+          date_histogram: {
+            field: TS,
+            calendar_interval: 'day',
+            offset: '+6h',
+            extended_bounds: { min: '2026-03-07T03:00:00Z', max: '2026-03-12T03:00:00Z' }
+          }
+        }
+      }
+    }
+  },
+  {
+    id: 'plages_tableau',
+    dsl: { size: 0, aggs: { p: { range: { field: 'nums', ranges: [{ to: 5 }, { from: 5, to: 15 }, { from: 15 }] } } } }
+  },
+  {
+    id: 'plages_absents',
+    known: { D: 'sans Nullable, une valeur absente vaut 0' },
+    dsl: { size: 0, aggs: { p: { range: { field: 'retries', missing: 3, ranges: [{ to: 2 }, { from: 2 }] } } } }
+  },
+  {
+    id: 'plages_sans_borne',
+    known: { D: 'sans Nullable, une valeur absente vaut 0' },
+    dsl: { size: 0, aggs: { p: { range: { field: 'retries', ranges: [{ key: 'tout' }, { to: 2 }] } } } }
+  },
+  {
+    id: 'plages_desordre',
+    dsl: {
+      size: 0,
+      aggs: {
+        p: {
+          range: { field: 'latency_ms', ranges: [{ from: 1000 }, { from: 100, to: 1000 }, { to: 100 }, { from: 100 }] }
+        }
+      }
+    }
+  },
+  {
+    id: 'plages_dates_desordre',
+    dsl: {
+      size: 0,
+      aggs: {
+        p: {
+          date_range: {
+            field: TS,
+            ranges: [
+              { key: 'fin', from: '2026-03-10' },
+              { key: 'milieu', from: '2026-03-09', to: '2026-03-10||+12h' },
+              { key: 'debut', to: '2026-03-09' }
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    id: 'plages_ip_desordre',
+    dsl: {
+      size: 0,
+      aggs: {
+        p: {
+          ip_range: {
+            field: 'pair_ip',
+            ranges: [{ from: '192.168.1.0' }, { from: '192.168.0.9', to: '192.168.0.20' }, { to: '192.168.0.9' }]
+          }
+        }
+      }
+    }
+  },
+  {
+    id: 'plages_dates_absents',
+    dsl: {
+      size: 0,
+      aggs: {
+        p: {
+          date_range: {
+            field: 'embauche',
+            missing: '1950-01-01',
+            ranges: [
+              { key: 'avant', to: '1970' },
+              { key: 'depuis', from: '1970' }
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    id: 'multi_terms_absents',
+    known: { D: 'sans Nullable, une valeur absente vaut 0' },
+    dsl: {
+      size: 0,
+      aggs: { m: { multi_terms: { terms: [{ field: 'service' }, { field: 'retries', missing: 8 }], size: 40 } } }
+    }
+  },
+  {
+    id: 'multi_terms_absents_texte',
+    dsl: {
+      size: 0,
+      aggs: { m: { multi_terms: { terms: [{ field: 'env', missing: 'aucun' }, { field: 'level' }], size: 40 } } }
+    }
+  },
+  {
+    id: 'multi_terms_seuil',
+    dsl: {
+      size: 0,
+      aggs: { m: { multi_terms: { terms: [{ field: 'service' }, { field: 'level' }], size: 40, min_doc_count: 150 } } }
+    }
+  },
+  {
+    id: 'top_hits_decalage',
+    dsl: {
+      size: 0,
+      aggs: {
+        s: {
+          terms: { field: 'service' },
+          aggs: { t: { top_hits: { from: 2, size: 2, sort: [{ [TS]: 'desc' }] } } }
+        }
+      }
+    }
+  },
+  {
+    id: 'composite_date_absente',
+    composite: 'c',
+    dsl: {
+      size: 0,
+      aggs: {
+        c: {
+          composite: {
+            size: 7,
+            sources: [{ d: { date_histogram: { field: 'embauche', calendar_interval: 'year', missing_bucket: true } } }]
+          }
+        }
+      }
+    }
+  },
+  {
+    id: 'composite_histogramme_absent',
+    composite: 'c',
+    known: { D: 'sans Nullable, une valeur absente vaut 0' },
+    dsl: {
+      size: 0,
+      aggs: {
+        c: {
+          composite: {
+            size: 2,
+            sources: [{ r: { histogram: { field: 'retries', interval: 2, missing_bucket: true } } }]
+          }
+        }
+      }
+    }
+  },
+  {
+    id: 'composite_tableau_absent',
+    composite: 'c',
+    dsl: {
+      size: 0,
+      aggs: { c: { composite: { size: 2, sources: [{ t: { terms: { field: 'tags', missing_bucket: true } } }] } } }
+    }
+  },
+  { id: 'date_ancienne_plage', dsl: total({ range: { embauche: { gte: '1955', lt: '1960-06' } } }) }
 ];

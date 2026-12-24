@@ -173,6 +173,7 @@ export const PROFILE_KEYS = [
   'text_fields',
   'text_match',
   'ip_fields',
+  'version_fields',
   'field_mapping',
   'columns',
   'empty_as_missing',
@@ -295,6 +296,8 @@ export function zoneOf(cfg, tz) {
     const h = parseInt(m[2], 10);
     return h === 0 ? 'UTC' : `Etc/GMT${m[1] === '+' ? '-' : '+'}${h}`;
   }
+  // Fuseau posé par la requête elle-même (SET time_zone, en ES|QL)
+  if (cfg.clickhouse.query_zone) return cfg.clickhouse.query_zone;
   return String(cfg.clickhouse.timezone || '').toUpperCase() === 'UTC' ? null : 'UTC';
 }
 export function tzArg(cfg, tz) {
@@ -479,7 +482,7 @@ export function coverage(stats) {
 
 /* ---------- ClickHouse : littéraux et identifiants ---------- */
 export const CH_KW = new Set(
-  'select from where order group by limit and or not as in is null like between case when then else end with having prewhere final sample union all distinct join on using interval format settings offset asc desc'.split(
+  'select from where order group by limit and or not as in is null like between case when then else end with having prewhere final sample union all distinct join on using interval format settings offset asc desc top'.split(
     ' '
   )
 );
@@ -2201,6 +2204,20 @@ export function painlessToSQL(ctx, src, o) {
   return { sql, ty: prType(r), tree };
 }
 
+/* ---------- Ordre des adresses et des versions ---------- */
+/*
+ * Un champ version se range comme SemVer : 1.10.0 après 1.9.0, 1.0.0-beta avant 1.0.0, et ce qui n’est pas une version à la
+ * fin. Le rang est un texte dont l’ordre alphabétique est celui-là. versionKey le calcule ici pour une valeur connue.
+ */
+export const versionRank = v =>
+  `if(match(${v}, '^\\\\d+(\\\\.\\\\d+)*([-+].*)?$'), concat(arrayStringConcat(arrayMap(n -> leftPad(n, 10, '0'), splitByChar('.', extract(${v}, '^[\\\\d.]+'))), '.'), if(position(${v}, '-') > 0, concat('!', extract(${v}, '-(.*)$')), '"')), concat('~', ${v}))`;
+export function versionKey(v) {
+  const s = String(v);
+  if (!/^\d+(\.\d+)*([-+].*)?$/.test(s)) return `~${s}`;
+  const dash = s.indexOf('-');
+  const nums = /^[\d.]+/.exec(s)[0].split('.');
+  return `${nums.map(n => n.padStart(10, '0').slice(0, 10)).join('.')}${dash > 0 ? `!${/-(.*)$/.exec(s)[1]}` : '"'}`;
+}
 /* ---------- Lucene (query_string) ---------- */
 function luceneTokens(qs) {
   const toks = [];
@@ -2274,13 +2291,19 @@ function luceneTokens(qs) {
       continue;
     }
     let s = '';
+    // Motif du mot : un joker échappé (\\*) y reste échappé, il ne désigne que lui-même
+    let pat = '';
+    let wild = false;
     while (i < qs.length && !/[\s()]/.test(qs[i])) {
       if (qs[i] === '\\' && i + 1 < qs.length) {
         s += qs[i + 1];
+        pat += /[*?\\]/.test(qs[i + 1]) ? `\\${qs[i + 1]}` : qs[i + 1];
         i += 2;
         continue;
       }
       if (qs[i] === ':') break;
+      if (/[*?]/.test(qs[i])) wild = true;
+      pat += qs[i];
       s += qs[i++];
     }
     if (qs[i] === ':') {
@@ -2289,25 +2312,31 @@ function luceneTokens(qs) {
       continue;
     }
     if (s === 'AND' || s === 'OR' || s === 'NOT') toks.push({ t: s });
-    else if (s) toks.push({ t: 'term', v: s });
+    else if (s) toks.push(wild ? { t: 'term', v: s, wild, pat } : { t: 'term', v: s });
   }
   return toks;
 }
 const LUCENE_MAX_DEPTH = 64;
+/*
+ * L’analyseur « classique » de Lucene, celui de query_string, n’a pas de priorité entre AND et OR : chaque terme d’un même
+ * niveau est obligatoire, facultatif ou exclu. AND rend obligatoires ses deux voisins, « + » le terme qui suit, NOT et « - »
+ * l’excluent. Dès qu’un terme est obligatoire, les facultatifs ne jouent plus que sur le score :
+ *   a OR b AND c   →  b et c          a +b   →  b          a b -c   →  (a ou b) sans c
+ * Des mots qui se suivent sans opérateur forment un seul texte : « équipe » vaut « Support Engineer » pour
+ * équipe:(Support Engineer) sur un mot-clé, et l’un ou l’autre mot sur un texte (voir luceneLeaf).
+ */
 export function luceneParse(qs, defaultOp) {
   const toks = luceneTokens(qs);
   let p = 0;
   const peek = () => toks[p];
   const next = () => toks[p++];
-  const defOp = String(defaultOp || 'OR').toUpperCase();
-  const starts = t => t && ['term', 'phrase', 'range', 'regex', 'field', '(', 'NOT', 'PLUS'].includes(t.t);
+  const and = String(defaultOp || 'OR').toUpperCase() === 'AND';
+  const incomplete = () => new Error(fr`requête query_string incomplète`);
   function assign(node, f) {
     if (node.op === 'leaf') {
       if (!node.field) node.field = f;
     } else node.a.forEach(x => assign(x, f));
   }
-  // Les suites d’opérateurs donnent un nœud à n opérandes, pas un arbre aussi profond que la liste :
-  // une liste de milliers de « OR » ne doit pas épuiser la pile. Seules les parenthèses et les NOT imbriquent.
   let depth = 0;
   function nested(fn) {
     if (++depth > LUCENE_MAX_DEPTH) throw new Error(fr`requête imbriquée sur plus de ${LUCENE_MAX_DEPTH} niveaux`);
@@ -2317,44 +2346,51 @@ export function luceneParse(qs, defaultOp) {
       depth--;
     }
   }
-  const nary = (op, items) => (items.length === 1 ? items[0] : { op, a: items });
-  function orE() {
-    const items = [andE()];
-    for (;;) {
-      const t = peek();
-      if (t && t.t === 'OR') {
-        next();
-        items.push(andE());
-      } else if (defOp === 'OR' && starts(t) && t.t !== 'NOT') items.push(andE());
-      else break;
+  // Mot simple : ni joker, ni « ~ », ni « ^ »
+  const word = t => !!t && t.t === 'term' && !t.wild && !/[~^][\d.]*$/.test(t.v);
+  // Suite de mots : un mot qu’un AND ou un OR suit n’en fait pas partie
+  function words() {
+    if (!word(peek()) || !word(toks[p + 1])) return null;
+    const list = [next()];
+    while (word(peek()) && !(toks[p + 1] && (toks[p + 1].t === 'AND' || toks[p + 1].t === 'OR'))) list.push(next());
+    if (list.length < 2) {
+      p--;
+      return null;
     }
-    return nary('or', items);
+    return { op: 'leaf', field: null, tok: { t: 'words', v: list.map(x => x.v).join(' '), list, and } };
   }
-  function andE() {
-    const items = [unary()];
-    for (;;) {
-      const t = peek();
-      if (t && t.t === 'AND') {
-        next();
-        items.push(unary());
-      } else if (t && t.t === 'NOT') items.push(unary());
-      else if (defOp === 'AND' && starts(t)) items.push(unary());
-      else break;
+  // Les suites d’opérateurs donnent un nœud à n opérandes, pas un arbre aussi profond que la liste :
+  // une liste de milliers de « OR » ne doit pas épuiser la pile. Seules les parenthèses imbriquent.
+  function level() {
+    const clauses = [];
+    while (peek() && peek().t !== ')') {
+      const run = words();
+      if (run) {
+        clauses.push({ q: run, must: and });
+        continue;
+      }
+      let conj = null;
+      if (clauses.length && (peek().t === 'AND' || peek().t === 'OR')) conj = next().t;
+      let mod = null;
+      if (peek() && (peek().t === 'NOT' || peek().t === 'PLUS')) mod = next().t;
+      const last = clauses[clauses.length - 1];
+      if (conj === 'AND' && !last.not) last.must = true;
+      if (conj === 'OR' && and && !last.not) last.must = false;
+      const q = primary();
+      const not = mod === 'NOT';
+      clauses.push({ q, not, must: !not && (and ? conj !== 'OR' : mod === 'PLUS' || conj === 'AND') });
     }
-    return nary('and', items);
-  }
-  function unary() {
-    const t = peek();
-    if (!t) throw new Error(fr`requête query_string incomplète`);
-    if (t.t === 'NOT') {
-      next();
-      return { op: 'not', a: [nested(unary)] };
-    }
-    if (t.t === 'PLUS') {
-      next();
-      return nested(unary);
-    }
-    return primary();
+    if (!clauses.length) throw incomplete();
+    const nary = (op, items) => (items.length === 1 ? items[0] : { op, a: items });
+    const no = c => ({ op: 'not', a: [c.q] });
+    if (clauses.some(c => c.must))
+      return nary(
+        'and',
+        clauses.filter(c => c.must || c.not).map(c => (c.not ? no(c) : c.q))
+      );
+    const some = clauses.filter(c => !c.not).map(c => c.q);
+    const none = clauses.filter(c => c.not).map(no);
+    return nary('and', some.length ? [nary('or', some)].concat(none) : none);
   }
   // Elasticsearch refuse une requête mal formée (HTTP 400) : l’analyse doit échouer de la même façon
   function close() {
@@ -2363,9 +2399,9 @@ export function luceneParse(qs, defaultOp) {
   }
   function primary() {
     const t = next();
-    if (!t) throw new Error(fr`requête query_string incomplète`);
+    if (!t) throw incomplete();
     if (t.t === '(') {
-      const e = nested(orE);
+      const e = nested(level);
       close();
       return e;
     }
@@ -2373,7 +2409,7 @@ export function luceneParse(qs, defaultOp) {
       const nt = peek();
       if (nt && nt.t === '(') {
         next();
-        const e = nested(orE);
+        const e = nested(level);
         close();
         assign(e, t.v);
         return e;
@@ -2387,9 +2423,8 @@ export function luceneParse(qs, defaultOp) {
       throw new Error(fr`opérateur ${t.t} inattendu`);
     return { op: 'leaf', field: null, tok: t };
   }
-  const e = orE();
-  if (p < toks.length)
-    throw new Error(toks[p].t === ')' ? fr`parenthèse fermante en trop` : fr`fin de requête inattendue`);
+  const e = level();
+  if (p < toks.length) throw new Error(fr`parenthèse fermante en trop`);
   return e;
 }
 

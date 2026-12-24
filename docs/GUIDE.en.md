@@ -191,7 +191,7 @@ FORMAT TSVRaw
 
 Without `columns`, Passerelle assumes that each column can be `NULL`: the SQL is right in both cases, and a little longer. A “to review” note remains where the type changes the result (presence of a field, multivalued fields). In the page, “Add the mapping” reads the answer of `GET my-index/_mapping` and settles everything.
 
-An IP address stored in a `String` column is declared in `ip_fields: [client_ip]` of a table profile (`clickhouse.tables`), or comes from the mapping: `10.0.0.0/8` is then read as a network.
+An IP address stored in a `String` column is declared in `ip_fields: [client_ip]` of a table profile (`clickhouse.tables`), or comes from the mapping: `10.0.0.0/8` is then read as a network, and sorts follow the order of the addresses. A `version` field is declared the same way in `version_fields`: `1.10.0` sorts after `1.9.0`.
 
 If your text columns are not `Nullable` and an empty string stands for a missing field in them, add `empty_as_missing: true`: `exists` becomes `column != ''`, and groupings ignore empty strings.
 
@@ -269,6 +269,13 @@ clickhouse:
     metrics.points:
       dimensions: [host.name, service.name]
 ```
+
+In these cases, ClickHouse returns a value other than Elasticsearch **without the query being flagged**. They are rare, and `tests/esql/admis.txt` lists them with their reason (in French):
+
+- **Sum or computation beyond a 64-bit integer**: Elasticsearch returns `null`, ClickHouse wraps around. `sum` and `avg` in a DSL query are concerned too. A duration in nanoseconds gets there after 292 years in total: in that case, sum `toFloat64(column)`.
+- **Dates out of range**: before 1970 for a `date_nanos` field, before 1900 or after 2299 for the others.
+- **List stored in a `flattened` field**: in a `Map(String, String)`, it is a single text.
+- **`REVERSE` on a composed emoji, badly encoded base64 or URL text.**
 
 ### Positions
 
