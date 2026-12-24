@@ -7,7 +7,7 @@ SELECT
     sum(length(nums)) AS s_count,
     minArray(nums) AS s_min,
     maxArray(nums) AS s_max,
-    avgArray(nums) AS s_avg,
+    avgArray(arrayMap(v -> toFloat64(v), nums)) AS s_avg,
     sumArray(nums) AS s_sum,
     quantilesTDigestArray(0.5)(nums) AS p
 FROM logs.events

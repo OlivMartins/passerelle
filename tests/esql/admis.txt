@@ -99,10 +99,6 @@ mv_expand/explosion	prête	dix MV_EXPAND de trente valeurs avant LIMIT : ClickHo
 spatial/centroidFromAirportsCountGroupedCountry	prête	dernier chiffre d’une moyenne en décimal
 spatial_shapes/simpleLoadFromCityBoundaries	prête	longueur du texte d’une forme : « 0 » au lieu de « 0.0 »
 stats/countDistinctNull	prête	le test nomme COUNT(c) la colonne de COUNT_DISTINCT(c)
-stats/sumAsSurrogateWithOverflow	prête	dépassement de 32 ou 64 bits : ClickHouse repart de l’autre bout ou passe au type plus large, Elasticsearch rend NULL
-stats/sumAsSurrogateWithOverflowGrouping	prête	dépassement de 32 ou 64 bits : ClickHouse repart de l’autre bout ou passe au type plus large, Elasticsearch rend NULL
-stats/sumAsSurrogateWithOverflowGroupingRow	prête	dépassement de 32 ou 64 bits : ClickHouse repart de l’autre bout ou passe au type plus large, Elasticsearch rend NULL
-stats/sumAsSurrogateWithOverflowRow	prête	dépassement de 32 ou 64 bits : ClickHouse repart de l’autre bout ou passe au type plus large, Elasticsearch rend NULL
 stats/sumWithOverflow	prête	dépassement de 32 ou 64 bits : ClickHouse repart de l’autre bout ou passe au type plus large, Elasticsearch rend NULL
 stats/sumWithOverflowGrouping	prête	dépassement de 32 ou 64 bits : ClickHouse repart de l’autre bout ou passe au type plus large, Elasticsearch rend NULL
 stats/sumWithOverflowGroupingRow	prête	dépassement de 32 ou 64 bits : ClickHouse repart de l’autre bout ou passe au type plus large, Elasticsearch rend NULL

@@ -858,6 +858,10 @@ function fakeEsSearch(body) {
 }
 function fakeChAnswer(sql) {
   if (/^SELECT version\(\)/.test(sql)) return [{ v: '24.8.1.2' }];
+  // Clé de tri : la table et ses valeurs distinctes
+  if (/^SELECT total_rows, sorting_key FROM system\.tables/.test(sql))
+    return [{ total_rows: 40000000, sorting_key: '`service.name`, timestamp' }];
+  if (/^SELECT count\(\) AS n, uniq/.test(sql)) return [{ n: 10000000, d0: 12 }];
   const lits = [...sql.matchAll(/parseDateTime64BestEffort\('([^']+)'/g)].map(m => Date.parse(m[1]));
   const [from, to] = lits.slice(-2);
   let rows = world.ch.filter(d => Date.parse(d.ts) >= from && Date.parse(d.ts) < to);
@@ -939,7 +943,7 @@ const esServer = http.createServer(async (req, res) => {
   }
   if (req.method === 'POST' && /^\/logs-app\/_search\?/.test(req.url)) {
     try {
-      res.end(J(fakeEsSearch(JSON.parse(body))));
+      res.end(J({ ...fakeEsSearch(JSON.parse(body)), ...(world.summary && { took: 40 }) }));
     } catch (e) {
       res.statusCode = 400;
       res.end(J({ error: { root_cause: [{ type: 'faux_moteur', reason: e.message }] }, status: 400 }));
@@ -953,6 +957,12 @@ const chServer = http.createServer(async (req, res) => {
   const sql = (await readBody(req)).trim();
   chLog.push({ method: req.method, url: new URL(req.url, 'http://x'), headers: req.headers, sql });
   try {
+    // Les mesures que ClickHouse joint à sa réponse
+    if (world.summary)
+      res.setHeader(
+        'x-clickhouse-summary',
+        J({ read_rows: '1500000', read_bytes: '24000000', elapsed_ns: '250000000', result_rows: '1' })
+      );
     res.end(
       fakeChAnswer(sql)
         .map(r => J(r))
@@ -1172,7 +1182,17 @@ const states = rep => Object.fromEntries(rep.items.map(i => [i.title, i.state]))
   // Fichier de rapport
   const OUT = join(TMP, 'rapport');
   r = await cli(['verify', 'queries', QDIR, '--index', 'logs-app', ...WINDOW, '--out', OUT]);
-  const files = existsSync(OUT) ? readdirSync(OUT).sort() : [];
+  const share = existsSync(OUT) && readdirSync(OUT).find(f => /^a-partager-\d{8}-\d{6}Z\.json$/.test(f));
+  const files = existsSync(OUT)
+    ? readdirSync(OUT)
+        .filter(f => f !== share)
+        .sort()
+    : [];
+  check(
+    !!share && /rapport sans données, à partager → /.test(r.stderr),
+    '--out écrit aussi le rapport sans données',
+    r.stderr
+  );
   check(
     r.code === 0 &&
       r.stdout === '' &&
@@ -1504,7 +1524,11 @@ const states = rep => Object.fromEntries(rep.items.map(i => [i.title, i.state]))
   );
   const BOUT = join(TMP, 'tableaux');
   r = await cli(['verify', 'dashboards', KB, ...WINDOW, '--out', BOUT]);
-  const made = existsSync(BOUT) ? readdirSync(BOUT).sort() : [];
+  const made = existsSync(BOUT)
+    ? readdirSync(BOUT)
+        .filter(f => !/^a-partager/.test(f))
+        .sort()
+    : [];
   check(
     r.code === 0 && made.length === 2 && /\.html$/.test(made[0]) && /\.json$/.test(made[1]),
     'verify dashboards : un rapport HTML et son JSON',
@@ -1517,9 +1541,23 @@ const states = rep => Object.fromEntries(rep.items.map(i => [i.title, i.state]))
       />Elasticsearch<\/p>.*>ClickHouse<\/p>/s.test(html) && rep.summary.byState.identical === 1,
       'verify dashboards : avant et après dans le rapport, panneau identique'
     );
+    const told = readdirSync(BOUT).find(f => /^a-partager/.test(f));
+    const share = told ? JSON.parse(readFileSync(join(BOUT, told), 'utf8')) : { items: [] };
+    const [panel] = share.items;
+    check(
+      !!panel &&
+        panel.board === 1 &&
+        panel.state === 'identical' &&
+        panel.queries[0].cost.clickhouse.statements === 1 &&
+        /"c\d+\.c\d+":"v1-v2-v3"/.test(J(panel.queries[0].query.dsl)) &&
+        !/Suivi|Requêtes|logs-app|dashboard:/.test(J(share.items)) &&
+        share.removed_words === 0,
+      'verify dashboards : le rapport sans données, panneau par panneau',
+      J(panel)
+    );
     const EN = join(TMP, 'boards');
     r = await cli(['verify', 'dashboards', KB, ...WINDOW, '--out', EN, '--lang', 'en']);
-    const report = existsSync(EN) && readdirSync(EN).find(f => f.endsWith('.json'));
+    const report = existsSync(EN) && readdirSync(EN).find(f => /^tableaux.*\.json$/.test(f));
     check(
       r.code === 0 && !!report && JSON.parse(readFileSync(join(EN, report), 'utf8')).summary.byState.identical === 1,
       'verify dashboards --lang en : le même panneau, identique',
@@ -2045,7 +2083,8 @@ section('G. Les rapports');
       csv.includes('\r\n') &&
       csv.includes('a|b <script>alert(1)</script>.json;"x;y"') &&
       csv.includes('"raison; ""citée"""') &&
-      csv.split('\r\n')[0] === '\ufefftitre;source;verdict_traduction;etat;documents;duree_ms;raison;ecarts',
+      csv.split('\r\n')[0] ===
+        '\ufefftitre;source;verdict_traduction;etat;documents;duree_ms;raison;ecarts;elasticsearch_ms;clickhouse_ms;clickhouse_lignes_lues;clickhouse_octets_lus',
     'CSV : BOM, séparateur point-virgule, champs entre guillemets doublés',
     csv.split('\r\n').slice(0, 3).join(' ⏎ ')
   );
@@ -2053,6 +2092,176 @@ section('G. Les rapports');
   check(
     hidden.includes('masquées') && !hidden.includes('Relancez avec --no-values'),
     'Markdown : la mention « valeurs masquées » remplace l’avertissement'
+  );
+}
+
+/* ---------- Vitesse, clé de tri, et rapport sans données ---------- */
+{
+  world.es = DOCS;
+  // Des latences plus longues de moitié côté ClickHouse, et une requête qu’Elasticsearch refuse : leurs textes citent des données
+  world.ch = DOCS.map(d => ({ ...d, lat: d.lat * 1.5 }));
+  world.summary = true;
+  const DIR = join(TMP, 'dossier-paiements');
+  mkdirSync(DIR);
+  for (const [n, name] of ['q1-compte.json', 'q2-statuts.json', 'q3-documents.json'].entries())
+    writeFileSync(join(DIR, `client-dupont-${n}.json`), J(queryFiles[name]));
+  writeFileSync(
+    join(DIR, 'client-dupont-9.json'),
+    J({
+      size: 0,
+      query: { bool: { filter: [{ term: { 'client.nom': 'Jean Dupont' } }, { range: { montant: { gte: 98765 } } }] } },
+      aggs: { total_client: { extended_stats: { field: 'montant' } } }
+    })
+  );
+  const OUT = join(TMP, 'partage');
+  const r = await cli(['verify', 'queries', DIR, '--index', 'logs-app', ...WINDOW, '--out', OUT]);
+  const read = re =>
+    readFileSync(
+      join(
+        OUT,
+        readdirSync(OUT).find(f => re.test(f))
+      ),
+      'utf8'
+    );
+  const full = JSON.parse(read(/^equivalence.*json$/));
+  check(
+    full.items[0].cost.clickhouse.rows === 1500000 &&
+      full.items[0].cost.clickhouse.ms === 250 &&
+      full.items[0].cost.elasticsearch.ms === 40,
+    'verify : durée et lignes lues, telles que chaque moteur les annonce',
+    J(full.items[0].cost)
+  );
+  check(
+    /Temps cumulé de \d+ requêtes : Elasticsearch [\d,]+ .?s, ClickHouse .* lues\. \d sont nettement plus lentes/.test(
+      r.stderr
+    ),
+    'verify : la vitesse des deux moteurs, en une phrase',
+    r.stderr
+  );
+  const md = read(/^equivalence.*md$/);
+  check(
+    md.includes('| Requête | Traduction | État | Documents | Elasticsearch | ClickHouse | Lignes lues |') &&
+      md.includes('## Vitesse') &&
+      /client-dupont-0\.json \|.*\| 40 ms \| 250 ms \| 1,5\sM \|/.test(md),
+    'rapport Markdown : une colonne par moteur, et les plus lentes',
+    md
+  );
+  check(
+    /## Clé de tri/.test(md) && /[Ll]a clé en place, `ORDER BY/.test(md) && full.sort_keys[0].measured === true,
+    'rapport : la clé de tri, mesurée sur ClickHouse',
+    md.slice(md.indexOf('## Clé'))
+  );
+  check(read(/^equivalence.*html$/).includes('<h2>Clé de tri</h2>'), 'rapport HTML : la clé de tri');
+
+  const text = read(/^a-partager/);
+  const share = JSON.parse(text);
+  const leaks = [
+    SECRET,
+    'SECRET2',
+    'svc-alpha',
+    'svc-',
+    'Dupont',
+    'dupont',
+    'client',
+    'montant',
+    'paiement',
+    '98765',
+    'latency',
+    'logs-app'
+  ]
+    .concat(ES_URL, CH_URL, TMP, 'by_status', 'total_client', 'http.response')
+    .filter(x => text.includes(x));
+  same(leaks, [], 'rapport sans données : ni valeur, ni nom de champ, d’index, d’agrégation ou de fichier, ni adresse');
+  check(
+    share.removed_words === 0,
+    'rapport sans données : rien à retirer à la dernière relecture',
+    share.removed_words
+  );
+  const [compte, statuts, , refus] = share.items;
+  check(
+    compte.state === 'identical' &&
+      statuts.state === 'different' &&
+      statuts.queries[0].diffs[0].kind === 'values' &&
+      statuts.queries[0].diffs[0].largest_gap_percent === 33.3333 &&
+      statuts.queries[0].cost.clickhouse.rows === 1500000,
+    'rapport sans données : la nature de l’écart, sa taille et le temps passé',
+    J(statuts)
+  );
+  check(
+    statuts.queries[0].query.dsl.aggs && /^c\d+/.test(Object.keys(statuts.queries[0].query.dsl.aggs)[0]),
+    'rapport sans données : la forme de la requête',
+    J(statuts)
+  );
+  check(
+    refus.state === 'error' && refus.queries[0].errors[0].status === 400 && !/faux/.test(J(refus)),
+    'rapport sans données : le statut d’une erreur d’Elasticsearch, sans son texte',
+    J(refus)
+  );
+  world.summary = false;
+  world.ch = DOCS;
+}
+
+/* ---------- Les mêmes, sans moteur : inventaire Kibana, et clé de tri dès la création de la table ---------- */
+{
+  const INV = join(TMP, 'inventaire');
+  let r = await cli(['kibana', join(ROOT, 'examples/kibana/supervision_web.ndjson'), '--out', INV]);
+  const share = existsSync(join(INV, 'a-partager.json'))
+    ? JSON.parse(readFileSync(join(INV, 'a-partager.json'), 'utf8'))
+    : { items: [] };
+  const remarks = share.items.flatMap(i => i.queries).flatMap(q => q.remarks);
+  check(
+    r.code === 0 &&
+      share.items.length > 15 &&
+      share.removed_words === 0 &&
+      remarks.length > 0 &&
+      remarks.every(x => /^[A-Z_]+$/.test(x.code) && x.title !== '…'),
+    'passerelle kibana --out : le rapport sans données, avec les remarques',
+    r.stderr + J(remarks)
+  );
+  const DIR = join(TMP, 'schema-requetes');
+  mkdirSync(DIR);
+  const mapping = join(TMP, 'modele-hotes.json');
+  const keyword = { type: 'keyword' };
+  writeFileSync(
+    mapping,
+    J({
+      index_patterns: ['hotes-*'],
+      template: {
+        mappings: {
+          properties: {
+            '@timestamp': { type: 'date' },
+            service: { properties: { name: keyword } },
+            host: { properties: { name: keyword } }
+          }
+        }
+      }
+    })
+  );
+  for (const n of [1, 2, 3])
+    writeFileSync(
+      join(DIR, `h${n}.json`),
+      J({
+        size: 0,
+        query: {
+          bool: { filter: [{ term: { 'host.name': `h${n}` } }, { range: { '@timestamp': { gte: 'now-1h' } } }] }
+        }
+      })
+    );
+  const order = x => (/^ORDER BY .*$/m.exec(x.stdout) || [])[0];
+  const plain = order(await cli(['schema', 'ddl', mapping]));
+  r = await cli(['schema', 'ddl', mapping, '--queries', DIR, '--index', 'hotes-a', '--verbose']);
+  check(
+    /service\.name/.test(plain) &&
+      order(r) === 'ORDER BY (`host.name`, timestamp)' &&
+      /Clé de tri d’après vos requêtes/.test(r.stderr),
+    'schema ddl --queries : la clé suit ce que les requêtes filtrent',
+    `${plain} → ${order(r)} ${r.stderr}`
+  );
+  r = await cli(['schema', 'ddl', mapping, '--queries', DIR, '--preset', 'otel']);
+  check(
+    r.code === 1 && /--queries ne s’applique pas à --preset/.test(r.stderr),
+    'schema ddl : --queries et --preset ne vont pas ensemble',
+    r.stderr
   );
 }
 

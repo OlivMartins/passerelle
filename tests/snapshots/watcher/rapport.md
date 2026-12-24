@@ -340,7 +340,7 @@ Prête. Watch JSON, active. Identifiant : `latence-par-service`. Index : logs-we
 SELECT
     service.name AS services,
     count() AS doc_count,
-    avg(event.duration) AS latence
+    avg(toFloat64(event.duration)) AS latence
 FROM logs.web
 WHERE timestamp >= parseDateTime64BestEffort({scheduled_time:String}, 3, 'UTC') - INTERVAL 15 MINUTE
   AND timestamp <= parseDateTime64BestEffort({scheduled_time:String}, 3, 'UTC')
@@ -362,7 +362,7 @@ FROM
     SELECT
         service.name AS services,
         count() AS doc_count,
-        avg(event.duration) AS latence
+        avg(toFloat64(event.duration)) AS latence
     FROM logs.web
     WHERE timestamp >= parseDateTime64BestEffort({scheduled_time:String}, 3, 'UTC') - INTERVAL 15 MINUTE
       AND timestamp <= parseDateTime64BestEffort({scheduled_time:String}, 3, 'UTC')

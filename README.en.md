@@ -39,8 +39,8 @@ The same page can be [downloaded](https://github.com/OlivMartins/passerelle/rele
 **On a Linux x86_64 server**, for the API, the command line and a shared interface:
 
 ```bash
-curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.16.1/passerelle-1.16.1-linux-x86_64.tar.gz
-tar xzf passerelle-1.16.1-linux-x86_64.tar.gz && cd passerelle-1.16.1-linux-x86_64
+curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.17.0/passerelle-1.17.0-linux-x86_64.tar.gz
+tar xzf passerelle-1.17.0-linux-x86_64.tar.gz && cd passerelle-1.17.0-linux-x86_64
 sudo ./install.sh --lang en
 ```
 
@@ -113,7 +113,8 @@ Around the translation:
 
 - **A whole folder at once**: one verdict per file, what to fix first, and an archive with every result.
 - **Tested on Elastic’s public dashboards**: their 16,049 panels are played on Elasticsearch and on ClickHouse, and compared, on every change. [The bench](tests/README.en.md#elastic-dashboards-npm-run-testtableaux)
-- **Proof on your data**: `passerelle verify` replays your queries, dashboards and pipelines on both sides, read-only, and shows the differences.
+- **Proof on your data**: `passerelle verify` replays your queries, dashboards and pipelines on both sides, read-only. It shows the differences and the time spent, and says whether the [sorting key](docs/GUIDE.en.md#choosing-the-sorting-key) fits.
+- **A data-free report** to report a problem: the shape of the queries, without your names or values. [What it contains](docs/GUIDE.en.md#sending-a-data-free-report)
 - **AI help**, optional: a language model suggests what the engine cannot translate. Passerelle checks the suggestion, and you accept it or not. [Guide](docs/AI-HELP.en.md)
 - **A REST API and an MCP server**, with scoped tokens, an audit log, Prometheus metrics and OpenTelemetry traces.
 - **English and French everywhere**: the page, the notes, the comments in the SQL, the reports, the command line, the API and the guides. The page has a button; the command line takes `--lang en`. The translation is the same in both ([details](docs/GUIDE.en.md#choosing-the-language)).

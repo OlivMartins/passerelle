@@ -5,7 +5,7 @@ SELECT
     service AS svc,
     count() AS doc_count,
     countIf(status >= 500) AS f_doc_count,
-    avgIfOrNull(latency_ms, status >= 500) AS f_m
+    avgIfOrNull(toFloat64(latency_ms), status >= 500) AS f_m
 FROM logs.events
 GROUP BY svc
 ORDER BY f_m DESC NULLS FIRST, svc ASC
@@ -18,7 +18,7 @@ WITH
             service AS svc
         FROM logs.events
         GROUP BY svc
-        ORDER BY avgIfOrNull(latency_ms, status >= 500) DESC NULLS FIRST, svc ASC
+        ORDER BY avgIfOrNull(toFloat64(latency_ms), status >= 500) DESC NULLS FIRST, svc ASC
         LIMIT 2
     ),
     (SELECT groupArray(svc) FROM top_svc) AS ordre_svc

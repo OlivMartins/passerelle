@@ -43,7 +43,7 @@ SELECT
     toStartOfInterval(timestamp, INTERVAL 1 HOUR, 'Europe/Paris') AS par_heure,
     count() AS doc_count,
     arrayMap(v -> if(isNaN(v), NULL, v), quantilesTDigest(0.95)(latency_ms)) AS latence_p95,
-    avgOrNull(latency_ms) AS latence_moy
+    avgOrNull(toFloat64(latency_ms)) AS latence_moy
 FROM base
 WHERE isNotNull(service.name)
   AND service.name IN (SELECT arrayJoin(ordre_par_service))

@@ -8,7 +8,7 @@ SELECT
     countIf(latency_ms, status >= 500) AS f_s_count,
     minIfOrNull(latency_ms, status >= 500) AS f_s_min,
     maxIfOrNull(latency_ms, status >= 500) AS f_s_max,
-    avgIfOrNull(latency_ms, status >= 500) AS f_s_avg,
+    avgIfOrNull(toFloat64(latency_ms), status >= 500) AS f_s_avg,
     sumIf(latency_ms, status >= 500) AS f_s_sum
 FROM logs.events
 GROUP BY svc

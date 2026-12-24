@@ -136,7 +136,7 @@ FROM
     SELECT
         toStartOfInterval(timestamp, INTERVAL 10 MINUTE, 'UTC') AS time,
         count() AS doc_count,
-        avgOrNull(event.duration) AS m1,
+        avgOrNull(toFloat64(event.duration)) AS m1,
         arrayMap(v -> if(isNaN(v), NULL, v), quantilesTDigest(0.95, 0.99)(event.duration)) AS m4
     FROM logs.web
     WHERE $__timeFilter_ms(timestamp)
@@ -256,8 +256,8 @@ FROM
     SELECT
         host.name AS host_name,
         count() AS doc_count,
-        avg(event.duration) AS ordre_m1,
-        avg(event.duration) AS m1
+        avg(toFloat64(event.duration)) AS ordre_m1,
+        avg(toFloat64(event.duration)) AS m1
     FROM logs.web
     WHERE $__timeFilter_ms(timestamp)
     GROUP BY host_name
@@ -376,8 +376,8 @@ FROM
         count(event.duration) AS m1_count,
         minOrNull(event.duration) AS m1_min,
         maxOrNull(event.duration) AS m1_max,
-        avgOrNull(event.duration) AS m1_avg,
-        sum(event.duration) AS m1_sum,
+        avgOrNull(toFloat64(event.duration)) AS m1_avg,
+        sum(toFloat64(event.duration)) AS m1_sum,
         varPopOrNull(event.duration) AS m1_variance,
         stddevPopOrNull(event.duration) AS m1_std_deviation,
         sumOrNull(pow(event.duration, 2)) AS m1_sum_of_squares

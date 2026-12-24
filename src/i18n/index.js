@@ -136,9 +136,40 @@ function keep(text, original) {
 // Le français d’un texte rendu plus tôt par ce programme ; un texte inconnu est rendu tel quel
 export const french = text => recent.get(text) ?? older.get(text) ?? text;
 
+/* ---------- Texte sans ses valeurs ---------- */
+/*
+ * Un texte affiché mêle les mots de Passerelle et des valeurs (un nom de champ, un message d’erreur). Pour un rapport qui
+ * quitte l’entreprise, seuls les premiers sont sûrs. traceTexts(true) retient le gabarit de chaque texte rendu ;
+ * withoutValues(texte) rend ses mots, en français, et « … » à la place de chaque valeur. Un texte qui ne vient pas d’un
+ * gabarit est une valeur tout entière. keepValue(v) laisse passer celles d’un vocabulaire public (une option du DSL).
+ */
+let traced = null;
+export function traceTexts(on) {
+  traced = on ? traced || [new Map(), new Map()] : null;
+}
+function trace(text, strings, values) {
+  if (traced[0].size >= KEPT) traced = [new Map(), traced[0]];
+  traced[0].set(text, { strings, values });
+}
+export function withoutValues(text, keepValue) {
+  const from = t => traced && (traced[0].get(t) || traced[1].get(t));
+  const strip = (v, depth) => {
+    if (v === '' || v === null || v === undefined) return '';
+    const hit = typeof v === 'string' && depth < 6 ? from(v) : null;
+    if (hit) return hit.strings.reduce((out, s, i) => `${out}${strip(hit.values[i - 1], depth + 1)}${s}`);
+    return keepValue && keepValue(v) ? String(v) : '…';
+  };
+  return strip(text, 0);
+}
+
 /* ---------- Étiquettes ---------- */
 const compiled = new WeakMap();
 export function fr(strings, ...values) {
+  const out = label(strings, values);
+  if (traced) trace(out, strings, values);
+  return out;
+}
+function label(strings, values) {
   if (lang() === 'fr') return plain(strings, values);
   let parts = compiled.get(strings);
   if (parts === undefined) {

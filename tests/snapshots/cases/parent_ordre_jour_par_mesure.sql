@@ -4,7 +4,7 @@
 SELECT
     toStartOfDay(timestamp, 'UTC') AS p,
     count() AS doc_count,
-    avg(latency_ms) AS lat
+    avg(toFloat64(latency_ms)) AS lat
 FROM logs.events
 GROUP BY p
 ORDER BY lat DESC, p ASC;
@@ -16,7 +16,7 @@ WITH
             toStartOfDay(timestamp, 'UTC') AS p
         FROM logs.events
         GROUP BY p
-        ORDER BY avg(latency_ms) DESC, p ASC
+        ORDER BY avg(toFloat64(latency_ms)) DESC, p ASC
     ),
     (SELECT groupArray(p) FROM groupes_p) AS ordre_p
 SELECT

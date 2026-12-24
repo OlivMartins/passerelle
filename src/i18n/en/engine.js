@@ -871,7 +871,6 @@ export default catalogue({
     '- Time window: from {0} to {1} (end excluded), field `{2}`{3}.',
   ', {0} se terminant {1} avant le lancement': ', {0} ending {1} before the run',
   '| Pipeline | Traduction | État | Événements | Durée |': '| Pipeline | Translation | Status | Events | Duration |',
-  '| Requête | Traduction | État | Documents | Durée |': '| Query | Translation | Status | Documents | Duration |',
   'Les valeurs des données (clés de groupe, identifiants, champs) sont masquées : le rapport ne contient que des comptes.':
     'Data values (group keys, identifiers, fields) are masked: the report only contains counts.',
   'Ce rapport peut citer des valeurs des données comparées (clés de groupe, identifiants, champs). Relancez avec --no-values avant de le partager hors de l’organisation.':
@@ -3274,5 +3273,54 @@ export default catalogue({
     'SET approximation asks for an estimate on a sample, with a confidence interval for each measure. The translation reads every row: its values are exact, and the interval columns are missing. To go faster, read a sample with SAMPLE on a MergeTree table that has a sampling key.',
   'Colonnes inconnues du schéma': 'Columns unknown to the schema',
   '{0} : le schéma de {1} ne les décrit pas, et ClickHouse refusera la requête si elles n’existent pas. Complétez clickhouse.columns, ou vérifiez leur nom.':
-    '{0}: the schema of {1} does not describe them, and ClickHouse will refuse the query if they do not exist. Complete clickhouse.columns, or check their name.'
+    '{0}: the schema of {1} does not describe them, and ClickHouse will refuse the query if they do not exist. Complete clickhouse.columns, or check their name.',
+  // src/engine/dsl.js
+  'Moyennes et sommes en Float64': 'Averages and sums in Float64',
+  'Elasticsearch calcule ses moyennes et ses sommes en Float64. ClickHouse additionne un entier de 64 bits dans 64 bits et repart de l’autre bout quand il déborde, sans le dire : la moyenne d’une taille de disque de 4 To est fausse dès 2,3 millions de documents. toFloat64() l’évite ; sur une colonne de 32 bits ou déjà décimale, il ne change rien et peut être retiré.':
+    'Elasticsearch computes its averages and sums in Float64. ClickHouse adds up a 64-bit integer in 64 bits and wraps around when it overflows, without saying so: the average of a 4 TB disk size is wrong from 2.3 million documents on. toFloat64() avoids it; on a 32-bit or already decimal column it changes nothing and can be removed.',
+  // src/engine/equivalence.js
+  ', {0} ligne{1} lue{2}': ', {0} {0:row|rows} read',
+  '{0} {1} sur ClickHouse.': '{0} {1} on ClickHouse.',
+  'sont nettement plus lentes': 'are clearly slower',
+  'est nettement plus lente': 'is clearly slower',
+  'Aucune n’est nettement plus lente sur ClickHouse.': 'None is clearly slower on ClickHouse.',
+  'Temps cumulé de {0} requête{1} : Elasticsearch {2}, ClickHouse {3}{4}. {5}':
+    'Total time of {0} {0:query|queries}: Elasticsearch {2}, ClickHouse {3}{4}. {5}',
+  'Durées annoncées par chaque moteur (took, elapsed), une seule exécution, l’un après l’autre : un ordre de grandeur, que les caches font varier. « Nettement plus lente » : deux fois plus, et au moins 100 ms de plus.':
+    'Durations reported by each engine (took, elapsed), a single run, one engine after the other: an order of magnitude, which caches make vary. “Clearly slower”: twice as long, and at least 100 ms more.',
+  '| Requête | Traduction | État | Documents | Elasticsearch | ClickHouse | Lignes lues |':
+    '| Query | Translation | State | Documents | Elasticsearch | ClickHouse | Rows read |',
+  '## Vitesse': '## Speed',
+  Vitesse: 'Speed',
+  'Lignes lues': 'Rows read',
+  // src/engine/partage.js
+  'Rapport sans données, à partager : noms de champs, d’index et de tables, valeurs, titres et adresses sont remplacés (c1, i1, t1, v1…) ou retirés. Restent la forme des requêtes, les types des colonnes, les verdicts, les remarques, les écarts en pourcentage et les durées. Relisez-le avant de l’envoyer : c’est du texte.':
+    'Data-free report, to share: the names of fields, indices and tables, the values, titles and addresses are replaced (c1, i1, t1, v1…) or removed. What remains: the shape of the queries, the column types, the verdicts, the remarks, the differences in percent and the durations. Read it before sending it: it is plain text.',
+  // src/engine/schema.js
+  'Clé de tri d’après vos requêtes': 'Sorting key based on your queries',
+  'Le nombre de valeurs de chaque colonne est supposé : passerelle verify le mesure une fois la table chargée.':
+    'The number of values in each column is assumed: passerelle verify measures it once the table is loaded.',
+  // src/engine/tri.js
+  'autant de lignes lues': 'as many rows read',
+  'environ {0} fois plus de lignes lues': 'about {0} times as many rows read',
+  'environ {0} lignes lues en tout': 'about {0} rows read in all',
+  'La clé en place, {0}, convient à ces {1} requêtes.': 'The current key, {0}, suits these {1} queries.',
+  'Clé conseillée pour ces {0} requêtes : {1}{2}.': 'Recommended key for these {0} queries: {1}{2}.',
+  'Avec la clé en place, {0} : {1}. En changer oblige à recopier la table.':
+    'With the current key, {0}: {1}. Changing it means copying the table.',
+  'Avec {0} : {1}.': 'With {0}: {1}.',
+  '{0} de ces requêtes demandent les derniers documents : sans filtre sur {1}, elles lisent toute la période.':
+    '{0} of these queries ask for the latest documents: without a filter on {1}, they read the whole period.',
+  'Une de ces requêtes demande les derniers documents : sans filtre sur {0}, elle lit toute la période.':
+    'One of these queries asks for the latest documents: without a filter on {0}, it reads the whole period.',
+  '{0} requête{1}': '{0} {0:query|queries}',
+  '{0} valeurs': '{0} values',
+  '{0} valeurs supposées': '{0} assumed values',
+  'Colonnes filtrées par valeur : {0}.': 'Columns filtered by value: {0}.',
+  'Estimation d’après le nombre de valeurs de chaque colonne sur la période ; chaque requête compte une fois, quelle que soit sa fréquence.':
+    'Estimate based on the number of values in each column over the period; each query counts once, however often it runs.',
+  'Estimation sans vos données : le nombre de valeurs de chaque colonne est supposé d’après son type. passerelle verify le mesure sur ClickHouse.':
+    'Estimate without your data: the number of values in each column is assumed from its type. passerelle verify measures it on ClickHouse.',
+  '## Clé de tri': '## Sorting key',
+  'Clé de tri': 'Sorting key'
 });

@@ -61,7 +61,8 @@ const OPS = [
   '{',
   '}'
 ];
-function lex(src) {
+// Lexèmes { k: num | str | quoted | id | op, v, from, to } : pour l’analyse, et pour masquer une requête (masque.js)
+export function esqlTokens(src) {
   const out = [];
   let i = 0;
   const push = (k, v, from) => out.push({ k, v, from, to: i });
@@ -146,7 +147,7 @@ function lex(src) {
 const MAX_DEPTH = 200;
 export function esqlParse(text) {
   const src = String(text || '');
-  const T = lex(src);
+  const T = esqlTokens(src);
   let p = 0;
   let depth = 0;
   const at = (k, v, n = 0) => {

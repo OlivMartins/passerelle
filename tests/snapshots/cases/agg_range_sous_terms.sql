@@ -32,10 +32,10 @@ FROM (
             countIf(latency_ms >= 9000)
         ] AS doc_count_values,
         [
-            avgIfOrNull(bytes, latency_ms < 500),
-            avgIfOrNull(bytes, latency_ms >= 500 AND latency_ms < 2000),
-            avgIfOrNull(bytes, latency_ms >= 2000 AND latency_ms < 2500),
-            avgIfOrNull(bytes, latency_ms >= 9000)
+            avgIfOrNull(toFloat64(bytes), latency_ms < 500),
+            avgIfOrNull(toFloat64(bytes), latency_ms >= 500 AND latency_ms < 2000),
+            avgIfOrNull(toFloat64(bytes), latency_ms >= 2000 AND latency_ms < 2500),
+            avgIfOrNull(toFloat64(bytes), latency_ms >= 9000)
         ] AS moy_values
     FROM base
     WHERE service IN (SELECT arrayJoin(ordre_svc))

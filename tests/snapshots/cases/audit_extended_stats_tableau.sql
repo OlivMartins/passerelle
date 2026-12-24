@@ -5,7 +5,7 @@ SELECT
     sum(length(nums)) AS s_count,
     minArrayOrNull(nums) AS s_min,
     maxArrayOrNull(nums) AS s_max,
-    avgArrayOrNull(nums) AS s_avg,
+    avgArrayOrNull(arrayMap(v -> toFloat64(v), nums)) AS s_avg,
     sumArray(nums) AS s_sum,
     varPopArrayOrNull(nums) AS s_variance,
     stddevPopArrayOrNull(nums) AS s_std_deviation,

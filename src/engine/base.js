@@ -313,7 +313,7 @@ export function tzArg(cfg, tz) {
  * une date ou un entier : autant de cas où Elasticsearch et ClickHouse ne répondent pas pareil.
  * Une clé peut être préfixée par la table (logs.events.env) quand deux tables n’ont pas le même type.
  *
- * columnType renvoie { nullable, array, kind } ou null si le type n’est pas connu.
+ * columnType renvoie { nullable, array, kind } ou null si le type n’est pas connu ; wide : un entier de 64 bits.
  *   kind : 'string' | 'int' | 'float' | 'date' | 'bool' | 'other' (celui des éléments pour un tableau)
  */
 // Arguments d’un type ou d’une expression, séparés par les virgules de premier niveau (hors parenthèses et guillemets)
@@ -391,6 +391,7 @@ export function parseColumnType(raw) {
     nullable: !array && nullable,
     kind,
     ...(ip && { ip: Number(ip[1]) }),
+    ...(/^U?Int64$/.test(t) && { wide: true }),
     ...(/^Decimal/.test(t) && { decimal: true }),
     // geo_point : (longitude, latitude)
     ...(t === 'Point' && { point: true }),

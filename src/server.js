@@ -25,6 +25,9 @@ import {
   pipelinesFromYML,
   profilesFromSystem,
   schemaPullQueries,
+  shareInventory,
+  sortKeyAdvice,
+  batchConfig,
   toYAML,
   translateDSL,
   translateIngest,
@@ -80,6 +83,7 @@ import {
 } from './node/ops.js';
 import { loadCfgOrFail, loadConfig } from './node/config.js';
 import { validateVector } from './node/vector.js';
+import { usagesOf } from './node/usages.js';
 import { esClient, verifyCommand } from './node/verify.js';
 import { assistCommand } from './node/assist.js';
 import { aiHelpCommand } from './node/aihelp/cli.js';
@@ -100,7 +104,7 @@ import {
 // Le module d’AI help de l’interface, assemblé par scripts/bundle.mjs et servi à la demande (/ui/aihelp.js)
 import AIH_UI from 'passerelle:aihelp-ui';
 import { isMainThread, parentPort } from 'node:worker_threads';
-import { fr, french, lang } from './i18n/index.js';
+import { fr, french, lang, traceTexts } from './i18n/index.js';
 import './i18n/en/node.js';
 import { help } from './node/aide.js';
 import { commandLang, inLang, requestLang } from './node/langue.js';
@@ -833,6 +837,7 @@ const OPTIONS = {
   examples: { type: 'string' },
   timeout: { type: 'string' },
   'max-queries': { type: 'string' },
+  queries: { type: 'string', multiple: true },
   'no-values': { type: 'boolean' },
   'no-window': { type: 'boolean' },
   'no-es': { type: 'boolean' },
@@ -1163,12 +1168,29 @@ function schemaDDL(o) {
   const files = collect(o._, /\.(json|txt|es)$/i);
   if (!files.length) fail(fr`aucun fichier correspondant trouvé`);
   // Les documents d’une même migration se complètent (modèle, composants, politique ILM) : ils sont lus ensemble
-  const r = schemaFromDocuments(
-    files.map(f => fs.readFileSync(f, 'utf8').trim()),
-    cfg,
-    { preset: o.preset, compact: !!o.compact, json: !!o.json, table: o.table && o.table[0] }
-  );
+  const texts = files.map(f => fs.readFileSync(f, 'utf8').trim());
+  const opts = { preset: o.preset, compact: !!o.compact, json: !!o.json, table: o.table && o.table[0] };
+  let r = schemaFromDocuments(texts, cfg, opts);
   if (r.error || r.empty) fail(r.error || fr`aucun mapping lisible`);
+  if (o.queries) {
+    // Un préréglage OpenTelemetry garde la clé de son exportateur
+    if (o.preset)
+      fail(fr`--queries ne s’applique pas à --preset : la table garde la clé de l’exportateur OpenTelemetry`);
+    const found = collect(o.queries, /\.(json|txt|es|ndjson)$/i);
+    if (!found.length) fail(fr`--queries : aucun fichier .json, .txt, .es ou .ndjson trouvé`);
+    const known = batchConfig(cfg, r.profiles);
+    const usages = usagesOf(found, known ? known.cfg : cfg, o.index);
+    const advice = sortKeyAdvice(usages, known ? known.cfg : cfg);
+    for (const t of r.tables)
+      if (!t.error && !advice.some(a => a.table === t.table))
+        process.stderr.write(
+          fr`attention : ${t.table} : moins de deux requêtes la lisent, sa clé de tri n’en tient pas compte\n`
+        );
+    r = schemaFromDocuments(texts, cfg, {
+      ...opts,
+      sortKeys: Object.fromEntries(advice.map(a => [a.table, a]))
+    });
+  }
   const aih = aihCliSession(o);
   aihCliApply(aih, 'schema', r, files);
   const verdict = verdictOf(r);
@@ -1282,6 +1304,8 @@ function kibanaReport(o) {
   const cfg = loadCfgOrFail(o);
   const files = collect(o._, /\.(ndjson|json)$/i);
   if (!files.length) fail(fr`aucun fichier .ndjson trouvé`);
+  // Le rapport sans données ne garde des textes que les mots de Passerelle : il faut les suivre dès la traduction
+  traceTexts(!!o.out);
   const inv = kibanaInventory(
     files.map(f => fs.readFileSync(f, 'utf8')),
     cfg,
@@ -1289,6 +1313,7 @@ function kibanaReport(o) {
   );
   if (!inv.summary.objects && !Object.keys(inv.source.ignored).length)
     fail(fr`aucun objet sauvegardé lisible${inv.source.errors.length ? ` (${inv.source.errors[0]})` : ''}`);
+  const share = o.out ? `${JSON.stringify(shareInventory(inv, cfg, VERSION), null, 1)}\n` : '';
   const aih = aihCliSession(o);
   aihCliApply(aih, 'kibana', inv, files);
   const title = fr`Inventaire Kibana — ${files.map(f => path.basename(f)).join(', ')}`;
@@ -1308,6 +1333,9 @@ function kibanaReport(o) {
     process.stderr.write(
       fr`inventaire → ${path.join(o.out, 'inventaire.{md,html,csv,json}')}, ${sqlFiles.length} fichier(s) SQL dans ${path.join(o.out, 'sql')}\n`
     );
+    const file = path.join(o.out, 'a-partager.json');
+    fs.writeFileSync(file, share);
+    process.stderr.write(fr`rapport sans données, à partager → ${file}\n`);
   } else process.stdout.write(render(fmt));
   const s = inv.summary;
   const v = s.byVerdict;

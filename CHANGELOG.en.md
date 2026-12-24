@@ -4,6 +4,38 @@
 
 The notable changes of Passerelle. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [semantic versioning](https://semver.org/). English notes start with 1.13.0; the earlier versions are described in French in [CHANGELOG.md](CHANGELOG.md).
 
+## [1.17.0] - 2026-12-24
+
+**Report a problem without showing your data, and know whether the translated SQL will be fast.** This version prepares a trial on real data: a report that can leave the company, the speed measured on both sides, and a sorting key chosen from your queries.
+
+### To translate again
+
+- **Average (`avg`, `stats`, `AVG`) of a large integer.** ClickHouse adds up a 64-bit integer in 64 bits and overflows without saying so: the average of a 4 TB disk size was wrong from 2.3 million documents on. It is now computed in `Float64`, as in Elasticsearch.
+- **Sum of durations** (`event.duration` and the fields whose name says a duration): the same flaw after 292 years in total, the same fix. Other sums do not change.
+
+### Added
+
+- **Data-free report**: `passerelle verify … --out` and `passerelle kibana … --out` write an `a-partager….json` file, and the page offers it under “Kibana”, overview. It keeps the shape of the queries, the types, the verdicts, the remarks, the differences in percent and the durations. Names, values, titles and addresses are replaced or removed. [What it contains](docs/GUIDE.en.md#sending-a-data-free-report)
+- **Speed**: for each query and each panel, `passerelle verify` gives the time of each engine and the rows ClickHouse read, and names the queries that are clearly slower.
+- **Sorting key**: `passerelle verify` says whether the current key suits your queries as a whole. `passerelle schema ddl mapping.json --queries export.ndjson` creates the table with the right key from the start. [How to choose](docs/GUIDE.en.md#choosing-the-sorting-key)
+
+### Changed
+
+- `verify queries` report: the “Elasticsearch”, “ClickHouse” and “Rows read” columns replace “Duration”. The CSV keeps its columns and adds four at the end.
+- `verify` waits for each ClickHouse query to finish before reading its answer: an error that occurs on the way is reported as such.
+
+### What this does not say
+
+- Durations come from a single run. They are an order of magnitude, not a performance measurement.
+- The recommended key is an estimate. It is checked on a real ClickHouse, but with made-up data.
+- Logstash pipelines are not in the data-free report.
+
+### Benches
+
+- `npm run test:partage`: markers placed in more than 3,600 queries, none comes out. The 14,748 queries of Elastic’s public dashboards, once masked, keep their verdict and their remarks, except 3.
+- `tests/clickhouse/tri.mjs`: the recommended key reads about as few rows as the best of the six it tries.
+- Elasticsearch’s ES|QL tests: 3,858 identical results, up from 3,854, and 123 known differences, down from 127.
+
 ## [1.16.1] - 2026-12-24
 
 **Some queries reported as “ready” returned a result other than Elasticsearch.** This version fixes them, or flags them. On the ES|QL side, the official Elasticsearch tests go from 2,740 to 3,854 identical results, and from 732 to 127 differences, each with its reason. On the DSL side, 86 more cases are compared to Elasticsearch 7.17, 8.19 and 9.5, and return the same result. Six of them need a `Nullable` column.
@@ -218,6 +250,7 @@ These constructs were reported as “ready” and gave another result. **If your
 - One more development dependency, for these checks: `acorn`. The delivered program still has no dependency.
 - The page weighs 1.8 MB instead of 1.6 (504 KB compressed instead of 420).
 
+[1.17.0]: https://github.com/OlivMartins/passerelle/compare/v1.16.1...v1.17.0
 [1.16.1]: https://github.com/OlivMartins/passerelle/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/OlivMartins/passerelle/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/OlivMartins/passerelle/compare/v1.14.0...v1.15.0

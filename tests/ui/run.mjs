@@ -401,6 +401,17 @@ await p.waitForTimeout(500);
   await p.waitForTimeout(150);
   const t = await text('#kb [data-role="out"]');
   check(/Synthèse/.test(t) && /Type\s*Objets/.test(t), 'kibana : vue d’ensemble', t.slice(0, 160));
+  // Le rapport sans données : un fichier, sans titre ni nom de champ
+  const [sent] = await Promise.all([p.waitForEvent('download'), p.click('#kb [data-kb-share]')]);
+  const share = JSON.parse(readFileSync(await sent.path(), 'utf8'));
+  check(
+    sent.suggestedFilename() === 'a-partager.json' &&
+      share.items.length > 0 &&
+      share.removed_words === 0 &&
+      !/service\.name|Supervision|http\.response/.test(JSON.stringify(share)),
+    'kibana : le rapport sans données se télécharge',
+    JSON.stringify(share).slice(0, 300)
+  );
   // Un export ouvert par le sélecteur de fichiers de l’en-tête remplace l’exemple ; le filtre réduit l’arbre
   await p.setInputFiles('#view-tools [data-role="file"]', join(ROOT, 'examples', 'kibana', 'regles_detection.ndjson'));
   await p.waitForTimeout(400);

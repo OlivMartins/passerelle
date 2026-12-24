@@ -4,7 +4,7 @@
 SELECT
     toStartOfInterval(timestamp, INTERVAL 1 HOUR, 'UTC') AS d,
     count() AS doc_count,
-    avgOrNull(latency_ms) AS lat,
+    avgOrNull(toFloat64(latency_ms)) AS lat,
     maxOrNull(bytes) AS mx
 FROM logs.events
 WHERE service = 'Search'

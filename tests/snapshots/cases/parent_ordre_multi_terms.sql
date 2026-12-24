@@ -5,7 +5,7 @@ SELECT
     service AS p_service,
     level AS p_level,
     count() AS doc_count,
-    avg(latency_ms) AS lat
+    avg(toFloat64(latency_ms)) AS lat
 FROM logs.events
 GROUP BY p_service, p_level
 ORDER BY lat DESC, p_service ASC, p_level ASC
@@ -19,7 +19,7 @@ WITH
             level AS p_level
         FROM logs.events
         GROUP BY p_service, p_level
-        ORDER BY avg(latency_ms) DESC, p_service ASC, p_level ASC
+        ORDER BY avg(toFloat64(latency_ms)) DESC, p_service ASC, p_level ASC
         LIMIT 5
     ),
     (SELECT groupArray((p_service, p_level)) FROM top_p_level) AS ordre_p_level

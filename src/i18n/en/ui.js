@@ -764,5 +764,9 @@ export default catalogue({
   'Modèle d’index de logs applicatifs': 'Index template for application logs',
   'Catalogue de produits': 'Product catalog',
   // la ponctuation, qui diffère d’une langue à l’autre
-  '{0} % {1}': '{0}% {1}'
+  '{0} % {1}': '{0}% {1}',
+  // src/ui/app.js
+  'Une traduction à faire corriger ? Ce rapport garde la forme des requêtes et les remarques, sans vos noms ni vos valeurs.':
+    'A translation to report? This report keeps the shape of the queries and the remarks, without your names or values.',
+  'Rapport sans données': 'Data-free report'
 });

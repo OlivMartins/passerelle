@@ -6,7 +6,7 @@ SELECT
     service AS svc,
     count() AS doc_count,
     sum(bytes) AS bytes_agg,
-    avg(bytes) AS moy
+    avg(toFloat64(bytes)) AS moy
 FROM logs.events
 WHERE bytes >= 50000
 GROUP BY svc

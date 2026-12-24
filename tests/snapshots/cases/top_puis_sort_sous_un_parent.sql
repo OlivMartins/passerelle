@@ -4,7 +4,7 @@
 SELECT
     service AS svc,
     count() AS doc_count,
-    avg(latency_ms) AS lat
+    avg(toFloat64(latency_ms)) AS lat
 FROM logs.events
 GROUP BY svc
 ORDER BY lat DESC, svc ASC
@@ -17,7 +17,7 @@ WITH
             service AS svc
         FROM logs.events
         GROUP BY svc
-        ORDER BY avg(latency_ms) DESC, svc ASC
+        ORDER BY avg(toFloat64(latency_ms)) DESC, svc ASC
         LIMIT 3
     ),
     (SELECT groupArray(svc) FROM top_svc) AS ordre_svc
@@ -28,7 +28,7 @@ FROM (
         service AS svc,
         host AS h,
         count() AS doc_count,
-        avg(latency_ms) AS lat
+        avg(toFloat64(latency_ms)) AS lat
     FROM logs.events
     WHERE service IN (SELECT arrayJoin(ordre_svc))
     GROUP BY svc, h

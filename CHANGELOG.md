@@ -4,6 +4,38 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.17.0] - 2026-12-24
+
+**Signaler un problème sans montrer ses données, et savoir si le SQL traduit sera rapide.** Cette version prépare un essai sur de vraies données : un rapport qui peut sortir de l’entreprise, la vitesse mesurée des deux côtés, et une clé de tri choisie d’après vos requêtes.
+
+### À retraduire
+
+- **Moyenne (`avg`, `stats`, `AVG`) d’un grand entier.** ClickHouse additionne un entier de 64 bits dans 64 bits et déborde sans le dire : la moyenne d’une taille de disque de 4 To était fausse dès 2,3 millions de documents. Elle se calcule maintenant en `Float64`, comme dans Elasticsearch.
+- **Somme de durées** (`event.duration` et les champs dont le nom dit une durée) : même défaut après 292 ans cumulés, même correction. Les autres sommes ne changent pas.
+
+### Ajouté
+
+- **Rapport sans données** : `passerelle verify … --out` et `passerelle kibana … --out` écrivent un fichier `a-partager….json`, et la page le propose dans « Kibana », vue d’ensemble. Il garde la forme des requêtes, les types, les verdicts, les remarques, les écarts en pourcentage et les durées. Noms, valeurs, titres et adresses sont remplacés ou retirés. [Ce qu’il contient](docs/GUIDE.md#envoyer-un-rapport-sans-données)
+- **Vitesse** : `passerelle verify` donne, par requête et par panneau, le temps de chaque moteur et les lignes lues par ClickHouse, et cite les requêtes nettement plus lentes.
+- **Clé de tri** : `passerelle verify` dit si la clé en place convient à l’ensemble de vos requêtes. `passerelle schema ddl mapping.json --queries export.ndjson` crée la table avec la bonne clé dès le départ. [Comment choisir](docs/GUIDE.md#choisir-la-clé-de-tri)
+
+### Modifié
+
+- Rapport de `verify queries` : les colonnes « Elasticsearch », « ClickHouse » et « Lignes lues » remplacent « Durée ». Le CSV garde ses colonnes et en ajoute quatre à la fin.
+- `verify` attend la fin de chaque requête ClickHouse avant de lire sa réponse : une erreur survenue en route est dite comme telle.
+
+### Ce que cela ne dit pas
+
+- Les durées viennent d’une seule exécution. C’est un ordre de grandeur, pas une mesure de performance.
+- La clé conseillée est une estimation. Elle est vérifiée sur un vrai ClickHouse, mais avec des données fabriquées.
+- Les pipelines Logstash ne figurent pas dans le rapport sans données.
+
+### Bancs
+
+- `npm run test:partage` : des témoins placés dans plus de 3 600 requêtes, aucun ne ressort. Les 14 748 requêtes des tableaux publics d’Elastic, une fois masquées, gardent leur verdict et leurs remarques, sauf 3.
+- `tests/clickhouse/tri.mjs` : la clé conseillée lit à peu près aussi peu de lignes que la meilleure des six essayées.
+- Tests ES|QL d’Elasticsearch : 3 858 résultats identiques, contre 3 854, et 123 écarts connus, contre 127.
+
 ## [1.16.1] - 2026-12-24
 
 **Des requêtes annoncées « prête » rendaient un autre résultat qu’Elasticsearch.** Cette version les corrige, ou les signale. Côté ES|QL, les tests officiels d’Elasticsearch passent de 2 740 à 3 854 résultats identiques, et de 732 à 127 écarts, chacun avec sa raison. Côté DSL, 86 cas de plus sont comparés à Elasticsearch 7.17, 8.19 et 9.5, et rendent le même résultat. Six d’entre eux demandent une colonne `Nullable`.
@@ -1095,6 +1127,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.17.0]: https://github.com/OlivMartins/passerelle/compare/v1.16.1...v1.17.0
 [1.16.1]: https://github.com/OlivMartins/passerelle/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/OlivMartins/passerelle/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/OlivMartins/passerelle/compare/v1.14.0...v1.15.0

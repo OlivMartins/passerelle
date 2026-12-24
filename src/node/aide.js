@@ -13,7 +13,7 @@ Utilisation :
   passerelle ls2vector   <fichier|dossier|pipelines.yml>... [--config FICHIER] [--format yaml|toml] [--out DOSSIER] [--fail-on todo|review] [--verbose]
   passerelle ingest      <fichier|dossier>... [--config FICHIER] [--format yaml|toml] [--out DOSSIER] [--fail-on todo|review] [--verbose]
   passerelle log2vector  <journal.log|dossier>... [--convention otel|ecs] [--timezone FUSEAU] [--log-format FORMAT] [--no-original] [--format yaml|toml] [--out DOSSIER] [--fail-on todo|review] [--verbose]
-  passerelle schema ddl  <fichier|dossier>... [--config FICHIER] [--preset otel|otel-json] [--compact] [--json] [--table NOM] [--format sql|yaml] [--out DOSSIER]
+  passerelle schema ddl  <fichier|dossier>... [--config FICHIER] [--preset otel|otel-json] [--compact] [--json] [--table NOM] [--queries FICHIER|DOSSIER]... [--index MOTIF] [--format sql|yaml] [--out DOSSIER]
   passerelle schema pull [--config FICHIER] [--table NOM]...
   passerelle schema analyzers <fichier|dossier>... [--config FICHIER] [--text TEXTE] [--field CHAMP] [--format md|json|sql] [--out DOSSIER] [--fail-on todo|review]
   passerelle kibana      <export.ndjson>... [--config FICHIER] [--timezone FUSEAU] [--format md|html|csv|json] [--out DOSSIER] [--fail-on todo|review]
@@ -63,7 +63,7 @@ Usage:
   passerelle ls2vector   <file|folder|pipelines.yml>... [--config FILE] [--format yaml|toml] [--out FOLDER] [--fail-on todo|review] [--verbose]
   passerelle ingest      <file|folder>... [--config FILE] [--format yaml|toml] [--out FOLDER] [--fail-on todo|review] [--verbose]
   passerelle log2vector  <file.log|folder>... [--convention otel|ecs] [--timezone ZONE] [--log-format FORMAT] [--no-original] [--format yaml|toml] [--out FOLDER] [--fail-on todo|review] [--verbose]
-  passerelle schema ddl  <file|folder>... [--config FILE] [--preset otel|otel-json] [--compact] [--json] [--table NAME] [--format sql|yaml] [--out FOLDER]
+  passerelle schema ddl  <file|folder>... [--config FILE] [--preset otel|otel-json] [--compact] [--json] [--table NAME] [--queries FILE|FOLDER]... [--index PATTERN] [--format sql|yaml] [--out FOLDER]
   passerelle schema pull [--config FILE] [--table NAME]...
   passerelle schema analyzers <file|folder>... [--config FILE] [--text TEXT] [--field FIELD] [--format md|json|sql] [--out FOLDER] [--fail-on todo|review]
   passerelle kibana      <export.ndjson>... [--config FILE] [--timezone ZONE] [--format md|html|csv|json] [--out FOLDER] [--fail-on todo|review]

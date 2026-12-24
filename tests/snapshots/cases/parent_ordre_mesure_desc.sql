@@ -4,7 +4,7 @@
 SELECT
     service AS p,
     count() AS doc_count,
-    avg(latency_ms) AS lat
+    avg(toFloat64(latency_ms)) AS lat
 FROM logs.events
 GROUP BY p
 ORDER BY lat DESC, p ASC
@@ -17,7 +17,7 @@ WITH
             service AS p
         FROM logs.events
         GROUP BY p
-        ORDER BY avg(latency_ms) DESC, p ASC
+        ORDER BY avg(toFloat64(latency_ms)) DESC, p ASC
         LIMIT 4
     ),
     (SELECT groupArray(p) FROM top_p) AS ordre_p

@@ -4,7 +4,7 @@
 SELECT
     host AS p,
     count() AS doc_count,
-    avg(latency_ms) AS lat
+    avg(toFloat64(latency_ms)) AS lat
 FROM logs.events
 GROUP BY p
 ORDER BY lat DESC, p ASC
@@ -17,7 +17,7 @@ WITH
             host AS p
         FROM logs.events
         GROUP BY p
-        ORDER BY avg(latency_ms) DESC, p ASC
+        ORDER BY avg(toFloat64(latency_ms)) DESC, p ASC
         LIMIT 10
     ),
     (SELECT groupArray(p) FROM top_p) AS ordre_p
@@ -25,7 +25,7 @@ SELECT
     host AS p,
     service AS s,
     count() AS doc_count,
-    avg(latency_ms) AS lat
+    avg(toFloat64(latency_ms)) AS lat
 FROM logs.events
 WHERE host IN (SELECT arrayJoin(ordre_p))
 GROUP BY p, s
@@ -39,7 +39,7 @@ WITH
             host AS p
         FROM logs.events
         GROUP BY p
-        ORDER BY avg(latency_ms) DESC, p ASC
+        ORDER BY avg(toFloat64(latency_ms)) DESC, p ASC
         LIMIT 10
     ),
     (SELECT groupArray(p) FROM top_p) AS ordre_p,
@@ -50,7 +50,7 @@ WITH
         FROM logs.events
         WHERE host IN (SELECT arrayJoin(ordre_p))
         GROUP BY p, s
-        ORDER BY avg(latency_ms) ASC, s ASC
+        ORDER BY avg(toFloat64(latency_ms)) ASC, s ASC
         LIMIT 2 BY p
     ),
     (SELECT groupArray((p, s)) FROM top_s) AS ordre_s

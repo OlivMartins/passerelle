@@ -1,7 +1,8 @@
 /* Passerelle — moteur : aide aux cas « à reprendre » (filtres ruby de Logstash, scripts Painless) */
 import { csvCell, segName, vq, vraw } from './base.js';
 import { fieldSegs, rubyRe, vPathOf } from './logstash.js';
-import { eqFrDate, eqHtml, eqMd } from './equivalence.js';
+import { eqFrDate } from './equivalence.js';
+import { eqHtml, eqMd } from './texte.js';
 import { fr, lang, lazy, tr } from '../i18n/index.js';
 
 /*

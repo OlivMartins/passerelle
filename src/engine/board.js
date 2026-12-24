@@ -1,7 +1,8 @@
 /* Passerelle — moteur : rendu d’un tableau de bord Kibana traduit, et comparaison visuelle avant / après */
 import { isObj, VERDICTS } from './base.js';
 import { rawAlias } from './dsl.js';
-import { eqBucketRows, eqLeafMetrics } from './equivalence.js';
+import { eqAddCosts, eqBucketRows, eqCostText, eqGap, eqLeafMetrics, speedHTML } from './equivalence.js';
+import { sortKeysHTML } from './tri.js';
 import { WORLD } from './monde.js';
 import { fr, lang, lazy, locale } from '../i18n/index.js';
 
@@ -156,8 +157,10 @@ const pointText = v => {
  */
 export function boardCompareDocs(q, es, ch) {
   const out = [];
-  const same = text => out.push({ text, safe: text });
-  if (es.length !== ch.length) same(`ES ${es.length} documents / CH ${ch.length}`);
+  if (es.length !== ch.length) {
+    const text = `ES ${es.length} documents / CH ${ch.length}`;
+    out.push({ text, safe: text, kind: 'rows', rows: [es.length, ch.length] });
+  }
   if (!(q.shape.docs || []).length || !es.length) return out;
   const norm = v => {
     const x = Array.isArray(v) && v.length === 1 ? v[0] : v;
@@ -174,7 +177,10 @@ export function boardCompareDocs(q, es, ch) {
   if (missing.length)
     out.push({
       text: fr`${missing.length} documents absents côté CH, ex. ${missing[0].slice(0, 160)}`,
-      safe: fr`${missing.length} documents absents côté CH`
+      safe: fr`${missing.length} documents absents côté CH`,
+      kind: 'missing',
+      n: missing.length,
+      of: es.length
     });
   return out;
 }
@@ -210,10 +216,12 @@ export function boardCompareRows(q, es, ch, tol) {
   }
   const sh = q.shape || {};
   const out = [];
-  const add = (text, safe) => out.push({ text, safe: safe || text });
+  const add = (text, safe, more) => out.push({ text, safe: safe || text, ...more });
   const count = {
     text: fr`ES ${es.length} lignes / CH ${ch.length}`,
-    safe: fr`ES ${es.length} lignes / CH ${ch.length}`
+    safe: fr`ES ${es.length} lignes / CH ${ch.length}`,
+    kind: 'rows',
+    rows: [es.length, ch.length]
   };
   const values = sh.values || [];
   const key = r => JSON.stringify((sh.dims || []).map(d => keyOf(r, d)));
@@ -221,6 +229,7 @@ export function boardCompareRows(q, es, ch, tol) {
   ch.forEach(r => at.set(key(r), (at.get(key(r)) || []).concat(r)));
   let missing = [];
   let wrong = 0;
+  const gaps = [];
   for (const r of es) {
     const c = (at.get(key(r)) || []).shift();
     if (!c) {
@@ -230,14 +239,20 @@ export function boardCompareRows(q, es, ch, tol) {
     for (const v of values) {
       const [a, b] = [rawValueOf(r, v), rawValueOf(c, v)].map(x => (Array.isArray(x) && x.length === 1 ? x[0] : x));
       if (sameValue(a, b, v, v.approx ? Math.max(tol, 0.05) : tol)) continue;
+      gaps.push(eqGap(a, b));
       if (++wrong <= 3)
         add(
           fr`${key(r)} ${v.label} : ES ${JSON.stringify(a)} / CH ${JSON.stringify(b)}`,
-          fr`${v.label} : valeurs différentes`
+          fr`${v.label} : valeurs différentes`,
+          { kind: 'value', where: v.path || v.label }
         );
     }
   }
-  if (wrong > 3) add(fr`${wrong} valeurs différentes`);
+  if (wrong > 3) add(fr`${wrong} valeurs différentes`, undefined, { kind: 'value' });
+  // La mesure de tous les écarts, sur le premier : le rapport sans données ne garde que lui
+  const known = gaps.filter(g => g !== null);
+  if (wrong)
+    Object.assign(out[0], { n: wrong, of: es.length * values.length }, known.length && { gap: Math.max(...known) });
   // Un groupe sans aucun document daté : Elasticsearch lui donne des tranches vides, le GROUP BY n’en fait pas de ligne
   const group = r => JSON.stringify((sh.dims || []).filter(d => d.kind !== 'time').map(d => keyOf(r, d)));
   // et ne compte pas dans l’ordre des groupes
@@ -250,13 +265,16 @@ export function boardCompareRows(q, es, ch, tol) {
   if (missing.length)
     add(
       fr`${missing.length} absentes côté CH, ex. ${missing.slice(0, 3).join(' ')}`,
-      fr`${missing.length} absentes côté CH`
+      fr`${missing.length} absentes côté CH`,
+      { kind: 'missing', n: missing.length, of: es.length }
     );
   if (!out.length && !(sh.dims || []).some(d => d.tied) && listed.map(key).join() !== ch.map(key).join()) {
     const i = listed.findIndex((r, n) => key(r) !== key(ch[n]));
     // Deux groupes que rien ne départage peuvent sortir dans un ordre ou dans l’autre
     if (!values.some(v => v.approx))
-      add(fr`ordre différent à partir de la ligne ${i + 1} : ES ${key(listed[i])} / CH ${key(ch[i])}`);
+      add(fr`ordre différent à partir de la ligne ${i + 1} : ES ${key(listed[i])} / CH ${key(ch[i])}`, undefined, {
+        kind: 'order'
+      });
   }
   return out;
 }
@@ -288,14 +306,16 @@ export const esqlRows = body =>
  */
 export function boardCompareEsql(columns, es, ch, ordered, tol) {
   const out = [];
-  const add = (text, safe) => out.push({ text, safe: safe || text });
+  const add = (text, safe, more) => out.push({ text, safe: safe || text, ...more });
   // Le sous-champ .keyword d’un texte n’est pas une colonne de plus : c’est la même valeur
   const names = columns
     .map(c => c.name)
     .filter((n, _, all) => !(n.endsWith('.keyword') && all.includes(n.slice(0, -8)) && ch.length && !(n in ch[0])));
   const absent = ch.length ? names.filter(n => !(n in ch[0])) : [];
-  if (absent.length) add(fr`colonnes absentes côté CH : ${absent.join(', ')}`);
-  if (es.length !== ch.length) add(fr`ES ${es.length} lignes / CH ${ch.length}`);
+  if (absent.length)
+    add(fr`colonnes absentes côté CH : ${absent.join(', ')}`, undefined, { kind: 'columns', columns: absent });
+  if (es.length !== ch.length)
+    add(fr`ES ${es.length} lignes / CH ${ch.length}`, undefined, { kind: 'rows', rows: [es.length, ch.length] });
   if (out.length) return out;
   const plain = v => {
     const x = Array.isArray(v) && v.length === 1 ? v[0] : v;
@@ -337,7 +357,8 @@ export function boardCompareEsql(columns, es, ch, ordered, tol) {
   if (wrong.length) {
     add(
       fr`${wrong.length} lignes différentes, ex. ES ${show(es[wrong[0]])} / CH ${show(ch[free[0]])}`,
-      fr`${wrong.length} lignes différentes`
+      fr`${wrong.length} lignes différentes`,
+      { kind: 'values', n: wrong.length, of: es.length }
     );
     return out;
   }
@@ -1937,11 +1958,13 @@ export function boardGrid(board, o) {
                   .join(fr` ; `)
               )}</p>`
             : '';
+        const cost = narrow || both ? eqAddCosts((d.queries || []).map(q => q.cost)) : null;
+        const spent = cost ? `<p class="bd-why">${escHTML(eqCostText(cost))}</p>` : '';
         // Période propre au panneau : Kibana l’affiche aussi à côté du titre
         const own = p.period
           ? `<span class="bd-own" title="${escHTML(fr`Période propre au panneau`)}">${escHTML(`${p.period.from} → ${p.period.to}`)}</span>`
           : '';
-        return `<article class="bd-card${!name && h <= 3 ? ' bd-thin' : ''}"${pos}>${name ? `<header><i class="dot v-${p.verdict}" role="img" aria-label="${VERDICTS[p.verdict] || ''}" title="${VERDICTS[p.verdict] || ''}"></i>${title}${own}${state}${o.actions === false ? '' : act}</header>` : ''}<div class="bd-body">${boardPanel(p, d, { w: px, h: Math.max(40, py), tz: o.tz || board.tz, side: o.side, table, span: o.span })}</div>${why}</article>`;
+        return `<article class="bd-card${!name && h <= 3 ? ' bd-thin' : ''}"${pos}>${name ? `<header><i class="dot v-${p.verdict}" role="img" aria-label="${VERDICTS[p.verdict] || ''}" title="${VERDICTS[p.verdict] || ''}"></i>${title}${own}${state}${o.actions === false ? '' : act}</header>` : ''}<div class="bd-body">${boardPanel(p, d, { w: px, h: Math.max(40, py), tz: o.tz || board.tz, side: o.side, table, span: o.span })}</div>${why}${spent}</article>`;
       });
       return `${g.title ? `<h3 class="bd-sec">${escHTML(g.title)}</h3>` : ''}<div class="bd-grid48${narrow || both ? ' bd-flow' : ''}">${cards.join('')}</div>`;
     })
@@ -2122,7 +2145,9 @@ export function boardReportHTML(rep) {
       b =>
         `<section><h2>${escHTML(b.title)}</h2>${b.tz && b.tz !== 'UTC' ? `<p class="bd-why">${fr`Heures des graphiques : ${escHTML(b.tz)}, le fuseau du tableau de bord.`}</p>` : ''}${boardGrid(b, { width: 1180, span: { from: Date.parse(rep.window.from), to: Date.parse(rep.window.to) }, side: both ? 'both' : 'ch', data: p => b.results[p.key], actions: false })}</section>`
     )
-    .join('')}</main>
+    .join(
+      ''
+    )}${rep.items ? `<section class="bd-more">${speedHTML(rep.items)}${sortKeysHTML(rep.sort_keys)}</section>` : ''}</main>
 <script>(${boardHover})(document.getElementById('bd'))</script></body></html>
 `;
 }

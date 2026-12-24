@@ -7,14 +7,14 @@ WITH
             service AS svc
         FROM logs.events
         GROUP BY svc
-        ORDER BY avgIfOrNull(latency_ms, isNull(env)) ASC, svc ASC
+        ORDER BY avgIfOrNull(toFloat64(latency_ms), isNull(env)) ASC, svc ASC
         LIMIT 1
     ),
     (SELECT groupArray(svc) FROM top_svc) AS ordre_svc
 SELECT
     service AS svc,
     count() AS doc_count,
-    avg(latency_ms) AS m
+    avg(toFloat64(latency_ms)) AS m
 FROM logs.events
 WHERE isNull(env)
   AND service IN (SELECT arrayJoin(ordre_svc))

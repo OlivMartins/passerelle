@@ -17,9 +17,9 @@ FROM (
             countIf(latency_ms >= 5000)
         ] AS doc_count_values,
         [
-            avgIfOrNull(bytes, latency_ms < 100),
-            avgIfOrNull(bytes, latency_ms >= 100 AND latency_ms < 3000),
-            avgIfOrNull(bytes, latency_ms >= 5000)
+            avgIfOrNull(toFloat64(bytes), latency_ms < 100),
+            avgIfOrNull(toFloat64(bytes), latency_ms >= 100 AND latency_ms < 3000),
+            avgIfOrNull(toFloat64(bytes), latency_ms >= 5000)
         ] AS moy_values,
         [
             maxIfOrNull(bytes, latency_ms < 100),
@@ -37,9 +37,9 @@ FROM (
             countIf(status >= 500 AND latency_ms >= 5000)
         ] AS err_doc_count_values,
         [
-            avgIfOrNull(latency_ms, status >= 500 AND latency_ms < 100),
-            avgIfOrNull(latency_ms, status >= 500 AND latency_ms >= 100 AND latency_ms < 3000),
-            avgIfOrNull(latency_ms, status >= 500 AND latency_ms >= 5000)
+            avgIfOrNull(toFloat64(latency_ms), status >= 500 AND latency_ms < 100),
+            avgIfOrNull(toFloat64(latency_ms), status >= 500 AND latency_ms >= 100 AND latency_ms < 3000),
+            avgIfOrNull(toFloat64(latency_ms), status >= 500 AND latency_ms >= 5000)
         ] AS err_lat_values
     FROM logs.events
 )

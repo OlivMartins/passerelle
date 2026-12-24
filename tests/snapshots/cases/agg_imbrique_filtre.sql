@@ -22,7 +22,7 @@ SELECT
     service AS svc,
     host AS h,
     count() AS doc_count,
-    avg(latency_ms) AS lat
+    avg(toFloat64(latency_ms)) AS lat
 FROM base
 WHERE service IN (SELECT arrayJoin(ordre_svc))
 GROUP BY svc, h

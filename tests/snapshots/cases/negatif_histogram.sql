@@ -7,7 +7,7 @@ SELECT
     count(delta) AS s_count,
     minOrNull(delta) AS s_min,
     maxOrNull(delta) AS s_max,
-    avgOrNull(delta) AS s_avg,
+    avgOrNull(toFloat64(delta)) AS s_avg,
     sum(delta) AS s_sum
 FROM logs.events
 GROUP BY h

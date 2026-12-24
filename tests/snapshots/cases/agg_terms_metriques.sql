@@ -4,7 +4,7 @@
 SELECT
     service AS svc,
     count() AS doc_count,
-    avg(latency_ms) AS lat,
+    avg(toFloat64(latency_ms)) AS lat,
     max(bytes) AS mx
 FROM logs.events
 GROUP BY svc

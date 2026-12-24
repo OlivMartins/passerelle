@@ -8,6 +8,6 @@ SELECT
     status AS st,
     http.method AS m,
     count() AS doc_count,
-    avg(latency_ms) AS lat
+    avg(toFloat64(latency_ms)) AS lat
 FROM logs.events
 GROUP BY svc, h, lvl, st, m;

@@ -8,7 +8,7 @@ SELECT
     countIf(bytes, service != 'api') AS f_s_count,
     minIfOrNull(bytes, service != 'api') AS f_s_min,
     maxIfOrNull(bytes, service != 'api') AS f_s_max,
-    avgIfOrNull(bytes, service != 'api') AS f_s_avg,
+    avgIfOrNull(toFloat64(bytes), service != 'api') AS f_s_avg,
     sumIf(bytes, service != 'api') AS f_s_sum
 FROM logs.events
 GROUP BY svc

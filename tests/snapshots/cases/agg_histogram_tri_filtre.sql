@@ -5,7 +5,7 @@ SELECT
     floor(status / 100) * 100 AS s,
     count() AS doc_count,
     countIf(level = 'ERROR') AS f_doc_count,
-    avgIfOrNull(latency_ms, level = 'ERROR') AS f_m
+    avgIfOrNull(toFloat64(latency_ms), level = 'ERROR') AS f_m
 FROM logs.events
 GROUP BY s
 ORDER BY f_m DESC NULLS FIRST, s ASC;

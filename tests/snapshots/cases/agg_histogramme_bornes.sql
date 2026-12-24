@@ -15,7 +15,7 @@ WITH
 SELECT
     floor(latency_ms / 500) * 500 AS h,
     count() AS doc_count,
-    avgOrNull(bytes) AS lat
+    avgOrNull(toFloat64(bytes)) AS lat
 FROM logs.events
 GROUP BY h
 ORDER BY h ASC WITH FILL
