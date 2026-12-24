@@ -589,7 +589,7 @@ console.log('B bis. Apparence d’un panneau Lens');
   const line = (host, p95) =>
     Object.fromEntries([
       ...q.dims.map(d => [d.name, host]),
-      ...q.values.map(v => [v.path.split('.')[0], v.label === 'Processeur, p95' ? p95 : 0.1])
+      ...q.values.map(v => [v.path.split('.')[0], v.label === 'Processeur, p95' ? p95 : 0.05])
     ]);
   const table = draw(state, [[line('calme', 0.2), line('chaude', 0.95), line('vide', null), line('tiede', 0.75)]]);
   check(
@@ -599,7 +599,8 @@ console.log('B bis. Apparence d’un panneau Lens');
   check(
     /<td class="n" style="background:#F6726A;color:#101a20">95/.test(table) &&
       (table.match(/background:/g) || []).length === 2,
-    'cases colorées au-dessus des seuils, et elles seules'
+    'cases colorées au-dessus des seuils, et elles seules',
+    table.match(/<td class="n" style[^<]*/g)
   );
   const gauge = panel(board('machine'), 'Processeur');
   const g = draw(gauge, [[{ [gauge.queries[0].shape.values[0].path]: 0.93 }]], { w: 180, h: 120 });

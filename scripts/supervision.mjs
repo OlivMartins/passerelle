@@ -344,7 +344,8 @@ function courbes(title, kql, marque, mesures, o = {}) {
           lineStyle: 'dashed',
           lineWidth: 2,
           fill: 'none',
-          textVisibility: true
+          // Kibana écrit ce nom de côté et le coupe à une lettre : la couleur suffit
+          textVisibility: false
         }
       ]
     });
@@ -610,7 +611,7 @@ function tableaux() {
             c.cpu,
             m('average', CPU, T('Processeur', 'CPU'), F.pct0, quand),
             {
-              par: hotes(24),
+              par: hotes(16),
               palette: etats(0.7, 0.9)
             }
           )
@@ -674,8 +675,8 @@ function tableaux() {
       court: 'USE',
       titre: T('Méthode USE : utilisation, saturation, erreurs', 'USE method: utilization, saturation, errors'),
       note: T(
-        'Une ligne par ressource. Une saturation sans forte utilisation désigne souvent le vrai goulot.',
-        'One row per resource. Saturation without high utilization often points at the real bottleneck.'
+        'Une ligne par ressource. Une saturation sans forte utilisation désigne souvent le vrai goulot. Trait rouge : seuil d’alerte.',
+        'One row per resource. Saturation without high utilization often points at the real bottleneck. Red line: alert threshold.'
       ),
       rangs: [
         rang(
@@ -1754,7 +1755,7 @@ function suite({ c, machine, hotes, partitions, disques, vms, physiques, modes, 
             {
               max: 1,
               palette: reserve(0.99, 0.5),
-              par: par([HOTE, 'system.raid.name'], 6, T('Grappe', 'Array'), ['max', 'system.raid.blocks.total']),
+              par: par([HOTE, 'system.raid.name'], 4, T('Grappe', 'Array'), ['max', 'system.raid.disks.failed']),
               colonnes: 4,
               w: 24
             }

@@ -173,6 +173,33 @@ const searches = post => {
   const b = JSON.parse(post);
   return (b.batch ? b.batch.map(x => x.request) : [b]).map(x => (x.params && x.params.body) || x.params || x);
 };
+/*
+ * Des mesures décalées dans le temps (« la veille ») : Kibana réunit les périodes dans une requête, une par tranche d’un
+ * « filters » ; Passerelle écrit une requête par période. Rend les secondes d’après la première, ou rien.
+ */
+const perPeriod = dsl => {
+  const top = Object.values(dsl.aggs || {});
+  const split = top.length === 1 && top[0].filters && isObj(top[0].filters.filters) ? top[0] : null;
+  const ranges = split ? Object.values(split.filters.filters) : [];
+  if (ranges.length < 2 || !split.aggs || !ranges.every(r => isObj(r) && isObj(r.range))) return [];
+  const all = [].concat(((dsl.query || {}).bool || {}).filter || []);
+  // La condition « l’une ou l’autre période » laisse la place à la période elle-même
+  const rest = all.filter(
+    f =>
+      !(
+        isObj(f.bool) &&
+        Array.isArray(f.bool.should) &&
+        f.bool.should.every(x => isObj(x.range) || JSON.stringify(x).includes('"range"'))
+      )
+  );
+  return ranges.map(r => ({
+    ...dsl,
+    query: { bool: { ...dsl.query.bool, filter: rest.concat(r) } },
+    aggs: split.aggs
+  }));
+};
+// Sans les bornes d’un histogramme, que Kibana n’envoie pas dans ce cas
+const unbounded = dsl => JSON.parse(JSON.stringify(dsl, (k, v) => (k === 'extended_bounds' ? undefined : v)));
 export async function visiter(page, kibana, b, win, png, size) {
   const seen = [];
   const listen = q => {
@@ -245,6 +272,16 @@ export function rapprocher(b, seen, win) {
       theirs.add(c);
     }
   }
+  const shifted = new Set(
+    seen.filter(x => x.dsl && !x.esql).flatMap(x => perPeriod(x.dsl).map(d => canonical(unbounded(d))))
+  );
+  if (shifted.size)
+    for (const { q } of ours) {
+      if (q.esql !== undefined) continue;
+      const own = E.eqPanelWindow(q, win);
+      const dsl = E.eqBindTime(q.asked || q.dsl, own.from, own.to);
+      if (shifted.has(canonical(unbounded(dsl)))) theirs.add(canonical(dsl));
+    }
   const same = [...dsls].filter(([c]) => theirs.has(c));
   // Tuiles vectorielles d’une carte, TSVB : le serveur de Kibana écrit la requête, le navigateur ne la voit pas
   const tiles = [...dsls].filter(([c]) => !theirs.has(c) && maps.has(c)).length;

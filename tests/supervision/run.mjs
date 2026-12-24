@@ -217,7 +217,7 @@ async function look(win) {
   for (const b of FR.boards) {
     const rows = Math.max(...panelsOf(b).map(p => p.grid.y + p.grid.h));
     const page = await browser.newPage({
-      viewport: { width: 1500, height: Math.min(4000, rows * 20 + 120) },
+      viewport: { width: 1500, height: Math.min(4000, rows * 28 + 80) },
       locale: 'fr-FR',
       timezoneId: 'UTC'
     });
