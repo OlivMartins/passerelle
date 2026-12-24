@@ -38,10 +38,10 @@ const cell = (row, name) =>
   name in row ? row[name] : `${name}_agg` in row ? row[`${name}_agg`] : row[`${name}_groupe`];
 // Valeur d’un chemin d’agrégation dans une ligne rendue par Elasticsearch
 export const boardColumn = (row, path) => {
-  const v = valueOf(row, { path });
+  const v = rawValueOf(row, { path });
   return v === undefined ? null : v;
 };
-function valueOf(row, v) {
+function rawValueOf(row, v) {
   // Colonne nommée telle quelle (ES|QL)
   if (v.column !== undefined) return row[v.column] ?? null;
   let x = cell(row, columnOf(v.path));
@@ -193,7 +193,7 @@ export const boardBlank = (q, rows) =>
 // counted : la ligne dit combien de documents elle réunit ; un tableau à calculs, lui, n’a que ses valeurs
 const boardBlankRow = (q, r, counted = true) =>
   (!counted || !Number(cell(r, 'doc_count') || 0)) &&
-  (q.shape.values || []).every(v => [].concat(valueOf(r, v)).every(x => !Number(x)));
+  (q.shape.values || []).every(v => [].concat(rawValueOf(r, v)).every(x => !Number(x)));
 /*
  * Tranches vides (ni document, ni valeur) qui ne disent rien de juste ou de faux : sans filtre de période, Elasticsearch
  * comble chaque groupe entre ses propres dates, et ClickHouse entre celles de toute la table ; deux dates imbriquées se
@@ -228,7 +228,7 @@ export function boardCompareRows(q, es, ch, tol) {
       continue;
     }
     for (const v of values) {
-      const [a, b] = [valueOf(r, v), valueOf(c, v)].map(x => (Array.isArray(x) && x.length === 1 ? x[0] : x));
+      const [a, b] = [rawValueOf(r, v), rawValueOf(c, v)].map(x => (Array.isArray(x) && x.length === 1 ? x[0] : x));
       if (sameValue(a, b, v, v.approx ? Math.max(tol, 0.05) : tol)) continue;
       if (++wrong <= 3)
         add(
@@ -381,7 +381,7 @@ const visible = dims => (dims || []).filter(d => !d.hidden);
  *   { type: 'heat', x, y, cells, format }
  *   { type: 'table', head, num, rows }
  */
-function pictureOf(panel, q, rows, asTable) {
+function pictureOf(panel, q, rows, asTable, span) {
   const sh = q.shape || {};
   if (panel.chart === 'map' && !asTable && sh.map)
     return { type: 'layer', kind: sh.map.kind, look: sh.map, marks: layerMarks(sh, rows) };
@@ -400,6 +400,11 @@ function pictureOf(panel, q, rows, asTable) {
   }
   const dims = visible(sh.dims);
   const vals = sh.values || [];
+  // Une somme ou un compte que Kibana vide quand il vaut zéro (emptyAsNull)
+  const valueOf = (r, v) => {
+    const x = rawValueOf(r, v);
+    return v.empty && Number(x) === 0 ? null : x;
+  };
   const num = v => (v === null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
   let list = rows;
   // TSVB hors courbes : la valeur affichée est celle de la dernière tranche qui a des documents
@@ -411,6 +416,8 @@ function pictureOf(panel, q, rows, asTable) {
       dims.splice(dims.indexOf(t), 1);
     }
   }
+  const across = panel.chart === 'table' ? dims.filter(d => d.role === 'col') : [];
+  if (across.length && across.length < dims.length) return pivot(dims, across, vals, list, valueOf);
   if (panel.chart === 'table' || panel.chart === 'map')
     return {
       type: 'table',
@@ -426,8 +433,9 @@ function pictureOf(panel, q, rows, asTable) {
   const xd = dims[xi];
   const by = dims.filter(d => d !== xd);
   if ((panel.chart === 'xy' || sh.trend) && xd) {
-    const keys = [...new Set(list.map(r => keyOf(r, xd)))];
+    let keys = [...new Set(list.map(r => keyOf(r, xd)))];
     if (xd.kind !== 'category') keys.sort((a, b) => a - b);
+    if (xd.kind === 'time') keys = evenly(keys, xd.shift ? null : span);
     const at = new Map(keys.map((k, i) => [k, i]));
     const series = new Map();
     for (const r of list)
@@ -438,7 +446,10 @@ function pictureOf(panel, q, rows, asTable) {
         if (!series.has(name)) series.set(name, { name, format: v.format, values: keys.map(() => null) });
         series.get(name).values[at.get(keyOf(r, xd))] = num(valueOf(r, v));
       }
+    if (sh.fit && /^(line|area)$/.test(sh.mark)) for (const s of series.values()) s.fit = filled(s.values, sh.fit);
     return {
+      // Les mesures gardent l’ordre du panneau, des filtres celui de leur liste ; le reste se range par total
+      order: !by.length ? [...series.keys()] : by.length === 1 && vals.length === 1 ? by[0].keys : undefined,
       type: sh.mark === 'hbar' && xd.kind === 'category' && series.size === 1 ? 'items' : 'xy',
       x: { kind: xd.kind, keys },
       series: [...series.values()],
@@ -446,6 +457,7 @@ function pictureOf(panel, q, rows, asTable) {
         .slice(0, 1)
         .flatMap(s => keys.map((k, i) => ({ name: String(k), value: s.values[i], format: s.format }))),
       mark: sh.mark === 'hbar' ? 'bar' : sh.mark || 'bar',
+      flat: sh.mark === 'hbar' && xd.kind === 'category',
       stacked: !!sh.stacked
     };
   }
@@ -459,6 +471,19 @@ function pictureOf(panel, q, rows, asTable) {
       value: num(valueOf(r, vals[0]))
     }));
     return { type: 'heat', x: { kind: xd.kind, keys: x }, y, cells, format: vals[0].format };
+  }
+  // Secteurs emboîtés : une couronne par regroupement, une couleur par valeur du premier
+  if (panel.chart === 'pie' && dims.length > 1 && vals.length === 1 && dims.every(d => d.kind !== 'time')) {
+    const leaves = list
+      .map(r => ({ path: dims.map(d => String(keyOf(r, d))), value: num(valueOf(r, vals[0])), format: vals[0].format }))
+      .filter(l => l.value > 0);
+    const first = new Map();
+    for (const l of leaves) first.set(l.path[0], (first.get(l.path[0]) || 0) + l.value);
+    return {
+      type: 'items',
+      leaves,
+      items: [...first].map(([name, value]) => ({ name, value, format: vals[0].format }))
+    };
   }
   return {
     type: 'items',
@@ -474,6 +499,69 @@ function pictureOf(panel, q, rows, asTable) {
 }
 
 /*
+ * Tranches de temps que la requête n’a pas rendues, faute de documents : l’axe leur garde leur place, d’un bout à l’autre
+ * de la période (span : { from, to }) quand elle est connue. Rien pour des dates qui ne tombent pas à pas régulier.
+ */
+function evenly(keys, span) {
+  if (keys.length < 2) return keys;
+  const gap = Math.min(...keys.slice(1).map((k, i) => k - keys[i]));
+  // Mois et années n’ont pas de pas fixe
+  if (!(gap > 0) || gap >= 28 * DAY || !keys.every(k => Number.isFinite(k))) return keys;
+  const [a, b] = [keys[0], keys[keys.length - 1]];
+  const from = span ? Math.max(span.from - gap, a - 400 * gap) : a;
+  const to = span ? Math.min(span.to, b + 400 * gap) : b;
+  if ((to - from) / gap > 400) return keys;
+  const out = [];
+  for (let t = a - gap; t > from; t -= gap) out.unshift(t);
+  keys.forEach((k, i) => {
+    out.push(k);
+    const next = i + 1 < keys.length ? keys[i + 1] : null;
+    if (next !== null) for (let t = k + gap; t < next - gap * 0.5; t += gap) out.push(t);
+  });
+  for (let t = b + gap; t < to; t += gap) out.push(t);
+  return out;
+}
+// Tableau dont un regroupement passe en travers : une colonne par valeur, comme dans Lens
+function pivot(dims, across, vals, list, valueOf) {
+  const down = dims.filter(d => !across.includes(d));
+  const rows = new Map();
+  const cols = new Map();
+  for (const r of list) {
+    const key = JSON.stringify(down.map(d => keyOf(r, d)));
+    if (!rows.has(key)) rows.set(key, { head: down.map(d => keyOf(r, d)), at: new Map() });
+    const name = across.map(d => (d.kind === 'time' ? new Date(keyOf(r, d)).toISOString() : keyOf(r, d))).join(' › ');
+    vals.forEach((v, i) => {
+      const id = `${name}\n${i}`;
+      if (!cols.has(id)) cols.set(id, { name: vals.length > 1 ? `${name} › ${v.label}` : name, format: v.format });
+      rows.get(key).at.set(id, valueOf(r, v));
+    });
+  }
+  return {
+    type: 'table',
+    head: down.map(d => d.label).concat([...cols.values()].map(c => c.name)),
+    num: down.map(() => null).concat([...cols.values()].map(c => c.format || 'number')),
+    time: down.map(d => d.kind === 'time'),
+    rows: [...rows.values()].map(r => r.head.concat([...cols.keys()].map(id => r.at.get(id) ?? null)))
+  };
+}
+// Trous d’une courbe comblés comme le panneau le demande. L’infobulle, elle, garde les vraies valeurs
+function filled(values, how) {
+  const seen = values.map((v, i) => (v === null ? -1 : i)).filter(i => i >= 0);
+  return values.map((v, i) => {
+    if (v !== null) return v;
+    if (how === 'Zero') return 0;
+    const a = seen.findLast(k => k < i);
+    const b = seen.find(k => k > i);
+    if (how === 'Carry') return a === undefined ? null : values[a];
+    if (how === 'Lookahead') return b === undefined ? null : values[b];
+    if (a === undefined || b === undefined) return null;
+    if (how === 'Average') return (values[a] + values[b]) / 2;
+    if (how === 'Nearest') return i - a <= b - i ? values[a] : values[b];
+    return values[a] + ((values[b] - values[a]) * (i - a)) / (b - a);
+  });
+}
+
+/*
  * Marques d’une couche de carte, en longitude et latitude :
  *   { at: [lon, lat], value, name }          zone d’une grille, document
  *   { from, to, value, name }                flux
@@ -484,11 +572,11 @@ function layerMarks(sh, rows) {
   const m = sh.map;
   const vals = (sh.values || []).filter(v => !v.geo);
   const of = r => {
-    const v = vals.length ? Number(valueOf(r, vals[0])) : NaN;
+    const v = vals.length ? Number(rawValueOf(r, vals[0])) : NaN;
     return Number.isFinite(v) ? v : null;
   };
-  const tip = r => vals.map(v => [v.label, boardNumber(valueOf(r, v), v.format)]);
-  const at = r => pointOf(valueOf(r, { path: m.at, geo: true }));
+  const tip = r => vals.map(v => [v.label, boardNumber(rawValueOf(r, v), v.format)]);
+  const at = r => pointOf(rawValueOf(r, { path: m.at, geo: true }));
   if (sh.docs || sh.esql)
     return rows
       .map(r => (sh.docs ? docRow(sh, r) : r))
@@ -506,7 +594,7 @@ function layerMarks(sh, rows) {
     return rows
       .map(r => ({
         line: []
-          .concat(valueOf(r, { path: m.at, geo: true }) || [])
+          .concat(rawValueOf(r, { path: m.at, geo: true }) || [])
           .map(pointOf)
           .filter(Boolean),
         name: String(keyOf(r, sh.dims[0])),
@@ -538,7 +626,8 @@ function layerMarks(sh, rows) {
 /* ---------- Écriture des nombres et des dates ---------- */
 const nf = o => new Intl.NumberFormat(locale(), o);
 const NF = lazy(() => ({
-  int: nf({ maximumFractionDigits: 0 }),
+  one: nf({ maximumFractionDigits: 1 }),
+  full: nf({ maximumFractionDigits: 3 }),
   dec: nf({ maximumSignificantDigits: 3 }),
   big: nf({ notation: 'compact', maximumFractionDigits: 1 }),
   pct: nf({ style: 'percent', maximumFractionDigits: 2 })
@@ -553,8 +642,11 @@ export function boardNumber(v, format) {
     return `${NF.dec.format(v / 1024 ** i)} ${u[i]}`;
   }
   const a = Math.abs(v);
-  return a >= 10000 ? NF.big.format(v) : a >= 100 || Number.isInteger(v) ? NF.int.format(v) : NF.dec.format(v);
+  return a >= 10000 ? NF.big.format(v) : a >= 100 || Number.isInteger(v) ? NF.one.format(v) : NF.dec.format(v);
 }
+// Dans un tableau, le nombre entier : « 9 045 367 », et non « 9 M »
+const fullNumber = (v, format) =>
+  typeof v === 'number' && format !== 'percent' && format !== 'bytes' ? NF.full.format(v) : boardNumber(v, format);
 function dateText(ms, o, tz) {
   const opt = Object.assign({ hourCycle: 'h23' }, o);
   try {
@@ -572,20 +664,60 @@ const keyText = (k, kind, tz, span) =>
       ? dateText(k, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }, tz)
       : span <= 172800000
         ? dateText(k, { hour: '2-digit', minute: '2-digit' }, tz)
-        : dateText(k, { day: 'numeric', month: 'short' }, tz);
+        : dateText(
+            k,
+            span > 400 * 864e5 ? { month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' },
+            tz
+          );
 const clip = (s, n) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1))}…` : s);
 // Graduations rondes : au plus n intervalles, zéro compris
-function ticksOf(max, n, bytes) {
+// whole : des valeurs entières n’ont pas de repère entre deux entiers
+function ticksOf(max, n, bytes, whole) {
   if (!(max > 0)) return [0, 1];
   // Octets : des graduations rondes dans l’unité affichée (Kio, Mio…)
   const unit = bytes ? 1024 ** Math.max(0, Math.floor(Math.log2(max) / 10)) : 1;
   if (unit > 1) return ticksOf(max / unit, n).map(t => t * unit);
   const raw = max / n;
   const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw * 0.999);
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw * 0.999 && (!whole || Number.isInteger(s))) || 1;
   const out = [];
   for (let t = 0; t < max + step * 0.999; t += step) out.push(+t.toPrecision(12));
   return out;
+}
+// Avec des valeurs sous zéro : le même pas de part et d’autre
+function ticksBetween(low, max, n, bytes, whole) {
+  if (!(low < 0)) return ticksOf(max, n, bytes, whole);
+  const step = ticksOf(Math.max(0, max) - low, n, bytes, whole)[1];
+  const out = [];
+  for (let k = Math.floor(low / step + 0.001); k * step < max + step * 0.999 || k <= 0; k++)
+    out.push(+(k * step).toPrecision(12));
+  return out;
+}
+// Décalage d’un fuseau à un instant, en millisecondes
+function zoneShift(ms, tz) {
+  if (!tz || tz === 'UTC') return 0;
+  try {
+    return Date.parse(`${new Date(ms).toLocaleString('sv-SE', { timeZone: tz }).replace(' ', 'T')}Z`) - ms;
+  } catch {
+    return 0;
+  }
+}
+const MIN = 60000;
+const DAY = 1440 * MIN;
+const TIME_STEPS = [1 / 60, 1 / 12, 1 / 6, 1 / 2, 1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720]
+  .map(m => m * MIN)
+  .concat([1, 2, 3, 7, 14, 30, 61, 91, 182, 365, 730].map(d => d * DAY));
+// Repères de temps ronds (l’heure pile, minuit) : les rangs des tranches qui en portent un, au plus « most »
+function timeTicks(keys, tz, most) {
+  const span = keys[keys.length - 1] - keys[0];
+  const gap = Math.min(...keys.slice(1).map((k, i) => k - keys[i]));
+  // Au-delà de deux jours, le repère n’écrit que le jour : un seul par jour
+  const step = TIME_STEPS.find(x => x >= gap * 0.999 && (span <= 2 * DAY || x >= DAY) && span / x < most);
+  if (!step) return [];
+  const rank = k => Math.floor((k + zoneShift(k, tz)) / step);
+  return keys
+    .map((k, i) => ((i ? rank(k) !== rank(keys[i - 1]) : rank(k) !== rank(k - gap * 0.999)) ? i : -1))
+    .filter(i => i >= 0);
 }
 
 /* ---------- Tracés SVG ---------- */
@@ -593,6 +725,9 @@ const f1 = n => +n.toFixed(1);
 // Barre aux deux coins du bout arrondis, carrée à la base
 const column = (x, y, w, h, r) =>
   `M${f1(x)} ${f1(y + h)}V${f1(y + r)}q0 ${-r} ${r} ${-r}h${f1(w - 2 * r)}q${r} 0 ${r} ${r}V${f1(y + h)}z`;
+// La même, sous la ligne de zéro
+const columnDown = (x, y, w, h, r) =>
+  `M${f1(x)} ${f1(y)}V${f1(y + h - r)}q0 ${r} ${r} ${r}h${f1(w - 2 * r)}q${r} 0 ${r} ${-r}V${f1(y)}z`;
 const tipAttr = (title, lines) =>
   `data-tip="${escHTML(JSON.stringify({ t: title, l: lines.map(l => [l[0], l[1], l[2] === undefined ? -1 : l[2]]) }))}"`;
 function drawXY(pic, colors, o) {
@@ -603,14 +738,21 @@ function drawXY(pic, colors, o) {
   const n = keys.length;
   if (!n || !shown.length) return '';
   const stack = pic.stacked && shown.length > 1;
-  const sums = keys.map((_, i) => shown.reduce((t, s) => t + Math.max(0, s.values[i] || 0), 0));
-  const top = stack ? Math.max(...sums) : Math.max(...shown.flatMap(s => s.values.map(v => v || 0)));
+  // Ce qui se dessine : la courbe comblée quand le panneau le demande. Les valeurs négatives s’empilent sous zéro
+  const drawn = shown.map(s => s.fit || s.values);
+  const pile = sign => keys.map((_, i) => drawn.reduce((t, l) => t + Math.max(0, sign * (l[i] || 0)), 0));
+  const flat = drawn.flatMap(l => l.map(v => v || 0));
+  const top = stack ? Math.max(...pile(1)) : Math.max(0, ...flat);
+  const low = Math.min(0, stack ? -Math.max(...pile(-1)) : Math.min(...flat), o.min || 0);
   const max = Math.max(top, o.max || 0);
-  const ticks = ticksOf(
+  const ticks = ticksBetween(
+    low,
     max,
     h < 130 ? 2 : 4,
-    pic.series.every(s => s.format === 'bytes')
+    pic.series.every(s => s.format === 'bytes'),
+    pic.series.every(s => !s.format && s.values.every(v => v === null || Number.isInteger(v)))
   );
+  const yMin = ticks[0];
   const yMax = ticks[ticks.length - 1];
   const fmt = shown[0].format;
   const labels = ticks.map(t => boardNumber(t, fmt));
@@ -619,13 +761,13 @@ function drawXY(pic, colors, o) {
   const B = 20;
   const W = w - L - 8;
   const H = h - T - B;
-  const y = v => T + H - (Math.max(0, v) / yMax) * H;
+  const y = v => T + H - ((v - yMin) / (yMax - yMin)) * H;
   const band = W / n;
   const cx = i => L + band * (i + 0.5);
   const out = [];
   ticks.forEach((t, i) =>
     out.push(
-      `<path class="bd-grid" d="M${f1(L)} ${f1(y(t)) + 0.5}H${f1(w - 8)}"/><text class="bd-ax" x="${f1(L - 6)}" y="${f1(y(t) + 3.5)}" text-anchor="end">${escHTML(labels[i])}</text>`
+      `<path class="bd-grid${yMin < 0 && t === 0 ? ' bd-zero' : ''}" d="M${f1(L)} ${f1(y(t)) + 0.5}H${f1(w - 8)}"/><text class="bd-ax" x="${f1(L - 6)}" y="${f1(y(t) + 3.5)}" text-anchor="end">${escHTML(labels[i])}</text>`
     )
   );
   // Dates : autant de repères que la largeur en porte, sans se toucher
@@ -634,34 +776,39 @@ function drawXY(pic, colors, o) {
     clip(keyText(keys[i], kind, tz, kind === 'time' ? span || 0 : undefined), kind === 'category' ? 14 : 20);
   const need = Math.max(...[0, n >> 1, n - 1].map(i => text(i).length)) * 6.3 + 18;
   const every = Math.max(1, Math.ceil(need / band));
-  for (let i = Math.floor((every - 1) / 2); i < n; i += every)
+  const round = span ? timeTicks(keys, tz, Math.max(2, W / need)) : [];
+  const marks = round.length > 1 ? round : keys.map((_, i) => i).filter(i => i % every === (every - 1) >> 1);
+  for (const i of marks)
     if (cx(i) + text(i).length * 3.1 <= w)
       out.push(`<text class="bd-ax" x="${f1(cx(i))}" y="${h - 5}" text-anchor="middle">${escHTML(text(i))}</text>`);
   if (pic.mark === 'bar') {
     const groups = stack || shown.length === 1 ? 1 : shown.length;
     const bw = Math.min(24, Math.max(1, (band - (band > 5 ? 2 : 0.5)) / groups - (groups > 1 && band > 12 ? 1 : 0)));
-    for (let i = 0; i < n; i++) {
-      let base = 0;
-      const last = shown.reduce((k, s, j) => (s.values[i] > 0 ? j : k), -1);
-      shown.forEach((s, j) => {
-        const v = s.values[i];
-        if (!(v > 0)) return;
-        const from = stack ? base : 0;
-        base += v;
-        const y1 = y(from + v);
-        // Deux pixels de fond entre deux segments empilés
-        const hh = Math.max(0.8, y(from) - y1 - (stack && from > 0 ? (band > 5 ? 2 : 0.6) : 0));
-        const x = stack || groups === 1 ? cx(i) - bw / 2 : cx(i) - (bw * groups + groups - 1) / 2 + j * (bw + 1);
-        const r = !stack || j === last ? Math.min(4, bw / 2, hh) : 0;
-        out.push(`<path class="bd-s${colors(s.name)}" d="${column(x, y1, bw, hh, f1(r))}"/>`);
-      });
-    }
+    for (let i = 0; i < n; i++)
+      for (const sign of yMin < 0 ? [1, -1] : [1]) {
+        let base = 0;
+        const last = drawn.reduce((k, l, j) => (sign * l[i] > 0 ? j : k), -1);
+        shown.forEach((s, j) => {
+          const v = sign * drawn[j][i];
+          if (!(v > 0)) return;
+          const from = stack ? base : 0;
+          base += v;
+          // Deux pixels de fond entre deux segments empilés
+          const space = stack && from > 0 ? (band > 5 ? 2 : 0.6) : 0;
+          const hh = Math.max(0.8, Math.abs(y(sign * (from + v)) - y(sign * from)) - space);
+          const x = stack || groups === 1 ? cx(i) - bw / 2 : cx(i) - (bw * groups + groups - 1) / 2 + j * (bw + 1);
+          const r = f1(!stack || j === last ? Math.min(4, bw / 2, hh) : 0);
+          const d = sign > 0 ? column(x, y(from + v), bw, hh, r) : columnDown(x, y(-from) + space, bw, hh, r);
+          out.push(`<path class="bd-s${colors(s.name)}" d="${d}"/>`);
+        });
+      }
   } else {
-    const floor = keys.map(() => 0);
+    const piles = { 1: keys.map(() => 0), '-1': keys.map(() => 0) };
     const area = pic.mark === 'area';
-    for (const s of shown) {
+    for (const [j, s] of shown.entries()) {
       const c = colors(s.name);
-      const pts = s.values.map((v, i) => (v === null ? (stack ? floor[i] : null) : v + (stack ? floor[i] : 0)));
+      const floor = drawn[j].map((v, i) => (stack ? piles[v < 0 ? -1 : 1][i] : 0));
+      const pts = drawn[j].map((v, i) => (v === null ? (stack ? floor[i] : null) : v + floor[i]));
       const runs = [];
       pts.forEach((v, i) => {
         if (v === null) return;
@@ -674,7 +821,7 @@ function drawXY(pic, colors, o) {
           const back = run
             .slice()
             .reverse()
-            .map(i => `L${f1(cx(i))} ${f1(y(stack ? floor[i] : 0))}`)
+            .map(i => `L${f1(cx(i))} ${f1(y(floor[i]))}`)
             .join('');
           out.push(`<path class="bd-a${c}" d="${d}${back}z"/>`);
         }
@@ -686,8 +833,8 @@ function drawXY(pic, colors, o) {
         );
       }
       if (stack)
-        s.values.forEach((v, i) => {
-          floor[i] += Math.max(0, v || 0);
+        drawn[j].forEach((v, i) => {
+          piles[v < 0 ? -1 : 1][i] += v || 0;
         });
     }
   }
@@ -695,7 +842,7 @@ function drawXY(pic, colors, o) {
     out.push(
       `<g class="bd-hit" ${tipAttr(
         keyText(keys[i], kind, tz),
-        shown.map(s => [s.name, boardNumber(s.values[i], s.format), colors(s.name)])
+        shown.map(s => [nameOf(s), boardNumber(s.values[i], s.format), colors(s.name)])
       )}><rect x="${f1(L + band * i)}" y="${T}" width="${f1(band)}" height="${f1(H)}"/><path d="M${f1(cx(i))} ${T}V${f1(T + H)}"/></g>`
     );
   return svg(
@@ -709,55 +856,223 @@ const svg = (w, h, parts, label) =>
   `<svg class="bd-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${escHTML(label)}">${parts.join('')}</svg>`;
 function drawBars(items, o) {
   const { w, h } = o;
-  const rowH = Math.min(28, Math.max(17, (h - 4) / Math.max(1, items.length)));
-  const list = items.slice(0, Math.max(1, Math.floor((h - 4) / rowH)));
+  const rowH = Math.min(28, Math.max(15, (h - 4) / Math.max(1, items.length)));
+  const fits = Math.max(1, Math.floor((h - 4) / rowH + 0.001));
+  // Tout ne tient pas : la dernière ligne dit combien il en reste
+  const list = items.slice(0, items.length > fits ? Math.max(1, fits - 1) : fits);
+  const more = items.length - list.length;
   const max = Math.max(...list.map(i => (typeof i.value === 'number' ? i.value : 0)), o.max || 0) || 1;
   const chars = Math.floor((w * 0.4) / 6.6);
   const L = Math.min(w * 0.4, Math.max(...list.map(i => i.name.length)) * 6.6) + 10;
   const vals = list.map(i => boardNumber(i.value, i.format));
   const R = Math.max(...vals.map(v => v.length)) * 6.6 + 10;
-  const bh = Math.min(18, rowH - 6);
+  const bh = Math.min(18, rowH - 5);
   const out = list.map((it, i) => {
     const y = 2 + i * rowH;
     const len = Math.max(1, ((typeof it.value === 'number' ? Math.max(0, it.value) : 0) / max) * (w - L - R));
     const r = Math.min(4, len / 2);
     return `<g class="bd-hit" ${tipAttr(it.name, [['', vals[i], 0]])}><rect x="0" y="${f1(y)}" width="${w}" height="${f1(rowH)}"/><text class="bd-lb" x="${f1(L - 8)}" y="${f1(y + rowH / 2 + 4)}" text-anchor="end">${escHTML(clip(it.name, chars))}</text><path class="bd-s0" d="M${f1(L)} ${f1(y + (rowH - bh) / 2)}h${f1(len - r)}q${f1(r)} 0 ${f1(r)} ${f1(r)}v${f1(bh - 2 * r)}q0 ${f1(r)} ${f1(-r)} ${f1(r)}h${f1(r - len)}z"/><text class="bd-vl" x="${f1(L + len + 6)}" y="${f1(y + rowH / 2 + 4)}">${escHTML(vals[i])}</text></g>`;
   });
+  if (more > 0)
+    out.push(
+      `<text class="bd-ax" x="${f1(L)}" y="${f1(2 + (list.length + 0.5) * rowH + 4)}">${escHTML(fr`et ${more} autre${more > 1 ? 's' : ''}`)}</text>`
+    );
   return svg(w, h, out, fr`${items.length} valeurs, la plus grande : ${boardNumber(max, list[0] && list[0].format)}`);
 }
-function drawPie(items, colors, o) {
+// Barres horizontales de plusieurs séries, groupées ou empilées : une ligne par valeur de l’axe
+function drawRows(pic, colors, o) {
+  const { w, h } = o;
+  const { keys } = pic.x;
+  const shown = pic.series.filter(s => colors(s.name) >= 0).sort((a, b) => colors(a.name) - colors(b.name));
+  const each = pic.stacked ? 1 : shown.length;
+  const rowH = Math.min(46, Math.max(Math.max(15, each * 3 + 4), (h - 4) / keys.length));
+  const fits = Math.max(1, Math.floor((h - 4) / rowH + 0.001));
+  const n = keys.length > fits ? Math.max(1, fits - 1) : keys.length;
+  const at = (s, i) => Math.max(0, s.values[i] || 0);
+  const totals = keys.map((_, i) =>
+    pic.stacked ? shown.reduce((t, s) => t + at(s, i), 0) : Math.max(0, ...shown.map(s => at(s, i)))
+  );
+  const max = Math.max(...totals, o.max || 0) || 1;
+  const names = keys.map(k => String(k));
+  const L = Math.min(w * 0.4, Math.max(...names.map(k => k.length)) * 6.6) + 10;
+  const text = totals.map(t => boardNumber(t, shown[0].format));
+  const R = Math.max(...text.map(t => t.length)) * 6.6 + 10;
+  const scale = (w - L - R) / max;
+  const bh = Math.min(18, (rowH - 5) / each);
+  const out = keys.slice(0, n).map((_, i) => {
+    const y = 2 + i * rowH;
+    let x = L;
+    const bars = shown.map((s, j) => {
+      const len = at(s, i) * scale;
+      if (!(len > 0)) return '';
+      const top = y + (rowH - bh * each) / 2 + (pic.stacked ? 0 : j * bh);
+      const d = `<rect class="bd-s${colors(s.name)}" x="${f1(x)}" y="${f1(top)}" width="${f1(Math.max(1, len - (pic.stacked ? 1.5 : 0)))}" height="${f1(Math.max(1, bh - (each > 1 ? 1 : 0)))}" rx="${each > 1 ? 1 : 2}"/>`;
+      if (pic.stacked) x += len;
+      return d;
+    });
+    return `<g class="bd-hit" ${tipAttr(
+      names[i],
+      shown.map(s => [nameOf(s), boardNumber(s.values[i], s.format), colors(s.name)])
+    )}><rect x="0" y="${f1(y)}" width="${w}" height="${f1(rowH)}"/><text class="bd-lb" x="${f1(L - 8)}" y="${f1(y + rowH / 2 + 4)}" text-anchor="end">${escHTML(clip(names[i], Math.floor((w * 0.4) / 6.6)))}</text>${bars.join('')}<text class="bd-vl" x="${f1(L + totals[i] * scale + 6)}" y="${f1(y + rowH / 2 + 4)}">${escHTML(text[i])}</text></g>`;
+  });
+  const more = keys.length - n;
+  if (more > 0)
+    out.push(
+      `<text class="bd-ax" x="${f1(L)}" y="${f1(2 + (n + 0.5) * rowH + 4)}">${escHTML(fr`et ${more} autre${more > 1 ? 's' : ''}`)}</text>`
+    );
+  return svg(
+    w,
+    h,
+    out,
+    fr`${shown.length} série${shown.length > 1 ? 's' : ''}, ${keys.length} points, maximum ${boardNumber(max, shown[0].format)}`
+  );
+}
+// Un anneau, ou une part d’anneau : [a0, a1] en radians, entre les rayons r et R, autour du centre c
+function slice(c, r, R, a0, a1) {
+  const at = (rad, a) => `${f1(c + rad * Math.cos(a))} ${f1(c + rad * Math.sin(a))}`;
+  // Une part unique est un anneau : un arc qui revient à son départ ne se dessine pas
+  const ring = (rad, turn) =>
+    `M${f1(c - rad)} ${f1(c)}a${f1(rad)} ${f1(rad)} 0 1 ${turn} ${f1(2 * rad)} 0a${f1(rad)} ${f1(rad)} 0 1 ${turn} ${f1(-2 * rad)} 0z`;
+  if (a1 - a0 > 2 * Math.PI * 0.9999) return ring(R, 1) + ring(r, 0);
+  const big = a1 - a0 > Math.PI ? 1 : 0;
+  return `M${at(R, a0)}A${f1(R)} ${f1(R)} 0 ${big} 1 ${at(R, a1)}L${at(r, a1)}A${f1(r)} ${f1(r)} 0 ${big} 0 ${at(r, a0)}z`;
+}
+// Parts d’un tout : les plus grandes ont leur couleur, les autres sont réunies
+function sharesOf(items, colors) {
   const list = items.filter(i => i.value > 0 && colors(i.name) >= 0);
   const all = items.reduce((t, i) => t + Math.max(0, i.value || 0), 0);
-  if (!all) return '';
-  const size = Math.min(o.h - 4, o.w * 0.44, 220);
-  const R = size / 2;
-  const r = R * 0.58;
-  let a0 = -Math.PI / 2;
-  const at = (rad, a) => `${f1(R + rad * Math.cos(a))} ${f1(R + rad * Math.sin(a))}`;
   const rest = all - list.reduce((t, i) => t + i.value, 0);
   const parts = list
     .map(i => [i, colors(i.name)])
     .concat(rest > all * 1e-9 ? [[{ name: fr`Autres`, value: rest }, 8]] : []);
-  const out = parts.map(([it, c]) => {
-    const a1 = a0 + (it.value / all) * 2 * Math.PI;
-    const big = a1 - a0 > Math.PI ? 1 : 0;
-    // Une part unique est un anneau : un arc qui revient à son départ ne se dessine pas
-    const ring = (rad, turn) =>
-      `M${f1(R - rad)} ${f1(R)}a${f1(rad)} ${f1(rad)} 0 1 ${turn} ${f1(2 * rad)} 0a${f1(rad)} ${f1(rad)} 0 1 ${turn} ${f1(-2 * rad)} 0z`;
-    const whole = it.value > all * 0.9999;
-    const d = whole
-      ? ring(R, 1) + ring(r, 0)
-      : `M${at(R, a0)}A${f1(R)} ${f1(R)} 0 ${big} 1 ${at(R, a1)}L${at(r, a1)}A${f1(r)} ${f1(r)} 0 ${big} 0 ${at(r, a0)}z`;
-    a0 = a1;
-    return `<path class="bd-arc bd-s${c}" ${tipAttr(it.name, [[NF.pct.format(it.value / all), boardNumber(it.value, it.format), c]])} d="${d}"/>`;
-  });
+  return { all, parts };
+}
+function drawPie(pic, colors, o) {
+  const items = pic.items.filter(i => i.value !== null);
+  const { all, parts } = sharesOf(items, colors);
+  if (!all) return '';
+  const size = Math.min(o.h - 4, o.w * (o.w < 260 ? 0.42 : 0.5), 260);
+  const R = size / 2;
+  const depth = pic.leaves ? Math.max(...pic.leaves.map(l => l.path.length)) : 1;
+  const r = R * (depth > 1 ? 0.36 : 0.58);
+  const wide = (R - r) / depth;
+  const share = v => NF.pct.format(v / all);
+  const out = [];
+  let a0 = -Math.PI / 2;
+  const turn = v => (v / all) * 2 * Math.PI;
+  for (const [it, c] of parts) {
+    out.push(
+      `<path class="bd-arc bd-s${c}" ${tipAttr(it.name, [[share(it.value), boardNumber(it.value, it.format), c]])} d="${slice(R, r, r + wide, a0, a0 + turn(it.value))}"/>`
+    );
+    // Couronnes suivantes : la même couleur, plus légère, pour chaque valeur du regroupement
+    const inside = (pic.leaves || []).filter(l => (c === 8 ? colors(l.path[0]) < 0 : l.path[0] === it.name));
+    for (let k = 1; k < depth; k++) {
+      let a = a0;
+      const groups = new Map();
+      for (const l of inside) {
+        const name = l.path.slice(0, k + 1).join(' › ');
+        groups.set(name, (groups.get(name) || 0) + l.value);
+      }
+      for (const [name, value] of groups) {
+        out.push(
+          `<path class="bd-arc bd-s${c} bd-r${Math.min(2, k)}" ${tipAttr(name, [[share(value), boardNumber(value, it.format), c]])} d="${slice(R, r + k * wide, r + (k + 1) * wide, a, a + turn(value))}"/>`
+        );
+        a += turn(value);
+      }
+    }
+    a0 += turn(it.value);
+  }
   const legend = parts
     .map(
-      ([it, c]) =>
-        `<li><i class="bd-k${c}"></i><span>${escHTML(it.name)}</span><b>${escHTML(NF.pct.format(it.value / all))}</b></li>`
+      ([it, c]) => `<li><i class="bd-k${c}"></i><span>${escHTML(it.name)}</span><b>${escHTML(share(it.value))}</b></li>`
     )
     .join('');
-  return `<div class="bd-pie">${svg(f1(size), f1(size), out, `${parts.length} parts, total ${boardNumber(all, items[0].format)}`)}<ul>${legend}</ul></div>`;
+  return `<div class="bd-pie">${svg(f1(size), f1(size), out, fr`${parts.length} parts, total ${boardNumber(all, items[0].format)}`)}<ul>${legend}</ul></div>`;
+}
+/*
+ * Compartimentage (treemap) : des surfaces proportionnelles aux valeurs, posées rangée par rangée le long du petit côté,
+ * tant que les cases restent proches du carré. Deux regroupements : une zone par valeur du premier, découpée ensuite.
+ */
+function squarify(values, x, y, w, h) {
+  const out = [];
+  let left = values.map((v, i) => [v, i]);
+  let sum = values.reduce((t, v) => t + v, 0);
+  while (left.length) {
+    const side = Math.min(w, h);
+    const area = v => (v / sum) * w * h;
+    let n = 0;
+    let row = 0;
+    let worst = Infinity;
+    while (n < left.length) {
+      const next = row + area(left[n][0]);
+      const thick = next / side;
+      const bad = Math.max(
+        ...left.slice(0, n + 1).map(([v]) => {
+          const len = area(v) / thick;
+          return Math.max(len / thick, thick / len);
+        })
+      );
+      if (n && bad > worst) break;
+      worst = bad;
+      row = next;
+      n++;
+    }
+    const thick = row / side;
+    let at = 0;
+    const taken = left.slice(0, n);
+    for (const [v, i] of taken) {
+      const len = area(v) / thick;
+      out[i] = w >= h ? [x, y + at, thick, len] : [x + at, y, len, thick];
+      at += len;
+    }
+    if (w >= h) {
+      x += thick;
+      w -= thick;
+    } else {
+      y += thick;
+      h -= thick;
+    }
+    sum -= taken.reduce((t, [v]) => t + v, 0);
+    left = left.slice(n);
+  }
+  return out;
+}
+function drawTreemap(pic, colors, o) {
+  const items = pic.items.filter(i => i.value !== null);
+  const { all, parts } = sharesOf(items, colors);
+  if (!all) return '';
+  const share = v => NF.pct.format(v / all);
+  const boxes = squarify(
+    parts.map(([it]) => it.value),
+    0,
+    0,
+    o.w,
+    o.h
+  );
+  const cellOf = (name, value, format, c, [x, y, w, h]) => {
+    const fits = w > 46 && h > 20;
+    const chars = Math.floor((w - 12) / 6.4);
+    return `<g class="bd-box" ${tipAttr(name, [[share(value), boardNumber(value, format), c]])}><rect class="bd-t${c}" x="${f1(x + 1)}" y="${f1(y + 1)}" width="${f1(Math.max(0.5, w - 2))}" height="${f1(Math.max(0.5, h - 2))}" rx="3"/>${
+      fits
+        ? `<text class="bd-lb" x="${f1(x + 7)}" y="${f1(y + 16)}">${escHTML(clip(name, chars))}</text>${h > 36 ? `<text class="bd-ax" x="${f1(x + 7)}" y="${f1(y + 31)}">${escHTML(share(value))}</text>` : ''}`
+        : ''
+    }</g>`;
+  };
+  const out = parts.map(([it, c], i) => {
+    const inside = (pic.leaves || []).filter(l => (c === 8 ? colors(l.path[0]) < 0 : l.path[0] === it.name));
+    if (inside.length < 2) return cellOf(it.name, it.value, it.format, c, boxes[i]);
+    const [x, y, w, h] = boxes[i];
+    return squarify(
+      inside.map(l => l.value),
+      x,
+      y,
+      w,
+      h
+    )
+      .map((b, k) => cellOf(inside[k].path.join(' › '), inside[k].value, it.format, c, b))
+      .join('');
+  });
+  return svg(f1(o.w), f1(o.h), out, fr`${parts.length} parts, total ${boardNumber(all, items[0].format)}`);
 }
 function drawHeat(pic, o) {
   const { w, h, tz } = o;
@@ -900,13 +1215,15 @@ function drawTable(pic, tz, limit) {
               { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' },
               tz
             )
-          : Array.isArray(v) && v.every(x => typeof x !== 'object')
-            ? v.join(', ') || '–'
-            : typeof v === 'object'
-              ? JSON.stringify(v)
-              : v;
+          : Array.isArray(v) && v.length === 2 && v[0] === 0 && v[1] === 0
+            ? '–' // position absente : une colonne Point n’a pas de valeur nulle
+            : Array.isArray(v) && v.every(x => typeof x !== 'object')
+              ? v.join(', ') || '–'
+              : typeof v === 'object'
+                ? JSON.stringify(v)
+                : v;
   const td = (v, j) =>
-    isNum[j] ? `<td class="n">${escHTML(boardNumber(v, pic.num[j]))}</td>` : `<td>${escHTML(text(v, j))}</td>`;
+    isNum[j] ? `<td class="n">${escHTML(fullNumber(v, pic.num[j]))}</td>` : `<td>${escHTML(text(v, j))}</td>`;
   const more = pic.rows.length - limit;
   return `<div class="bd-tw" tabindex="0"><table><thead><tr>${pic.head.map((x, j) => `<th${isNum[j] ? ' class="n"' : ''}>${escHTML(x)}</th>`).join('')}</tr></thead><tbody>${pic.rows
     .slice(0, limit)
@@ -916,6 +1233,12 @@ function drawTable(pic, tz, limit) {
 // N’importe quel graphique en tableau : les mêmes valeurs, lisibles sans couleur ni survol
 function tableOf(pic) {
   if (pic.type === 'table') return pic;
+  if (pic.leaves)
+    return {
+      head: ['', fr`Valeur`],
+      num: [null, pic.leaves[0] ? pic.leaves[0].format || 'number' : 'number'],
+      rows: pic.leaves.map(l => [l.path.join(' › '), l.value])
+    };
   if (pic.type === 'items')
     return {
       head: ['', fr`Valeur`],
@@ -940,19 +1263,20 @@ function tableOf(pic) {
 }
 
 /* ---------- Un panneau ---------- */
+const lines = pic => pic.series.map(s => s.fit || s.values);
+const pileOf = (pic, sign) =>
+  pic.stacked && pic.series.length > 1
+    ? pic.x.keys.map((_, i) => lines(pic).reduce((t, l) => t + Math.max(0, sign * (l[i] || 0)), 0))
+    : lines(pic).flatMap(l => l.map(v => sign * (v || 0)));
 const topOf = pic =>
   pic.type === 'xy'
-    ? Math.max(
-        0,
-        ...(pic.stacked && pic.series.length > 1
-          ? pic.x.keys.map((_, i) => pic.series.reduce((t, s) => t + Math.max(0, s.values[i] || 0), 0))
-          : pic.series.flatMap(s => s.values.map(v => v || 0)))
-      )
+    ? Math.max(0, ...pileOf(pic, 1))
     : pic.type === 'items'
       ? Math.max(0, ...pic.items.map(i => (typeof i.value === 'number' ? i.value : 0)))
       : pic.type === 'heat'
         ? Math.max(0, ...pic.cells.map(c => c.value || 0))
         : 0;
+const lowOf = pic => (pic.type === 'xy' ? -Math.max(0, ...pileOf(pic, -1)) : 0);
 /*
  * Une couleur par nom, la même des deux côtés d’une comparaison : l’ordre est celui des totaux du premier côté. Au-delà
  * de huit séries, les plus petites ne sont pas dessinées ; le tableau les garde toutes.
@@ -961,24 +1285,107 @@ function colorsOf(pics) {
   const names = [];
   for (const pic of pics) {
     const list = pic.type === 'xy' ? pic.series : pic.type === 'items' ? pic.items : [];
+    for (const n of pic.order || []) if (list.some(x => x.name === n) && !names.includes(n)) names.push(n);
     const total = x => (x.values ? x.values.reduce((t, v) => t + (v || 0), 0) : +x.value || 0);
     for (const x of list.slice().sort((a, b) => total(b) - total(a))) if (!names.includes(x.name)) names.push(x.name);
   }
   const kept = names.slice(0, MAX_SERIES);
-  return Object.assign(n => kept.indexOf(n), { kept, more: names.length - kept.length });
+  return Object.assign(n => (n === REST ? 8 : kept.indexOf(n)), { kept, more: names.length - kept.length });
+}
+// Empilement de plus de huit séries : les plus petites sont réunies, sinon la hauteur des piles serait fausse
+const REST = Symbol('autres');
+const stackable = pic => pic.type === 'xy' && pic.stacked && pic.series.length > 1;
+function gathered(pic, colors) {
+  if (!colors.more || !stackable(pic)) return pic;
+  const [big, small] = [pic.series.filter(s => colors(s.name) >= 0), pic.series.filter(s => colors(s.name) < 0)];
+  if (!small.length) return pic;
+  const values = pic.x.keys.map((_, i) => {
+    const l = small.map(s => (s.fit || s.values)[i]).filter(v => v !== null);
+    return l.length ? l.reduce((t, v) => t + v, 0) : null;
+  });
+  return Object.assign({}, pic, { series: big.concat({ name: REST, format: big[0] && big[0].format, values }) });
+}
+const nameOf = s => (s.name === REST ? fr`Autres` : s.name);
+// Titre d’un panneau : quand Kibana le masque, un chiffre porte le nom de sa mesure
+function titleOf(p) {
+  if (!p.hideTitle || (p.chart !== 'metric' && !p.untitled)) return p.title;
+  const q = p.queries.find(
+    x =>
+      x.shape && !x.shape.trend && (p.untitled || !visible(x.shape.dims).length) && (x.shape.values || []).length === 1
+  );
+  const first = q || (p.chart === 'metric' && p.queries.find(x => x.shape && (x.shape.values || []).length));
+  return (first && first.shape.values[0].label) || p.title;
+}
+// Chiffres : le premier en grand. Son nom ne se répète pas sous le titre ; dans un panneau bas, il passe à côté
+function drawNumbers(panel, items, o) {
+  const title = titleOf(panel);
+  const low = o.h < 64;
+  const alike = items.every(i => i.format === items[0].format) && items.length > 2;
+  // Tout tient sur une ligne : la place que prennent les libellés et les nombres, selon le corps
+  const words = items.slice(0, 12).map((i, k) => ({
+    chars: boardNumber(i.value, i.format).length * (k && !alike ? 0.66 : 1),
+    label: i.name === title ? 0 : i.name.length * 6.6 + 8
+  }));
+  const room = o.w - (low ? words.reduce((t, x) => t + x.label, 0) : 0) - 28 * (words.length - 1);
+  const line = room / (words.reduce((t, x) => t + x.chars, 0) * 0.6);
+  const one = Math.min(o.h * (low ? 0.62 : 0.5), low ? line : o.w / (Math.max(...words.map(x => x.chars)) * 0.6));
+  const size = Math.max(low ? 15 : 18, Math.min(38, Math.floor(one)));
+  return `<div class="bd-nums${low ? ' bd-low' : ''}" style="--n:${size}px">${items
+    .slice(0, 12)
+    .map(
+      (i, k) =>
+        `<div${k && !alike ? ' class="bd-also"' : ''}><b>${escHTML(boardNumber(i.value, i.format))}</b>${i.name === title ? '' : `<span>${escHTML(i.name)}</span>`}</div>`
+    )
+    .join('')}</div>`;
+}
+// La tendance d’un chiffre : sa courbe seule, sans axes, à côté de lui
+function drawSpark(pic, w, h) {
+  const v = ((pic && pic.type === 'xy' && pic.series[0] && pic.series[0].values) || []).map(x => x || 0);
+  const top = Math.max(...v, 0);
+  if (v.length < 2 || !(top > 0)) return '';
+  const x = i => (i / (v.length - 1)) * w;
+  const y = n => h - 1 - (Math.max(0, n) / top) * (h - 4);
+  const d = v.map((n, i) => `${i ? 'L' : 'M'}${f1(x(i))} ${f1(y(n))}`).join('');
+  return svg(
+    w,
+    h,
+    [`<path class="bd-a0" d="${d}L${w} ${h}L0 ${h}z"/><path class="bd-l0" style="stroke-width:1.5" d="${d}"/>`],
+    fr`Tendance, ${v.length} points, maximum ${boardNumber(top, pic.series[0].format)}`
+  );
+}
+function kpiPanel(panel, drawn, sides, o, none) {
+  const w = Math.max(120, Math.floor((o.w - (sides.length - 1) * 16) / sides.length));
+  const h = Math.floor(o.h) - (sides.length > 1 ? 21 : 0);
+  const main = drawn.filter(x => !x.q.shape.trend);
+  const trend = drawn.find(x => x.q.shape.trend);
+  const col = s => {
+    const head = sides.length > 1 ? `<p class="bd-h">${s === 'es' ? 'Elasticsearch' : 'ClickHouse'}</p>` : '';
+    const nums = main
+      .map(({ q, d }) => {
+        if (!Array.isArray(d[s])) return none(d[`${s}_error`] || fr`Pas de résultat.`);
+        const pic = pictureOf(panel, q, d[s]);
+        return (
+          drawPicture(panel, pic, colorsOf([pic]), { w: w * 0.55, h, tz: o.tz }) ||
+          none(fr`Aucune donnée sur la période.`)
+        );
+      })
+      .join('');
+    const rows = trend.d[s];
+    const spark = Array.isArray(rows)
+      ? drawSpark(pictureOf(panel, trend.q, rows), Math.max(40, Math.floor(w * 0.5)), Math.min(54, h))
+      : '';
+    return `<div class="bd-side">${head}<div class="bd-kpi">${nums}${spark}</div></div>`;
+  };
+  return `<div class="bd-sides">${sides.map(col).join('')}</div>`;
 }
 function drawPicture(panel, pic, colors, o) {
   if (pic.type === 'table') return drawTable(pic, o.tz, o.rows || 100);
-  if (pic.type === 'xy') return drawXY(pic, colors, o);
+  if (pic.type === 'xy') return pic.flat ? drawRows(pic, colors, o) : drawXY(pic, colors, o);
   if (pic.type === 'heat') return drawHeat(pic, o);
   const items = pic.items.filter(i => i.value !== null);
   if (!items.length) return '';
-  if (panel.chart === 'pie') return drawPie(items, colors, o);
-  if (panel.chart === 'metric')
-    return `<div class="bd-nums" style="--n:${Math.max(16, Math.min(34, Math.floor((o.h - 20) * 0.9)))}px">${items
-      .slice(0, 12)
-      .map(i => `<div><b>${escHTML(boardNumber(i.value, i.format))}</b><span>${escHTML(i.name)}</span></div>`)
-      .join('')}</div>`;
+  if (panel.chart === 'pie') return panel.form === 'treemap' ? drawTreemap(pic, colors, o) : drawPie(pic, colors, o);
+  if (panel.chart === 'metric') return drawNumbers(panel, items, o);
   return drawBars(items, o);
 }
 // Nom de variable qu’un texte TSVB donne à un libellé (snakeCase de lodash)
@@ -1004,7 +1411,7 @@ function textVars(panel, data, side) {
     const by = dims.filter(d => d !== t);
     const groups = new Map();
     for (const r of rows) {
-      const v = valueOf(r, sh.values[0]);
+      const v = rawValueOf(r, sh.values[0]);
       if (v === null || v === undefined || (sh.last && cell(r, 'doc_count') === 0)) continue;
       const name = by.length ? by.map(d => keyOf(r, d)).join(' › ') : sh.label;
       const at = t ? keyOf(r, t) : 0;
@@ -1135,6 +1542,8 @@ export function boardPanel(panel, data, o) {
   const sides = o.side === 'both' ? ['es', 'ch'] : [o.side || 'ch'];
   if (panel.chart === 'map' && !o.table) return mapPanel(panel, drawn, sides, o, none);
   // Plusieurs requêtes : un graphique chacune, à sa propre échelle, plutôt que deux échelles sur un même axe
+  if (panel.chart === 'metric' && !o.table && drawn.some(x => x.q.shape.trend) && !drawn.every(x => x.q.shape.trend))
+    return kpiPanel(panel, drawn, sides, o, none);
   // La tendance d’un chiffre passe après lui
   drawn.sort((a, b) => !!a.q.shape.trend - !!b.q.shape.trend);
   const heads = drawn.filter(x => !x.q.shape.trend).length > 1;
@@ -1142,16 +1551,19 @@ export function boardPanel(panel, data, o) {
   const w = Math.max(120, Math.floor((o.w - (sides.length - 1) * 16) / sides.length));
   const parts = drawn.map(({ q, d }) => {
     const pics = Object.fromEntries(
-      sides.filter(s => Array.isArray(d[s])).map(s => [s, pictureOf(panel, q, d[s], !!o.table)])
+      sides
+        .filter(s => Array.isArray(d[s]))
+        .map(s => [s, pictureOf(panel, q, d[s], !!o.table, panel.period ? null : o.span)])
     );
     alignDates(pics);
     const list = Object.values(pics);
     const colors = colorsOf(list);
     const legend =
       list[0] && list[0].type === 'xy' && colors.kept.length > 1
-        ? `<ul class="bd-legend">${colors.kept.map((name, i) => `<li><i class="bd-k${i}"></i>${escHTML(name)}</li>`).join('')}${colors.more > 0 ? `<li>${fr`+ ${colors.more} non dessinée${colors.more > 1 ? 's' : ''}`}</li>` : ''}</ul>`
+        ? `<ul class="bd-legend">${colors.kept.map((name, i) => `<li><i class="bd-k${i}"></i>${escHTML(name)}</li>`).join('')}${colors.more > 0 ? (stackable(list[0]) ? `<li><i class="bd-k8"></i>${fr`${colors.more} autre${colors.more > 1 ? 's' : ''}`}</li>` : `<li>${fr`+ ${colors.more} non dessinée${colors.more > 1 ? 's' : ''}`}</li>`) : ''}</ul>`
         : '';
     const max = Math.max(0, ...list.map(topOf));
+    const min = Math.min(0, ...list.map(lowOf));
     const h = Math.max(
       44,
       Math.floor((o.h - 8 * (n - 1)) / n) - (legend ? 22 : 0) - (heads ? 21 : 0) - (sides.length > 1 ? 21 : 0)
@@ -1162,7 +1574,9 @@ export function boardPanel(panel, data, o) {
         sides.length > 1 && !q.shape.trend ? `<p class="bd-h">${s === 'es' ? 'Elasticsearch' : 'ClickHouse'}</p>` : '';
       const err = d[`${s}_error`];
       const body = pic
-        ? (o.table ? drawTable(tableOf(pic), o.tz, 200) : drawPicture(panel, pic, colors, { w, h, tz: o.tz, max })) ||
+        ? (o.table
+            ? drawTable(tableOf(pic), o.tz, 200)
+            : drawPicture(panel, gathered(pic, colors), colors, { w, h, tz: o.tz, max, min })) ||
           none(fr`Aucune donnée sur la période.`)
         : none(err || fr`Pas de résultat.`);
       return `<div class="bd-side" style="max-height:${h + (sides.length > 1 ? 21 : 0)}px">${head}${body}</div>`;
@@ -1345,20 +1759,22 @@ const ICON = {
   chart: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V3.5M11.5 11V6"/></svg>'
 };
 /*
- * o : { width, data(panneau) → données, tz, side, tables: Set des panneaux montrés en tableau, open: lien vers le détail }
+ * o : { width, data(panneau) → données, tz, side, span: { from, to } la période montrée, tables: Set des panneaux montrés en tableau, open: lien vers le détail }
  * Au-dessous de 560 pixels, les panneaux passent l’un sous l’autre, dans l’ordre de lecture.
  */
 export function boardGrid(board, o) {
   const narrow = o.width < 560;
   const both = o.side === 'both';
   const unit = o.width / 48;
-  const ROW = 15;
+  // La hauteur d’une ligne de la grille de Kibana
+  const ROW = 20;
   return board.groups
     .map(g => {
       const list = g.panels.slice().sort((a, b) => a.grid.y - b.grid.y || a.grid.x - b.grid.x);
       const cards = list.map(p => {
         const d = o.data(p) || {};
         const { x, y, w, h } = p.grid;
+        const name = titleOf(p);
         const small = p.chart === 'text' || p.chart === 'metric';
         const px = narrow || both ? o.width - 28 : Math.floor(w * unit) - 36;
         // Hors de la grille, la hauteur suit le nombre de graphiques ; dedans, celle de Kibana fait foi
@@ -1371,11 +1787,11 @@ export function boardGrid(board, o) {
           : '';
         const table = (o.tables || new Set()).has(p.key);
         const act = p.queries.some(q => q.shape)
-          ? `<button type="button" class="bd-act" data-bd-table="${escHTML(p.key)}" aria-pressed="${table}" aria-label="${escHTML(fr`Voir ${table ? fr`le graphique` : fr`les valeurs`} : ${p.title}`)}" title="${table ? fr`Voir le graphique` : fr`Voir les valeurs`}">${table ? ICON.chart : ICON.table}</button>`
+          ? `<button type="button" class="bd-act" data-bd-table="${escHTML(p.key)}" aria-pressed="${table}" aria-label="${escHTML(fr`Voir ${table ? fr`le graphique` : fr`les valeurs`} : ${name}`)}" title="${table ? fr`Voir le graphique` : fr`Voir les valeurs`}">${table ? ICON.chart : ICON.table}</button>`
           : '';
         const title = o.open
-          ? `<button type="button" class="bd-title" data-go="${escHTML(p.source || p.key)}" title="${fr`${escHTML(p.title)} : voir la requête`}">${escHTML(p.title)}</button>`
-          : `<span class="bd-title">${escHTML(p.title)}</span>`;
+          ? `<button type="button" class="bd-title" data-go="${escHTML(p.source || p.key)}" title="${fr`${escHTML(name)} : voir la requête`}">${escHTML(name)}</button>`
+          : `<span class="bd-title">${escHTML(name)}</span>`;
         // Dans la grille, un petit panneau n’a pas la place de la raison : elle reste dans l’infobulle de l’état
         const why =
           (narrow || both || h >= 12) && d.state && d.state !== 'identical' && (d.reason || (d.diffs || []).length)
@@ -1390,7 +1806,7 @@ export function boardGrid(board, o) {
         const own = p.period
           ? `<span class="bd-own" title="${escHTML(fr`Période propre au panneau`)}">${escHTML(`${p.period.from} → ${p.period.to}`)}</span>`
           : '';
-        return `<article class="bd-card"${pos}>${p.title ? `<header><i class="dot v-${p.verdict}" role="img" aria-label="${VERDICTS[p.verdict] || ''}" title="${VERDICTS[p.verdict] || ''}"></i>${title}${own}${state}${o.actions === false ? '' : act}</header>` : ''}<div class="bd-body">${boardPanel(p, d, { w: px, h: Math.max(40, py), tz: o.tz || board.tz, side: o.side, table })}</div>${why}</article>`;
+        return `<article class="bd-card"${pos}>${name ? `<header><i class="dot v-${p.verdict}" role="img" aria-label="${VERDICTS[p.verdict] || ''}" title="${VERDICTS[p.verdict] || ''}"></i>${title}${own}${state}${o.actions === false ? '' : act}</header>` : ''}<div class="bd-body">${boardPanel(p, d, { w: px, h: Math.max(40, py), tz: o.tz || board.tz, side: o.side, table, span: o.span })}</div>${why}</article>`;
       });
       return `${g.title ? `<h3 class="bd-sec">${escHTML(g.title)}</h3>` : ''}<div class="bd-grid48${narrow || both ? ' bd-flow' : ''}">${cards.join('')}</div>`;
     })
@@ -1495,7 +1911,7 @@ h1{font-size:25px;line-height:1.2;margin:0 0 6px}h2{font-size:18px;margin:22px 0
 .dot{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}.v-ready{color:var(--ok)}.v-review{color:var(--warn)}.v-todo,.v-unrecognized{color:var(--err)}
 `;
 export const BOARD_CSS = `:root{${vars(0)}}@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){${vars(1)}}}:root[data-theme="dark"]{${vars(1)}}
-.bd-grid48{display:grid;grid-template-columns:repeat(48,minmax(0,1fr));grid-auto-rows:15px}.bd-grid48.bd-flow{display:flex;flex-direction:column}
+.bd-grid48{display:grid;grid-template-columns:repeat(48,minmax(0,1fr));grid-auto-rows:20px}.bd-grid48.bd-flow{display:flex;flex-direction:column}
 .bd-card{container-type:inline-size;position:relative;display:flex;flex-direction:column;min-width:0;margin:4px;padding:9px 13px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);overflow:hidden}
 .bd-flow .bd-card{margin:0 0 10px}
 .bd-card>header{display:flex;align-items:center;gap:8px;min-height:24px;margin-bottom:5px;padding:0;max-width:none}
@@ -1504,26 +1920,30 @@ button.bd-title{cursor:pointer}button.bd-title:hover{text-decoration:underline;t
 .bd-own{flex:none;font:500 11px/1.5 inherit;font-family:inherit;color:var(--ink-2);white-space:nowrap}
 .bd-act{flex:none;display:grid;place-items:center;width:26px;height:24px;margin-left:auto;padding:0;border:0;border-radius:6px;background:none;color:var(--ink-2);cursor:pointer}.bd-act svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.bd-act:hover,.bd-act:focus-visible,.bd-act[aria-pressed="true"]{background:var(--line-2);color:var(--ink)}@media (hover:hover){.bd-act[aria-pressed="false"]{opacity:.45}.bd-card:hover .bd-act,.bd-act:focus-visible{opacity:1}}
 @container (max-width:200px){.bd-title{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.25}.bd-act{position:absolute;top:5px;right:5px;background:var(--panel)}.bd-act[aria-pressed="false"]{opacity:0}.bd-card:hover .bd-act,.bd-act:focus-visible,.bd-act[aria-pressed="true"]{opacity:1}}
-.bd-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:hidden}.bd-part{min-height:0;display:flex;flex-direction:column}
-.bd-sides{display:flex;gap:16px;min-height:0}.bd-side{flex:1 1 0;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.bd-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:hidden}.bd-part{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.bd-sides{flex:1 1 auto;display:flex;gap:16px;min-height:0}.bd-side{flex:1 1 0;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column}
 .bd-card .bd-h{margin:0 0 3px;font-size:12px;font-weight:600;color:var(--ink-2)}.bd-card h4{margin:0 0 4px;font-size:15px}
 .bd-svg{display:block;max-width:100%;height:auto;overflow:visible}
 .bd-svg text{font-size:11px;fill:var(--ink-2)}.bd-svg .bd-ax{font-variant-numeric:tabular-nums}.bd-svg .bd-lb,.bd-svg .bd-vl{font-size:12px;fill:var(--ink)}
 .bd-grid{stroke:var(--line-2);stroke-width:1;fill:none}
-.bd-hit rect{fill:transparent}.bd-hit path:not([class]){stroke:var(--ink-2);stroke-width:1;opacity:0}.bd-hit:hover path:not([class]){opacity:.55}.bd-hit:hover path[class]{filter:brightness(1.1)}
+.bd-hit rect:not([class]){fill:transparent}.bd-hit path:not([class]){stroke:var(--ink-2);stroke-width:1;opacity:0}.bd-hit:hover path:not([class]){opacity:.55}.bd-hit:hover path[class]{filter:brightness(1.1)}
 .bd-arc{stroke:var(--panel);stroke-width:2}.bd-arc:hover,.bd-cell:hover{filter:brightness(1.1)}
 .bd-legend{display:flex;flex-wrap:wrap;gap:2px 12px;margin:0 0 4px;padding:0;list-style:none;font-size:12px;color:var(--ink-2);max-height:18px;overflow:hidden}.bd-legend li{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .bd-legend i,.bd-pie li i{width:9px;height:9px;border-radius:2px;flex:none}
-.bd-pie{display:flex;align-items:center;gap:18px;min-height:0}.bd-pie svg{flex:none}.bd-pie ul{flex:1;min-width:0;margin:0;padding:0;list-style:none;font-size:12.5px;max-height:100%;overflow:auto}.bd-pie li{display:flex;align-items:center;gap:7px;padding:2px 0}.bd-pie li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bd-pie li b{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
-.bd-nums{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:center;height:100%}.bd-nums b{display:block;font-size:var(--n);line-height:1.1;letter-spacing:-.02em}.bd-nums span{font-size:13px;color:var(--ink-2)}
+.bd-pie{display:flex;align-items:center;gap:18px;min-height:0;margin:auto 0}.bd-pie svg{flex:none}.bd-pie ul{flex:1;min-width:0;margin:0;padding:0;list-style:none;font-size:12.5px;max-height:100%;overflow:auto}.bd-pie li{display:flex;align-items:center;gap:7px;padding:2px 0}.bd-pie li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bd-pie li span{min-width:3ch}.bd-pie li b{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
+.bd-nums{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;align-content:center;height:100%}.bd-nums b{display:block;font-size:var(--n);line-height:1.1;letter-spacing:-.02em}.bd-nums span{font-size:13px;color:var(--ink-2)}.bd-nums .bd-also b{font-size:calc(var(--n)*.66)}
+.bd-low>div{display:flex;align-items:baseline;gap:8px;min-width:0}.bd-low span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bd-kpi{display:flex;align-items:center;gap:18px;height:100%;min-height:0}.bd-kpi .bd-nums{flex:none;max-width:60%}.bd-kpi .bd-svg{flex:1 1 0;min-width:0}
+.bd-zero{stroke:var(--line)}.bd-r1{fill-opacity:.62}.bd-r2{fill-opacity:.38}.bd-box:hover{filter:brightness(1.06)}
 .bd-tw{overflow:auto;min-height:0;font-size:12.5px}.bd-tw table{width:100%;border-collapse:collapse}.bd-tw th,.bd-tw td{padding:4px 9px 4px 0;text-align:left;border-top:1px solid var(--line-2);white-space:nowrap;max-width:38ch;overflow:hidden;text-overflow:ellipsis}.bd-tw th{border-top:0;position:sticky;top:0;background:var(--panel);color:var(--ink-2);font-weight:600}.bd-tw .n{text-align:right;font-variant-numeric:tabular-nums}.bd-tw p{margin:6px 0 0;color:var(--ink-2)}
 .bd-text{font-size:14px;overflow:auto}.bd-text p{margin:0 0 6px}.bd-none{margin:auto 0;color:var(--ink-2);font-size:13px}.bd-why{margin:6px 0 0;font-size:12.5px;color:var(--ink-2);overflow-wrap:anywhere}
 .bd-map{overflow:hidden;border-radius:6px;background:color-mix(in srgb,var(--line-2) 35%,var(--panel))}.bd-land{fill:var(--line);stroke:var(--panel);stroke-width:.6}.bd-dot{opacity:.78;stroke:var(--panel);stroke-width:1}.bd-dot:hover,.bd-warm:hover{opacity:1}.bd-warm{fill:var(--bq5);opacity:.3}.bd-map path[data-tip]:hover{filter:brightness(1.1)}
 .bd-text ul{margin:0;padding-left:18px}
 .bd-sec{margin:18px 4px 6px;font-size:15px}
 .bd-state{flex:none;padding:0 7px;border:1px solid currentColor;border-radius:999px;font-size:11.5px;font-weight:600;line-height:17px;color:var(--ink-2)}.bd-identical{color:color-mix(in srgb,var(--ok) 78%,var(--ink))}.bd-different,.bd-error{color:var(--err)}.bd-inconclusive{color:color-mix(in srgb,var(--warn) 72%,var(--ink))}
+@container (max-width:340px){.bd-identical{font-size:0;padding:0 5px}.bd-identical::before{content:'✓';font-size:11.5px}}
+@container (max-width:290px){.bd-pie{gap:12px}.bd-pie li b{display:none}}
 .bd-tip{position:fixed;z-index:60;pointer-events:none;max-width:320px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);font-size:12.5px;box-shadow:0 6px 20px rgb(0 0 0/.16)}.bd-tip[hidden]{display:none}.bd-tip strong{display:block;margin-bottom:3px;font-weight:600}.bd-tip div{display:flex;align-items:center;gap:7px}.bd-tip i{width:12px;height:3px;border-radius:2px;flex:none}.bd-tip span{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-${HUES.map((_, i) => `.bd-s${i}{fill:var(--bd${i})}.bd-flow${i}{stroke:var(--bd${i});fill:none;opacity:.6}.bd-l${i}{stroke:var(--bd${i});stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}.bd-a${i}{fill:var(--bd${i});opacity:.16}.bd-k${i}{background:var(--bd${i})}`).join('')}${HEAT.map((_, i) => `.bd-q${i}{fill:var(--bq${i})}`).join('')}
+${HUES.map((_, i) => `.bd-s${i}{fill:var(--bd${i})}.bd-flow${i}{stroke:var(--bd${i});fill:none;opacity:.6}.bd-l${i}{stroke:var(--bd${i});stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}.bd-a${i}{fill:var(--bd${i});opacity:.16}.bd-t${i}{fill:var(--bd${i});fill-opacity:.34}.bd-k${i}{background:var(--bd${i})}`).join('')}${HEAT.map((_, i) => `.bd-q${i}{fill:var(--bq${i})}`).join('')}
 `;
 
 /* ---------- Rapport HTML autonome ---------- */
@@ -1565,7 +1985,7 @@ export function boardReportHTML(rep) {
 <main id="bd">${rep.boards
     .map(
       b =>
-        `<section><h2>${escHTML(b.title)}</h2>${b.tz && b.tz !== 'UTC' ? `<p class="bd-why">${fr`Heures des graphiques : ${escHTML(b.tz)}, le fuseau du tableau de bord.`}</p>` : ''}${boardGrid(b, { width: 1180, side: both ? 'both' : 'ch', data: p => b.results[p.key], actions: false })}</section>`
+        `<section><h2>${escHTML(b.title)}</h2>${b.tz && b.tz !== 'UTC' ? `<p class="bd-why">${fr`Heures des graphiques : ${escHTML(b.tz)}, le fuseau du tableau de bord.`}</p>` : ''}${boardGrid(b, { width: 1180, span: { from: Date.parse(rep.window.from), to: Date.parse(rep.window.to) }, side: both ? 'both' : 'ch', data: p => b.results[p.key], actions: false })}</section>`
     )
     .join('')}</main>
 <script>(${boardHover})(document.getElementById('bd'))</script></body></html>

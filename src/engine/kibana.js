@@ -971,6 +971,8 @@ function shapeDim(name, def, label, role) {
   if (role) dim.role = role;
   // Deux valeurs de même score sortent dans un ordre ou dans l’autre
   if (type === 'significant_terms') dim.tied = true;
+  // Des filtres gardent l’ordre de leur liste
+  if (type === 'filters' && isObj(body.filters)) dim.keys = Object.keys(body.filters);
   if (type === 'multi_terms') dim.fields = (body.terms || []).map(t => t.field);
   return dim;
 }
@@ -1435,8 +1437,19 @@ function lensLooks(attrs) {
     const shown = new Set(named.filter(id => cols[id]));
     // Une colonne citée par une autre (formule, cumul) est un calcul intermédiaire : Lens ne l’affiche pas
     const inner = new Set(Object.values(cols).flatMap(c => c.references || []));
+    // Regroupements qu’un tableau met en travers : une colonne par valeur
+    const cells = Array.isArray(viz.columns) ? viz.columns.filter(isObj) : [];
+    // Un chiffre montre sa mesure principale d’abord ; ailleurs, Lens suit l’ordre des colonnes
+    const rank = layers.length ? [] : named;
     return {
       trend,
+      fit: /^(Zero|Linear|Carry|Lookahead|Nearest|Average)$/.test(viz.fittingFunction)
+        ? viz.fittingFunction
+        : undefined,
+      place: id => {
+        const i = rank.indexOf(id);
+        return i < 0 ? rank.length : i;
+      },
       mark: trend
         ? 'area'
         : /^line/.test(series)
@@ -1450,11 +1463,13 @@ function lensLooks(attrs) {
       role: id =>
         id === l.xAccessor
           ? 'x'
-          : split.includes(id) || id === l.yAccessor || id === l.breakdownByAccessor
-            ? 'by'
-            : bucketIds.length > 1 && !l.xAccessor && cols[id].operationType === 'date_histogram'
-              ? 'x'
-              : undefined,
+          : cells.some(c => c.columnId === id && c.isTransposed)
+            ? 'col'
+            : split.includes(id) || id === l.yAccessor || id === l.breakdownByAccessor
+              ? 'by'
+              : bucketIds.length > 1 && !l.xAccessor && cols[id].operationType === 'date_histogram'
+                ? 'x'
+                : undefined,
       values: order => order.filter(id => !cols[id].isBucketed && (shown.size ? shown.has(id) : !inner.has(id)))
     };
   };
@@ -1574,7 +1589,8 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     const look = looks(layerId, cols, bucketIds);
     const shape = Object.assign(
       { dims: [], values: [], mark: look.mark, stacked: look.stacked },
-      look.trend ? { trend: true } : {}
+      look.trend ? { trend: true } : {},
+      look.fit ? { fit: look.fit } : {}
     );
     const hasHistogram = bucketIds.some(id => cols[id].operationType === 'date_histogram');
     inheritFilters(cols);
@@ -1730,6 +1746,9 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         empty: !table && byId.get(x).empty ? true : undefined
       });
     }
+    // Le SQL garde l’ordre des calculs ; le graphique, celui que le panneau donne à ses mesures
+    const places = new Map(shape.values.map((v, i) => [v, look.place(shownIds[i])]));
+    shape.values.sort((x, y) => places.get(x) - places.get(y));
     // Regroupements, dans l’ordre des colonnes : le premier est le plus extérieur
     let aggs = metrics;
     const path = [];
@@ -3804,7 +3823,7 @@ export function kibanaBoard(text, cfg, opts) {
       e.issues.push({ kind: 'todo', label: fr`objet illisible`, detail: err.message });
     }
     if (!e) {
-      e = makeEntry(obj.type, obj.id, obj.attributes.title);
+      e = makeEntry(obj.type, obj.id, (extra && extra.title) || obj.attributes.title);
       if (!STATIC_PANELS.has(obj.type))
         e.issues.push({ kind: 'todo', label: fr`panneau ${obj.type}`, detail: fr`Type à recréer.` });
     }
@@ -3816,6 +3835,7 @@ export function kibanaBoard(text, cfg, opts) {
       kind: e.kind,
       verdict: e.verdict,
       chart: e.queries.length || look.chart === 'text' || look.chart === 'map' ? look.chart : 'none',
+      ...(look.form && { form: look.form }),
       stacked: look.stacked,
       text: look.text,
       template: look.template || undefined,
@@ -3857,6 +3877,7 @@ export function kibanaBoard(text, cfg, opts) {
     }
   }
   let n = 0;
+  const hideAll = !!(jsonAttr(a.optionsJSON) || a.options || {}).hidePanelTitles;
   for (const s of sections.values()) {
     if (!s.panels.length) continue;
     const panels = s.panels.map(p => {
@@ -3902,7 +3923,10 @@ export function kibanaBoard(text, cfg, opts) {
         };
       }
       // Un texte sans titre n’en reçoit pas : Kibana l’affiche nu
-      const plain = type === 'markdown' || (isObj(cp.savedVis) && cp.savedVis.type === 'markdown');
+      const plain =
+        /^(markdown|DASHBOARD_MARKDOWN|links|image)$/.test(type) ||
+        (isObj(cp.savedVis) && cp.savedVis.type === 'markdown');
+      const bare = !!(cp.hidePanelTitles || hideAll);
       const d = draw(obj, {
         title: title || obj.attributes.title || (plain ? ' ' : fr`Panneau ${i + 1}`),
         prefix: target ? undefined : prefix,
@@ -3912,11 +3936,13 @@ export function kibanaBoard(text, cfg, opts) {
         config: cp
       });
       // La clé de l’inventaire, pour ouvrir le panneau depuis son rendu ; un même objet peut paraître deux fois
-      return Object.assign(d, plain && !title && !obj.attributes.title ? { title: '' } : {}, {
+      return Object.assign(d, plain && (bare || !title) ? { title: '' } : {}, {
         source: d.key,
         key: `${o.id}/${prefix}`,
         grid,
-        hideTitle: !!cp.hidePanelTitles
+        // Titre que Kibana n’affiche pas : masqué, ou jamais donné. Un chiffre prend alors le nom de sa mesure
+        hideTitle: bare || !(title || obj.attributes.title),
+        ...(!(title || obj.attributes.title) && { untitled: true })
       });
     });
     board.groups.push({ title: s.title, panels });
@@ -3940,7 +3966,9 @@ function boardLook(o, linkTitle) {
   }
   if (o.type === 'lens') {
     const t = a.visualizationType;
+    const form = ((a.state || {}).visualization || {}).shape;
     return {
+      ...((form === 'treemap' || t === 'lnsTreemap') && { form: 'treemap' }),
       chart:
         {
           lnsXY: 'xy',

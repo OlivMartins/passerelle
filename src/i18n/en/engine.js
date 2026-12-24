@@ -3209,6 +3209,9 @@ export default catalogue({
   'Le tableau de bord s’ouvre sur une partie de sa période, de {0} % à {1} % ; Passerelle le montre sur la période entière. Le curseur se remplace par le sélecteur de période de l’outil cible.':
     'The dashboard opens on part of its period, from {0}% to {1}%; Passerelle shows the whole period. Replace the slider with the target tool’s time picker.',
   // src/engine/board.js
-  'Période propre au panneau': 'Period specific to this panel'
-  // src/engine/kibana-formula.js
+  'Période propre au panneau': 'Period specific to this panel',
+  'et {0} autre{1}': 'and {0} more',
+  '{0} parts, total {1}': '{0} slices, total {1}',
+  'Tendance, {0} points, maximum {1}': 'Trend, {0} points, maximum {1}',
+  '{0} autre{1}': '{0} more'
 });

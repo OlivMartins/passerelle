@@ -571,6 +571,8 @@ export function analyzeCustom(o, ctx, opts, kit) {
 }
 // Liens et image : un texte, sans donnée. title(id) : titre du tableau de bord visé, s’il est dans l’export
 export function linksText(a, title) {
+  // En ligne ou en liste, comme le panneau
+  const list = !!a && a.layout === 'vertical';
   return []
     .concat((a && a.links) || [])
     .filter(isObj)
@@ -579,10 +581,11 @@ export function linksText(a, title) {
       const to = String(l.destination || '');
       const label = l.label || (l.type === 'dashboardLink' ? title(l) : '') || to;
       return l.type === 'externalLink' && /^https?:/i.test(to)
-        ? `- [${label}](${to.replace(/[()\s]/g, encodeURIComponent)})`
-        : `- ${label}`;
+        ? `[${label}](${to.replace(/[()\s]/g, encodeURIComponent)})`
+        : label;
     })
-    .join('\n');
+    .map(x => (list ? `- ${x}` : x))
+    .join(list ? '\n' : '  ·  ');
 }
 export function imageText(a) {
   const c = (a && (a.imageConfig || a.image_config)) || {};

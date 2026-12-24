@@ -151,8 +151,8 @@ console.log('B. Rendu');
   const chart = E.boardPanel(p, { queries: [{ ch: many }] }, { w: 400, h: 200 });
   const table = E.boardPanel(p, { queries: [{ ch: many }] }, { w: 400, h: 200, table: true });
   check(
-    /\+ 2 non dessinées/.test(chart) && /s0/.test(table) && /s9/.test(table),
-    'plus de huit séries : le reste est annoncé, et lisible en valeurs'
+    /2 autres/.test(chart) && /"Autres"|Autres/.test(chart) && /s0/.test(table) && /s9/.test(table),
+    'plus de huit séries empilées : le reste est réuni, et lisible en valeurs'
   );
   // Une couleur par nom : la même des deux côtés, même si l’ordre des lignes change
   const sides = E.boardPanel(
@@ -313,7 +313,7 @@ console.log('B. Rendu');
         },
         references: []
       },
-      '<li>Guide</li>'
+      '<p>Guide</p>'
     ]
   ];
   for (const [o, must] of cases) {
@@ -325,6 +325,109 @@ console.log('B. Rendu');
       html.slice(0, 400)
     );
   }
+}
+
+// Dessins relevés dans un vrai Kibana : ce que chaque réglage de Lens change au rendu
+{
+  const at = i => `2026-10-02T0${i}:00:00Z`;
+  const time = { name: 't', kind: 'time', label: 't', role: 'x' };
+  const cat = (name, role) => ({ name, kind: 'category', label: name, ...(role && { role }) });
+  const val = (path, more) => ({ path, label: path, ...more });
+  const draw = (chart, shape, rows, more = {}, o = {}) =>
+    E.boardPanel(
+      { chart, key: 'k', title: 'T', issues: [], queries: [{ shape }], ...more },
+      { queries: [{ ch: rows }] },
+      { w: 600, h: 240, side: 'ch', ...o }
+    );
+  const heights = (html, c) =>
+    [...html.matchAll(new RegExp(`class="${c}" d="M[\\d.]+ ([\\d.]+)`, 'g'))].map(m => +m[1]);
+  // Réparti sur trois heures, une seule vide au milieu
+  const rows = [
+    { t: at(1), a: 4, b: 2 },
+    { t: at(2), a: 0, b: -2 },
+    { t: at(3), a: 2, b: 2 },
+    { t: at(5), a: 2, b: 2 }
+  ];
+  const line = (fit, empty) =>
+    draw('xy', { dims: [time], values: [val('a', { empty })], mark: 'line', ...(fit && { fit }) }, rows);
+  const runs = html =>
+    (html.match(/class="bd-l0"/g) || []).length + (html.match(/<circle class="bd-s0"/g) || []).length;
+  check(runs(line()) === 2, 'courbe : une tranche sans document laisse un trou, à sa place sur l’axe');
+  check(runs(line('Linear', true)) === 1, 'courbe : trous comblés quand Lens le demande (fittingFunction)');
+  check(runs(line(null, true)) === 3, 'courbe : un compte vidé à zéro (emptyAsNull) est un trou');
+  check((line().match(/class="bd-hit"/g) || []).length === 5, 'axe de temps : une place par tranche, même vide');
+  const wide = draw(
+    'xy',
+    { dims: [time], values: [val('a')], mark: 'bar' },
+    rows,
+    {},
+    {
+      span: { from: Date.parse(at(0)), to: Date.parse(at(8)) }
+    }
+  );
+  check((wide.match(/class="bd-hit"/g) || []).length === 8, 'axe de temps : toute la période, pas les seules données');
+  const signed = draw('xy', { dims: [time], values: [val('a'), val('b')], mark: 'bar', stacked: true }, rows);
+  check(/−2|-2/.test(signed) && /bd-zero/.test(signed), 'valeurs négatives : empilées sous le zéro, avec leur échelle');
+  check(heights(signed, 'bd-s1').length === 4, 'valeurs négatives : dessinées, pas rabattues à zéro');
+  const nested = [
+    { x: 'a', y: 'u', n: 3 },
+    { x: 'a', y: 'v', n: 1 },
+    { x: 'b', y: 'u', n: 4 }
+  ];
+  const two = { dims: [cat('x'), cat('y')], values: [val('n')] };
+  const pie = draw('pie', two, nested);
+  check(
+    (pie.match(/bd-r1/g) || []).length === 3 && (pie.match(/<li>/g) || []).length === 2 && /a › v/.test(pie),
+    'secteurs à deux regroupements : deux couronnes, une couleur par valeur du premier'
+  );
+  const tree = draw('pie', two, nested, { form: 'treemap' });
+  const boxes = [...tree.matchAll(/<rect class="bd-t\d" [^>]*width="([\d.]+)" height="([\d.]+)"/g)].map(
+    m => (+m[1] + 2) * (+m[2] + 2)
+  );
+  const total = boxes.reduce((x, y) => x + y, 0);
+  check(
+    boxes.length === 3 && Math.abs(total / (600 * 240) - 1) < 0.01 && Math.abs(boxes[0] / total - 3 / 8) < 0.01,
+    'compartimentage (treemap) : surfaces proportionnelles, sans vide',
+    JSON.stringify(boxes)
+  );
+  const across = draw('table', { dims: [cat('x'), cat('y', 'col')], values: [val('n')] }, nested);
+  check(
+    />u<\/th>/.test(across) &&
+      />v<\/th>/.test(across) &&
+      (across.match(/<tr>/g) || []).length === 3 &&
+      /–/.test(across),
+    'tableau : un regroupement mis en travers donne une colonne par valeur'
+  );
+  check(
+    /9[\s\u202f\u00a0]045[\s\u202f\u00a0]367/.test(
+      draw('table', { dims: [cat('x')], values: [val('n')] }, [{ x: 'a', n: 9045367 }])
+    ),
+    'tableau : le nombre entier, pas « 9 M »'
+  );
+  const flat = draw('xy', { dims: [cat('x', 'x'), cat('y', 'by')], values: [val('n')], mark: 'hbar' }, nested);
+  check(
+    (flat.match(/<rect class="bd-s/g) || []).length === 3,
+    'barres horizontales de plusieurs séries : groupées par ligne'
+  );
+  const kpi = E.boardPanel(
+    {
+      chart: 'metric',
+      key: 'k',
+      title: 'T',
+      hideTitle: true,
+      issues: [],
+      queries: [
+        { shape: { dims: [], values: [val('n')] } },
+        { shape: { dims: [time], values: [val('a')], mark: 'area', trend: true } }
+      ]
+    },
+    { queries: [{ ch: [{ n: 42 }] }, { ch: rows }] },
+    { w: 260, h: 42, side: 'ch' }
+  );
+  check(
+    />42</.test(kpi) && /bd-a0/.test(kpi) && !/bd-ax/.test(kpi),
+    'chiffre et sa tendance : la courbe à côté, sans axes'
+  );
 }
 
 /* ---------- C. Avant / après ---------- */
