@@ -457,10 +457,14 @@ await p.waitForTimeout(500);
     bar: document.querySelector('#kb .bd-bar').getBoundingClientRect().height,
     gauges: document.querySelectorAll('#kb .bd-gauges .bd-track').length,
     refs: document.querySelectorAll('#kb .bd-ref').length,
-    broken: document.querySelectorAll('#kb .bd-broken').length
+    broken: document.querySelectorAll('#kb .bd-broken').length,
+    // Un titre sur deux lignes ne pousse ni tuile ni jauge hors de son cadre
+    cut: [...document.querySelectorAll('#kb .bd-tile, #kb .bd-gauges svg')].filter(
+      x => x.getBoundingClientRect().bottom > x.closest('.bd-body').getBoundingClientRect().bottom + 1
+    ).length
   }));
   check(
-    look.bar >= 28 && look.gauges === 5 && look.refs >= 2 && !look.broken,
+    look.bar >= 28 && look.gauges === 5 && look.refs >= 2 && !look.broken && !look.cut,
     'kibana : jauges et seuils dessinés, la barre du rendu garde sa hauteur',
     JSON.stringify(look)
   );
