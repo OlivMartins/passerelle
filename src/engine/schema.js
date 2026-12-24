@@ -6,6 +6,7 @@ import {
   chStr,
   clone,
   ECS_ARRAYS,
+  flatName,
   isObj,
   makeNotes,
   OTEL_RESOURCE,
@@ -337,13 +338,27 @@ function mappingColumns(mapping, opts) {
       };
     return null;
   };
-  (function walk(props, prefix) {
+  // Champs lus aussi sans leur préfixe (type passthrough, comme les attributs d’OpenTelemetry) ; la priorité départage
+  const short = new Map();
+  const dimensions = [];
+  (function walk(props, prefix, pass) {
     for (const [name, p] of Object.entries(props || {})) {
       const path = prefix ? `${prefix}.${name}` : name;
       if (!isObj(p)) continue;
       const type = p.type || 'object';
+      if (type === 'passthrough') {
+        walk(p.properties, path, { at: path, rank: Number(p.priority) || 0, dimension: !!p.time_series_dimension });
+        continue;
+      }
+      const leaf = !(type === 'object' && p.properties && p.enabled !== false);
+      if (leaf && pass) {
+        const own = path.slice(pass.at.length + 1);
+        if (!short.has(own) || short.get(own).rank < pass.rank) short.set(own, { path, rank: pass.rank });
+      }
+      if (leaf && (p.time_series_dimension || (pass && pass.dimension && p.time_series_dimension !== false)))
+        dimensions.push(path);
       if (type === 'object' && p.properties && p.enabled !== false) {
-        walk(p.properties, path);
+        walk(p.properties, path, pass);
         continue;
       }
       if (type === 'alias') {
@@ -450,12 +465,12 @@ function mappingColumns(mapping, opts) {
         stats.ok++;
         continue;
       }
-      if (type === 'histogram') {
+      if (type === 'histogram' || type === 'exponential_histogram' || type === 'tdigest') {
         add(path, { type: 'Tuple(values Array(Float64), counts Array(UInt64))', esType: type });
         note(
           'warn',
           fr`${path} : histogram`,
-          fr`Rangé en Tuple(values, counts) ; les agrégations qui le lisent (percentiles pré-agrégés) se réécrivent à la main.`
+          fr`Rangé en Tuple(values, counts) : des valeurs et leur poids, que lisent les mesures traduites (centiles, moyenne, somme, comptage). Pour un histogramme exponentiel, écrivez une valeur par tranche non vide.`
         );
         continue;
       }
@@ -471,7 +486,7 @@ function mappingColumns(mapping, opts) {
         );
         continue;
       }
-      if (['percolator', 'join', 'semantic_text', 'passthrough'].includes(type)) {
+      if (['percolator', 'join', 'semantic_text'].includes(type)) {
         note(
           'err',
           fr`${path} : type ${type} non traduit`,
@@ -509,6 +524,7 @@ function mappingColumns(mapping, opts) {
       }
     }
   })(m.properties || {}, '');
+  for (const [own, { path }] of short) if (!types[own] && !fieldMap[own]) fieldMap[own] = colName(path);
   // copy_to : le champ cible est rempli par Elasticsearch à l’indexation ; ClickHouse le calcule à l’insertion
   for (const [target, sources] of copyTo) {
     const c = cols.find(x => x.field === target);
@@ -546,7 +562,38 @@ function mappingColumns(mapping, opts) {
       'dynamic: strict',
       fr`Elasticsearch refusait un champ inconnu ; ClickHouse refuse lui aussi une colonne inconnue, sauf input_format_skip_unknown_fields.`
     );
-  return { cols, fieldMap, text, notes, stats, types, runtime: m.runtime || {} };
+  // Deux champs pour une même colonne : @timestamp garde « timestamp », le champ qui portait déjà ce nom en prend un autre
+  const rename = (c, name) => {
+    for (const [f, col] of Object.entries(fieldMap)) if (col === c.name && f !== '@timestamp') fieldMap[f] = name;
+    c.name = name;
+    fieldMap[c.field] = name;
+  };
+  const free = name => (cols.some(c => c.name === name) ? free(`${name}_`) : name);
+  if (types['@timestamp'] && types.timestamp)
+    rename(
+      cols.find(c => c.field === 'timestamp'),
+      free('timestamp_source')
+    );
+  /*
+   * ClickHouse lit « event.category » et « event.type », deux colonnes Array, comme une seule structure Nested : il refuse
+   * une ligne où elles n’ont pas le même nombre de valeurs, et deux Map de même préfixe. Un nom sans point les sépare.
+   */
+  const families = new Map();
+  for (const c of cols) {
+    const i = c.name.indexOf('.');
+    if (i < 0 || !(c.map || c.nested || (ECS_ARRAYS.has(c.field) && !c.nested))) continue;
+    const prefix = c.name.slice(0, i);
+    families.set(prefix, (families.get(prefix) || []).concat(c));
+  }
+  const apart = [...families.values()].filter(l => l.length > 1).flatMap(l => l.filter(c => !c.nested));
+  for (const c of apart) rename(c, free(flatName(c.name)));
+  if (apart.length)
+    note(
+      'info',
+      fr`Colonnes à plusieurs valeurs renommées`,
+      fr`${apart.map(c => `${c.field} → ${c.name}`).join(', ')} : ClickHouse prend des colonnes Array ou Map de même préfixe pour une seule structure Nested, et refuse une ligne où leurs tailles diffèrent. Le profil garde la correspondance : les requêtes traduites et la configuration Vector écrivent dans la bonne colonne.`
+    );
+  return { cols, fieldMap, text, notes, stats, types, dimensions, runtime: m.runtime || {} };
 }
 // Champs runtime du mapping : traduits depuis Painless en colonnes MATERIALIZED, une fois connus les types des colonnes qu’ils lisent
 function runtimeColumns(mc, cfg, table) {
@@ -873,6 +920,8 @@ function buildTable(cfg, src, opts) {
   const ips = ipFields(cols);
   if (ips.length) profile.ip_fields = ips;
   if (Object.keys(mc.fieldMap).length) profile.field_mapping = mc.fieldMap;
+  // Champs qui identifient une série temporelle : ES|QL (TS) calcule ses taux série par série
+  if (mc.dimensions.length) profile.dimensions = mc.dimensions;
   profile.columns = Object.fromEntries(cols.map(c => [c.name, c.finalType]));
   const maps = cols.filter(c => c.map).map(c => c.name);
   if (maps.length)
@@ -1046,7 +1095,11 @@ function buildOtelTable(cfg, src, opts) {
   if (Object.keys(cols).length) profile.columns = cols;
   const fm = {};
   for (const [f, col] of Object.entries(mc.fieldMap))
-    if (!P.field_mapping[f] && /\./.test(f) && mc.cols.some(c => c.name === col && c.kind === 'text'))
+    if (
+      !P.field_mapping[f] &&
+      /\./.test(f) &&
+      mc.cols.some(c => c.name === col && (c.kind === 'text' || arrays.includes(c)))
+    )
       fm[f] = col === 'message' ? 'Body' : col;
   if (Object.keys(fm).length) profile.field_mapping = fm;
   stats.ok++;

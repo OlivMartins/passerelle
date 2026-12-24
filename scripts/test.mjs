@@ -1650,14 +1650,19 @@ check(
 /* ---------- Inventaire Kibana : rien de faux annoncé comme juste ---------- */
 const kbEntry = title => kibanaInv.entries.find(x => x.title === title) || { issues: [], queries: [] };
 check(
-  kbEntry('Carte des sessions (Vega)').verdict === 'todo' && kbEntry('Enquête délais d’attente').verdict === 'todo',
-  'Vega et ES|QL : à reprendre, jamais traduits en silence'
+  kbEntry('Carte des sessions (Vega)').verdict === 'review' &&
+    /GROUP BY services/.test(kbEntry('Carte des sessions (Vega)').queries[0].sql) &&
+    kbEntry('Enquête délais d’attente').verdict === 'ready' &&
+    kbEntry('Enquête délais d’attente').queries.length === 2,
+  'Vega : ses données traduites, son dessin à vérifier ; ES|QL : traduit'
 );
 check(
-  kbEntry('Erreurs : aujourd’hui contre hier').issues.some(i => /décalage temporel/.test(i.label)),
-  'Lens, décalage temporel (time shift) : à reprendre'
+  kbEntry('Erreurs : aujourd’hui contre hier').queries.length === 2 &&
+    !/INTERVAL/.test(kbEntry('Erreurs : aujourd’hui contre hier').queries[0].sql) &&
+    (kbEntry('Erreurs : aujourd’hui contre hier').queries[1].sql.match(/- INTERVAL 1 DAY/g) || []).length === 2,
+  'Lens, décalage temporel (time shift) : une seconde requête, sur la période décalée'
 );
-check(kbEntry('Supervision du site web').verdict === 'todo', 'tableau de bord : verdict de son plus mauvais panneau');
+check(kbEntry('Supervision du site web').verdict === 'review', 'tableau de bord : verdict de son plus mauvais panneau');
 const byValue = kibanaInv.entries.find(x => x.parent && x.title === 'Codes d’erreur');
 check(
   byValue &&
@@ -1694,8 +1699,10 @@ const kbNoTz = E.kibanaInventory(
 );
 check(
   kbNoTz.entries.find(x => x.title === 'Latence moyenne et p95 par heure').verdict === 'ready' &&
-    kbNoTz.entries.find(x => x.title === 'Requêtes par service').issues.some(i => i.label === 'intervalle automatique'),
-  'sans fuseau exporté : tranches horaires exactes, intervalle automatique signalé'
+    kbNoTz.entries
+      .find(x => x.title === 'Requêtes par service')
+      .issues.some(i => i.label === 'fuseau des tranches de jours'),
+  'sans fuseau exporté : tranches horaires exactes, découpage des jours signalé'
 );
 const kbDay = E.kibanaInventory(
   JSON.stringify({
@@ -1814,7 +1821,7 @@ check(
   check(
     entree &&
       entree.verdict !== 'todo' &&
-      /ORDER BY periode ASC, filtre_Erreurs_doc_count DESC, http_request_method ASC/.test(sql),
+      /ORDER BY countIf\(http\.response\.status_code >= 500\) DESC, http_request_method ASC/.test(sql),
     'Lens, tri des groupes sur un comptage filtré : trié sur le nombre de documents du filtre, pas « à reprendre »',
     sql
   );
@@ -1892,6 +1899,364 @@ const kbDashOf = (panels, refs) => ({
   references: refs || []
 });
 const kbRun = (...list) => E.kibanaInventory(kbObjs(...list), kibanaCfg, {});
+// Vue de données propre au panneau : elle est nommée dans l’état de Lens (internalReferences), pas dans les références
+{
+  const layer = {
+    columnOrder: ['n'],
+    columns: {
+      n: { label: 'n', operationType: 'count', dataType: 'number', isBucketed: false, sourceField: '___records___' }
+    }
+  };
+  const inner = {
+    title: 'Interne',
+    visualizationType: 'lnsMetric',
+    references: [],
+    state: {
+      datasourceStates: { formBased: { layers: { l1: layer } } },
+      adHocDataViews: { 'vue interne': { id: 'vue interne', title: 'logs-interne-*', timeFieldName: 'horodatage' } },
+      internalReferences: [{ type: 'index-pattern', id: 'vue interne', name: 'indexpattern-datasource-layer-l1' }],
+      visualization: { layerId: 'l1', metricAccessor: 'n' },
+      query: { query: '', language: 'kuery' },
+      filters: []
+    }
+  };
+  const control = {
+    type: 'input_control_vis',
+    params: { controls: [{ fieldName: 'host.name', type: 'list', indexPatternRefName: 'control_c_0_index_pattern' }] },
+    data: { aggs: [], searchSource: {} }
+  };
+  const board = {
+    type: 'dashboard',
+    id: 'tdb-interne',
+    attributes: {
+      title: 'Vues internes',
+      panelsJSON: JSON.stringify([
+        { type: 'lens', panelIndex: 'a', gridData: { i: 'a' }, embeddableConfig: { attributes: inner } },
+        { type: 'visualization', panelIndex: 'c', gridData: { i: 'c' }, embeddableConfig: { savedVis: control } },
+        { type: 'search', panelIndex: 'b', gridData: { i: 'b' }, panelRefName: 'panel_b', embeddableConfig: {} }
+      ])
+    },
+    references: [{ type: 'index-pattern', id: 'dv-controle', name: 'c:control_c_0_index_pattern' }]
+  };
+  const view = {
+    type: 'index-pattern',
+    id: 'dv-controle',
+    attributes: { title: 'logs-controle-*', timeFieldName: 'ts' }
+  };
+  const b = E.kibanaBoard([kbObjs(view, board)], kibanaCfg, { key: 'dashboard:tdb-interne', seconds: 3600 });
+  const [a1, c1, b1] = b.groups[0].panels;
+  // Période d’un histogramme sur une autre date, couche qui ignore les filtres, choix enregistrés dans les contrôles
+  const dated = JSON.parse(JSON.stringify(inner));
+  dated.state.datasourceStates.formBased.layers.l1.columns.h = {
+    label: 'h',
+    operationType: 'date_histogram',
+    dataType: 'date',
+    isBucketed: true,
+    sourceField: 'cree_le',
+    params: { interval: '1h' }
+  };
+  dated.state.datasourceStates.formBased.layers.l1.columnOrder = ['h', 'n'];
+  const free = JSON.parse(JSON.stringify(inner));
+  free.state.datasourceStates.formBased.layers.l1.ignoreGlobalFilters = true;
+  const b2 = E.kibanaBoard(
+    [
+      kbObjs({
+        type: 'dashboard',
+        id: 'tdb-choix',
+        attributes: {
+          title: 'Choix',
+          controlGroupInput: {
+            panelsJSON: JSON.stringify({
+              s: { type: 'rangeSliderControl', order: 0, explicitInput: { fieldName: 'gravite', value: ['21', ''] } },
+              o: {
+                type: 'optionsListControl',
+                order: 1,
+                explicitInput: { fieldName: 'env', selectedOptions: ['a', 'b'] }
+              },
+              x: {
+                type: 'optionsListControl',
+                order: 2,
+                explicitInput: { fieldName: 'os', selectedOptions: ['win'], exclude: true }
+              }
+            })
+          },
+          panelsJSON: JSON.stringify([
+            { type: 'lens', panelIndex: 'a', gridData: { i: 'a' }, embeddableConfig: { attributes: dated } },
+            { type: 'lens', panelIndex: 'b', gridData: { i: 'b' }, embeddableConfig: { attributes: free } }
+          ])
+        },
+        references: []
+      })
+    ],
+    kibanaCfg,
+    { key: 'dashboard:tdb-choix', seconds: 3600 }
+  );
+  const [q1, q2] = b2.groups[0].panels.map(p => JSON.stringify(p.queries[0].dsl.query));
+  // Formule relue d’après son texte, comme Kibana à l’ouverture ; liste de valeurs vide ; période propre à un panneau
+  const formula = (text, more) => {
+    const l = JSON.parse(JSON.stringify(inner));
+    l.state.datasourceStates.formBased.layers.l1.columns.n = Object.assign(
+      { label: 'n', operationType: 'formula', dataType: 'number', isBucketed: false, params: { formula: text } },
+      more
+    );
+    return l;
+  };
+  const listed = JSON.parse(JSON.stringify(inner));
+  Object.assign(listed.state.datasourceStates.formBased.layers.l1, {
+    columnOrder: ['t', 'n'],
+    columns: Object.assign({}, inner.state.datasourceStates.formBased.layers.l1.columns, {
+      t: {
+        label: 't',
+        operationType: 'terms',
+        dataType: 'string',
+        isBucketed: true,
+        sourceField: 'file',
+        params: { size: 3, orderBy: { type: 'column', columnId: 'n' }, include: [''], includeIsRegex: true }
+      }
+    })
+  });
+  const b3 = E.kibanaBoard(
+    [
+      kbObjs({
+        type: 'dashboard',
+        id: 'tdb-formules',
+        attributes: {
+          title: 'Formules',
+          panelsJSON: JSON.stringify(
+            [
+              { attributes: formula('sum(octets, kql=\'zone: "a"\') / count() * -1') },
+              { attributes: formula('last_value(etat)', { references: ['nX0'] }) },
+              { attributes: formula('sum(octets)', { filter: { query: 'code > 1', language: 'kuery' } }) },
+              { attributes: listed },
+              { attributes: inner, timeRange: { from: 'now-2d', to: 'now-1d/d' } },
+              { attributes: formula('sum(octets') }
+            ].map((embeddableConfig, i) => ({
+              type: 'lens',
+              panelIndex: `p${i}`,
+              gridData: { i: `p${i}` },
+              embeddableConfig
+            }))
+          )
+        },
+        references: []
+      })
+    ],
+    kibanaCfg,
+    { key: 'dashboard:tdb-formules', seconds: 3600 }
+  );
+  const [f1, f2, f3, f4, f5, f6] = b3.groups[0].panels;
+  const aggs = p => JSON.stringify(p.queries[0].dsl.aggs || {});
+  const math = f1.queries[0].shape.values[0] || {};
+  check(
+    /"match(?:_phrase)?":\{"zone":"a"\}/.test(aggs(f1)) && /"sum":\{"field":"octets"\}/.test(aggs(f1)) && !!math,
+    'Kibana, formule sans ses colonnes : elles viennent de son texte'
+  );
+  check(
+    /"exists":\{"field":"etat"\}/.test(aggs(f2)) && /top_metrics/.test(aggs(f2)),
+    'Kibana, last_value dans une formule : le dernier document qui a une valeur'
+  );
+  check(/"code":\{"gt":"?1"?\}/.test(aggs(f3)), 'Kibana, filtre posé sur une formule : il vaut pour ses mesures');
+  check(!/include/.test(aggs(f4)), 'Kibana, top N : une liste d’un seul texte vide ne restreint rien');
+  check(
+    /"gte":"now-2d","lte":"now-1d\/d"/.test(JSON.stringify(f5.queries[0].dsl)) &&
+      /INTERVAL 2 DAY/.test(f5.queries[0].sql) &&
+      !/time_from/.test(f5.queries[0].sql) &&
+      f5.period.from === 'now-2d' &&
+      f5.issues.some(x => x.kind === 'info'),
+    'Kibana, période propre à un panneau : son SQL la porte'
+  );
+  const own = E.eqPanelWindow(f5.queries[0], { from: 0, to: 1, now: Date.UTC(2026, 2, 10, 15, 30) });
+  check(
+    own.from === Date.UTC(2026, 2, 8, 15, 30) && own.to === Date.UTC(2026, 2, 10),
+    'Rejeu, période propre à un panneau : calculée à l’instant du rejeu, arrondi compris'
+  );
+  check(f6.verdict === 'todo', 'Kibana, formule illisible et sans colonnes : à reprendre');
+  const sampled = JSON.parse(JSON.stringify(inner));
+  sampled.state.datasourceStates.formBased.layers.l1.sampling = 0.1;
+  const b4 = E.kibanaBoard(
+    [
+      kbObjs({
+        type: 'dashboard',
+        id: 'tdb-vega',
+        attributes: {
+          title: 'Vega',
+          panelsJSON: JSON.stringify([
+            {
+              type: 'visualization',
+              panelIndex: 'v',
+              gridData: { i: 'v' },
+              embeddableConfig: {
+                savedVis: {
+                  title: 'Dessin',
+                  type: 'vega',
+                  params: {
+                    spec: JSON.stringify({ data: { url: { '%context%': true, index: 'logs-v', body: { size: 0 } } } })
+                  },
+                  data: {
+                    aggs: [],
+                    searchSource: {
+                      query: { query: 'zone: nord', language: 'kuery' },
+                      filter: [{ meta: { disabled: false }, query: { match_phrase: { jeu: 'ventes' } } }]
+                    }
+                  }
+                }
+              }
+            },
+            { type: 'lens', panelIndex: 's', gridData: { i: 's' }, embeddableConfig: { attributes: sampled } },
+            {
+              type: 'visualization',
+              panelIndex: 't',
+              gridData: { i: 't' },
+              embeddableConfig: {
+                savedVis: {
+                  title: 'Série',
+                  type: 'metrics',
+                  params: {
+                    type: 'timeseries',
+                    index_pattern: 'logs-t',
+                    time_field: 'ts',
+                    series: [{ id: 's1', metrics: [{ id: 'm1', type: 'count' }], split_mode: 'everything' }]
+                  },
+                  data: {
+                    aggs: [],
+                    searchSource: {
+                      filter: [{ meta: { disabled: false }, query: { match_phrase: { jeu: 'ventes' } } }]
+                    }
+                  }
+                }
+              }
+            }
+          ])
+        },
+        references: []
+      })
+    ],
+    kibanaCfg,
+    { key: 'dashboard:tdb-vega', seconds: 3600 }
+  );
+  // Groupes repliés (« Collapse by ») : une ligne par ce qui reste, dans le SQL comme dans le rejeu
+  const fold = JSON.parse(JSON.stringify(inner));
+  Object.assign(fold.state.datasourceStates.formBased.layers.l1, {
+    columnOrder: ['h', 'n'],
+    columns: {
+      h: {
+        label: 'Hôte',
+        operationType: 'terms',
+        dataType: 'string',
+        isBucketed: true,
+        sourceField: 'hote',
+        params: { size: 5, orderBy: { type: 'column', columnId: 'n' }, orderDirection: 'desc' }
+      },
+      n: { label: 'n', operationType: 'max', dataType: 'number', isBucketed: false, sourceField: 'octets' }
+    }
+  });
+  Object.assign(fold.state.visualization, { breakdownByAccessor: 'h', collapseFn: 'sum' });
+  const kept = JSON.parse(JSON.stringify(fold));
+  kept.visualizationType = 'lnsDatatable';
+  const layer2 = kept.state.datasourceStates.formBased.layers.l1;
+  layer2.columnOrder = ['z', 'h', 'n'];
+  layer2.columns.z = Object.assign({}, layer2.columns.h, { label: 'Zone', sourceField: 'zone' });
+  kept.state.visualization = {
+    layerId: 'l1',
+    columns: [{ columnId: 'z' }, { columnId: 'h', collapseFn: 'avg' }, { columnId: 'n' }]
+  };
+  const b5 = E.kibanaBoard(
+    [
+      kbObjs({
+        type: 'dashboard',
+        id: 'tdb-replis',
+        attributes: {
+          title: 'Replis',
+          panelsJSON: JSON.stringify(
+            [fold, kept].map((attributes, i) => ({
+              type: 'lens',
+              panelIndex: `r${i}`,
+              gridData: { i: `r${i}` },
+              embeddableConfig: { attributes }
+            }))
+          )
+        },
+        references: []
+      })
+    ],
+    kibanaCfg,
+    { key: 'dashboard:tdb-replis', seconds: 3600 }
+  );
+  const [r1, r2] = b5.groups[0].panels.map(p => p.queries[0]);
+  check(
+    r1.shape.dims.length === 0 && /sum\(affichage\.n\w*\) AS n/.test(r1.sql) && !/GROUP BY[^)]*$/.test(r1.sql),
+    'Kibana, groupes repliés : le chiffre est la somme des groupes, pas un chiffre par groupe',
+    r1.sql
+  );
+  check(
+    r2.shape.dims.map(d => d.name).join() === 'zone' &&
+      /avg\(affichage\.n\w*\)/.test(r2.sql) &&
+      /ORDER BY min\(affichage\.position\)/.test(r2.sql),
+    'Kibana, groupes repliés dans un tableau : les lignes restantes gardent leur ordre',
+    r2.sql
+  );
+  const bucket = (key, more) => Object.assign({ key, doc_count: 1 }, more);
+  const aggNames = Object.keys(r2.dsl.aggs);
+  const inHost = Object.keys(r2.dsl.aggs[aggNames[0]].aggs).find(k => r2.dsl.aggs[aggNames[0]].aggs[k].terms);
+  const maxName = Object.keys(r2.dsl.aggs[aggNames[0]].aggs[inHost].aggs)[0];
+  const hosts = l => ({ [inHost]: { buckets: l.map((v, i) => bucket(`h${i}`, { [maxName]: { value: v } })) } });
+  const replay = await E.kibanaReplay(
+    r2,
+    r2.dsl,
+    async () => ({
+      status: 200,
+      body: {
+        aggregations: { [aggNames[0]]: { buckets: [bucket('nord', hosts([4, 2, null])), bucket('sud', hosts([5]))] } }
+      }
+    }),
+    { from: 0, to: 3600000, now: 3600000, integer: () => true }
+  );
+  const col = r2.view.table.show[0].name;
+  check(
+    replay.rows.map(r => `${r.zone}:${r[E.rawAlias(col)]}`).join() === 'nord:3,sud:5',
+    'Rejeu, groupes repliés : moyenne des valeurs connues, dans l’ordre de Kibana',
+    JSON.stringify(replay.rows)
+  );
+  const [g1, g2, g3] = b4.groups[0].panels;
+  check(
+    /"jeu":"ventes"/.test(JSON.stringify(g1.queries[0].dsl)) && /"zone"/.test(JSON.stringify(g1.queries[0].dsl)),
+    'Kibana, Vega : la requête et les filtres de la visualisation rejoignent ceux du tableau'
+  );
+  check(
+    /"jeu":"ventes"/.test(JSON.stringify(g3.queries[0].dsl)),
+    'Kibana, TSVB : les filtres de la visualisation aussi'
+  );
+  check(
+    g2.issues.some(x => /échantillonnage/.test(x.label)),
+    'Kibana, Lens échantillonné : le SQL lit tout, et le panneau le dit'
+  );
+  check(
+    /"cree_le":\{"gte":"\{\{time_from/.test(q1) && !/horodatage/.test(q1),
+    'Kibana, histogramme sur une autre date : la période porte sur elle, comme dans Lens'
+  );
+  check(
+    q1.includes('{"range":{"gravite":{"gte":21}}}') &&
+      /"should":\[\{"match_phrase":\{"env":"a"\}\},\{"match_phrase":\{"env":"b"\}\}\]/.test(q1) &&
+      /"must_not":\[\{"match_phrase":\{"os":"win"\}\}\]/.test(q1),
+    'Kibana, choix enregistrés dans les contrôles : filtres de chaque panneau'
+  );
+  check(
+    !/gravite|env/.test(q2) && /horodatage/.test(q2),
+    'Kibana, couche qui ignore les filtres globaux : la période seule'
+  );
+  check(
+    a1.queries[0].pattern === 'logs-interne-*' && /"horodatage":\{"gte"/.test(JSON.stringify(a1.queries[0].dsl)),
+    'Kibana, vue propre au panneau Lens : son index et son champ de temps sont lus'
+  );
+  check(
+    c1.queries[0].pattern === 'logs-controle-*' && !/"ts"/.test(JSON.stringify(c1.queries[0].dsl)),
+    'Kibana, contrôle posé dans un panneau : sa vue vient des références, et il ne suit pas la période'
+  );
+  check(
+    b1.chart === 'none' && b1.queries.length === 0 && b1.issues.some(i => i.label === 'panneau absent de l’export'),
+    'Kibana, panneau dont la référence n’existe pas : dit absent, jamais traduit au hasard'
+  );
+}
 // Panneaux qui citent un objet : savedObjectId et ref_id dans la configuration, id et type de la forme 6.x
 const kbCited = kbRun(
   kbSearch('s1', 'Recherche S1'),
@@ -2103,19 +2468,19 @@ const kbCtlMixed = kbCtlRun({
   }
 });
 check(
-  kbCtlMixed.d.controls === 6 && kbCtlMixed.queries.length === 1 && kbCtlMixed.queries[0] === 'Contrôle « Service »',
-  'contrôles 9.4+ : tous comptés, seule la liste d’options sur un champ donne une requête'
+  kbCtlMixed.d.controls === 6 && kbCtlMixed.queries.join() === 'Contrôle « Hôte »,Contrôle « Service »',
+  'contrôles 9.4+ : tous comptés, une requête pour la liste d’options et pour le contrôle ES|QL'
 );
 check(
   kbCtlMixed.labels.includes('review:curseur de temps') &&
-    kbCtlMixed.labels.includes('todo:contrôle ES|QL « Hôte »') &&
     kbCtlMixed.labels.includes('todo:contrôle ES|QL « Source ES|QL »'),
-  'contrôles 9.4+ : curseur de temps, contrôle ES|QL et liste dont les valeurs viennent d’ES|QL sont signalés'
+  'contrôles 9.4+ : curseur de temps et liste ES|QL sans sa requête sont signalés'
 );
-const kbCtlEsql = kbCtlMixed.d.issues.find(i => i.label === 'contrôle ES|QL « Hôte »');
+const kbCtlEsql = kbCtlMixed.d.queries.find(q => q.title === 'Contrôle « Hôte »');
 check(
-  /Variable : hote\./.test(kbCtlEsql.detail) && /STATS BY host\.name/.test(kbCtlEsql.detail),
-  'contrôle ES|QL : la variable et la requête sont reprises dans la remarque'
+  kbCtlEsql && /SELECT DISTINCT\s+host\.name|GROUP BY host\.name/.test(kbCtlEsql.sql),
+  'contrôle ES|QL : sa requête est traduite',
+  kbCtlEsql && kbCtlEsql.sql
 );
 check(
   kbCtlMixed.labels.includes('todo:contrôle future_control') &&
@@ -2381,7 +2746,7 @@ const kbVOrderedParent = kbVOne(
 );
 check(
   kbVOrderedParent.verdict === 'ready' &&
-    /ORDER BY filtre_avg_event_duration DESC NULLS FIRST, service_name ASC/.test(kbVSql(kbVOrderedParent)) &&
+    /ORDER BY indexOf\(ordre_service_name, service_name\)/.test(kbVSql(kbVOrderedParent)) &&
     /ORDER BY avgIfOrNull\(event\.duration, http\.response\.status_code >= 500\) DESC NULLS FIRST, service_name ASC\n\s+LIMIT 3/.test(
       kbVSql(kbVOrderedParent)
     ),
@@ -3038,7 +3403,6 @@ check(
       auto_date_histogram: agg('auto_date_histogram', { field: '@timestamp', buckets: 10 }),
       diversified_sampler: agg('diversified_sampler', { shard_size: 100, field: 'host' }, moyenne),
       geohash_grid: agg('geohash_grid', { field: 'location', precision: 5 }),
-      geotile_grid: agg('geotile_grid', { field: 'location', precision: 8 }),
       moving_avg: agg(
         'date_histogram',
         { field: '@timestamp', fixed_interval: '1h' },
@@ -3047,7 +3411,6 @@ check(
       nested: agg('nested', { path: 'http' }, moyenne),
       reverse_nested: agg('nested', { path: 'http' }, { r: { reverse_nested: {}, aggs: moyenne } }),
       sampler: agg('sampler', { shard_size: 100 }, moyenne),
-      significant_terms: agg('significant_terms', { field: 'host' }),
       significant_text: agg('significant_text', { field: 'message' })
     }
   };
@@ -3400,13 +3763,23 @@ check(
   );
 
   // Kibana : ES|QL et décalage temporel → le modèle ; Vega et Maps → explication ; trous réunis et triés par objets
-  const kb = E.kibanaInventory(rd('examples/kibana/supervision_web.ndjson'), C, {});
+  const hole = (key, label, detail) => ({ key, title: key, queries: [], issues: [{ kind: 'todo', label, detail }] });
+  const kb = {
+    holes: E.aihEntryHoles('kibana', [
+      hole('a', 'requête ES|QL à reprendre', 'la fonction ST_SIMPLIFY'),
+      hole('b', 'décalage temporel (time shift)', '« Hier » compare à la période décalée de 1d'),
+      hole('c', 'décalage temporel (time shift)', '« Hier » compare à la période décalée de 1d'),
+      hole('d', 'visualisation Vega', 'spécification illisible, ligne 1'),
+      hole('e', 'carte, couche « Fond »', 'Source de carte ES_DISTANCE_SOURCE sans traduction automatique')
+    ])
+  };
   const byKind = k => kb.holes.find(h => h.kind === k);
   check(
     byKind('esql') &&
       byKind('esql').assist === 'model' &&
       byKind('time_shift') &&
       byKind('time_shift').assist === 'model' &&
+      byKind('time_shift').objects.length === 2 &&
       byKind('vega') &&
       byKind('vega').assist === 'explain' &&
       byKind('maps') &&

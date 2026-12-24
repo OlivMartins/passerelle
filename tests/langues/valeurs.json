@@ -142,6 +142,24 @@
     ],
     "src/ui/inventaire.js": [
       "passerelle : travailleur prêt"
+    ],
+    "src/engine/dsl.js": [
+      "pas",
+      "CAST((groupArray(valeur), groupArray(nombre)), '",
+      "count() AS nombre",
+      "lignes AS ("
+    ],
+    "src/engine/esql.js": [
+      "pas",
+      "1 AS vide",
+      "Chrome Mobile",
+      "Mobile Safari"
+    ],
+    "src/engine/kibana-replay.js": [
+      "HTTP "
+    ],
+    "src/engine/monde.js": [
+      "\nAF|AFG|"
     ]
   },
   "a_l_affichage": [
@@ -202,7 +220,8 @@
     "src/engine/kibana.js": [
       "/^(percentile|median",
       "/^(Index sans correspondance",
-      "/^Schéma des colonnes non fourni/"
+      "/^Schéma des colonnes non fourni/",
+      "/^(count|sum|unique_count|cardinality)$/"
     ],
     "src/engine/watcher.js": [
       "/_(elasticsearch_cluster_status",

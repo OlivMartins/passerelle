@@ -1,5 +1,6 @@
 /* Passerelle — moteur : équivalence de deux moteurs (Elasticsearch / ClickHouse, Logstash / Vector) */
 import { csvCell, isObj, tableConfig, VERDICTS } from './base.js';
+import { parseDateMath } from './dsl.js';
 import { fr, french, lang, lazy, tr } from '../i18n/index.js';
 
 // Le message par lequel le SQL d’un élément non traduit s’arrête, dans les deux langues (throwIf)
@@ -19,17 +20,38 @@ const THROWN = /Passerelle ?: .* (?:à traduire|to translate)/;
 
 /* ---------- Résultats de requêtes ---------- */
 const eqIsDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(v);
-export const eqNormKey = v => (v === undefined ? null : eqIsDate(v) ? Date.parse(v) : v);
+export const eqNormKey = v => {
+  if (v === undefined) return null;
+  if (eqIsDate(v)) return Date.parse(v);
+  const p = typeof v === 'string' && EQ_POINT.exec(v);
+  return p ? `${Number(p[1]).toFixed(4)}, ${Number(p[2]).toFixed(4)}` : v;
+};
 export function eqSame(a, b, tol) {
+  // Un champ à une seule valeur : ClickHouse le garde en tableau, Elasticsearch le rend nu ; un booléen, en texte
+  if (Array.isArray(b) && b.length === 1 && !Array.isArray(a)) b = b[0];
+  if (typeof b === 'boolean' && typeof a === 'string') b = String(b);
+  // Positions : Elasticsearch les range sur 32 bits, à un dix-millionième de degré près
+  if (isObj(a) && Array.isArray(a.geo)) return eqSamePoints(a.geo, b);
   if (a === undefined) a = null;
   if (b === undefined) b = null;
+  // Centile d’un groupe sans aucune valeur : null dans Elasticsearch, nan dans ClickHouse
+  if (b === 'nan' && a === null) b = null;
   if (eqIsDate(b)) b = Date.parse(b);
+  if (eqIsDate(a)) a = Date.parse(a);
   if (a === null || b === null) return a === b;
+  // Tranche vide comblée par ClickHouse : un tableau vide pour des centiles sans valeur
+  if (Array.isArray(a) && Array.isArray(b) && !b.length) return a.every(x => x === null);
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => eqSame(x, b[i], tol));
   if (typeof a === 'number' && typeof b === 'number')
     return Math.abs(a - b) <= (tol || 1e-9) * Math.max(1, Math.abs(a), Math.abs(b));
   return a === b;
 }
+const eqSamePoints = (a, b) =>
+  Array.isArray(a) && Array.isArray(b)
+    ? a.length === b.length && a.every((x, i) => eqSamePoints(x, b[i]))
+    : Math.abs(Number(a) - Number(b)) <= 1e-5;
+// Texte « latitude, longitude » d’un point, clé d’une carte de flux : même marge que les positions
+const EQ_POINT = /^(-?\d+(?:\.\d+)?(?:E-?\d+)?), ?(-?\d+(?:\.\d+)?(?:E-?\d+)?)$/;
 const EQ_BUCKET_FIELDS = new Set([
   'key',
   'key_as_string',
@@ -43,6 +65,8 @@ const EQ_BUCKET_FIELDS = new Set([
   'meta'
 ]);
 
+// Une réponse top_hits, et non une agrégation que le tableau de bord nomme « hits »
+const isHits = h => isObj(h) && Array.isArray(h.hits);
 // Colonnes attendues côté ClickHouse pour une mesure Elasticsearch (null : ce n’est pas une mesure)
 export function eqMetricColumns(name, a, type) {
   if (a === null || typeof a !== 'object') return {};
@@ -74,14 +98,19 @@ export function eqMetricColumns(name, a, type) {
     if (Array.isArray(a.keys)) o[`${name}_key`] = a.keys[0];
     return o;
   }
+  // geo_centroid et geo_line : des paires (longitude, latitude)
+  if (type === 'geo_centroid' || (isObj(a.location) && 'lat' in a.location))
+    return { [name]: isObj(a.location) ? { geo: [a.location.lon, a.location.lat] } : null };
+  if (isObj(a.geometry) && Array.isArray(a.geometry.coordinates)) return { [name]: { geo: a.geometry.coordinates } };
   // boxplot : les cinq valeurs dans l’ordre ; les moustaches (lower, upper) ne sont pas traduites, une remarque le dit
   if ('q1' in a && 'q3' in a) return { [name]: [a.min, a.q1, a.q2, a.q3, a.max] };
   // top_metrics avec une seule mesure : la valeur, ou la liste des valeurs quand size > 1
   if (Array.isArray(a.top)) {
     const vals = a.top.map(t => Object.values(t.metrics)[0]);
-    return { [name]: vals.length === 1 ? vals[0] : vals };
+    // Aucun document ne porte la mesure : une liste vide
+    return { [name]: vals.length === 1 ? vals[0] : vals.length ? vals : null };
   }
-  if ('hits' in a || 'doc_count' in a) return null;
+  if (isHits(a.hits) || 'doc_count' in a) return null;
   return {};
 }
 export function eqLeafMetrics(bucket, defs) {
@@ -98,7 +127,7 @@ export function eqLeafMetrics(bucket, defs) {
       continue;
     }
     // Sous-filtre sans regroupement : la traduction le fusionne en colonnes <nom>_doc_count, <nom>_<mesure>
-    if (a && typeof a === 'object' && !('buckets' in a) && !('hits' in a) && 'doc_count' in a) {
+    if (a && typeof a === 'object' && !('buckets' in a) && !isHits(a.hits) && 'doc_count' in a) {
       m[`${name}_doc_count`] = a.doc_count;
       for (const [sub, v] of Object.entries(a)) {
         if (EQ_BUCKET_FIELDS.has(sub)) continue;
@@ -168,7 +197,12 @@ export function eqCompareRowsDetailed(esRows, chRows, tol, unordered) {
   const keyNames = [...new Set(esRows.flatMap(r => Object.keys(r.keys)))];
   const metricNames = [...new Set(esRows.flatMap(r => Object.keys(r.m)))];
   // Une agrégation qui porte le nom d’une colonne citée par la requête est suffixée _agg par la traduction
-  const col = (row, name) => (name in row || !(`${name}_agg` in row) ? row[name] : row[`${name}_agg`]);
+  const col = (row, name) => {
+    if (name in row) return row[name];
+    if (`${name}_agg` in row) return row[`${name}_agg`];
+    // Clé d’un multi_terms : le nom du champ y garde ses points, pas la colonne
+    return row[String(name).replace(/[^A-Za-z0-9_]/g, '_')];
+  };
   // Semaine, mois, année : ClickHouse renvoie une date sans heure. Elle se compare au jour écrit par
   // Elasticsearch dans key_as_string, qui est déjà exprimé dans le fuseau de l’agrégation.
   const byDay = new Set(
@@ -286,7 +320,12 @@ export async function eqCompareStatements(dsl, t, esBody, io, tol) {
     let m;
     if ((m = /^Agrégation (.+)$/.exec(title))) {
       const esRows = eqBucketRows(esBody.aggregations, defs, m[1].split(' › '));
-      const d = eqCompareRowsDetailed(esRows, q.rows, tol, esRows.keyed);
+      const d = eqCompareRowsDetailed(
+        esRows,
+        q.rows,
+        tol,
+        esRows.keyed || /"(significant_terms|geo\w+_grid)"/.test(JSON.stringify(defs))
+      );
       compared++;
       add(d.map(x => ({ text: `[${m[1]}] ${x.text}`, safe: `[${m[1]}] ${x.safe}` })));
     } else if ((m = /^Top hits (.+)$/.exec(s.title))) {
@@ -350,7 +389,7 @@ const eqDetail = diffs => diffs.map(d => d.text).join(' || ');
 
 // Plus grande marge d’erreur annoncée par un terms (doc_count_error_upper_bound) : un écart peut alors venir de
 // l’estimation par shard d’Elasticsearch, pas de la traduction
-function eqEsEstimate(node) {
+export function eqEsEstimate(node) {
   let max = 0;
   (function walk(v) {
     if (Array.isArray(v)) {
@@ -573,13 +612,47 @@ export function eqBindTime(dsl, from, to) {
   const at = { '{{time_from}}': new Date(from).toISOString(), '{{time_to}}': new Date(to - 1).toISOString() };
   const walk = v =>
     typeof v === 'string'
-      ? at[v] || v
+      ? at[v] || v.replace(/^\{\{time_(?:from|to)\}\}(?=\|\|)/, m => at[m])
       : Array.isArray(v)
         ? v.map(walk)
         : isObj(v)
           ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
           : v;
   return walk(dsl);
+}
+// Date math (« now-1d/d ») → instant. up : borne haute, l’arrondi va jusqu’à la fin de l’unité
+function dateAt(text, now, up) {
+  const m = parseDateMath(String(text));
+  if (!m) return NaN;
+  const d = new Date(m.now ? now : m.abs);
+  const add = (unit, n) => {
+    if (unit === 'y') d.setUTCFullYear(d.getUTCFullYear() + n);
+    else if (unit === 'M') d.setUTCMonth(d.getUTCMonth() + n);
+    else d.setTime(d.getTime() + n * { w: 7 * 864e5, d: 864e5, h: 36e5, H: 36e5, m: 6e4, s: 1e3 }[unit]);
+  };
+  for (const x of m.steps) {
+    if (!x.round) add(x.unit, x.sign === '-' ? -x.n : x.n);
+    else {
+      if (x.round !== 's') d.setUTCSeconds(0, 0);
+      else d.setUTCMilliseconds(0);
+      if (!'ms'.includes(x.round)) d.setUTCMinutes(0);
+      if (!'mshH'.includes(x.round)) d.setUTCHours(0);
+      if (x.round === 'w') add('d', -((d.getUTCDay() + 6) % 7));
+      if ('My'.includes(x.round)) d.setUTCDate(1);
+      if (x.round === 'y') d.setUTCMonth(0);
+      if (up) {
+        add(x.round, 1);
+        d.setTime(d.getTime() - 1);
+      }
+    }
+  }
+  return d.getTime();
+}
+// Fenêtre d’une requête de panneau : la sienne quand le panneau en a une (q.time), celle du tableau de bord sinon
+export function eqPanelWindow(q, win) {
+  if (!q.time) return win;
+  const now = win.now === undefined ? win.to : win.now;
+  return { from: dateAt(q.time.from, now), to: dateAt(q.time.to, now, true) + 1, now };
 }
 export function eqBoundWindow(dsl, field, from, to) {
   const range = { range: { [field]: { gte: new Date(from).toISOString(), lt: new Date(to).toISOString() } } };

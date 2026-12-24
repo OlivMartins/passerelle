@@ -4,6 +4,57 @@
 
 The notable changes of Passerelle. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [semantic versioning](https://semver.org/). English notes start with 1.13.0; the earlier versions are described in French in [CHANGELOG.md](CHANGELOG.md).
 
+## [1.16.0] - 2026-12-24
+
+**Every public Elastic dashboard, compared to a real Elasticsearch.** The 1,476 dashboards of the Elastic integrations (16,049 panels) translate, and each panel is played on both sides over the same documents. 13,867 panels return the same result on both sides and 1,884 are text. For 265, no conclusion is possible: percentiles over very few documents, or a panel empty on both sides. 29 differ for a reason that was reviewed and listed, and 4 refer to an object Elastic did not publish. The documents are made up: they fill the panels, they do not imitate a real production.
+
+### To translate again
+
+If you translated a Kibana export with an earlier version, do it again. These panels were wrong, or incomplete, and it was not always reported:
+
+- **Data view private to the panel** (Lens, “ad hoc”): it was not recognized. The query read the default table, without a time filter.
+- **Histogram on a date other than `@timestamp`** (Lens): the time range applies to that date, as in Kibana.
+- **Choices saved in the controls** of the dashboard: they now filter each panel.
+- **Panel with its own period** (“the last two days”): it followed the dashboard’s. Its SQL now carries its own, and the rendering shows it next to the title.
+- **Collapsed groups** (Lens “Collapse by”): the panel showed one value per group instead of their sum or average. The SQL now merges the groups, as Kibana does.
+- **Vega and TSVB**: the visualization’s own query and filters were ignored.
+- **Lens formulas**: they are read again from their text, as Kibana does on opening. `last_value` there takes the last document that has a value.
+- **Layer that ignores global filters**: it no longer receives those of the dashboard.
+- **Top N sorted by a metric**, under another grouping or over several fields: beyond `shard_size` groups, those without a value no longer take the place of the others.
+- **`top_hits` without a sort**: the query failed in ClickHouse.
+- **`hashCode()`** in Painless: the hash of Java, not another one.
+
+### Kibana
+
+- **ES|QL**: ES|QL panels, searches and controls become ClickHouse SQL, time series (`TS`) included. `ENRICH`, `CHANGE_POINT`, `SAMPLE` and `COMPLETION` still need to be reworked.
+- **Maps**: one query per layer, and the rendering draws them over country outlines.
+- **Vega**: one query per data source. The drawing stays as it is in a tool that reads Vega.
+- **“Other” group**, formulas, time shifts, cumulative values, trend line of a number, controls, links, images: translated and drawn.
+- **Runtime fields that nothing reads**: Kibana attaches them to all its queries; they no longer block a panel.
+
+### Dashboard rendering
+
+The rendering was reworked by placing it next to captures of a real Kibana 9.5, on the same data.
+
+- **Continuous time axis**: a bucket without documents keeps its place, and the axis covers the whole period. Gaps in a line are filled when Lens asks for it.
+- **Negative values**: they were brought back to zero. They now stack below zero.
+- **Nested pies**, treemaps, pivot tables, grouped horizontal bars: drawn as in Kibana.
+- **Numbers**: readable in small panels, with their trend beside them. Tables write the full number (“9,045,367”, not “9M”).
+- **Overlaid layers**: drawn on the same axes when they share a unit, apart otherwise.
+- **Beyond eight stacked series**, the smallest are gathered under “Others”: the height of the stacks stays right.
+- Panels have the height they have in Kibana, and hidden titles stay hidden.
+
+### Queries
+
+- **Painless loops** (`for`, `while` with a counter, `break`, `continue`, `return`), `HashMap`, lists, Java patterns: translated to `arrayFold()`. The SQL is right, but long.
+- **Positions**: `geotile_grid`, `geohex_grid`, `geo_centroid`, `geo_line`. A `geo_point` becomes a `Point` column.
+
+### Benches
+
+- `npm run test:tableaux` plays the Elastic dashboards on Elasticsearch 9.5 and ClickHouse, in CI. Any unexplained difference makes it fail.
+- `npm run test:esql` plays the official ES|QL tests: 2,740 identical results, 732 known and listed differences, 2,488 tests out of reach of the translation.
+- An on-demand bench opens the dashboards in a real Kibana and compares the queries it sends with those Passerelle translates. Over 1,463 opened dashboards, 10,980 queries out of 11,138 are exactly Kibana’s. The others are mostly panels Kibana did not ask for.
+
 ## [1.15.0] - 2026-12-23
 
 **Kibana compared panel by panel, and `top_hits` nine times faster.**
@@ -125,6 +176,7 @@ These constructs were reported as “ready” and gave another result. **If your
 - One more development dependency, for these checks: `acorn`. The delivered program still has no dependency.
 - The page weighs 1.8 MB instead of 1.6 (504 KB compressed instead of 420).
 
+[1.16.0]: https://github.com/OlivMartins/passerelle/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/OlivMartins/passerelle/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/OlivMartins/passerelle/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/OlivMartins/passerelle/compare/v1.13.0...v1.13.1

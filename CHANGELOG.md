@@ -4,6 +4,57 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.16.0] - 2026-12-24
+
+**Tous les tableaux de bord publics d’Elastic, comparés à un vrai Elasticsearch.** Les 1 476 tableaux des intégrations Elastic (16 049 panneaux) se traduisent, et chaque panneau est joué des deux côtés sur les mêmes documents. 13 867 panneaux rendent le même résultat des deux côtés et 1 884 sont du texte. Pour 265, on ne peut pas conclure : centiles sur très peu de documents, ou panneau vide des deux côtés. 29 s’écartent pour une raison relue et listée, et 4 citent un objet qu’Elastic n’a pas publié. Les documents sont fabriqués : ils remplissent les panneaux, ils n’imitent pas une vraie production.
+
+### À retraduire
+
+Si vous avez traduit un export Kibana avec une version précédente, refaites-le. Ces panneaux étaient faux, ou incomplets, sans que ce soit toujours signalé :
+
+- **Vue de données propre au panneau** (Lens, « ad hoc ») : elle n’était pas reconnue. La requête lisait la table par défaut, sans filtre de temps.
+- **Histogramme sur une autre date que `@timestamp`** (Lens) : la période s’applique à cette date, comme dans Kibana.
+- **Choix enregistrés dans les contrôles** du tableau : ils filtrent maintenant chaque panneau.
+- **Couche qui ignore les filtres globaux** : elle ne reçoit plus ceux du tableau.
+- **Panneau qui a sa propre période** (« les deux derniers jours ») : il suivait celle du tableau. Son SQL porte maintenant la sienne, et le rendu l’affiche à côté du titre.
+- **Groupes repliés** (« Collapse by » de Lens) : le panneau montrait une valeur par groupe au lieu de leur somme ou de leur moyenne. Le SQL réunit maintenant les groupes, comme Kibana.
+- **Vega et TSVB** : la requête et les filtres propres à la visualisation étaient ignorés.
+- **Formules Lens** : elles sont relues d’après leur texte, comme Kibana le fait à l’ouverture. `last_value` y prend le dernier document qui a une valeur.
+- **Top N trié par une mesure**, sous un autre regroupement ou sur plusieurs champs : au-delà de `shard_size` groupes, ceux qui n’ont pas de valeur ne prennent plus la place des autres.
+- **`top_hits` sans tri** : la requête échouait dans ClickHouse.
+- **`hashCode()`** en Painless : l’empreinte de Java, et non une autre.
+
+### Kibana
+
+- **ES|QL** : les panneaux, les recherches et les contrôles ES|QL deviennent du SQL ClickHouse, séries temporelles (`TS`) comprises. `ENRICH`, `CHANGE_POINT`, `SAMPLE` et `COMPLETION` restent à reprendre.
+- **Cartes** : une requête par couche, et le rendu les dessine sur les contours des pays.
+- **Vega** : une requête par source de données. Le dessin se garde tel quel dans un outil qui lit Vega.
+- **Groupe « Autre »**, formules, décalages dans le temps, valeurs cumulées, courbe de tendance d’un chiffre, contrôles, liens, images : traduits et dessinés.
+- **Champs runtime que rien ne lit** : Kibana les joint à toutes ses requêtes ; ils ne bloquent plus un panneau.
+
+### Rendu des tableaux
+
+Le rendu a été repris en le posant à côté de captures d’un vrai Kibana 9.5, sur les mêmes données.
+
+- **Axe de temps continu** : une tranche sans document garde sa place, et l’axe couvre toute la période. Les trous d’une courbe sont comblés quand Lens le demande.
+- **Valeurs négatives** : elles étaient ramenées à zéro. Elles s’empilent maintenant sous le zéro.
+- **Secteurs emboîtés**, treemap, tableaux croisés, barres horizontales groupées : dessinés comme dans Kibana.
+- **Chiffres** : lisibles dans les petits panneaux, avec leur tendance à côté. Les tableaux écrivent le nombre entier (« 9 045 367 », et non « 9 M »).
+- **Couches superposées** : dessinées sur les mêmes axes quand elles ont la même unité, séparées sinon.
+- **Au-delà de huit séries empilées**, les plus petites sont réunies sous « Autres » : la hauteur des piles reste juste.
+- Les panneaux ont la hauteur de ceux de Kibana, et leurs titres masqués le restent.
+
+### Requêtes
+
+- **Boucles Painless** (`for`, `while` à compteur, `break`, `continue`, `return`), `HashMap`, listes, motifs Java : traduits en `arrayFold()`. Le SQL est juste, mais long.
+- **Positions** : `geotile_grid`, `geohex_grid`, `geo_centroid`, `geo_line`. Un `geo_point` devient une colonne `Point`.
+
+### Bancs
+
+- `npm run test:tableaux` joue les tableaux d’Elastic sur Elasticsearch 9.5 et ClickHouse, en CI. Tout écart non expliqué le fait échouer.
+- `npm run test:esql` joue les tests officiels d’ES|QL : 2 740 résultats identiques, 732 écarts connus et listés, 2 488 tests hors de portée de la traduction.
+- Un banc à la demande ouvre les tableaux dans un vrai Kibana et compare les requêtes qu’il envoie à celles que Passerelle traduit. Sur 1 463 tableaux ouverts, 10 980 requêtes sur 11 138 sont exactement celles de Kibana. Les autres sont surtout des panneaux que Kibana n’a pas demandés.
+
 ## [1.15.0] - 2026-12-23
 
 **Kibana comparé panneau par panneau, et `top_hits` neuf fois plus rapide.**
@@ -1002,6 +1053,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.16.0]: https://github.com/OlivMartins/passerelle/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/OlivMartins/passerelle/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/OlivMartins/passerelle/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/OlivMartins/passerelle/compare/v1.13.0...v1.13.1

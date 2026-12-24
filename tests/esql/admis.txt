@@ -1,0 +1,739 @@
+# Écarts connus entre la traduction ES|QL et les résultats que les tests d’Elasticsearch attendent, un par ligne :
+# fichier/test, tabulation, nature de l’écart. Écrit par « node tests/esql/run.mjs --admettre ».
+#
+# Ils ne sont pas triés un à un. Les familles principales : champs à plusieurs valeurs (moyenne pondérée, recherche plein
+# texte, IN), débordement d’un entier de 64 bits (Elasticsearch rend null), entiers non signés et demi-flottants, objets
+# JSON et champs flattened, CATEGORIZE et USER_AGENT (approchés), LOOKUP JOIN dont les deux tables partagent des colonnes.
+# Le banc échoue sur tout écart qui n’est pas ici, et sur tout écart d’ici qui a disparu.
+absent/ABSENT with null evaluated field	nombre de lignes
+bucket/bucketMonth	valeurs
+bucket/bucketWeek	valeurs
+bucket/bucketWithFilteredCountRefingBucket	nombre de lignes
+bucket/bucketWithFloats	valeurs
+bucket/bucketWithOffset	nombre de lignes
+bucket/bucketWithUnsignedLong	valeurs
+bucket/bucketYearInAggConstRefsConcat	refusé par ClickHouse (code 43)
+bucket/bucketYearInAggConstRefsRename	refusé par ClickHouse (code 43)
+bucket/bucketYearInAggConstRefsString	refusé par ClickHouse (code 43)
+bucket/docsBucketMonth	valeurs
+bucket/fixedWidthCountingOverflow	valeurs
+categorize/agg alias shadowing	nombre de lignes
+categorize/category value processing	nombre de lignes
+categorize/chained aggregations using categorize	valeurs
+categorize/multiple groupings with categorize and aggregation filters	valeurs
+categorize/multiple groupings with categorize and nulls	valeurs
+categorize/multiple groupings with categorize on null row	valeurs
+categorize/mv	nombre de lignes
+categorize/mv const in parameter	nombre de lignes
+categorize/mv via eval	nombre de lignes
+categorize/mv via eval const	nombre de lignes
+categorize/mv via eval const without aliases	nombre de lignes
+categorize/mv with many values	valeurs
+categorize/mv with many values and SUM	valeurs
+categorize/mv with many values and nulls and SUM	valeurs
+categorize/on CONCAT with unicode	valeurs
+categorize/on REVERSE(CONCAT())	valeurs
+categorize/on const empty string	valeurs
+categorize/on const empty string from eval	valeurs
+categorize/row mv	nombre de lignes
+categorize/skips stopwords	valeurs
+categorize/with all options	nombre de lignes
+categorize/with option analyzer	valeurs
+categorize/with option output_format tokens	valeurs
+categorize/with option similarity_threshold	nombre de lignes
+comparison/rangeUnsignedLong	valeurs
+date/convertFromString	valeurs
+date/convertFromUnsignedLong	valeurs
+date/dateMathArithmeticOverflow	valeurs
+date/dateMathDateException	valeurs
+date/dateParseFormatFieldStringConstant	valeurs
+date/dateParseFormatFieldStringField	valeurs
+date/evalDateDiffErrorOutOfIntegerRange	valeurs
+date/evalDateParseWithAndWithoutTimezone	valeurs
+date/evalDateParseWithLocaleAndTimezoneOption	valeurs
+date/evalDateParseWithLocaleOption	valeurs
+date/evalDateParseWithOtherTimezoneSpecifiers	valeurs
+date/evalDateParseWithTimezoneOption	valeurs
+date/fieldDateMath	valeurs
+date/mvAppendDates	valeurs
+date_nanos/Case date nanos result	valeurs
+date_nanos/Coalasce date nanos	valeurs
+date_nanos/Date Nanos IN date nanos field, implicit casting, no mv function	refusé par ClickHouse (code 386)
+date_nanos/date nanos equals millis without exact match	nombre de lignes
+date_nanos/date nanos equals millis without exact match, no mv min	nombre de lignes
+date_nanos/date nanos subtraction before 1970	valeurs
+date_nanos/date nanos to long, index version	valeurs
+date_nanos/dateMathArithmeticOverflow from addition	valeurs
+date_nanos/dateMathDateException	valeurs
+date_nanos/datetime to date nanos, pre 1970	valeurs
+date_nanos/datetime to date nanos, with overflow	valeurs
+date_nanos/double to date nanos	nombre de lignes
+date_nanos/long to date nanos	valeurs
+date_nanos/long to date nanos, :: notation	valeurs
+date_nanos/long to date nanos, before 1970	valeurs
+date_nanos/long to date nanos, index version	valeurs
+date_nanos/sort by nanos	valeurs
+date_nanos/string to date nanos, out of range	valeurs
+date_nanos/string to date nanos, pre 1970	valeurs
+date_nanos/unsigned long to date nanos	valeurs
+dissect/shadowingInternal	valeurs
+docs/grokWithDuplicateFieldNames	valeurs
+drop/dropColumnWithQuotedWildcard	valeurs
+drop/height	refusé par ClickHouse (code 352)
+drop/heightWithWildcard	refusé par ClickHouse (code 352)
+drop/simpleEvalWithSortAndLimitOne_DropHeight	refusé par ClickHouse (code 352)
+drop/sortWithLimitOne_DropHeight	refusé par ClickHouse (code 352)
+eval/docsGettingStartedEvalStatsBackticks	refusé par ClickHouse (code 179)
+field_extract/betweenPushedToKeyedSubfield	refusé par ClickHouse (code 47)
+field_extract/caseSensitiveMismatch	refusé par ClickHouse (code 47)
+field_extract/caseWithFieldExtractInCondition	refusé par ClickHouse (code 47)
+field_extract/countDistinctOverFlattenedSubfield	refusé par ClickHouse (code 47)
+field_extract/equalsPushedToKeyedSubfield	refusé par ClickHouse (code 47)
+field_extract/evalLengthOfFlattenedSubfield	refusé par ClickHouse (code 47)
+field_extract/extractFromIndexFalseField	refusé par ClickHouse (code 47)
+field_extract/fieldExtractAfterLimit	refusé par ClickHouse (code 47)
+field_extract/fieldExtractAfterSort	refusé par ClickHouse (code 47)
+field_extract/fieldExtractFromLookupJoinFlattenedField	refusé par ClickHouse (code 47)
+field_extract/fieldExtractInSubquery	refusé par ClickHouse (code 81)
+field_extract/fieldExtractInWhereAfterLimit	refusé par ClickHouse (code 47)
+field_extract/fieldExtractWithLookupJoin	refusé par ClickHouse (code 47)
+field_extract/field_extract_host_name	refusé par ClickHouse (code 47)
+field_extract/field_extract_missing_key	refusé par ClickHouse (code 47)
+field_extract/field_extract_nested_agent_id	refusé par ClickHouse (code 47)
+field_extract/filteringByFlattenedSubfield	refusé par ClickHouse (code 47)
+field_extract/greaterThanOrEqualPushedToKeyedSubfield	refusé par ClickHouse (code 47)
+field_extract/greaterThanPushedToKeyedSubfield	refusé par ClickHouse (code 47)
+field_extract/groupingByFlattenedSubfield	refusé par ClickHouse (code 47)
+field_extract/inListPushedToKeyedSubfield	refusé par ClickHouse (code 703)
+field_extract/inListWithExtract	refusé par ClickHouse (code 47)
+field_extract/inlineStatsOverFlattenedSubfield	refusé par ClickHouse (code 47)
+field_extract/lessThanOrEqualPushedToKeyedSubfield	refusé par ClickHouse (code 47)
+field_extract/lessThanPushedToKeyedSubfield	refusé par ClickHouse (code 47)
+field_extract/multiValuedSubkeyAsMultiValue	refusé par ClickHouse (code 47)
+field_extract/multiValuedSubkeyAsMultiValueViaCase	refusé par ClickHouse (code 47)
+field_extract/multiValuedSubkeyDoesNotMatchScalarEquality	refusé par ClickHouse (code 47)
+field_extract/multiValuedSubkeyDoesNotMatchScalarInequality	refusé par ClickHouse (code 47)
+field_extract/mvExpandOnMultiValuedExtract	refusé par ClickHouse (code 47)
+field_extract/mvExpandOnMultiValuedExtractViaCase	refusé par ClickHouse (code 47)
+field_extract/mvExpandOnSingleValuedExtract	refusé par ClickHouse (code 47)
+field_extract/notEqualsPushedToKeyedSubfield	refusé par ClickHouse (code 47)
+field_extract/numericLeafReturnedAsKeyword	refusé par ClickHouse (code 47)
+field_extract/partialPrefixMismatch	refusé par ClickHouse (code 47)
+field_extract/rangeOverEvalExtract	refusé par ClickHouse (code 47)
+field_extract/resultInCoalesceFallback	refusé par ClickHouse (code 47)
+field_extract/resultInToLowerStartsWith	refusé par ClickHouse (code 47)
+field_extract/sortingByFlattenedSubfield	refusé par ClickHouse (code 47)
+field_extract/twoCallsInOneQuery	refusé par ClickHouse (code 47)
+flattened-mapped-passthrough/fieldExtractMappedAndUnmappedKey	refusé par ClickHouse (code 47)
+flattened-mapped-passthrough/fieldExtractReturnsMappedSubfieldValue	refusé par ClickHouse (code 47)
+flattened-mapped-passthrough/loadFlattenedRootIncludesNonTextMappedSubfields	valeurs
+flattened-mapped-passthrough/mappedIpSubFieldHasIpType	refusé par ClickHouse (code 47)
+flattened-mapped-passthrough/mappedKeywordSubFieldHasKeywordType	refusé par ClickHouse (code 47)
+flattened-mapped-passthrough/mappedLongSubFieldHasLongType	refusé par ClickHouse (code 47)
+flattened-mapped-passthrough/mappedTextSubFieldHasTextType	refusé par ClickHouse (code 47)
+flattened-mapped-passthrough/passthroughIpAliasAtRoot	refusé par ClickHouse (code 47)
+flattened-mapped-passthrough/passthroughLongAliasAtRoot	refusé par ClickHouse (code 47)
+flattened-mapped-passthrough/unmappedKeyStaysInFlattenedRoot	refusé par ClickHouse (code 47)
+flattened/caseDefaultArm	valeurs
+flattened/casePicksPerRow	valeurs
+flattened/coalesce	valeurs
+flattened/coalesceNullFirst	valeurs
+flattened/coalesceNullResourceAttributes	valeurs
+flattened/drop	valeurs
+flattened/limitByFlattened	valeurs
+flattened/load	valeurs
+flattened/lookupJoinBringsInFlattenedField	refusé par ClickHouse (code 47)
+flattened/mvAppendNull	valeurs
+flattened/mvContainsMvAppend	valeurs
+flattened/mvContainsVsIntersects	valeurs
+flattened/mvDedupe	valeurs
+flattened/mvFirst	valeurs
+flattened/mvIntersectsMvAppend	valeurs
+flattened/mvLast	valeurs
+flattened/mvSlice	valeurs
+flattened/rename	valeurs
+flattened/sample	valeurs
+flattened/sort	valeurs
+flattened/statsByFlattened	valeurs
+flattened/to_string	valeurs
+flattened/values dupe	valeurs
+floats/convertFromUnsignedLong	valeurs
+floats/inDouble	valeurs
+floats/inFloat	valeurs
+floats/inHalfFloat	valeurs
+floats/inScaledFloat	valeurs
+floats/mvAppend	valeurs
+floats/notEqualToAndEqualToMultivalue-Ignore	nombre de lignes
+floats/notInMultivalue-Ignore	nombre de lignes
+grok/multivalueInput	valeurs
+grok/multivalueOutput	valeurs
+grok/nullInput	refusé par ClickHouse (code 44)
+grok/nullInputRow	refusé par ClickHouse (code 44)
+grok/optionalMatchMv	valeurs
+grok/shadowingInternal	valeurs
+grok/shadowingWhenPushedDownPastRename	valeurs
+grok/shadowingWhenPushedDownPastRename2	valeurs
+grok/shadowingWhenPushedDownPastRename3	valeurs
+in_subquery/constantStringNotInSubqueryStringNotExistsWithNulls	nombre de lignes
+in_subquery/fromSubqueryWithNestedInSubquery	refusé par ClickHouse (code 81)
+in_subquery/fromSubqueryWithNestedNotInSubquery	refusé par ClickHouse (code 81)
+in_subquery/matchAfterNotInSubquery	refusé par ClickHouse (code 43)
+in_subquery/matchAndInSubquery	refusé par ClickHouse (code 43)
+in_subquery/matchBeforeInSubquery	refusé par ClickHouse (code 43)
+in_subquery/matchInsideInSubquery	refusé par ClickHouse (code 43)
+in_subquery/matchOrNotInSubquery	refusé par ClickHouse (code 43)
+in_subquery/multipleConjunctiveInSubqueriesInsideFromSubquery	refusé par ClickHouse (code 81)
+in_subquery/nullOnBothSidesOfNotInSubqueryFilter	nombre de lignes
+in_subquery/propagateEmptyRelationWithNonEmptyRelationBeforeSemiJoinMarkJoinAndMatchOperator	valeurs
+in_subquery/propagateEmptyRelationWithNonEmptyRelationBeforeTwoMarkJoinAndMatchOperator	valeurs
+in_subquery/rowOuterMultiValueMvExpandWithFromInSubquery	refusé par ClickHouse (code 81)
+in_subquery/rowOuterMultiValueMvExpandWithFromNotInSubquery	refusé par ClickHouse (code 81)
+in_subquery/rowOuterWithFromInSubqueryFiltered	refusé par ClickHouse (code 81)
+in_subquery/rowOuterWithFromInSubqueryMatch	refusé par ClickHouse (code 81)
+in_subquery/rowOuterWithFromInSubqueryNoMatch	refusé par ClickHouse (code 81)
+in_subquery/rowOuterWithFromNotInSubquery	refusé par ClickHouse (code 81)
+in_subquery/unionTypeFromSubqueryCastToLongOutsideInSubquery	refusé par ClickHouse (code 81)
+in_subquery/unionTypeFromSubqueryCastToLongOutsideNotInSubquery	refusé par ClickHouse (code 81)
+in_subquery_with_ts_source/mainFromInSubqueryTsBasic	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromInSubqueryTsConjunctive	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromInSubqueryTsDisjunctive	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromInSubqueryTsWithAvgOverTimeTBucketInInSubquery	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromInSubqueryTsWithCountOverTimeInInSubquery	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromInSubqueryTsWithDeltaInInSubquery	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromInSubqueryTsWithMaxOverTimeInSubquery	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromInSubqueryTsWithMinOverTimeInInSubquery	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromInSubqueryTsWithMultipleAggsInInSubquery	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromInSubqueryTsWithMultipleTsSubqueryInInSubquery	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromInSubqueryTsWithRate	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromNotInSubqueryFromWithConstantInNotInSubquery	valeurs
+in_subquery_with_ts_source/mainFromNotInSubqueryTsBasic	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromNotInSubqueryTsWithIncreaseInInSubquery	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromNotInSubqueryTsWithMaxOverTimeInInSubquery	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromNotInSubqueryTsWithRate	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromWithConstantStringInSubqueryTs	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromWithEvalInSubqueryTs	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainFromWithEvalNotInSubqueryTs	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainTsInSubqueryFrom	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainTsInSubqueryFromConjunctive	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainTsInSubqueryFromMultipleFromBranches	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainTsNotInSubqueryFrom	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainTsNotInSubqueryFromWithMissingCluster	refusé par ClickHouse (code 47)
+in_subquery_with_ts_source/mainTsWithMaxOverTimeInSubqueryRow	refusé par ClickHouse (code 62)
+in_subquery_with_ts_source/mainTsWithRateInSubqueryFrom	refusé par ClickHouse (code 47)
+inlinestats/beforeStats	valeurs
+inlinestats/byMultivaluedSimple	nombre de lignes
+inlinestats/byTwoCalculated	valeurs
+inlinestats/byTwoCalculatedSecondOverwrites	valeurs
+inlinestats/byTwoCalculatedSecondOverwritesReferencingFirst	valeurs
+inlinestats/chainedInlineStats_BothGroupingByMVField	valeurs
+inlinestats/doubleInlineStatsPrunning_With_MV_Functions	valeurs
+inlinestats/doubleInlineStatsPrunning_With_MV_Functions2	valeurs
+inlinestats/doubleInlineStatsPrunning_With_MV_Functions3	valeurs
+inlinestats/groupShadowsAgg	valeurs
+inlinestats/groupingByOrdinalsFilterIsAlwaysFalse	valeurs
+inlinestats/groupingByOrdinalsFilterIsAlwaysTrue	valeurs
+inlinestats/groupingByOrdinalsFilterSometimesMatches	valeurs
+inlinestats/inlineStatsDroppingGroupingField	valeurs
+inlinestats/inlineStatsDroppingMultipleCommandsGroupingFields	valeurs
+inlinestats/inlineStatsGroupingByMVField	valeurs
+inlinestats/inlineStatsOverrideEVALed_FieldWithSameNameNoIndex	refusé par ClickHouse (code 43)
+inlinestats/inlineStats_FoldableAggs_WithMVs	valeurs
+inlinestats/inlinestatsWithFalseFilterAndGroup	valeurs
+inlinestats/inlinestatsWithFalseFiltersAndGroups	valeurs
+inlinestats/inlinestatsWithFalseFiltersAndGroups_DropEvaledValue	valeurs
+inlinestats/inlinestatsWithFalseFiltersFromRow	nombre de lignes
+inlinestats/inlinestatsWithFilterAndGroupBy	valeurs
+inlinestats/inlinestatsWithFilterOnSameColumn	valeurs
+inlinestats/inlinestatsWithMixedFiltersAndGroup	valeurs
+inlinestats/mvMinMvExpand	valeurs
+inlinestats/partiallyPushDown_GroupingFilters_PastTwoInlineJoins1	valeurs
+inlinestats/partiallyPushDown_GroupingFilters_PastTwoInlineJoins2	valeurs
+inlinestats/partiallyPushDown_GroupingFilters_PastTwoInlineJoins_ExcludeAggFilters	valeurs
+inlinestats/partiallyPushDown_RenamedGroupingFilters_PastTwoInlineJoins	valeurs
+inlinestats/pushDown_OneGroupingFilter_PastInlineJoin	valeurs
+inlinestats/pushDown_OneGroupingFilter_PastInlineJoinWithInnerFilter	valeurs
+inlinestats/pushDown_OneGroupingFilter_PastInlineJoinWithInnerFilterAndOuterFilter	valeurs
+inlinestats/pushDown_SelectiveGroupingAndFilters_PastInlineJoin	valeurs
+inlinestats/pushDown_SelectiveGroupingOrFilters_PastInlineJoin	valeurs
+inlinestats/rowInlineStats_FoldableAggs_WithMVs	nombre de lignes
+ints/convertDoubleToInt	valeurs
+ints/convertDoubleToLong	valeurs
+ints/convertDoubleToUL	valeurs
+ints/convertLongToInt	valeurs
+ints/convertStringToBaseIndexGroup1	valeurs
+ints/convertStringToBaseIndexGroup2	valeurs
+ints/convertStringToBaseIndexGroup4	valeurs
+ints/convertStringToBaseIndexGroup6	valeurs
+ints/convertStringToBaseInteger1	valeurs
+ints/convertStringToBaseInteger2	valeurs
+ints/convertStringToBaseLong1	valeurs
+ints/convertStringToBaseLong2	valeurs
+ints/convertStringToInt	valeurs
+ints/convertStringToIntFail	valeurs
+ints/convertStringToLong	valeurs
+ints/convertULToInt	valeurs
+ints/convertULToLong	valeurs
+ints/multipleWarnings	nombre de lignes
+ints/notEqualToAndEqualToMultivalue-Ignore	nombre de lignes
+ints/notInMultivalue-Ignore	nombre de lignes
+ints/warningWithFromSource	valeurs
+ip/aggAndSort	valeurs
+ip/cdirMatchOrsIPs	refusé par ClickHouse (code 6)
+ip/cidrMatchFieldArg	refusé par ClickHouse (code 6)
+ip/cidrMatchNullField	nombre de lignes
+ip/convertFromIP	valeurs
+ip/convertFromString	valeurs
+ip/convertFromStringFancy	valeurs
+ip/convertFromStringLeadingZerosDecimal	valeurs
+ip/convertFromStringLeadingZerosInvalidIpAddress	valeurs
+ip/convertFromStringLeadingZerosOctal	valeurs
+ip/doubleSort	valeurs
+ip/groupMv	valeurs
+ip/groupMvMax	valeurs
+ip/groupMvMin	valeurs
+ip/implictCastingGreaterThan	valeurs
+ip/implictCastingIn	valeurs
+ip/implictCastingLessThanOrEqual	valeurs
+ip/lessThan	nombre de lignes
+ip/mvSlice	valeurs
+ip/mvSort	valeurs
+ip/mvZip	refusé par ClickHouse (code 190)
+ip/pushDownIPWithComparision	nombre de lignes
+ip/toIpInAggOctal	valeurs
+ip/valuesGroupedMvMax	valeurs
+ip/valuesGroupedMvMin	valeurs
+json_extract/jsonExtractArrayIndex	valeurs
+json_extract/jsonExtractArrayOutOfBounds	valeurs
+json_extract/jsonExtractBoolean	valeurs
+json_extract/jsonExtractBracketNotationKeyWithDot	refusé par ClickHouse (code 36)
+json_extract/jsonExtractBracketNotationSimple	refusé par ClickHouse (code 36)
+json_extract/jsonExtractDuplicateKeys	valeurs
+json_extract/jsonExtractDuplicateKeysNested	valeurs
+json_extract/jsonExtractFromEmployeesConcatRoundTrip	valeurs
+json_extract/jsonExtractFromIndexDynamicPath	refusé par ClickHouse (code 44)
+json_extract/jsonExtractInvalidJson	valeurs
+json_extract/jsonExtractJsonNull	valeurs
+json_extract/jsonExtractMissing	valeurs
+json_extract/jsonExtractMixedDotAndBracket	valeurs
+json_extract/jsonExtractMixedNesting	valeurs
+json_extract/jsonExtractMvPath	valeurs
+json_extract/jsonExtractNested	valeurs
+json_extract/jsonExtractNestedBracketNotation	refusé par ClickHouse (code 36)
+json_extract/jsonExtractNonObjectTraversal	valeurs
+json_extract/jsonExtractNullInArray	valeurs
+json_extract/jsonExtractNullPath	valeurs
+json_extract/jsonExtractNumber	valeurs
+json_extract/jsonExtractObject	valeurs
+json_extract/jsonExtractString	valeurs
+json_extract/jsonExtractStringDollarPrefix	valeurs
+json_extract/jsonExtractTopLevelArrayExtractNestedArray	valeurs
+json_extract/jsonExtractTopLevelArrayExtractObject	valeurs
+json_extract/jsonExtractTopLevelArrayFull	valeurs
+json_extract/jsonExtractTopLevelArrayIndexNoDollar	refusé par ClickHouse (code 36)
+json_extract/jsonExtractTopLevelArrayOutOfBounds	valeurs
+json_extract/jsonExtractTopLevelNull	valeurs
+json_extract/jsonExtractTopLevelString	valeurs
+k8s-timeseries-delta/delta_all_value_types	valeurs
+k8s-timeseries-delta/delta_multi_values	valeurs
+k8s-timeseries-first-over-time/first_over_time_all_value_types	valeurs
+k8s-timeseries-first-over-time/first_over_time_multi_values	valeurs
+k8s-timeseries-first-over-time/first_over_time_null_values	valeurs
+k8s-timeseries-last-over-time/implicit_last_over_time_all_value_types	valeurs
+k8s-timeseries-last-over-time/implicit_last_over_time_multi_values	valeurs
+k8s-timeseries-last-over-time/implicit_last_over_time_null_values	valeurs
+k8s-timeseries-last-over-time/last_over_time_all_value_types	valeurs
+k8s-timeseries-last-over-time/last_over_time_multi_values	valeurs
+k8s-timeseries-last-over-time/last_over_time_null_values	valeurs
+k8s-timeseries-max-over-time/max_over_time_of_version	valeurs
+k8s-timeseries-max-over-time/max_over_time_of_version_grouping	valeurs
+k8s-timeseries-min-over-time/min_over_time_of_version	valeurs
+k8s-timeseries-min-over-time/min_over_time_of_version_grouping	valeurs
+k8s-timeseries-sum-over-time/sumOverTimeWithOverflow	valeurs
+k8s-timeseries/firstAndLastWithNullSort	refusé par ClickHouse (code 43)
+k8s-timeseries/tsidMetadataAttributeAggregation	refusé par ClickHouse (code 47)
+k8s-timeseries/tsidMetadataAttributeCount	refusé par ClickHouse (code 47)
+keep/projectFromWithStatsAndSort-Ignore	nombre de lignes
+keep/simpleEvalWithSortAndLimitOne	refusé par ClickHouse (code 352)
+keep/sortWithLimitOne	refusé par ClickHouse (code 352)
+kql-function/kqlBeforeMvExpand	refusé par ClickHouse (code 43)
+kql-function/kqlBeforeMvExpandWithStats	refusé par ClickHouse (code 43)
+kql-function/kqlWithDefaultFieldOption	refusé par ClickHouse (code 386)
+kql-function/kqlWithMultipleFields	refusé par ClickHouse (code 43)
+kql-function/kqlWithQueryExpressions	nombre de lignes
+kql-function/kqlWithTimeZoneOption	nombre de lignes
+kql-function/kqlWithWildcardDefaultField	refusé par ClickHouse (code 386)
+kql-function/testKqlInStatsPushable	refusé par ClickHouse (code 43)
+kql-function/testKqlInStatsWithGrouping	refusé par ClickHouse (code 43)
+kql-function/testKqlInStatsWithMultipleAggs	refusé par ClickHouse (code 43)
+kql-function/testKqlWithNonPushableDisjunctions	noms de colonnes
+kql-function/testKqlWithNonPushableDisjunctionsOnComplexExpressions	refusé par ClickHouse (code 43)
+kql-function/testMatchInStatsPushableAndNonPushable	refusé par ClickHouse (code 43)
+limit/sortLimitByNullsFirst	valeurs
+limit/sortLimitByNullsLast	valeurs
+lookup-join/byteJoinDouble	refusé par ClickHouse (code 47)
+lookup-join/byteJoinFloat	refusé par ClickHouse (code 47)
+lookup-join/byteJoinHalfFloat	refusé par ClickHouse (code 47)
+lookup-join/byteJoinInt	refusé par ClickHouse (code 47)
+lookup-join/byteJoinLong	refusé par ClickHouse (code 47)
+lookup-join/byteJoinScaledFloat	refusé par ClickHouse (code 47)
+lookup-join/doubleJoinByte	refusé par ClickHouse (code 47)
+lookup-join/doubleJoinFloat	refusé par ClickHouse (code 47)
+lookup-join/doubleJoinHalfFloat	refusé par ClickHouse (code 47)
+lookup-join/doubleJoinInt	refusé par ClickHouse (code 47)
+lookup-join/doubleJoinLong	refusé par ClickHouse (code 47)
+lookup-join/doubleJoinScaledFloat	refusé par ClickHouse (code 47)
+lookup-join/doubleJoinShort	refusé par ClickHouse (code 47)
+lookup-join/floatEqualsDouble	nombre de lignes
+lookup-join/floatJoinByte	refusé par ClickHouse (code 47)
+lookup-join/floatJoinDouble	refusé par ClickHouse (code 47)
+lookup-join/floatJoinHalfFloat	refusé par ClickHouse (code 47)
+lookup-join/floatJoinInt	refusé par ClickHouse (code 47)
+lookup-join/floatJoinLong	refusé par ClickHouse (code 47)
+lookup-join/floatJoinScaledFloat	refusé par ClickHouse (code 47)
+lookup-join/floatJoinShort	refusé par ClickHouse (code 47)
+lookup-join/floatNotEqualsDouble	nombre de lignes
+lookup-join/halfFloatEqualsDouble	nombre de lignes
+lookup-join/halfFloatEqualsFloat	nombre de lignes
+lookup-join/halfFloatEqualsScaledFloat	nombre de lignes
+lookup-join/halfFloatJoinByte	refusé par ClickHouse (code 47)
+lookup-join/halfFloatJoinDouble	refusé par ClickHouse (code 47)
+lookup-join/halfFloatJoinFloat	refusé par ClickHouse (code 47)
+lookup-join/halfFloatJoinInt	refusé par ClickHouse (code 47)
+lookup-join/halfFloatJoinLong	refusé par ClickHouse (code 47)
+lookup-join/halfFloatJoinScaledFloat	refusé par ClickHouse (code 47)
+lookup-join/halfFloatJoinShort	refusé par ClickHouse (code 47)
+lookup-join/intEqualsFloat	nombre de lignes
+lookup-join/intEqualsHalfFloat	nombre de lignes
+lookup-join/intJoinByte	refusé par ClickHouse (code 47)
+lookup-join/intJoinDouble	refusé par ClickHouse (code 47)
+lookup-join/intJoinFloat	refusé par ClickHouse (code 47)
+lookup-join/intJoinHalfFloat	refusé par ClickHouse (code 47)
+lookup-join/intJoinLong	refusé par ClickHouse (code 47)
+lookup-join/intJoinScaledFloat	refusé par ClickHouse (code 47)
+lookup-join/intJoinShort	refusé par ClickHouse (code 47)
+lookup-join/joinOnNestedNestedFieldRow	refusé par ClickHouse (code 47)
+lookup-join/joinOnNestedNestedFieldRowExplicitKeyword	refusé par ClickHouse (code 47)
+lookup-join/joinOnNestedNestedFieldRowExplicitKeywords	refusé par ClickHouse (code 47)
+lookup-join/longEqualsDouble	nombre de lignes
+lookup-join/longEqualsFloat	valeurs
+lookup-join/longEqualsHalfFloat	nombre de lignes
+lookup-join/longJoinByte	refusé par ClickHouse (code 47)
+lookup-join/longJoinDouble	refusé par ClickHouse (code 47)
+lookup-join/longJoinFloat	refusé par ClickHouse (code 47)
+lookup-join/longJoinHalfFloat	refusé par ClickHouse (code 47)
+lookup-join/longJoinInt	refusé par ClickHouse (code 47)
+lookup-join/longJoinScaledFloat	refusé par ClickHouse (code 47)
+lookup-join/longJoinShort	refusé par ClickHouse (code 47)
+lookup-join/scaledFloatEqualsDouble	nombre de lignes
+lookup-join/scaledFloatEqualsFloat	nombre de lignes
+lookup-join/scaledFloatJoinByte	refusé par ClickHouse (code 47)
+lookup-join/scaledFloatJoinDouble	refusé par ClickHouse (code 47)
+lookup-join/scaledFloatJoinFloat	refusé par ClickHouse (code 47)
+lookup-join/scaledFloatJoinHalfFloat	refusé par ClickHouse (code 47)
+lookup-join/scaledFloatJoinInt	refusé par ClickHouse (code 47)
+lookup-join/scaledFloatJoinLong	refusé par ClickHouse (code 47)
+lookup-join/scaledFloatJoinShort	refusé par ClickHouse (code 47)
+lookup-join/shortEqualsHalfFloat	nombre de lignes
+lookup-join/shortJoinByte	refusé par ClickHouse (code 47)
+lookup-join/shortJoinDouble	refusé par ClickHouse (code 47)
+lookup-join/shortJoinFloat	refusé par ClickHouse (code 47)
+lookup-join/shortJoinHalfFloat	refusé par ClickHouse (code 47)
+lookup-join/shortJoinInt	refusé par ClickHouse (code 47)
+lookup-join/shortJoinLong	refusé par ClickHouse (code 47)
+lookup-join/shortJoinScaledFloat	refusé par ClickHouse (code 47)
+match-function/matchAfterDrop	refusé par ClickHouse (code 43)
+match-function/matchAfterEval	refusé par ClickHouse (code 43)
+match-function/matchBeforeMvExpand	refusé par ClickHouse (code 43)
+match-function/matchBeforeMvExpandWithStats	refusé par ClickHouse (code 43)
+match-function/matchWithDisjunction	refusé par ClickHouse (code 43)
+match-function/matchWithDisjunctionAndConjunction	refusé par ClickHouse (code 43)
+match-function/matchWithDisjunctionAndFiltersConjunction	refusé par ClickHouse (code 43)
+match-function/matchWithDisjunctionIncludingConjunction	refusé par ClickHouse (code 43)
+match-function/matchWithMoreComplexDisjunctionAndConjunction	refusé par ClickHouse (code 43)
+match-function/matchWithMultipleFunctions	refusé par ClickHouse (code 43)
+match-function/matchWithQueryExpressions	nombre de lignes
+match-function/testMatchAndQueryStringFunctions	refusé par ClickHouse (code 386)
+match-function/testMatchDateNanosFieldAsString	refusé par ClickHouse (code 386)
+match-function/testMatchDoubleField	refusé par ClickHouse (code 386)
+match-function/testMatchDoubleFieldAsString	refusé par ClickHouse (code 386)
+match-function/testMatchInStatsPushable	refusé par ClickHouse (code 43)
+match-function/testMatchInStatsPushableAndNonPushable	refusé par ClickHouse (code 43)
+match-function/testMatchInStatsWithGrouping	noms de colonnes
+match-function/testMatchInStatsWithMultipleAggs	refusé par ClickHouse (code 43)
+match-function/testMatchInStatsWithOptions	valeurs
+match-function/testMatchIntegerAsDouble	refusé par ClickHouse (code 53)
+match-function/testMatchLongField	nombre de lignes
+match-function/testMatchLongFieldAsString	nombre de lignes
+match-function/testMatchUnsignedLongField	nombre de lignes
+match-function/testMatchUnsignedLongFieldAsString	nombre de lignes
+match-function/testMatchVersionField	nombre de lignes
+match-function/testMatchWithNonPushableDisjunctions	noms de colonnes
+match-function/testMatchWithNonPushableDisjunctionsOnComplexExpressions	refusé par ClickHouse (code 43)
+match-function/testMatchWithOptionsFuzziness	nombre de lignes
+match-function/testMatchWithOptionsMinimumShouldMatch	nombre de lignes
+match-function/testMatchWithOptionsOperator	nombre de lignes
+match-function/testMatchWithOptionsZeroTermsQueryAll	nombre de lignes
+match-operator/combinedMatchWithFunctions	refusé par ClickHouse (code 43)
+match-operator/matchAfterDrop	refusé par ClickHouse (code 43)
+match-operator/matchAfterEval	refusé par ClickHouse (code 43)
+match-operator/matchOperatorBeforeMvExpand	refusé par ClickHouse (code 43)
+match-operator/matchOperatorBeforeMvExpandWithStats	refusé par ClickHouse (code 43)
+match-operator/matchWithDisjunction	refusé par ClickHouse (code 43)
+match-operator/matchWithDisjunctionAndConjunction	refusé par ClickHouse (code 43)
+match-operator/matchWithDisjunctionAndFiltersConjunction	refusé par ClickHouse (code 43)
+match-operator/matchWithDisjunctionIncludingConjunction	refusé par ClickHouse (code 43)
+match-operator/matchWithMoreComplexDisjunctionAndConjunction	refusé par ClickHouse (code 43)
+match-operator/matchWithMultipleFunctions	refusé par ClickHouse (code 43)
+match-operator/matchWithStats	refusé par ClickHouse (code 43)
+match-operator/testMatchDateNanosFieldAsString	refusé par ClickHouse (code 386)
+match-operator/testMatchDoubleFieldAsString	refusé par ClickHouse (code 386)
+match-operator/testMatchInStatsPushable	refusé par ClickHouse (code 43)
+match-operator/testMatchLongFieldAsString	nombre de lignes
+match-operator/testMatchUnsignedLongField	nombre de lignes
+match-operator/testMatchUnsignedLongFieldAsString	nombre de lignes
+match-operator/testMatchWithNonPushableDisjunctions	noms de colonnes
+match-operator/testMatchWithNonPushableDisjunctionsOnComplexExpressions	refusé par ClickHouse (code 43)
+match-phrase-function/matchPhraseAfterDrop	refusé par ClickHouse (code 43)
+match-phrase-function/matchPhraseAfterEval	refusé par ClickHouse (code 43)
+match-phrase-function/matchPhraseBeforeMvExpand	refusé par ClickHouse (code 43)
+match-phrase-function/matchPhraseWithDisjunction	refusé par ClickHouse (code 43)
+match-phrase-function/matchPhraseWithDisjunctionAndConjunction	refusé par ClickHouse (code 43)
+match-phrase-function/matchPhraseWithDisjunctionAndFiltersConjunction	refusé par ClickHouse (code 43)
+match-phrase-function/matchPhraseWithDisjunctionIncludingConjunction	refusé par ClickHouse (code 43)
+match-phrase-function/matchPhraseWithMoreComplexDisjunctionAndConjunction	refusé par ClickHouse (code 43)
+match-phrase-function/matchPhraseWithMultipleFunctions	refusé par ClickHouse (code 43)
+match-phrase-function/matchPhraseWithQueryExpressions	nombre de lignes
+match-phrase-function/testMatchPhraseInStatsPushable	refusé par ClickHouse (code 43)
+match-phrase-function/testMatchPhraseInStatsPushableAndNonPushable	refusé par ClickHouse (code 43)
+match-phrase-function/testMatchPhraseInStatsWithGrouping	noms de colonnes
+match-phrase-function/testMatchPhraseInStatsWithMultipleAggs	refusé par ClickHouse (code 43)
+match-phrase-function/testMatchPhraseWithOptionsSlop	nombre de lignes
+match-phrase-function/testMatchPhraseWithOptionsSlopStandardAnalyzerAndZeroTermsQuery	nombre de lignes
+match-phrase-function/testMatchPhraseWithOptionsZeroTermsAll	nombre de lignes
+math/absMinLong	valeurs
+math/absUnsignedLong	valeurs
+math/addLongOverflow	valeurs
+math/evalAbsString	refusé par ClickHouse (code 43)
+math/greatestMv	valeurs
+math/greatestWithMixedNumericFields	refusé par ClickHouse (code 386)
+math/greatestWithMixedNumericFieldsWithMV	refusé par ClickHouse (code 386)
+math/greatestWithMixedNumericValuesWithMV	valeurs
+math/leastWithMixedNumericFields	refusé par ClickHouse (code 386)
+math/leastWithMixedNumericFieldsWithMV	refusé par ClickHouse (code 386)
+math/logofRenameSort	valeurs
+math/mulLongOverflow	valeurs
+math/mvAvgUnsignedLongsOverflow	valeurs
+math/mvMedianRoundDown	valeurs
+math/mvSumIntsOverflow	valeurs
+math/mvSumLongsOverflow	valeurs
+math/mvSumOverflowOnNode	valeurs
+math/mvSumUnsignedLongsOverflow	valeurs
+math/negate	noms de colonnes
+math/negateIntOverflow	valeurs
+math/negateLongOverflow	valeurs
+math/roundBigULWithRoundULOverflow	valeurs
+math/roundIntOverflowAtNegativePrecision	valeurs
+math/roundIntOverflowNoFold	valeurs
+math/roundLongAsUL	valeurs
+math/roundMaxMinusOneUL	valeurs
+math/roundMaxULNoDecimals	valeurs
+math/roundMaxULWithBigNegativeDecimals	valeurs
+math/roundToBirthWindow	valeurs
+math/roundToUnsorted	valeurs
+math/roundUL	valeurs
+math/subLongUnderflow	valeurs
+math/ulAdditionOverLongLimit	valeurs
+math/ulAdditionOverflow	valeurs
+math/ulAdditionToUnsignedLongLimit	valeurs
+math/ulDivision	valeurs
+math/ulMedianEvenCount	valeurs
+math/ulModulo	valeurs
+math/ulMultiplication	valeurs
+math/ulMultiplicationOverflow	valeurs
+math/ulMultiplicationOverflow2	valeurs
+math/ulMvNonSumFunctions	valeurs
+math/ulMvSum	valeurs
+math/ulSubtractionFromUnsignedLongLimit	valeurs
+math/ulSubtractionToLongLimit	valeurs
+math/ulSubtractionUnderflow	valeurs
+mv_expand/explosion	refusé par ClickHouse (code 241)
+present/Not PRESENT with null evaluated field	nombre de lignes
+qstr-function/qstrBeforeMvExpand	refusé par ClickHouse (code 43)
+qstr-function/qstrBeforeMvExpandWithStats	refusé par ClickHouse (code 43)
+qstr-function/qstrWithFieldAndOptions	noms de colonnes
+qstr-function/qstrWithMultipleFields	refusé par ClickHouse (code 43)
+qstr-function/qstrWithMultivaluedTextField	nombre de lignes
+qstr-function/qstrWithQueryExpressions	refusé par ClickHouse (code 395)
+qstr-function/qstrWithTimeZoneOption	nombre de lignes
+qstr-function/testMatchInStatsPushableAndNonPushable	refusé par ClickHouse (code 43)
+qstr-function/testMultiValuedFieldWithConjunction	nombre de lignes
+qstr-function/testQstrInStatsPushable	refusé par ClickHouse (code 43)
+qstr-function/testQstrInStatsWithGrouping	refusé par ClickHouse (code 43)
+qstr-function/testQstrInStatsWithMultipleAggs	refusé par ClickHouse (code 43)
+qstr-function/testQstrInStatsWithOptions	refusé par ClickHouse (code 43)
+qstr-function/testQstrWithNonPushableDisjunctions	noms de colonnes
+qstr-function/testQstrWithNonPushableDisjunctionsOnComplexExpressions	refusé par ClickHouse (code 43)
+rename/renameDrop	refusé par ClickHouse (code 352)
+row/staticCidrMatch	refusé par ClickHouse (code 6)
+row/unsignedLongLiteral	valeurs
+spatial/simpleCartesianLoad	valeurs
+spatial/stXFromAirportsSupportsNull	nombre de lignes
+spatial/stXFromCPHAirport	valeurs
+spatial/stXFromCartesianCPHAirport	valeurs
+spatial/values	valeurs
+spatial/valuesGrouped	valeurs
+spatial/valuesGroupedByOrdinals	valeurs
+spatial_shapes/simpleLoadFromCityBoundaries	valeurs
+stats/avgOfConst	valeurs
+stats/avgOfConstGrouped	valeurs
+stats/avgOfHalfFloat	valeurs
+stats/countDistinctNull	noms de colonnes
+stats/countMultiValue	valeurs
+stats/fieldEscaping	refusé par ClickHouse (code 179)
+stats/maxOfHalfFloat	valeurs
+stats/maxOfUnsignedLong	valeurs
+stats/maxOfVersion	valeurs
+stats/medianOfConst	valeurs
+stats/medianOfConstGrouped	valeurs
+stats/minOfUnsignedLong	valeurs
+stats/minOfVersion	valeurs
+stats/nestedAggsWithGrouping	valeurs
+stats/nestedAggsWithScalars	valeurs
+stats/statsAggExpressionOnMVGroupingKey	valeurs
+stats/statsAggExpressionOnMVGroupingKeyWithAlias	valeurs
+stats/statsAggExpressionOnMultipleMVGroupingKeysNoWarnings	valeurs
+stats/statsByMvFieldAggExpr	valeurs
+stats/statsByMvFieldEval	valeurs
+stats/statsByMvFieldWhere	valeurs
+stats/statsMvConstantGroupByAggExpr	valeurs
+stats/statsMvConstantGroupByEval	valeurs
+stats/statsMvConstantGroupByWhere	valeurs
+stats/sumAsSurrogateWithOverflow	valeurs
+stats/sumAsSurrogateWithOverflowGrouping	valeurs
+stats/sumAsSurrogateWithOverflowGroupingRow	valeurs
+stats/sumAsSurrogateWithOverflowRow	valeurs
+stats/sumExpressionWithConstantFoldableCastInConstantPosition	valeurs
+stats/sumOfConst	valeurs
+stats/sumOfConstGrouped	valeurs
+stats/sumOfHalfFloat	valeurs
+stats/sumOfNullConst	nombre de lignes
+stats/sumWithOverflow	valeurs
+stats/sumWithOverflowGrouping	valeurs
+stats/sumWithOverflowGroupingRow	valeurs
+stats/sumWithOverflowMixedGrouping	valeurs
+stats/sumWithOverflowRow	valeurs
+stats/valuesRowMany	valeurs
+stats/weightedAvgBothConstantsMvWarning	refusé par ClickHouse (code 43)
+stats/weightedAvgConstant	refusé par ClickHouse (code 43)
+stats/weightedAvgFieldMvWarning	refusé par ClickHouse (code 43)
+stats/weightedAvgWeightConstantMvWarning	refusé par ClickHouse (code 43)
+stats/weightedAvgWeightMvWarning	refusé par ClickHouse (code 43)
+stats/weightedAvgWithConditions	refusé par ClickHouse (code 43)
+stats/weightedAvgWithOverflow	valeurs
+stats/weightedAvgWithOverflowRow	valeurs
+stats_count_distinct/countDistinctOfIpPrecision	valeurs
+stats_earliest_latest/Test latest aggregation on extended scalar types	refusé par ClickHouse (code 47)
+stats_earliest_latest/Test latest aggregation on flattened type	valeurs
+stats_earliest_latest/Test latest aggregation on spatial types	valeurs
+stats_first_last/Test last aggregation on flattened type	valeurs
+stats_first_last/Test last aggregation on geo_shape type	valeurs
+stats_first_last/Test last aggregation on spatial types	valeurs
+stats_percentile/invalidPercentile	refusé par ClickHouse (code 12)
+stats_sample/multiple samples are different	valeurs
+stats_sample/sample cartesian_point	valeurs
+stats_sample/sample cartesian_shape	valeurs
+stats_sample/sample geo_point	valeurs
+stats_sample/sample geo_shape	valeurs
+stats_sample/sample unsigned_long	valeurs
+string/base64DecodeInvalidBase64	refusé par ClickHouse (code 117)
+string/base64DecodeInvalidBase64InsufficientBits	refusé par ClickHouse (code 117)
+string/base64DecodeInvalidBase64WrongEndingUnit	refusé par ClickHouse (code 117)
+string/base64DecodeInvalidUtf8	valeurs
+string/base64DecodeInvalidUtf8Contains	valeurs
+string/base64DecodeMixedMvExpand	refusé par ClickHouse (code 117)
+string/base64DecodeMixedMvExpandSort	valeurs
+string/combined url encode decode tests with random strings	valeurs
+string/convertFromFloats	valeurs
+string/length	valeurs
+string/mvAppend	valeurs
+string/mvAppendNull	valeurs
+string/mvAppendNullFields	valeurs
+string/mvString_IN_MultiValueConstant	nombre de lignes
+string/mvZip	refusé par ClickHouse (code 190)
+string/notEqualToOrEqualToMultivalue-Ignore	nombre de lignes
+string/notInMultivalue-Ignore	nombre de lignes
+string/repeatEmptyMaxInt	refusé par ClickHouse (code 131)
+string/repeatLengthOverflowMaxInt	refusé par ClickHouse (code 131)
+string/reverseEmoji2	valeurs
+string/reverseGraphemeClusters	valeurs
+string/rowWithStrings	valeurs
+string/splitBasedOnField	refusé par ClickHouse (code 44)
+string/stringCast	refusé par ClickHouse (code 43)
+string/stringCastEmpAndSourceTripleQuoting	refusé par ClickHouse (code 43)
+string/toLowerMv	valeurs
+string/toUpperMv	valeurs
+string/url_decode bad input tests	valeurs
+string/url_encode mixed input tests	valeurs
+string/url_encode sample for docs	valeurs
+string/url_encode tests with text field table reads	valeurs
+subquery/subqueryInFromUnionMixedNumericTypes	refusé par ClickHouse (code 81)
+subquery/subqueryInFromWithNoFieldCountEmptyInSubquery	refusé par ClickHouse (code 81)
+subquery/subqueryInFromWithNoFieldCountOneInSubquery	refusé par ClickHouse (code 81)
+subquery/subqueryInFromWithNoFieldCountStarInSubquery	refusé par ClickHouse (code 81)
+subquery/subqueryInFromWithoutMainIndexPattern	refusé par ClickHouse (code 81)
+subquery/subqueryInFromWithoutMainIndexPatternWithMultipleSubqueries	refusé par ClickHouse (code 81)
+subquery_with_ts_source/subqueryInFromWithoutMainIndexPatternWithMixedTsRowAndFromSubqueries	refusé par ClickHouse (code 81)
+subquery_with_ts_source/subqueryInFromWithoutMainIndexPatternWithTsAndFromSubqueries	refusé par ClickHouse (code 81)
+subquery_with_ts_source/subqueryInFromWithoutMainPatternWithTsSubquery	refusé par ClickHouse (code 81)
+tbucket/docsTBucketByOneHourDurationAsString	refusé par ClickHouse (code 456)
+tbucket/tbucketByOneDayDurationAsString	refusé par ClickHouse (code 456)
+tbucket/tbucketByOneMonthDurationAsString	refusé par ClickHouse (code 456)
+tbucket/tbucketByOneWeekDurationAsString	refusé par ClickHouse (code 456)
+tbucket/tbucketByOneYearDurationAsString	refusé par ClickHouse (code 456)
+tbucket/tbucketByTenMinutesDurationAsString	refusé par ClickHouse (code 456)
+tbucket/tbucketByTenSecondsDurationAsString	refusé par ClickHouse (code 456)
+topN/complexMultiSortingFields_SameFieldAscAndDesc	valeurs
+topN/ipSortingBySameIPfield	valeurs
+topN/ipSortingByTwoIPs	valeurs
+topN/sortingOnMVDoubles	valeurs
+topN/sortingOnMVDoubles_1	valeurs
+topN/sortingOnMVDoubles_2	valeurs
+topN/sortingOnSwappedFieldsNoKeep	valeurs
+trange/trangeAbsoluteTimeEpochMillis	nombre de lignes
+unsigned_long/case	nombre de lignes
+unsigned_long/filterOnFieldsEquality	valeurs
+unsigned_long/filterOnFieldsInequality	valeurs
+unsigned_long/filterPushDownGT	valeurs
+unsigned_long/filterPushDownIn	nombre de lignes
+unsigned_long/filterPushDownRange	nombre de lignes
+unsigned_long/groupBy	valeurs
+unsigned_long/nullOrUnsignedLongGtLiteral	valeurs
+unsigned_long/signumWithEvalAndWhere	valeurs
+unsigned_long/simpleLoad	valeurs
+unsigned_long/sortAsc	valeurs
+unsigned_long/sortDesc	valeurs
+unsigned_long/values	valeurs
+user_agent/basic	noms de colonnes
+user_agent/customRegexFile	valeurs
+user_agent/emptyOptions	noms de colonnes
+user_agent/emptyStringInput	noms de colonnes
+user_agent/emptyStringInputWithDeviceType	noms de colonnes
+user_agent/nullInput	noms de colonnes
+user_agent/nullInputRow	noms de colonnes
+user_agent/propertiesFilter	noms de colonnes
+user_agent/testAfterFiltering	valeurs
+user_agent/testNonBrowserAgent	valeurs
+user_agent/withoutDeviceType	noms de colonnes
+version/between	nombre de lignes
+version/case	valeurs
+version/compareVersions	valeurs
+version/groupByVersion	valeurs
+version/groupOrderLimit	valeurs
+version/orderByVersion	valeurs
+version/orderByVersionDesc	valeurs
+version/orderByVersionMultipleCasts	valeurs
+version/orderByVersionNullsFirst	valeurs
+version/versionRange1	nombre de lignes
+version/versionRange2	nombre de lignes
+where-like/notLikeListAllWildcard	nombre de lignes
+where-like/notRlikeListAllWildcard	nombre de lignes

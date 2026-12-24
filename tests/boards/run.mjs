@@ -134,8 +134,8 @@ console.log('B. Rendu');
   for (const w of [330, 640, 1100, 1800]) {
     const h = E.boardGrid(b, opt(w));
     check(
-      !/NaN|undefined|Infinity/.test(h) && (h.match(/<svg class="bd-svg"/g) || []).length === 7,
-      `largeur ${w} : sept graphiques, aucune coordonnée illisible`
+      !/NaN|undefined|Infinity/.test(h) && (h.match(/<svg class="bd-svg"/g) || []).length === 6,
+      `largeur ${w} : six graphiques, aucune coordonnée illisible`
     );
   }
   check(/bd-flow/.test(E.boardGrid(b, opt(330))) && !/bd-flow/.test(html), 'écran étroit : panneaux l’un sous l’autre');
@@ -151,8 +151,8 @@ console.log('B. Rendu');
   const chart = E.boardPanel(p, { queries: [{ ch: many }] }, { w: 400, h: 200 });
   const table = E.boardPanel(p, { queries: [{ ch: many }] }, { w: 400, h: 200, table: true });
   check(
-    /\+ 2 non dessinées/.test(chart) && /s0/.test(table) && /s9/.test(table),
-    'plus de huit séries : le reste est annoncé, et lisible en valeurs'
+    /2 autres/.test(chart) && /"Autres"|Autres/.test(chart) && /s0/.test(table) && /s9/.test(table),
+    'plus de huit séries empilées : le reste est réuni, et lisible en valeurs'
   );
   // Une couleur par nom : la même des deux côtés, même si l’ordre des lignes change
   const sides = E.boardPanel(
@@ -221,6 +221,27 @@ console.log('B. Rendu');
     preferredSeriesType: t,
     layers: [{ layerId: 'l', seriesType: t, xAccessor: 't', splitAccessor: 's', accessors: ['n'] }]
   });
+  // Spécification Vega en HJSON, comme l’éditeur de Kibana l’écrit
+  const SPEC = `{
+  // un commentaire
+  data: { url: {
+    index: logs-web-*
+    body: { size: 0, aggs: { hotes: { terms: { field: "host.name" } } } }
+  } }
+  mark: bar
+}`;
+  let nth = 0;
+  const carte = layers => ({
+    type: 'map',
+    id: `carte${nth++}`,
+    attributes: { title: 'carte', layerListJSON: JSON.stringify(layers) },
+    references: []
+  });
+  const couche = (type, source) => ({
+    type: 'GEOJSON_VECTOR',
+    label: type,
+    sourceDescriptor: { type, metrics: [{ type: 'count' }], ...source }
+  });
   const cases = [
     [vis('area', [count, time, terms('3', 'group', 'service.name')]), 'class="bd-a0"'],
     [vis('horizontal_bar', [count, terms('2', 'segment', 'host.name')]), 'bd-vl'],
@@ -250,7 +271,50 @@ console.log('B. Rendu');
       'bd-cell'
     ],
     [vis('vega', [], { spec: '{}' }), 'Vega'],
-    [{ type: 'map', id: 'carte', attributes: { title: 'carte' }, references: [] }, 'Maps']
+    [vis('vega', [], { spec: SPEC }), '<table'],
+    [carte([]), 'bd-land'],
+    [carte([couche('ES_GEO_GRID', { geoField: 'source.geo.location', requestType: 'point' })]), 'class="bd-dot bd-s0"'],
+    [carte([couche('ES_GEO_GRID', { geoField: 'source.geo.location', requestType: 'heatmap' })]), 'class="bd-warm"'],
+    [carte([couche('ES_SEARCH', { geoField: 'source.geo.location', scalingType: 'MVT' })]), 'class="bd-dot bd-s0"'],
+    [
+      carte([
+        couche('ES_PEW_PEW', { sourceGeoField: 'source.geo.location', destGeoField: 'destination.geo.location' })
+      ]),
+      'class="bd-flow0"'
+    ],
+    [
+      carte([
+        couche('ES_GEO_LINE', { geoField: 'source.geo.location', splitField: 'host.name', sortField: '@timestamp' })
+      ]),
+      'class="bd-l0"'
+    ],
+    [
+      carte([
+        {
+          type: 'GEOJSON_VECTOR',
+          sourceDescriptor: { type: 'EMS_FILE', id: 'world_countries' },
+          joins: [
+            {
+              leftField: 'iso2',
+              right: { type: 'ES_TERM_SOURCE', term: 'source.geo.country_iso_code', metrics: [{ type: 'count' }] }
+            }
+          ]
+        }
+      ]),
+      'class="bd-land bd-q'
+    ],
+    [
+      {
+        type: 'links',
+        id: 'liens',
+        attributes: {
+          title: 'liens',
+          links: [{ type: 'externalLink', destination: 'https://example.com', label: 'Guide' }]
+        },
+        references: []
+      },
+      '<p>Guide</p>'
+    ]
   ];
   for (const [o, must] of cases) {
     const b = E.kibanaBoard([JSON.stringify(o)], cfg, { key: `${o.type}:${o.id}` });
@@ -261,6 +325,171 @@ console.log('B. Rendu');
       html.slice(0, 400)
     );
   }
+}
+
+// Dessins relevés dans un vrai Kibana : ce que chaque réglage de Lens change au rendu
+{
+  const at = i => `2026-10-02T0${i}:00:00Z`;
+  const time = { name: 't', kind: 'time', label: 't', role: 'x' };
+  const cat = (name, role) => ({ name, kind: 'category', label: name, ...(role && { role }) });
+  const val = (path, more) => ({ path, label: path, ...more });
+  const draw = (chart, shape, rows, more = {}, o = {}) =>
+    E.boardPanel(
+      { chart, key: 'k', title: 'T', issues: [], queries: [{ shape }], ...more },
+      { queries: [{ ch: rows }] },
+      { w: 600, h: 240, side: 'ch', ...o }
+    );
+  const heights = (html, c) =>
+    [...html.matchAll(new RegExp(`class="${c}" d="M[\\d.]+ ([\\d.]+)`, 'g'))].map(m => +m[1]);
+  // Réparti sur trois heures, une seule vide au milieu
+  const rows = [
+    { t: at(1), a: 4, b: 2 },
+    { t: at(2), a: 0, b: -2 },
+    { t: at(3), a: 2, b: 2 },
+    { t: at(5), a: 2, b: 2 }
+  ];
+  const line = (fit, empty) =>
+    draw('xy', { dims: [time], values: [val('a', { empty })], mark: 'line', ...(fit && { fit }) }, rows);
+  const runs = html =>
+    (html.match(/class="bd-l0"/g) || []).length + (html.match(/<circle class="bd-s0"/g) || []).length;
+  check(runs(line()) === 2, 'courbe : une tranche sans document laisse un trou, à sa place sur l’axe');
+  check(runs(line('Linear', true)) === 1, 'courbe : trous comblés quand Lens le demande (fittingFunction)');
+  check(runs(line(null, true)) === 3, 'courbe : un compte vidé à zéro (emptyAsNull) est un trou');
+  check((line().match(/class="bd-hit"/g) || []).length === 5, 'axe de temps : une place par tranche, même vide');
+  const wide = draw(
+    'xy',
+    { dims: [time], values: [val('a')], mark: 'bar' },
+    rows,
+    {},
+    {
+      span: { from: Date.parse(at(0)), to: Date.parse(at(8)) }
+    }
+  );
+  check((wide.match(/class="bd-hit"/g) || []).length === 8, 'axe de temps : toute la période, pas les seules données');
+  const signed = draw('xy', { dims: [time], values: [val('a'), val('b')], mark: 'bar', stacked: true }, rows);
+  check(/−2|-2/.test(signed) && /bd-zero/.test(signed), 'valeurs négatives : empilées sous le zéro, avec leur échelle');
+  check(heights(signed, 'bd-s1').length === 4, 'valeurs négatives : dessinées, pas rabattues à zéro');
+  const nested = [
+    { x: 'a', y: 'u', n: 3 },
+    { x: 'a', y: 'v', n: 1 },
+    { x: 'b', y: 'u', n: 4 }
+  ];
+  const two = { dims: [cat('x'), cat('y')], values: [val('n')] };
+  const pie = draw('pie', two, nested);
+  check(
+    (pie.match(/bd-r1/g) || []).length === 3 && (pie.match(/<li>/g) || []).length === 2 && /a › v/.test(pie),
+    'secteurs à deux regroupements : deux couronnes, une couleur par valeur du premier'
+  );
+  const tree = draw('pie', two, nested, { form: 'treemap' });
+  const boxes = [...tree.matchAll(/<rect class="bd-t\d" [^>]*width="([\d.]+)" height="([\d.]+)"/g)].map(
+    m => (+m[1] + 2) * (+m[2] + 2)
+  );
+  const total = boxes.reduce((x, y) => x + y, 0);
+  check(
+    boxes.length === 3 && Math.abs(total / (600 * 240) - 1) < 0.01 && Math.abs(boxes[0] / total - 3 / 8) < 0.01,
+    'compartimentage (treemap) : surfaces proportionnelles, sans vide',
+    JSON.stringify(boxes)
+  );
+  const across = draw('table', { dims: [cat('x'), cat('y', 'col')], values: [val('n')] }, nested);
+  check(
+    />u<\/th>/.test(across) &&
+      />v<\/th>/.test(across) &&
+      (across.match(/<tr>/g) || []).length === 3 &&
+      /–/.test(across),
+    'tableau : un regroupement mis en travers donne une colonne par valeur'
+  );
+  check(
+    /9[\s\u202f\u00a0]045[\s\u202f\u00a0]367/.test(
+      draw('table', { dims: [cat('x')], values: [val('n')] }, [{ x: 'a', n: 9045367 }])
+    ),
+    'tableau : le nombre entier, pas « 9 M »'
+  );
+  const wideTable = {
+    chart: 'table',
+    key: 'k',
+    queries: [
+      {
+        dsl: {},
+        shape: { dims: Array.from({ length: 12 }, (_, i) => cat(`champ${i}`)), values: [val('_count')] }
+      }
+    ]
+  };
+  const sample = E.boardSample({ seconds: 900 }, wideTable, END).queries[0].ch;
+  check(
+    sample.length > 0 && sample.length <= 2000 && 'champ11' in sample[0],
+    'données fictives : douze regroupements ne font pas des millions de lignes',
+    String(sample.length)
+  );
+  // Deux couches : sur les mêmes axes si elles ont la même unité et le même côté, comme dans Lens
+  const layers = (more, rows2 = rows) =>
+    E.boardPanel(
+      {
+        chart: 'xy',
+        key: 'k',
+        title: 'T',
+        issues: [],
+        queries: [
+          { title: 'Couche 1', shape: { dims: [time], values: [val('a')], mark: 'bar' } },
+          { title: 'Couche 2', shape: { dims: [time], values: [val('b')], mark: 'line', ...more } }
+        ]
+      },
+      { queries: [{ ch: rows }, { ch: rows2 }] },
+      { w: 600, h: 240, side: 'ch' }
+    );
+  const svgs = html => (html.match(/<svg class="bd-svg"/g) || []).length;
+  const both = layers();
+  check(
+    svgs(both) === 1 &&
+      /class="bd-s0"/.test(both) &&
+      /class="bd-l1"/.test(both) &&
+      (both.match(/<li>/g) || []).length === 2,
+    'deux couches de même unité : un seul graphique, barres et courbe'
+  );
+  check(svgs(layers({ axis: 'right' })) === 2, 'deux couches, une sur l’axe de droite : deux graphiques');
+  check(
+    svgs(layers({ values: [val('b', { format: 'bytes' })] })) === 2,
+    'deux couches d’unités différentes : deux graphiques, jamais deux échelles sur un dessin'
+  );
+  check(
+    (layers({}, [{ t: at(4), b: 3 }]).match(/class="bd-hit"/g) || []).length === 5,
+    'deux couches : l’axe réunit leurs tranches'
+  );
+  const rounded = draw('table', { dims: [cat('x')], values: [val('n', { format: 'number.0' })] }, [
+    { x: 'a', n: 96.75 }
+  ]);
+  check(/>97</.test(rounded), 'décimales : celles que le panneau demande');
+  const flat = draw('xy', { dims: [cat('x', 'x'), cat('y', 'by')], values: [val('n')], mark: 'hbar' }, nested);
+  check(
+    (flat.match(/<rect class="bd-s/g) || []).length === 3,
+    'barres horizontales de plusieurs séries : groupées par ligne'
+  );
+  const below = draw('xy', { dims: [cat('x', 'x')], values: [val('n')], mark: 'hbar' }, [
+    { x: 'a', n: 6 },
+    { x: 'b', n: -3 }
+  ]);
+  check(
+    /matrix\(-1/.test(below) && /[-−]3</.test(below),
+    'barres horizontales : une valeur négative va à gauche du zéro'
+  );
+  const kpi = E.boardPanel(
+    {
+      chart: 'metric',
+      key: 'k',
+      title: 'T',
+      hideTitle: true,
+      issues: [],
+      queries: [
+        { shape: { dims: [], values: [val('n')] } },
+        { shape: { dims: [time], values: [val('a')], mark: 'area', trend: true } }
+      ]
+    },
+    { queries: [{ ch: [{ n: 42 }] }, { ch: rows }] },
+    { w: 260, h: 42, side: 'ch' }
+  );
+  check(
+    />42</.test(kpi) && /bd-a0/.test(kpi) && !/bd-ax/.test(kpi),
+    'chiffre et sa tendance : la courbe à côté, sans axes'
+  );
 }
 
 /* ---------- C. Avant / après ---------- */
@@ -350,7 +579,6 @@ if (!hasCH) {
     const LATENCY = 'Latence moyenne et p95 par heure';
     const major = ES ? parseInt((await (await fetch(ES)).json()).version.number, 10) : 7;
     const expected = {
-      'Erreurs : aujourd’hui contre hier': 'inconclusive',
       [LATENCY]: major >= 8 ? 'inconclusive' : 'identical'
     };
     for (const p of panelsOf(b)) {

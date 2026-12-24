@@ -1,6 +1,6 @@
 # Inventaire de migration Kibana vers ClickHouse
 
-25 objets à migrer, 21 requêtes traduites.
+25 objets à migrer, 24 requêtes traduites.
 
 Non comptés (sans requête à migrer) : 1 tag, 1 config.
 
@@ -9,15 +9,15 @@ Non comptés (sans requête à migrer) : 1 tag, 1 config.
 | Type | Objets | Prêts | À vérifier | À reprendre | Non reconnus |
 |---|---:|---:|---:|---:|---:|
 | Vue de données | 1 | 1 | 0 | 0 | 0 |
-| Recherche | 2 | 1 | 0 | 1 | 0 |
-| Visualisation | 7 | 4 | 2 | 1 | 0 |
-| Lens | 5 | 2 | 2 | 1 | 0 |
-| Carte | 1 | 0 | 0 | 1 | 0 |
-| Tableau de bord | 1 | 0 | 0 | 1 | 0 |
+| Recherche | 2 | 2 | 0 | 0 | 0 |
+| Visualisation | 7 | 5 | 2 | 0 | 0 |
+| Lens | 5 | 5 | 0 | 0 | 0 |
+| Carte | 1 | 1 | 0 | 0 | 0 |
+| Tableau de bord | 1 | 0 | 1 | 0 | 0 |
 | Règle d’alerte | 3 | 3 | 0 | 0 | 0 |
 | Règle de détection | 3 | 0 | 2 | 1 | 0 |
 | Connecteur | 2 | 2 | 0 | 0 | 0 |
-| **Total** | **25** | **13** | **6** | **6** | **0** |
+| **Total** | **25** | **19** | **5** | **1** | **0** |
 
 *Prête* : traduction directe. *À vérifier* : traduite, avec un écart de comportement à confirmer. *À reprendre* : une partie ne se traduit pas et s’écrit à la main. *Non reconnue* : objet que Passerelle ne lit pas.
 
@@ -25,39 +25,35 @@ Non comptés (sans requête à migrer) : 1 tag, 1 config.
 
 | Point | Objets |
 |---|---:|
-| carte (Maps) | 1 |
-| décalage temporel (time shift) | 1 |
-| recherche ES\|QL | 1 |
 | règle de détection eql | 1 |
-| visualisation Vega | 1 |
 
 ## Tableaux de bord
 
 | Tableau de bord | Panneaux | Verdict |
 |---|---:|---|
-| Supervision du site web | 11 | à reprendre |
+| Supervision du site web | 11 | à vérifier |
 
 ## Objets
 
 | Type | Objet | Nature | Verdict |
 |---|---|---|---|
 | Vue de données | logs-web-* | champ de temps @timestamp | prête |
-| Recherche | Enquête délais d’attente | Discover, 2 onglets | à reprendre |
+| Recherche | Enquête délais d’attente | Discover, 2 onglets | prête |
 | Recherche | Erreurs 5xx récentes | Discover | prête |
-| Visualisation | Carte des sessions (Vega) | Vega | à reprendre |
+| Visualisation | Carte des sessions (Vega) | Vega | à vérifier |
 | Visualisation | Chemins en erreur | secteurs, depuis une recherche | prête |
 | Visualisation | Débit sortant par hôte (TSVB) | TSVB timeseries | à vérifier |
 | Visualisation | Latence moyenne et p95 par heure | courbes | prête |
 | Visualisation | Mode d’emploi | Markdown | prête |
-| Visualisation | Requêtes par service | barres verticales | à vérifier |
+| Visualisation | Requêtes par service | barres verticales | prête |
 | Visualisation | Supervision du site web › Panneau 11 | Markdown | prête |
-| Lens | Erreurs : aujourd’hui contre hier | métrique | à reprendre |
-| Lens | Requêtes par seconde et par méthode | graphique XY | à vérifier |
+| Lens | Erreurs : aujourd’hui contre hier | métrique | prête |
+| Lens | Requêtes par seconde et par méthode | graphique XY | prête |
 | Lens | Taux d’erreur (formule) | métrique | prête |
-| Lens | Utilisateurs les plus actifs | tableau | à vérifier |
+| Lens | Utilisateurs les plus actifs | tableau | prête |
 | Lens | Supervision du site web › Codes d’erreur | secteurs | prête |
-| Carte | Origine des visiteurs | Maps | à reprendre |
-| Tableau de bord | Supervision du site web | 11 panneaux, période now-24h → now | à reprendre |
+| Carte | Origine des visiteurs | Maps | prête |
+| Tableau de bord | Supervision du site web | 11 panneaux, période now-24h → now | à vérifier |
 | Règle d’alerte | Latence moyenne par service | .index-threshold | prête |
 | Règle d’alerte | Pic d’erreurs 5xx | .es-query | prête |
 | Règle d’alerte | Requête Elasticsearch : connexions refusées | .es-query, désactivée | prête |
@@ -69,7 +65,7 @@ Non comptés (sans requête à migrer) : 1 tag, 1 config.
 
 ## Champs cités, par vue de données
 
-- **logs-web-*** → logs.web : 17 objets. @timestamp (17), http.response.status_code (7), service.name (7), url.path (6), service.environment (4), event.duration (3), message (3), source.ip (2), user.name (2), event.category (1), event.outcome (1), host.name (1), http.request.method (1), http.response.bytes (1), statut_classe (1).
+- **logs-web-*** → logs.web : 18 objets. @timestamp (18), service.name (8), http.response.status_code (7), url.path (6), service.environment (4), event.duration (3), message (3), source.ip (2), user.name (2), event.category (1), event.outcome (1), host.name (1), http.request.method (1), http.response.bytes (1), statut_classe (1).
 
 ## Détail par objet
 
@@ -92,10 +88,7 @@ LIMIT 10;
 
 ### Recherche : Enquête délais d’attente
 
-À reprendre. Discover, 2 onglets. Identifiant : `9c1f0a2e-0000-4000-8000-00000000s002`. Vue de données : logs-web-*. Table : logs.web.
-
-À reprendre :
-- **recherche ES|QL** : Une recherche ES|QL se réécrit en SQL ClickHouse. Requête : FROM logs-web-* | WHERE http.response.status_code >= 500 | STATS n = COUNT(*) BY service.name
+Prête. Discover, 2 onglets. Identifiant : `9c1f0a2e-0000-4000-8000-00000000s002`. Vue de données : logs-web-*. Table : logs.web.
 
 **Onglet « Délais »** — prête, couverture 100 %. Sur @timestamp ≥ {{time_from}} et ≤ {{time_to}}, garde les documents où message contient « timeout » ou message contient « délai dépassé », et renvoie 100 documents triés par timestamp (décroissant).
 
@@ -111,6 +104,20 @@ WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC')
   AND (hasToken(lowerUTF8(message), 'timeout') OR (hasToken(lowerUTF8(message), 'délai') AND hasToken(lowerUTF8(message), 'dépassé') AND match(message, '(?i)(?:^|[^\\p{L}\\p{N}_])délai[^\\p{L}\\p{N}]+dépassé(?:$|[^\\p{L}\\p{N}_])')))
 ORDER BY timestamp DESC
 LIMIT 100;
+```
+
+**Onglet « ES|QL »** — prête, couverture 100 %. 
+
+```sql
+-- ES|QL
+SELECT
+    count() AS n,
+    service.name
+FROM logs.web
+WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC') AND timestamp <= parseDateTime64BestEffort({time_to:String}, 3, 'UTC')
+  AND http.response.status_code >= 500
+GROUP BY service.name
+LIMIT 1000;
 ```
 
 ### Recherche : Erreurs 5xx récentes
@@ -139,10 +146,25 @@ LIMIT 500;
 
 ### Visualisation : Carte des sessions (Vega)
 
-À reprendre. Vega. Identifiant : `9c1f0a2e-0000-4000-8000-00000000v005`.
+À vérifier. Vega. Identifiant : `9c1f0a2e-0000-4000-8000-00000000v005`. Vue de données : logs-web-*. Table : logs.web.
 
-À reprendre :
-- **visualisation Vega** : Une spécification Vega embarque ses propres requêtes Elasticsearch : le graphique se recrée dans l’outil cible et ses requêtes se réécrivent en SQL.
+À vérifier :
+- **dessin Vega** : Les données de la spécification sont traduites, une requête par source. Le dessin lui-même se garde tel quel dans un outil qui lit Vega (Grafana, avec le greffon Vega) : remplacez chaque source « url » par le résultat de sa requête. Le rendu de Passerelle montre les données, pas le dessin.
+
+**Source 1** — prête, couverture 100 %. Sur @timestamp ≥ {{time_from}} et ≤ {{time_to}}, regroupe par service.name (10 premiers).
+
+```sql
+-- Agrégation services
+SELECT
+    service.name AS services,
+    count() AS doc_count
+FROM logs.web
+WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC')
+  AND timestamp <= parseDateTime64BestEffort({time_to:String}, 3, 'UTC')
+GROUP BY services
+ORDER BY doc_count DESC, services ASC
+LIMIT 10;
+```
 
 ### Visualisation : Chemins en erreur
 
@@ -270,26 +292,39 @@ Prête. Markdown. Identifiant : `9c1f0a2e-0000-4000-8000-00000000v006`.
 
 ### Visualisation : Requêtes par service
 
-À vérifier. barres verticales. Identifiant : `9c1f0a2e-0000-4000-8000-00000000v001`. Vue de données : logs-web-*. Table : logs.web. Utilisé par 1 tableau de bord.
+Prête. barres verticales. Identifiant : `9c1f0a2e-0000-4000-8000-00000000v001`. Vue de données : logs-web-*. Table : logs.web. Utilisé par 1 tableau de bord.
 
-À vérifier :
-- **intervalle automatique** : Kibana calcule l’intervalle d’après la période affichée. La traduction retient 30m, l’intervalle de la période par défaut du tableau de bord (1 j) ; dans Grafana, $__interval le recalcule à chaque affichage.
-- **groupe « Autres »** : Kibana ajoute le groupe des valeurs hors du top par une seconde requête (filters) ; la traduction renvoie le top seul.
-
-**Requête** — prête, couverture 100 %. Sur @timestamp ≥ {{time_from}} et ≤ {{time_to}}, regroupe par tranche de 30 min, puis par service.name (5 premiers).
+**Requête** — prête, couverture 100 %. Sur @timestamp ≥ {{time_from}} et ≤ {{time_to}}, regroupe par tranche dont la durée suit la période, puis par service.name (5 premiers).
 
 ```sql
 -- Agrégation periode › service_name
+WITH
+    dateDiff('millisecond', parseDateTime64BestEffort({time_from:String}, 3, 'Europe/Paris'), parseDateTime64BestEffort({time_to:String}, 3, 'Europe/Paris')) AS duree,
+    multiIf(duree < 250000, 1, duree < 375000, 5, duree < 750000, 10, duree < 2250000, 30, duree < 9000000, 60, duree < 27000000, 300, duree < 60000000, 600, duree < 135000000, 1800, duree < 360000000, 3600, duree < 1080000000, 10800, duree < 4320000000, 43200, 86400) AS pas,
+    base AS (
+        SELECT
+            *
+        FROM logs.web
+        WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC')
+          AND timestamp <= parseDateTime64BestEffort({time_to:String}, 3, 'UTC')
+    ),
+    top_service_name AS (
+        SELECT
+            multiIf(pas < 3600, toStartOfInterval(timestamp, toIntervalSecond(pas), 'Europe/Paris'), pas = 86400, toStartOfDay(timestamp, 'Europe/Paris'), toStartOfInterval(timestamp, toIntervalHour(greatest(1, intDiv(pas, 3600))), 'Europe/Paris')) AS periode,
+            service.name AS service_name
+        FROM base
+        GROUP BY periode, service_name
+        ORDER BY count() DESC, service_name ASC
+        LIMIT 5 BY periode
+    ),
+    (SELECT groupArray((periode, service_name)) FROM top_service_name) AS ordre_service_name
 SELECT
-    toStartOfInterval(timestamp, INTERVAL 30 MINUTE, 'Europe/Paris') AS periode,
-    service.name AS service_name,
+    multiIf(pas < 3600, toStartOfInterval(timestamp, toIntervalSecond(pas), 'Europe/Paris'), pas = 86400, toStartOfDay(timestamp, 'Europe/Paris'), toStartOfInterval(timestamp, toIntervalHour(greatest(1, intDiv(pas, 3600))), 'Europe/Paris')) AS periode,
+    if(has(ordre_service_name, (periode, service.name)), service.name, 'Autres') AS service_name,
     count() AS doc_count
-FROM logs.web
-WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC')
-  AND timestamp <= parseDateTime64BestEffort({time_to:String}, 3, 'UTC')
+FROM base
 GROUP BY periode, service_name
-ORDER BY periode ASC, doc_count DESC, service_name ASC
-LIMIT 5 BY periode;
+ORDER BY periode ASC, indexOf(ordre_service_name, (periode, service_name)) = 0, indexOf(ordre_service_name, (periode, service_name)), service_name;
 ```
 
 ### Visualisation : Supervision du site web › Panneau 11
@@ -298,10 +333,7 @@ Prête. Markdown. Identifiant : `9c1f0a2e-0000-4000-8000-00000000d101/pv2`.
 
 ### Lens : Erreurs : aujourd’hui contre hier
 
-À reprendre. métrique. Identifiant : `9c1f0a2e-0000-4000-8000-00000000l004`. Vue de données : logs-web-*. Table : logs.web. Utilisé par 1 tableau de bord.
-
-À reprendre :
-- **décalage temporel (time shift)** : « Erreurs hier » compare à la période décalée de 1d : une seconde requête sur cette période est nécessaire.
+Prête. métrique. Identifiant : `9c1f0a2e-0000-4000-8000-00000000l004`. Vue de données : logs-web-*. Table : logs.web. Utilisé par 1 tableau de bord.
 
 **Requête** — prête, couverture 100 %. Sur @timestamp ≥ {{time_from}} et ≤ {{time_to}}, garde les documents où http.response.status_code ≥ 500.
 
@@ -315,58 +347,87 @@ WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC')
   AND http.response.status_code >= 500;
 ```
 
+**Requête, période décalée de 1d** — prête, couverture 100 %. Sur @timestamp ≥ {{time_from}}||-1d et ≤ {{time_to}}||-1d, garde les documents où http.response.status_code ≥ 500.
+
+```sql
+-- Comptage
+SELECT
+    count() AS count
+FROM logs.web
+WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC') - INTERVAL 1 DAY
+  AND timestamp <= parseDateTime64BestEffort({time_to:String}, 3, 'UTC') - INTERVAL 1 DAY
+  AND http.response.status_code >= 500;
+```
+
 ### Lens : Requêtes par seconde et par méthode
 
-À vérifier. graphique XY. Identifiant : `9c1f0a2e-0000-4000-8000-00000000l001`. Vue de données : logs-web-*. Table : logs.web. Utilisé par 1 tableau de bord.
+Prête. graphique XY. Identifiant : `9c1f0a2e-0000-4000-8000-00000000l001`. Vue de données : logs-web-*. Table : logs.web. Utilisé par 1 tableau de bord.
 
-À vérifier :
-- **taux par unité de temps aux bords** : Lens ramène les deux tranches des bords de la période à leur partie affichée ; rate divise par la tranche entière : seules ces deux tranches diffèrent.
-- **groupe « Autres »** : Lens ajoute le groupe des valeurs hors du top par une seconde requête ; la traduction renvoie le top seul.
-- **intervalle automatique** : Kibana calcule l’intervalle d’après la période affichée. La traduction retient 30m, l’intervalle de la période par défaut du tableau de bord (1 j) ; dans Grafana, $__interval le recalcule à chaque affichage.
-
-**Requête** — prête, couverture 100 %. Sur @timestamp ≥ {{time_from}} et ≤ {{time_to}}, regroupe par tranche de 30 min, puis par http.request.method (4 premiers), avec taux de documents par seconde.
+**Requête** — prête, couverture 100 %. Sur @timestamp ≥ {{time_from}} et ≤ {{time_to}}, regroupe par tranche dont la durée suit la période, puis par http.request.method (4 premiers).
 
 ```sql
 -- Agrégation periode › http_request_method
+WITH
+    dateDiff('millisecond', parseDateTime64BestEffort({time_from:String}, 3, 'Europe/Paris'), parseDateTime64BestEffort({time_to:String}, 3, 'Europe/Paris')) AS duree,
+    multiIf(duree < 250000, 1, duree < 375000, 5, duree < 750000, 10, duree < 2250000, 30, duree < 9000000, 60, duree < 27000000, 300, duree < 60000000, 600, duree < 135000000, 1800, duree < 360000000, 3600, duree < 1080000000, 10800, duree < 4320000000, 43200, 86400) AS pas,
+    base AS (
+        SELECT
+            *
+        FROM logs.web
+        WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC')
+          AND timestamp <= parseDateTime64BestEffort({time_to:String}, 3, 'UTC')
+    ),
+    top_http_request_method AS (
+        SELECT
+            multiIf(pas < 3600, toStartOfInterval(timestamp, toIntervalSecond(pas), 'Europe/Paris'), pas = 86400, toStartOfDay(timestamp, 'Europe/Paris'), toStartOfInterval(timestamp, toIntervalHour(greatest(1, intDiv(pas, 3600))), 'Europe/Paris')) AS periode,
+            http.request.method AS http_request_method
+        FROM base
+        GROUP BY periode, http_request_method
+        ORDER BY count() DESC, http_request_method ASC
+        LIMIT 4 BY periode
+    ),
+    (SELECT groupArray((periode, http_request_method)) FROM top_http_request_method) AS ordre_http_request_method,
+    lignes AS (
+        SELECT
+            multiIf(pas < 3600, toStartOfInterval(timestamp, toIntervalSecond(pas), 'Europe/Paris'), pas = 86400, toStartOfDay(timestamp, 'Europe/Paris'), toStartOfInterval(timestamp, toIntervalHour(greatest(1, intDiv(pas, 3600))), 'Europe/Paris')) AS periode,
+            if(has(ordre_http_request_method, (periode, http.request.method)), http.request.method, 'Autre') AS http_request_method,
+            count() AS doc_count
+        FROM base
+        GROUP BY periode, http_request_method
+    )
 SELECT
-    toStartOfInterval(timestamp, INTERVAL 30 MINUTE, 'Europe/Paris') AS periode,
-    http.request.method AS http_request_method,
-    count() AS doc_count,
-    count() / 1800 AS Requetes_par_seconde
-FROM logs.web
-WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC')
-  AND timestamp <= parseDateTime64BestEffort({time_to:String}, 3, 'UTC')
-GROUP BY periode, http_request_method
-ORDER BY periode ASC, Requetes_par_seconde DESC, http_request_method ASC
-LIMIT 4 BY periode;
+    periode,
+    http_request_method,
+    nullIf(doc_count, 0) / nullIf((least(toUnixTimestamp64Milli(toDateTime64(periode + toIntervalSecond(pas), 3)), toUnixTimestamp64Milli(toDateTime64(parseDateTime64BestEffort({time_to:String}, 3, 'UTC'), 3))) - greatest(toUnixTimestamp64Milli(toDateTime64(periode, 3)), toUnixTimestamp64Milli(toDateTime64(parseDateTime64BestEffort({time_from:String}, 3, 'UTC'), 3)))) / 1000, 0) AS Requetes_par_seconde_2
+FROM lignes
+ORDER BY periode ASC, indexOf(ordre_http_request_method, (periode, http_request_method)) = 0, indexOf(ordre_http_request_method, (periode, http_request_method)), http_request_method;
 ```
 
 ### Lens : Taux d’erreur (formule)
 
 Prête. métrique. Identifiant : `9c1f0a2e-0000-4000-8000-00000000l002`. Vue de données : logs-web-*. Table : logs.web. Utilisé par 1 tableau de bord.
 
-**Requête** — prête, couverture 100 %. Sur @timestamp ≥ {{time_from}} et ≤ {{time_to}}, regroupe par filtres (tout).
+**Requête** — prête, couverture 100 %. Sur @timestamp ≥ {{time_from}} et ≤ {{time_to}}, renvoie tous les documents.
 
 ```sql
--- Agrégation tout
+-- Mesures globales
+WITH
+    lignes AS (
+        SELECT
+            count() AS doc_count,
+            countIf(http.response.status_code >= 500) AS filtre_Taux_d_erreur_1_doc_count
+        FROM logs.web
+        WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC')
+          AND timestamp <= parseDateTime64BestEffort({time_to:String}, 3, 'UTC')
+    )
 SELECT
-    arrayJoin(arrayFilter(x -> x != '', [if(1, 'tout', '')])) AS tout,
-    count() AS doc_count,
-    countIf(http.response.status_code >= 500) AS filtre_Part_de_Taux_d_erreur_doc_count,
-    filtre_Part_de_Taux_d_erreur_doc_count / doc_count AS Taux_d_erreur
-FROM logs.web
-WHERE timestamp >= parseDateTime64BestEffort({time_from:String}, 3, 'UTC')
-  AND timestamp <= parseDateTime64BestEffort({time_to:String}, 3, 'UTC')
-GROUP BY tout
-ORDER BY indexOf(['tout'], tout) ASC;
+    filtre_Taux_d_erreur_1_doc_count / nullIf(doc_count, 0) AS Taux_d_erreur
+FROM lignes;
 ```
 
 ### Lens : Utilisateurs les plus actifs
 
-À vérifier. tableau. Identifiant : `9c1f0a2e-0000-4000-8000-00000000l003`. Vue de données : logs-web-*. Table : logs.web. Utilisé par 1 tableau de bord.
-
-À vérifier :
-- **nombre de valeurs distinctes** : Elasticsearch l’estime (HyperLogLog++, exact jusqu’à 3 000 valeurs) ; ClickHouse le calcule selon la configuration (uniqExact exact, uniq approché).
+Prête. tableau. Identifiant : `9c1f0a2e-0000-4000-8000-00000000l003`. Vue de données : logs-web-*. Table : logs.web. Utilisé par 1 tableau de bord.
 
 **Requête** — prête, couverture 100 %. Sur @timestamp ≥ {{time_from}} et ≤ {{time_to}}, écarte user.name = -, puis regroupe par user.name (10 premiers), avec nombre distinct de source.ip, dernière valeur de ?.
 
@@ -416,14 +477,14 @@ ARRAY JOIN
 
 ### Carte : Origine des visiteurs
 
-À reprendre. Maps. Identifiant : `9c1f0a2e-0000-4000-8000-00000000m001`.
+Prête. Maps. Identifiant : `9c1f0a2e-0000-4000-8000-00000000m001`.
 
-À reprendre :
-- **carte (Maps)** : Une carte de l’application Maps (couches, documents, grilles, jointures) se recrée dans l’outil cible (Geomap de Grafana) ; ses requêtes se réécrivent en SQL.
+À noter :
+- **carte sans données** : Aucune couche de cette carte ne lit Elasticsearch : il n’y a pas de requête à traduire.
 
 ### Tableau de bord : Supervision du site web
 
-À reprendre. 11 panneaux, période now-24h → now. Identifiant : `9c1f0a2e-0000-4000-8000-00000000d101`. Vue de données : logs-web-*. Table : logs.web.
+À vérifier. 11 panneaux, période now-24h → now. Identifiant : `9c1f0a2e-0000-4000-8000-00000000d101`. Vue de données : logs-web-*. Table : logs.web.
 
 À vérifier :
 - **filtre commun du tableau de bord** : Le tableau de bord ajoute sa requête et ses filtres à chaque panneau. Ils sont inclus dans le SQL des panneaux par valeur ; pour les panneaux par référence, ajoutez la condition ci-dessous à leur requête (ou recréez-la en variable).

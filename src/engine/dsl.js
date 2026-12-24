@@ -1,4 +1,5 @@
 /* Passerelle — moteur partie 2 : DSL Elasticsearch → SQL ClickHouse */
+import { tableSQL } from './kibana-table.js';
 import {
   andJoin,
   CH_KW,
@@ -10,6 +11,7 @@ import {
   chVal,
   columnType,
   ECS_ARRAYS,
+  flatName,
   escRe,
   guessType,
   hasSchema,
@@ -103,7 +105,7 @@ export function parseDateMath(v) {
  * Décalages calendaires et arrondis se calculent dans le fuseau de la requête, UTC par défaut (voir zoneOf).
  * Le fuseau est porté par la valeur de départ, now('UTC') ou date analysée en UTC : les fonctions d’arrondi le reprennent.
  */
-function dateMathSQL(ctx, dm, tz, roundUp) {
+export function dateMathSQL(ctx, dm, tz, roundUp) {
   const zone = zoneOf(ctx.cfg, tz);
   const calendar = !!dm.round || dm.ops.some(op => 'yMwd'.includes(op.unit));
   let e;
@@ -259,6 +261,8 @@ export function makeDslCtx(cfg) {
     cap: [],
     humanOff: 0,
     dateFields: new Set(),
+    // Champs lus par une agrégation géographique de la requête
+    points: new Set(),
     textCols: new Set(),
     groupCols: new Set(),
     leadingWildcard: false,
@@ -316,6 +320,8 @@ export function makeDslCtx(cfg) {
  *   presence  le document a le champ (mapContains, chemin non NULL, liste des clés) ; null si on ne peut le savoir
  */
 export const ATTR_REF = /^([A-Za-z_][A-Za-z0-9_]*)\[\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\]$/;
+// labels.* rangé dans « labels », a.labels.* dans « a__labels » (voir mappingColumns) : la colonne tient l’objet entier
+const ownKeys = (column, p) => p.endsWith('.*') && (p.slice(0, -2) === column || flatName(p.slice(0, -2)) === column);
 function fieldTarget(ctx, field) {
   const name = String(field).replace(/\.keyword$/, '');
   if (!ctx.targets) ctx.targets = new Map();
@@ -337,7 +343,7 @@ function fieldTarget(ctx, field) {
         const weight = p.replace(/\*/g, '').length;
         // labels: [labels.*] : la colonne porte le nom de l’objet, ses clés sont relatives (labels.env → labels['env'])
         if (!best || weight > best.weight)
-          best = { column, weight, key: p === `${column}.*` ? name.slice(column.length + 1) : name };
+          best = { column, weight, key: ownKeys(column, p) ? name.slice(p.length - 1) : name };
       }
     }
     target = best ? attrTarget(ctx, best.column, best.key, name) : { kind: 'column', column: name };
@@ -467,13 +473,17 @@ function fieldAs(ctx, field, want) {
 // Expression sans ses littéraux de chaîne, telle que mayBeNull la compare
 const bareSQL = s => String(s).replace(/'(?:[^'\\]|\\.)*'/g, "''");
 // Valeur littérale comparée à un attribut chaîne : Elasticsearch compare le texte de la valeur (500 et « 500 »)
+// Colonne déclarée String : Elasticsearch y compare le texte de la valeur, ClickHouse refuse un nombre
+const isTextColumn = (ctx, field) => {
+  const t = fieldType(ctx, field);
+  return !!t && t.kind === 'string' && !t.ip;
+};
 function valueFor(ctx, field, v) {
   const t = fieldTarget(ctx, field);
   if (
-    t.kind === 'attr' &&
-    t.type.kind === 'string' &&
+    (typeof v === 'number' || typeof v === 'boolean') &&
     !ctx.runtime[String(field).replace(/\.keyword$/, '')] &&
-    (typeof v === 'number' || typeof v === 'boolean')
+    (t.kind === 'attr' ? t.type.kind === 'string' : isTextColumn(ctx, field))
   )
     return chStr(String(v));
   return chVal(v);
@@ -729,12 +739,83 @@ function regexFoldCase(re) {
   }
   return out;
 }
+/*
+ * Expression rationnelle de Lucene → RE2. Lucene ne connaît ni ancres ni groupes (?…) : ^, $ et un « ? » sans rien devant
+ * sont des caractères ordinaires. Il a ses propres opérateurs : @ (n’importe quelle chaîne), # (aucune), "texte" (tel
+ * quel). Rend { re, left } ; left : opérateurs sans équivalent (~, &, <n-m>), laissés tels quels.
+ */
+function luceneRegex(v, flags) {
+  const on = f => /(^|\|)ALL($|\|)/.test(flags) || flags.split('|').includes(f);
+  let out = '';
+  let left = false;
+  // Rien à répéter : au début, après ( ou |
+  let bare = true;
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i];
+    if (c === '\\' && i + 1 < v.length) {
+      const e = v[++i];
+      out += /[dDsSwW]/.test(e) || !/[A-Za-z0-9]/.test(e) ? `\\${e}` : e;
+    } else if (c === '[') {
+      let j = i + 1;
+      if (v[j] === '^') j++;
+      for (let first = true; j < v.length && (first || v[j] !== ']'); first = false) j += v[j] === '\\' ? 2 : 1;
+      out += `[${v.slice(i + 1, j).replace(/\\.|\[/g, m => (m === '[' ? '\\[' : m))}${v[j] ?? ''}`;
+      i = j;
+    } else if (c === '(' || c === '|') {
+      out += c;
+      bare = true;
+      continue;
+    } else if (/[?*+{]/.test(c)) out += bare ? `\\${c}` : c;
+    else if (c === '^' || c === '$') out += `\\${c}`;
+    else if (c === '@' && on('ANYSTRING')) out += '(?:.*)';
+    else if (c === '#' && on('EMPTY')) out += '[^\\x00-\\x{10FFFF}]';
+    else if (c === '"' && v.indexOf('"', i + 1) > 0) {
+      const end = v.indexOf('"', i + 1);
+      out += `(?:${escRe(v.slice(i + 1, end))})`;
+      i = end;
+    } else {
+      left =
+        left ||
+        (c === '~' && on('COMPLEMENT')) ||
+        (c === '&' && on('INTERSECTION')) ||
+        (on('INTERVAL') && /^<\d+-\d+>/.test(v.slice(i)));
+      out += c;
+    }
+    bare = false;
+  }
+  return { re: out, left };
+}
 export function globToRe(g) {
   return '^' + String(g).split('*').map(escRe).join('.*') + '$';
 }
-function textFieldsOr(ctx, fields) {
+/*
+ * Champs d’une recherche qui n’en nomme pas (index.query.default_field: *). Avec un schéma : toutes ses colonnes de texte,
+ * et ses nombres quand la valeur en est un. Sans schéma, ou s’il a trop de colonnes : les champs texte déclarés.
+ */
+const SEARCHED_MAX = 60;
+function textFieldsOr(ctx, pattern, value) {
   const tf = ctx.cfg.clickhouse.text_fields || [];
-  return fields && fields.length ? fields : tf.length ? tf : ['message'];
+  if (!ctx.schema) return tf.length ? tf : ['message'];
+  const prefix = `${ctx.table}.`;
+  const like = pattern && pattern !== '*' ? new RegExp(globToRe(pattern)) : null;
+  const number = value !== undefined && /^-?\d+(\.\d+)?$/.test(String(value));
+  const names = Object.keys(ctx.cfg.clickhouse.columns)
+    .map(c => (c.startsWith(prefix) ? c.slice(prefix.length) : c))
+    .filter(c => {
+      const t = columnType(ctx.cfg, ctx.table, c);
+      return (
+        t && (!like || like.test(c)) && (t.kind === 'string' || (number && (t.kind === 'int' || t.kind === 'float')))
+      );
+    });
+  if (names.length <= SEARCHED_MAX) return names.length ? names : ['message'];
+  const known = tf.filter(f => names.includes(f) && (!like || like.test(f)));
+  ctx.stats.approx++;
+  ctx.notes.add(
+    'warn',
+    fr`Recherche sur tous les champs`,
+    fr`La recherche ne nomme pas de champ. Elasticsearch regarde les ${names.length} colonnes de texte de la table ; le SQL se limite aux champs texte déclarés (${known.join(', ') || 'message'}). Nommez le champ dans la requête pour un résultat exact.`
+  );
+  return known.length ? known : ['message'];
 }
 
 /* ---------- Clauses de requête ---------- */
@@ -1303,7 +1384,8 @@ function rangeClause(ctx, field, spec0) {
     } else if (typeof v === 'string' && /^now|\|\|/.test(v.trim())) {
       // Elasticsearch refuse aussi une expression de date qu’il ne sait pas lire
       throw new Error(fr`expression de date non reconnue pour ${field} : ${v}`);
-    } else sql = ip ? ip.literal(v) : chVal(v);
+    } else
+      sql = ip ? ip.literal(v) : ctx.runtime[String(field)] || colType?.presence ? chVal(v) : valueFor(ctx, field, v);
     if (date) isDate = true;
     const lhs = multi ? 'x' : f;
     parts.push(`${ip ? ip.read(lhs) : lhs} ${s} ${sql}`);
@@ -1324,7 +1406,7 @@ function rangeClause(ctx, field, spec0) {
   ctx.stats.ok++;
   if (multi) return `arrayExists(x -> ${parts.join(' AND ')}, ${f})`;
   if (parts.length === 2 && spec.gte !== undefined && spec.lte !== undefined && !isDate && !ip)
-    return `${f} BETWEEN ${chVal(spec.gte)} AND ${chVal(spec.lte)}`;
+    return `${f} BETWEEN ${parts[0].slice(f.length + 4)} AND ${parts[1].slice(f.length + 4)}`;
   return andJoin(parts);
 }
 // Motif de date personnalisé (dd/MM/yyyy), par opposition aux formats nommés d’Elasticsearch
@@ -1429,11 +1511,12 @@ function matchClause(ctx, field, o, type) {
     ctx.stats.ok++;
     if (/prefix/.test(type)) {
       H(ctx, 'filters', fr`${field} commence par « ${q} »`);
-      return `startsWith(${f}, ${chStr(q)})`;
+      return onValues(ctx, field, x => `startsWith(${x}, ${chStr(q)})`);
     }
     H(ctx, 'filters', `${field} = ${q}`);
     const net = cidrOf(ctx, field, q);
     if (net) return cidrClause(ctx, field, net);
+    if (isArrayField(ctx, field)) return `has(${f}, ${valueFor(ctx, field, q)})`;
     return `${f} = ${valueFor(ctx, field, q)}`;
   }
   textIndexNote(ctx, f);
@@ -1497,7 +1580,7 @@ function matchClause(ctx, field, o, type) {
       .concat([phraseCond(ctx, f, words.slice(-1), true)])
   );
 }
-function tq(ctx, q) {
+export function tq(ctx, q) {
   // « filtering » signale à mapField qu’un champ est lu depuis une clause de requête
   ctx.filtering = (ctx.filtering || 0) + 1;
   ctx.clauses.push(q);
@@ -1537,10 +1620,56 @@ function maskable(ctx, q) {
   ctx.holes.list[ctx.holes.list.length - 1].expected = expected;
   return marker;
 }
+/*
+ * _index dans une requête : l’index d’où vient le document. Une table n’en garde pas la trace, mais le nom d’un flux de
+ * données dit son type, son jeu de données et son espace de noms, qui sont aussi dans le document (data_stream.*).
+ */
+const INDEX_CLAUSES = new Set(['term', 'terms', 'match', 'match_phrase', 'wildcard', 'prefix']);
+function indexCond(ctx, type, raw) {
+  const v = isObj(raw) ? (raw.value ?? raw.query ?? raw.wildcard) : raw;
+  if (v !== undefined && v === ctx.indexRead) {
+    ctx.stats.ok++;
+    return null;
+  }
+  const list = (Array.isArray(v) ? v : [v]).map(x => String(x) + (type === 'prefix' ? '*' : ''));
+  const known = f => !ctx.schema || !!fieldType(ctx, f);
+  const conds = list.map(name => {
+    const m = /^(?:\.ds-)?(logs|metrics|traces|synthetics|profiling)-([^-]+)(?:-(.+))?$/.exec(name);
+    if (!m || !known('data_stream.dataset')) return null;
+    const parts = [
+      ['data_stream.type', m[1]],
+      ['data_stream.dataset', m[2]],
+      ...(m[3] && !name.startsWith('.ds-') ? [['data_stream.namespace', m[3]]] : [])
+    ];
+    return {
+      bool: {
+        filter: parts
+          .filter(([f, x]) => x !== '*' && known(f))
+          .map(([f, x]) => (/\*/.test(x) ? { wildcard: { [f]: { value: x } } } : { term: { [f]: { value: x } } }))
+      }
+    };
+  });
+  if (conds.includes(null))
+    return todo(
+      ctx,
+      fr`filtre sur _index`,
+      fr`« ${list.join(', ')} » désigne un index : la table ne garde pas l’index d’origine de ses lignes. Ajoutez une colonne qui le porte, ou filtrez sur un champ qui distingue ces documents.`,
+      { kind: '_index' }
+    );
+  ctx.notes.add(
+    'warn',
+    fr`_index lu dans data_stream.*`,
+    fr`La table ne garde pas l’index d’origine de ses lignes : le filtre sur ${list.join(', ')} porte sur les champs data_stream.* du document. Il est juste pour un flux de données ; un index de destination (transform, _latest) porte un autre nom que son jeu de données : donnez-lui sa table dans clickhouse.index_mapping.`
+  );
+  ctx.stats.approx++;
+  return tq(ctx, conds.length === 1 ? conds[0] : { bool: { should: conds, minimum_should_match: 1 } });
+}
 function clauseSQL(ctx, q) {
   if (!isObj(q) || !Object.keys(q).length) return null;
   const type = Object.keys(q)[0];
   const body = q[type];
+  if (INDEX_CLAUSES.has(type) && isObj(body) && body._index !== undefined && !fieldType(ctx, '_index'))
+    return indexCond(ctx, type, body._index);
   switch (type) {
     case 'match_all':
       ctx.stats.ok++;
@@ -1641,6 +1770,10 @@ function clauseSQL(ctx, q) {
         ctx.stats.ok++;
         return `${f} != ''`;
       }
+      if (isPoint(ctx, body.field)) {
+        ctx.stats.ok++;
+        return located(ctx, body.field);
+      }
       if (type && !type.nullable) {
         ctx.stats.approx++;
         ctx.notes.add(
@@ -1720,12 +1853,13 @@ function clauseSQL(ctx, q) {
       const v = String(isObj(raw) ? raw.value : raw);
       const ci = isObj(raw) && raw.case_insensitive;
       const f = mapField(ctx, field);
-      if (/[@#&~<>]/.test(v)) {
+      const { re: plain, left } = luceneRegex(v, String((isObj(raw) && raw.flags) || 'ALL').toUpperCase());
+      if (left) {
         ctx.stats.approx++;
         ctx.notes.add(
           'warn',
           fr`Syntaxe regexp Lucene`,
-          fr`Les opérateurs Lucene @ # & ~ <n-m> n’existent pas en RE2 : vérifiez l’expression.`
+          fr`Les opérateurs Lucene & ~ <n-m> n’existent pas en RE2 : vérifiez l’expression.`
         );
       } else if (ci && /[^\x00-\x7f]/.test(v)) {
         ctx.stats.approx++;
@@ -1736,7 +1870,7 @@ function clauseSQL(ctx, q) {
         );
       } else ctx.stats.ok++;
       H(ctx, 'filters', fr`${field} correspond à /${v}/`);
-      const re = chStr('^(?:' + (ci ? regexFoldCase(v) : v) + ')$');
+      const re = chStr('^(?:' + (ci ? regexFoldCase(plain) : plain) + ')$');
       // Champ texte : l’expression porte sur chacun des mots, comme pour fuzzy
       if (isTextField(ctx, field)) return `arrayExists(t -> match(t, ${re}), tokens(lowerUTF8(${f})))`;
       return onValues(ctx, field, x => `match(${x}, ${re})`);
@@ -1790,13 +1924,13 @@ function clauseSQL(ctx, q) {
     case 'multi_match':
     case 'combined_fields': {
       let fields = (body.fields || ['*']).map(f => String(f).replace(/\^[\d.]+$/, ''));
-      if (fields.some(f => f.includes('*') && f !== '*'))
+      if (!ctx.schema && fields.some(f => f.includes('*') && f !== '*'))
         ctx.notes.add(
           'warn',
           fr`Champs à motif`,
           fr`Les noms de champs avec * sont remplacés par les champs texte de la configuration.`
         );
-      fields = [...new Set(fields.flatMap(f => (f.includes('*') ? textFieldsOr(ctx) : [f])))];
+      fields = [...new Set(fields.flatMap(f => (f.includes('*') ? textFieldsOr(ctx, f, body.query) : [f])))];
       const mtype = body.type || 'best_fields';
       const op = String(body.operator || 'or').toLowerCase();
       if (/phrase/.test(mtype))
@@ -2005,6 +2139,45 @@ function luceneSQL(ctx, n, defFields, leaf) {
   const fields = n.field ? [n.field] : defFields;
   return orJoin(fields.map(f => leaf(ctx, f, n.tok)));
 }
+/*
+ * Champ geo_point : une colonne Point, rangée (longitude, latitude). Sans schéma, le nom fait foi, comme dans ECS
+ * (source.geo.location, client.geo.location…), ou l’agrégation géographique de la même requête qui le lit.
+ */
+export const GEO_NAME = /(^|[._])(geo[._]?(location|point)|location[._]geo|geoip[._]location|coordinates)$/i;
+export function isPoint(ctx, field) {
+  if (fieldTarget(ctx, field).kind === 'attr') return false;
+  const t = fieldType(ctx, field);
+  if (t) return !!t.point;
+  return ctx.points.has(String(field)) || GEO_NAME.test(String(field));
+}
+// Un document sans position y prend la valeur par défaut de la colonne, (0, 0), sauf si elle accepte NULL
+function located(ctx, field) {
+  const at = fieldTarget(ctx, field);
+  // Un attribut (Map ou JSON) n’est pas un Point : .1 et .2 y échoueraient à l’exécution
+  if (at.kind === 'attr')
+    throw new Error(
+      fr`« ${field} » est un attribut (${at.column}) : une position n’y est pas un Point ClickHouse. Rangez-la dans une colonne Point (lon, lat) ou dans deux colonnes, et adaptez la requête.`
+    );
+  const f = mapField(ctx, field);
+  const t = fieldType(ctx, field);
+  if (t && t.nullable) return `isNotNull(${f})`;
+  ctx.notes.add(
+    'info',
+    fr`position absente : (0, 0)`,
+    fr`Une colonne Point ne garde pas l’absence : un document sans position y prend la valeur par défaut, (0, 0), que le SQL écarte. Un vrai point à la longitude 0 et à la latitude 0 le serait aussi ; une colonne Nullable(Point) lève l’ambiguïté.`
+  );
+  return `${f} != (0, 0)`;
+}
+/*
+ * Tuile « zoom/x/y » de geotile_grid (projection Web Mercator), calculée comme Elasticsearch (GeoTileUtils) : au-delà
+ * des bords, la dernière tuile.
+ */
+function geotile(f, zoom) {
+  const n = 2 ** zoom;
+  const clamp = x => `toUInt32(greatest(0, least(${n - 1}, floor(${x} * ${n}))))`;
+  const sin = `sin(radians(${f}.2))`;
+  return `concat('${zoom}/', toString(${clamp(`(${f}.1 + 180) / 360`)}), '/', toString(${clamp(`(0.5 - log((1 + ${sin}) / (1 - ${sin})) / (4 * pi()))`)}))`;
+}
 // Distance de geo_distance en mètres, lue comme Elasticsearch (DistanceUnit) : nombre, suffixe d’unité facultatif
 // (mètres par défaut) ; une unité inconnue fait refuser la requête, comme Elasticsearch la refuse
 const GEO_UNITS = [
@@ -2083,7 +2256,7 @@ function luceneLeaf(ctx, field, tok) {
 }
 
 /* ---------- Construction SQL ---------- */
-function sqlSelect(o, ind) {
+export function sqlSelect(o, ind) {
   ind = ind || '';
   const I = ind + '    ';
   const L = [];
@@ -2127,6 +2300,7 @@ const METRIC_TYPES = new Set([
   'median_absolute_deviation',
   'geo_bounds',
   'geo_centroid',
+  'geo_line',
   'scripted_metric',
   'string_stats',
   'boxplot',
@@ -2241,6 +2415,20 @@ function aggCall(fn, args, cond, mayBeEmpty) {
   const orNull = mayBeEmpty && NULL_WHEN_EMPTY.has(fn.replace(/Array$/, '')) ? 'OrNull' : '';
   return cond ? `${fn}If${orNull}(${args}, ${cond})` : `${fn}${orNull}(${args})`;
 }
+// Mesures d’un champ histogram (des valeurs et leur poids) : chaque valeur compte autant que son poids
+function histogramMetric(alias, type, x) {
+  const total = `arraySum((v, n) -> v * n, ${x}.values, ${x}.counts)`;
+  const count = `arraySum(${x}.counts)`;
+  const render = {
+    sum: c => aggCall('sum', total, c),
+    value_count: c => aggCall('sum', count, c),
+    avg: c => `${aggCall('sum', total, c)} / nullIf(${aggCall('sum', count, c)}, 0)`,
+    // Un histogramme peut être vide : sans aucune valeur, Elasticsearch rend null
+    min: c => aggCall('min', `arrayMin(${x}.values)`, andJoin([c, `notEmpty(${x}.values)`].filter(Boolean)), true),
+    max: c => aggCall('max', `arrayMax(${x}.values)`, andJoin([c, `notEmpty(${x}.values)`].filter(Boolean)), true)
+  }[type];
+  return [{ alias, render }];
+}
 /* Renvoie [{alias, render(cond, mayBeEmpty)}] */
 function metricDef(ctx, name, type, body, parent) {
   const A = aliasOf(name);
@@ -2249,7 +2437,11 @@ function metricDef(ctx, name, type, body, parent) {
   // Valeur de tri d’un groupe sans valeur : voir pathOrder. sum et les comptages valent 0 et ne sont jamais NULL
   const emptySort = (fn, x) =>
     EMPTY_SORT[fn]
-      ? { empty: EMPTY_SORT[fn], nan: fn === 'avg' || fn === 'quantile', nullable: mayBeNull(ctx, x) }
+      ? {
+          empty: EMPTY_SORT[fn],
+          nan: fn !== 'min' && fn !== 'max',
+          nullable: mayBeNull(ctx, x) || !!(colType && (colType.histogram || colType.array))
+        }
       : {};
   // Sur un champ multivalué, avg, sum, min et max portent sur toutes les valeurs : combinateur -Array
   const simple = (fn, x) => [
@@ -2268,6 +2460,7 @@ function metricDef(ctx, name, type, body, parent) {
     case 'max': {
       ctx.stats.ok++;
       const x = valueExpr(ctx, body, 'num');
+      if (colType && colType.histogram) return histogramMetric(A, type, x);
       // Une somme sans valeur vaut 0 pour Elasticsearch ; sum() d’une expression Nullable rend NULL
       return simple(type, type === 'sum' && !(colType && colType.array) && mayBeNull(ctx, x) ? `ifNull(${x}, 0)` : x);
     }
@@ -2277,6 +2470,7 @@ function metricDef(ctx, name, type, body, parent) {
       // Nombre de valeurs : chaque élément d’un tableau compte, un champ absent ne compte pas
       ctx.stats.ok++;
       const x = valueExpr(ctx, body);
+      if (colType && colType.histogram) return histogramMetric(A, type, x);
       if (colType && colType.array) return [{ alias: A, render: c => aggCall('sum', `length(${x})`, c) }];
       if (emptyIsMissing(ctx, colType))
         return [{ alias: A, render: c => `countIf(${x} != ''${c ? ` AND ${c}` : ''})` }];
@@ -2337,14 +2531,26 @@ function metricDef(ctx, name, type, body, parent) {
     }
     case 'percentiles': {
       ctx.stats.ok++;
-      const x = valueExpr(ctx, body, 'num');
+      const value = valueExpr(ctx, body, 'num');
+      // Champ histogram : des valeurs et leur poids. Une colonne Decimal se lit en Float64
+      const pre = !!(colType && colType.histogram);
+      const x = pre
+        ? `${value}.values, ${value}.counts`
+        : colType && colType.decimal && !colType.array
+          ? `toFloat64(${value})`
+          : value;
       const ps = (body.percents || [1, 5, 25, 50, 75, 95, 99]).map(percentFraction);
-      ctx.notes.add(
-        'info',
-        'percentiles → quantilesTDigest()',
-        fr`Même algorithme (t-digest) qu’Elasticsearch : résultats comparables. Le résultat est un tableau dans l’ordre des percentiles demandés.`
-      );
-      const fnq = colType && colType.array ? 'quantilesTDigestArray' : 'quantilesTDigest';
+      if (!pre)
+        ctx.notes.add(
+          'info',
+          'percentiles → quantilesTDigest()',
+          fr`Même algorithme (t-digest) qu’Elasticsearch : résultats comparables. Le résultat est un tableau dans l’ordre des percentiles demandés.`
+        );
+      const fnq = pre
+        ? 'quantilesExactWeightedInterpolatedArray'
+        : colType && colType.array
+          ? 'quantilesTDigestArray'
+          : 'quantilesTDigest';
       // Groupe qui peut être vide (mesure globale ou filtrée) : quantilesTDigest rend nan là où Elasticsearch rend null
       return [
         {
@@ -2380,6 +2586,47 @@ function metricDef(ctx, name, type, body, parent) {
         { alias: A, ...emptySort('avg', `${v}, ${w}`), render: (c, e) => aggCall('avgWeighted', `${v}, ${w}`, c, e) }
       ];
     }
+    case 'geo_centroid': {
+      ctx.stats.ok++;
+      const f = mapField(ctx, body.field);
+      const has = located(ctx, body.field);
+      ctx.notes.add(
+        'info',
+        'geo_centroid → avg()',
+        fr`Moyenne des longitudes et moyenne des latitudes, comme Elasticsearch pour des points. Le résultat est une paire (longitude, latitude).`
+      );
+      return [
+        {
+          alias: A,
+          render: c => {
+            // La grille qui regroupe a déjà écarté les documents sans position
+            const kept = [...(ctx.baseWhere || []), ...((parent && parent.where) || [])].some(w => w.includes(has));
+            const w = [c, kept ? null : has].filter(Boolean).join(' AND ');
+            return w ? `(avgIf(${f}.1, ${w}), avgIf(${f}.2, ${w}))` : `(avg(${f}.1), avg(${f}.2))`;
+          }
+        }
+      ];
+    }
+    case 'geo_line': {
+      ctx.stats.ok++;
+      const f = mapField(ctx, body.point && body.point.field);
+      const has = located(ctx, body.point && body.point.field);
+      const by = mapField(ctx, body.sort && body.sort.field);
+      const n = chInt(body.size || 10000, 'geo_line.size');
+      const desc = String(body.sort_order || 'asc').toLowerCase() === 'desc';
+      ctx.notes.add(
+        'info',
+        'geo_line → groupArray()',
+        fr`Les positions de l’entité, triées : le tracé est un tableau de paires (longitude, latitude).`
+      );
+      return [
+        {
+          alias: A,
+          render: c =>
+            `arrayMap(x -> x.2, arraySlice(${desc ? 'arrayReverseSort' : 'arraySort'}(x -> x.1, groupArrayIf((${by}, ${f}), ${c ? `${c} AND ${has}` : has})), 1, ${n}))`
+        }
+      ];
+    }
     case 'top_metrics': {
       ctx.stats.ok++;
       const ms = [].concat(body.metrics || []);
@@ -2412,10 +2659,34 @@ function metricDef(ctx, name, type, body, parent) {
         return `arrayMap(t -> t.2, arraySlice(${dir === 'desc' ? 'arrayReverseSort' : 'arraySort'}(t -> t.1, groupArray${c ? 'If' : ''}(${tuple}${c ? `, ${c}` : ''})), 1, ${n}))`;
       };
       return ms.map(m => {
-        const f = mapField(ctx, m.field);
+        const mt = fieldType(ctx, m.field);
+        // Champ multivalué : Elasticsearch n’en rend que la première valeur, dans l’ordre
+        const list = mt && mt.array && n === 1 ? mapField(ctx, m.field) : null;
+        const f = list ? `if(empty(${list}), NULL, arrayMin(${list}))` : mapField(ctx, m.field);
+        /*
+         * Elasticsearch retient un document, puis y lit le champ : null s’il ne le porte pas. argMax, lui, saute les NULL et
+         * rendrait la valeur d’un document plus ancien : rangée dans un tuple, elle n’est plus sautée.
+         */
+        const one = c => {
+          // Sans schéma, la colonne est supposée Nullable
+          const kept =
+            (mt
+              ? list || (mt.nullable && !mt.array)
+              : assumedNullable(ctx, fieldColumn(ctx, m.field)) && !ctx.runtime[String(m.field)]) &&
+            ![c || '', ...(ctx.baseWhere || []), ...((parent && parent.where) || [])].some(w =>
+              w.includes(list ? `notEmpty(${list})` : `isNotNull(${f})`)
+            );
+          const call = `${fn}${c ? 'If' : ''}(${kept ? `tuple(${f})` : f}, ${s}${c ? `, ${c}` : ''})`;
+          return kept ? `${call}.1` : call;
+        };
         return {
           alias: aliasOf(ms.length > 1 ? `${name}_${m.field}` : name),
-          render: c => (n > 1 ? topN(f, c) : c ? `${fn}If(${f}, ${s}, ${c})` : `${fn}(${f}, ${s})`)
+          // Dans un tri, Elasticsearch veut le nom de la mesure lue : nom[champ]. Un groupe sans valeur y vaut NaN
+          named: m.field,
+          empty: 'high',
+          nan: true,
+          nullable: true,
+          render: c => (n > 1 ? topN(f, c) : one(c))
         };
       });
     }
@@ -2548,7 +2819,7 @@ const SINGLE_BUCKET_TYPES = new Set([
  *   inline    la même sans alias, pour la sous-requête qui choisit les premiers groupes
  *   empty     valeur de tri d’un groupe qui peut rester sans valeur : high ou low (voir pathOrder)
  */
-function pathTarget(ctx, L, path) {
+function pathTarget(ctx, L, path, loose) {
   const { steps, key, count } = parseAggPath(path);
   const column = suffix => L.metrics.find(m => m.alias === aliasOf([...steps, ...(suffix ? [suffix] : [])].join('_')));
   const fromColumn = (m, element = '') => ({
@@ -2564,6 +2835,8 @@ function pathTarget(ctx, L, path) {
   const keyed = key !== null && column(pathKeySuffix(key));
   if (keyed) return fromColumn(keyed);
   const whole = column();
+  if (whole && whole.named && key === null && !loose)
+    throw esRefusal(fr`chemin « ${path} » : top_metrics se lit par le nom de sa mesure (${path}[${whole.named}])`);
   if (whole && !whole.percents) return fromColumn(whole);
   if (whole && key !== null) {
     const i = whole.percents.indexOf(percentFraction(key));
@@ -2641,21 +2914,35 @@ function pathOrder(target, dir, sql) {
   const first = (target.empty === 'high' && dir === 'desc') || (target.empty === 'low' && dir === 'asc');
   return `${sql} ${dir.toUpperCase()}${first ? ' NULLS FIRST' : ''}`;
 }
+// Nombre de groupes que chaque shard propose : shard_size, ou une fois et demie la taille demandée, plus dix
+const shardSize = (size, body) =>
+  body.shard_size === undefined ? Math.floor(size * 1.5) + 10 : Math.max(size, chInt(body.shard_size, 'shard_size'));
 /*
- * Un groupe sans valeur (NaN) passe en tête d’un tri décroissant : c’est ce que fait Elasticsearch 8 et 9 quand il réunit
- * les groupes, même au-delà de shard_size (vérifié au banc, sur un shard). Elasticsearch 7.17 les met en dernier.
+ * Tri décroissant sur une mesure qui peut manquer (NaN) : Elasticsearch choisit en deux temps. Chaque shard garde ses
+ * shard_size meilleurs groupes, ceux sans valeur en dernier ; la réunion les remet en tête. Au-delà de shard_size groupes,
+ * le top N est donc fait de groupes qui ont une valeur. Rend le tri concerné, ou null.
+ *
+ * Exception relevée sur les versions 8.19 et 9.5 : un terms qui n’est sous aucune autre agrégation et porte sur un champ
+ * keyword, sans valeur de remplacement, garde les groupes sans valeur en tête dès le shard.
  */
-function noteEmptyGroups(ctx, L) {
-  if (!L.limitable || L.size === null) return;
-  const o = L.order.find(x => {
+const emptyGroups = (ctx, L) => (L.top && L.ordinals ? null : emptyOrder(ctx, L));
+function emptyOrder(ctx, L) {
+  if (!L.limitable || L.size === null || !L.shard) return null;
+  return L.order.find(x => {
     const t = x.dir === 'desc' && !x.raw && !x.by.startsWith('_') ? pathTarget(ctx, L, x.by) : null;
     return t && t.nan && t.empty === 'high';
   });
+}
+const nullsLast = list => list.map(x => x.replace(/ NULLS FIRST$/, ''));
+function noteEmptyGroups(ctx, L) {
+  const o = emptyOrder(ctx, L);
   if (!o) return;
   ctx.notes.add(
     'info',
     fr`Groupes sans valeur en tête du tri (${L.name})`,
-    fr`Un groupe sans aucune valeur pour ${o.by} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Pour l’écarter, filtrez les documents qui ont le champ.`
+    L.top && L.ordinals
+      ? fr`Un groupe sans aucune valeur pour ${o.by} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Pour écarter ces groupes, filtrez les documents qui ont le champ.`
+      : fr`Un groupe sans aucune valeur pour ${o.by} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Au-delà de ${L.shard} groupes (shard_size), ceux qui ont une valeur passent d’abord. Pour écarter les autres, filtrez les documents qui ont le champ.`
   );
 }
 // Accepte les trois écritures d’Elasticsearch : "champ", { champ: "desc" } et { champ: { order: "desc" } }
@@ -2719,6 +3006,7 @@ function buildLevel(ctx, name, def) {
     ],
     size: null,
     limitable: false,
+    top: !(ctx.levelAncestors || []).length,
     fill: null,
     global: false,
     metrics: [],
@@ -2730,10 +3018,25 @@ function buildLevel(ctx, name, def) {
     typeof body.field === 'string' &&
     !body.script &&
     body.missing === undefined &&
-    /^(terms|significant_terms|rare_terms|significant_text)$/.test(type)
+    /^(terms|significant_terms|rare_terms|significant_text)$/.test(type) &&
+    !isArrayField(ctx, body.field)
       ? mapField(ctx, body.field)
       : null;
-  const A = ownColumn !== null && ownColumn === chIdent(rawAlias(name)) ? ownColumn : aliasOf(name);
+  // Un booléen n’a que deux valeurs : sans coupe possible, le groupe « Autre » n’existe jamais
+  const twoValues =
+    typeof body.field === 'string' &&
+    !body.script &&
+    (body.size ?? 10) >= (body.missing === undefined ? 2 : 3) &&
+    (fieldType(ctx, body.field) || {}).kind === 'bool';
+  const other = (!twoValues && ctx.view && ctx.view.other && ctx.view.other[name]) || null;
+  // La clé d’un groupe « Autre » n’est plus la colonne : elle ne peut pas en garder le nom
+  const A =
+    ownColumn !== null && ownColumn === chIdent(rawAlias(name))
+      ? other
+        ? chIdent(`${rawAlias(name)}_groupe`)
+        : ownColumn
+      : aliasOf(name);
+  if (other) L.other = other;
   const incl = (k, inc, neg) => {
     if (inc === undefined) return;
     let c;
@@ -2742,19 +3045,26 @@ function buildLevel(ctx, name, def) {
     else if (isObj(inc) && inc.num_partitions)
       c = `cityHash64(${k}) % ${chInt(inc.num_partitions, 'num_partitions')} = ${chInt(inc.partition || 0, 'partition')}`;
     // Les documents sans le champ sont déjà écartés du regroupement : la négation simple suffit
-    if (c) L.where.push(neg ? negateWith(c, false) : c);
+    if (c) L.picked = (L.picked || []).concat(neg ? negateWith(c, false) : c);
   };
   switch (type) {
     case 'terms':
     case 'significant_terms':
     case 'rare_terms':
     case 'significant_text': {
-      let k = body.script
-        ? painlessToSQL(ctx, body.script.source || body.script, {
-            mode: 'expr',
-            params: (body.script && body.script.params) || {}
-          }).sql
-        : mapField(ctx, body.field);
+      // Destination d’une carte de flux : Kibana regroupe sur le texte « latitude, longitude » du point
+      const point =
+        body.script &&
+        /^doc\[(['"])([^'"]+)\1\]\.value\.toString\(\)$/.exec(String(body.script.source || body.script).trim());
+      let k =
+        point && isPoint(ctx, point[2])
+          ? (p => `concat(toString(${p}.2), ', ', toString(${p}.1))`)(mapField(ctx, point[2]))
+          : body.script
+            ? painlessToSQL(ctx, body.script.source || body.script, {
+                mode: 'expr',
+                params: (body.script && body.script.params) || {}
+              }).sql
+            : mapField(ctx, body.field);
       if (body.field && !ctx.runtime[String(body.field).replace(/\.keyword$/, '')]) groupColumn(ctx, body.field);
       const computed = !!body.script || !!ctx.runtime[String(body.field || '').replace(/\.keyword$/, '')];
       const colType = computed ? null : fieldType(ctx, body.field);
@@ -2762,6 +3072,7 @@ function buildLevel(ctx, name, def) {
       const attrAbsent = colType && colType.absence && !colType.nullable ? colType.absence : null;
       const absent = emptyIsMissing(ctx, colType) ? `${k} = ''` : attrAbsent;
       if (colType && colType.array) {
+        if (body.missing === undefined) L.list = k;
         // Champ multivalué : un document compte dans le groupe de chacune de ses valeurs ; un tableau vide ne compte nulle part
         k =
           body.missing !== undefined ? `arrayJoin(if(empty(${k}), [${chVal(body.missing)}], ${k}))` : `arrayJoin(${k})`;
@@ -2771,19 +3082,21 @@ function buildLevel(ctx, name, def) {
           : `ifNull(${k}, ${chVal(body.missing)})`;
       else if (body.missing_bucket && attrAbsent) k = `if(${attrAbsent}, NULL, ${k})`;
       else if (body.missing_bucket && absent) k = `nullIf(${k}, '')`;
-      L.keys.push({ sql: k, alias: A });
+      L.keys.push({ sql: k, alias: A, text: !!colType && colType.kind === 'string' });
       // Elasticsearch ne crée pas de groupe pour les documents qui n’ont pas le champ,
       // sauf missing_bucket (source d’un composite), qui les réunit sous une clé null
       if (body.missing === undefined && !body.missing_bucket) {
         // Un champ runtime qui émet toujours une valeur n’a pas besoin de ce filtre
         const rtField = body.script ? null : ctx.runtime[String(body.field || '').replace(/\.keyword$/, '')];
-        if (body.script || (rtField ? rtField.nullable !== false : fieldMayBeNull(ctx, body.field)))
+        if (point && isPoint(ctx, point[2])) L.where.push(located(ctx, point[2]));
+        else if (body.script || (rtField ? rtField.nullable !== false : fieldMayBeNull(ctx, body.field)))
           L.where.push(`isNotNull(${k})`);
         else if (attrAbsent) L.where.push(colType.presence);
         else if (absent) L.where.push(`${k} != ''`);
       }
       incl(k, body.include, false);
       incl(k, body.exclude, true);
+      L.where.push(...(L.picked || []));
       if (type === 'rare_terms') {
         L.having.push(`doc_count <= ${chInt(body.max_doc_count || 1, 'max_doc_count')}`);
         L.order = [
@@ -2794,6 +3107,16 @@ function buildLevel(ctx, name, def) {
         H(ctx, 'groups', fr`valeurs rares de ${body.field}`);
       } else {
         L.size = body.size !== undefined ? chInt(body.size, 'terms.size') : 10;
+        L.shard = shardSize(L.size, body);
+        const typed = colType ? colType.kind : null;
+        L.ordinals =
+          type === 'terms' &&
+          !computed &&
+          !['int', 'float', 'decimal', 'date', 'bool'].includes(typed) &&
+          body.missing === undefined &&
+          body.execution_hint !== 'map';
+        // Tous les groupes d’un booléen tiennent dans la taille demandée : rien à couper
+        if (twoValues && ctx.view) L.size = null;
         L.limitable = true;
         L.order = withKeyTiebreak(parseOrder(body.order, L.order));
         if ((body.min_doc_count || 1) > 1) L.having.push(`doc_count >= ${chInt(body.min_doc_count, 'min_doc_count')}`);
@@ -2803,7 +3126,15 @@ function buildLevel(ctx, name, def) {
             'min_doc_count: 0',
             fr`Les valeurs sans document ne peuvent pas apparaître via GROUP BY : il faudrait une jointure avec la liste des valeurs attendues.`
           );
-        if (type !== 'terms') {
+        const score = type === 'significant_terms' ? significance(ctx, name, k, A, body) : null;
+        if (score) {
+          L.order = [
+            { by: score, dir: 'desc', raw: true, score: true },
+            { by: A, dir: 'asc', raw: true }
+          ];
+          L.having = [`count() >= ${chInt(body.min_doc_count ?? 3, 'min_doc_count')}`, `${score} > 0`];
+          ctx.stats.ok++;
+        } else if (type !== 'terms') {
           ctx.stats.approx++;
           ctx.notes.add(
             'warn',
@@ -2817,10 +3148,11 @@ function buildLevel(ctx, name, def) {
     }
     case 'multi_terms': {
       (body.terms || []).forEach(t => {
-        const k = mapField(ctx, t.field);
         const ct = fieldType(ctx, t.field);
+        // Champ multivalué : un groupe par combinaison de valeurs, comme dans terms
+        const k = ct && ct.array ? `arrayJoin(${mapField(ctx, t.field)})` : mapField(ctx, t.field);
         groupColumn(ctx, t.field);
-        L.keys.push({ sql: k, alias: aliasOf(`${name}_${t.field}`) });
+        L.keys.push({ sql: k, alias: aliasOf(`${name}_${t.field}`), text: !!ct && ct.kind === 'string' });
         // Comme terms : un document sans l’un des champs ne forme pas de groupe
         const rt = ctx.runtime[String(t.field).replace(/\.keyword$/, '')];
         if (rt ? rt.nullable !== false : fieldMayBeNull(ctx, t.field)) L.where.push(`isNotNull(${k})`);
@@ -2828,6 +3160,7 @@ function buildLevel(ctx, name, def) {
         else if (emptyIsMissing(ctx, ct)) L.where.push(`${k} != ''`);
       });
       L.size = body.size !== undefined ? chInt(body.size, 'multi_terms.size') : 10;
+      L.shard = shardSize(L.size, body);
       L.limitable = true;
       L.order = withKeyTiebreak(parseOrder(body.order, L.order));
       ctx.stats.ok++;
@@ -2858,6 +3191,7 @@ function buildLevel(ctx, name, def) {
           fr`intervalle calendaire inconnu : ${JSON.stringify(body.calendar_interval)} (minute, hour, day, week, month, quarter, year ou 1m, 1h, 1d, 1w, 1M, 1q, 1y)`
         );
       // Tableau de bord Grafana : l’intervalle vient du tableau de bord ($__interval), rendu en secondes par le plugin ClickHouse
+      const autoStep = !(ctx.opts && ctx.opts.grafana) && ctx.view && ctx.view.auto && ctx.view.auto[name];
       const dashboardIv =
         !!(ctx.opts && ctx.opts.grafana) &&
         [body.fixed_interval, body.interval, body.calendar_interval].some(
@@ -2871,6 +3205,18 @@ function buildLevel(ctx, name, def) {
         step = 'INTERVAL $__interval_s SECOND';
         hum = fr`par intervalle du tableau de bord`;
         L.rateInfo = { kind: 'dashboard' };
+      } else if (autoStep) {
+        const zone = zoneOf(ctx.cfg, tz);
+        const pas = autoStep.min ? `pas_${autoStep.min}` : 'pas';
+        ctx.constants.set(pas, autoStepSQL(ctx, tz, autoStep.min));
+        // Heures et jours repartent de minuit dans le fuseau affiché
+        bucket = x =>
+          !zone || zone === 'UTC'
+            ? `toStartOfInterval(${x}, toIntervalSecond(${pas})${tzA})`
+            : `multiIf(${pas} < 3600, toStartOfInterval(${x}, toIntervalSecond(${pas})${tzA}), ${pas} = 86400, toStartOfDay(${x}${tzA}), toStartOfInterval(${x}, toIntervalHour(greatest(1, intDiv(${pas}, 3600)))${tzA}))`;
+        step = `toIntervalSecond(${pas})`;
+        hum = fr`par tranche dont la durée suit la période`;
+        L.rateInfo = { kind: 'auto' };
       } else if (ci && CAL[ci]) {
         const [fn, unit, every] = CAL[ci];
         bucket = x => `${fn}(${x}${tzA})`;
@@ -2903,6 +3249,9 @@ function buildLevel(ctx, name, def) {
         bucket = x => `${base(`${x} ${minus} ${by}`)} ${plus} ${by}`;
       }
       const key = bucket(f);
+      // Un document sans cette date n’a pas de tranche : ClickHouse en ferait une, de clé NULL
+      if (body.missing === undefined && !body.script && fieldMayBeNull(ctx, body.field))
+        L.where.push(`isNotNull(${f})`);
       if (body.hard_bounds) {
         if (body.hard_bounds.min !== undefined) L.where.push(`${f} >= ${dateBoundSQL(ctx, body.hard_bounds.min, tz)}`);
         if (body.hard_bounds.max !== undefined) L.where.push(`${f} <= ${dateBoundSQL(ctx, body.hard_bounds.max, tz)}`);
@@ -2928,18 +3277,40 @@ function buildLevel(ctx, name, def) {
         const eb = body.extended_bounds || {};
         if (eb.min !== undefined && eb.min !== null) L.fillFrom = bucket(dateBoundSQL(ctx, eb.min, tz));
         if (eb.max !== undefined && eb.max !== null) L.fillTo = `${bucket(dateBoundSQL(ctx, eb.max, tz))} + ${step}`;
+        // Sans filtre sur cette date, des documents débordent des bornes : la série part du premier et va jusqu’au dernier
+        const bounded = way => (ctx.baseWhere || []).some(w => w.includes(`${f} ${way}`));
+        const reach = (n, fn, edge, pick) => {
+          ctx.constants.set(
+            n,
+            `${pick}(${edge}, ifNull((\n${sqlSelect({ select: [`${fn}OrNull(${key})`], from: ctx.table, where: (ctx.baseWhere || []).concat(L.where) }, '        ')}\n    ), ${edge}))`
+          );
+          return n;
+        };
+        if (L.fillFrom && !bounded('>')) L.fillFrom = reach(`debut_${rawAlias(name)}`, 'min', L.fillFrom, 'least');
+        if (L.fillTo && !bounded('<'))
+          L.fillTo = `${reach(`fin_${rawAlias(name)}`, 'max', bucket(dateBoundSQL(ctx, eb.max, tz)), 'greatest')} + ${step}`;
       } else if (body.min_doc_count > 1) L.having.push(`doc_count >= ${chInt(body.min_doc_count, 'min_doc_count')}`);
       H(ctx, 'groups', hum);
       break;
     }
     case 'histogram': {
       const f = fieldAs(ctx, body.field, 'num');
-      const iv = chNum(body.interval || 1, 'histogram.interval');
+      const auto = (ctx.view && ctx.view.steps && ctx.view.steps[name]) || null;
+      const iv = auto ? numberStep(ctx, name, f, auto) : chNum(body.interval || 1, 'histogram.interval');
       const off = chNum(body.offset || 0, 'histogram.offset');
       const bucket = x => (off ? `floor((${x} - ${off}) / ${iv}) * ${iv} + ${off}` : `floor(${x} / ${iv}) * ${iv}`);
       // Champ multivalué : le document compte une fois dans chaque tranche où tombe au moins une de ses valeurs
       const ft = typeof body.field === 'string' && !body.script ? fieldType(ctx, body.field) : null;
       const key = ft && ft.array ? `arrayJoin(arrayDistinct(arrayMap(v -> ${bucket('v')}, ${f})))` : bucket(f);
+      const rt = ctx.runtime[String(body.field || '').replace(/\.keyword$/, '')];
+      if (
+        body.field &&
+        !body.script &&
+        body.missing === undefined &&
+        !(ft && ft.array) &&
+        (rt ? rt.nullable !== false : fieldMayBeNull(ctx, body.field))
+      )
+        L.where.push(`isNotNull(${f})`);
       L.keys.push({ sql: key, alias: A });
       L.order = withKeyTiebreak(parseOrder(body.order, [{ by: '_key', dir: 'asc' }]));
       if ((body.min_doc_count || 0) === 0) {
@@ -3024,7 +3395,8 @@ function buildLevel(ctx, name, def) {
       ctx.humanOff++;
       const entries = Array.isArray(body.filters)
         ? body.filters.map((q, i) => [String(i), q])
-        : Object.entries(body.filters || {});
+        : // Elasticsearch range les filtres nommés par leur nom, quel que soit l’ordre de la requête
+          Object.entries(body.filters || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
       const items = entries.map(([k, q]) => ({ key: k, cond: tq(ctx, q) || '1' }));
       if (body.other_bucket || body.other_bucket_key)
         items.push({
@@ -3143,17 +3515,38 @@ function buildLevel(ctx, name, def) {
       break;
     }
     case 'geohash_grid':
+    case 'geohex_grid':
     case 'geotile_grid': {
       const f = mapField(ctx, body.field);
-      L.keys.push({ sql: `geohashEncode(${f}.1, ${f}.2, ${chInt(body.precision || 5, 'precision')})`, alias: A });
+      const p = body.precision;
+      const key =
+        type === 'geotile_grid'
+          ? geotile(f, chInt(p === undefined ? 7 : p, 'precision'))
+          : type === 'geohash_grid'
+            ? `geohashEncode(${f}.1, ${f}.2, ${chInt(p === undefined ? 5 : p, 'precision')})`
+            : `h3ToString(geoToH3(${f}.2, ${f}.1, ${chInt(p === undefined ? 6 : p, 'precision')}))`;
+      if (type === 'geohex_grid')
+        ctx.notes.add(
+          'info',
+          'geohex_grid → geoToH3()',
+          fr`Même grille hexagonale H3 qu’Elasticsearch. Les arguments de geoToH3 sont (latitude, longitude, précision) depuis ClickHouse 25.5 ; avant, la longitude vient en premier.`
+        );
+      L.keys.push({ sql: key, alias: A, text: true });
+      L.where.push(located(ctx, body.field));
       L.size = chInt(body.size || 10000, 'size');
+      L.shard = shardSize(L.size, body);
       L.limitable = true;
-      ctx.stats.approx++;
-      ctx.notes.add(
-        'warn',
-        type,
-        fr`Traduit en geohashEncode sur une colonne Point (lon, lat) ; les tuiles geotile diffèrent des geohash.`
-      );
+      L.order = withKeyTiebreak(L.order);
+      if (type === 'geotile_grid') ctx.stats.ok++;
+      else {
+        ctx.stats.approx++;
+        ctx.notes.add(
+          'warn',
+          type,
+          fr`Même découpage que ClickHouse, mais ce regroupement n’a pas été comparé à Elasticsearch : contrôlez-le sur vos données.`
+        );
+      }
+      H(ctx, 'groups', fr`par zone de ${body.field}`);
       break;
     }
     default:
@@ -3267,9 +3660,11 @@ const STAGE_PIPES = new Set(['bucket_selector', 'bucket_sort']);
 // Pipelines dont les premières tranches n’ont pas de valeur
 const LAGGED = new Set(['derivative', 'serial_diff', 'moving_fn', 'moving_avg']);
 // Script d’un bucket_script ou d’un bucket_selector, ses variables lues par « read »
-function pipeScript(ctx, p, read) {
+function pipeScript(ctx, L, p, read) {
   const { script: sc, buckets_path: bp } = p.body;
-  const map = isObj(bp) ? Object.fromEntries(Object.entries(bp).map(([v, path]) => [v, read(path)])) : {};
+  // Un Decimal divisé garde son nombre de décimales dans ClickHouse (1.00 / 3 = 0.33) : le calcul se fait en Float64
+  const value = path => (valueTraits(ctx, L, String(path)).decimal ? `toFloat64(${read(path)})` : read(path));
+  const map = isObj(bp) ? Object.fromEntries(Object.entries(bp).map(([v, path]) => [v, value(path)])) : {};
   return painlessToSQL(ctx, typeof sc === 'string' ? sc : sc.source, {
     mode: 'expr',
     paramSQL: map,
@@ -3291,7 +3686,7 @@ function bucketStage(ctx, L, apart) {
     if (path === '_count') return 'count()';
     if (path === '_key') return L.keys[L.keys.length - 1].alias;
     const script = L.pipes.find(p => p.type === 'bucket_script' && p.name === path);
-    return script ? pipeScript(ctx, script, x => inline(String(x))) : pathTarget(ctx, L, path).inline;
+    return script ? pipeScript(ctx, L, script, x => inline(String(x))) : pathTarget(ctx, L, path).inline;
   };
   const read = path => {
     const p = String(path);
@@ -3310,7 +3705,7 @@ function bucketStage(ctx, L, apart) {
     for (pipe of pipes) {
       const b = pipe.body;
       if (pipe.type === 'bucket_selector') {
-        out.where.push(pipeScript(ctx, pipe, read));
+        out.where.push(pipeScript(ctx, L, pipe, read));
         if (!apart)
           ctx.notes.add(
             'opt',
@@ -3379,7 +3774,8 @@ function nestedScope(ctx, env, path, upto, ordered = true) {
     groups: new Map(),
     ranks: new Map()
   };
-  if (!path.slice(0, upto + 1).some((l, i) => restricts(l) || (ordered && ranked(path, i)))) return scope;
+  if (!path.some(l => l.other) && !path.slice(0, upto + 1).some((l, i) => restricts(l) || (ordered && ranked(path, i))))
+    return scope;
   // Une agrégation global ignore le filtre de la requête pour une partie du chemin : il reste alors dans chaque requête
   scope.filtered = env.baseWhere.length > 0 && !path.some(l => l.global);
   // Les champs runtime deviennent des colonnes de « base » : définis une fois, là où la table est lue, chaque CTE les lit comme des colonnes ordinaires
@@ -3407,14 +3803,167 @@ function pathWhere(env, path, upto, scope) {
 // Un niveau dont Elasticsearch ne garde pas tous les groupes : les sous-groupes des autres n’existent pas non plus
 const restricts = L =>
   L.keys.length > 0 &&
+  !L.other &&
   (((L.limitable || L.composite) && L.size !== null) ||
     L.having.length > 0 ||
     L.pipes.some(p => STAGE_PIPES.has(p.type)));
 // Ordre dit par la clé, ou par la déclaration des plages et des filtres : il se lit dans chaque ligne
-const ordersByKey = L => !L.pipes.some(p => p.type === 'bucket_sort') && L.order.every(o => o.raw || o.by === '_key');
+const ordersByKey = L =>
+  !L.pipes.some(p => p.type === 'bucket_sort') && L.order.every(o => (o.raw && !o.score) || o.by === '_key');
 // Un parent rangé par nombre de documents ou par mesure : la requête de l’enfant n’a pas toutes ses lignes (champ absent,
 // filtre, champ multivalué, niveau limité), elle ne peut pas recalculer cet ordre. Il se lit dans la liste de ses groupes
 const ranked = (path, i) => i < path.length - 1 && path[i].keys.length > 0 && !ordersByKey(path[i]);
+/*
+ * Pas automatique de Kibana (calcAutoIntervalNear) : la durée ronde la plus proche d’un cinquantième de la période. Il se
+ * calcule dans la requête, sur la période qu’elle reçoit. Au-delà du jour, Kibana prend la semaine, le mois puis l’année.
+ */
+const AUTO_BOUNDS = [
+  [5, 1],
+  [7.5, 5],
+  [15, 10],
+  [45, 30],
+  [180, 60],
+  [540, 300],
+  [1200, 600],
+  [2700, 1800],
+  [7200, 3600],
+  [21600, 10800],
+  [86400, 43200]
+];
+export const autoStepSeconds = seconds => {
+  const hit = AUTO_BOUNDS.find(([bound]) => seconds / 50 < bound);
+  return hit ? hit[1] : 86400;
+};
+/*
+ * Pas choisi dans le panneau : Kibana l’élargit quand la période en ferait plus de mille tranches (histogram:maxBars),
+ * à la plus longue durée ronde qui tient (calcAutoIntervalLessThan).
+ */
+const wider = min =>
+  AUTO_BOUNDS.map(([, step]) => step)
+    .concat(86400)
+    .filter(step => step > min)
+    .reverse();
+export const scaledStepSeconds = (seconds, min) => wider(min).find(step => step * 1000 <= seconds) || min;
+function autoStepSQL(ctx, tz, min) {
+  const [a, b] = [ctx.period.from, ctx.period.to].map(x => dateBoundSQL(ctx, x, tz));
+  // Durée de la période, en millisecondes
+  ctx.constants.set('duree', `dateDiff('millisecond', ${a}, ${b})`);
+  const d = 'duree';
+  if (min)
+    return `multiIf(${wider(min)
+      .map(step => `${d} >= ${step * 1000000}, ${step}`)
+      .join(', ')}, ${min})`;
+  return `multiIf(${AUTO_BOUNDS.map(([bound, step]) => `${d} < ${bound * 50000}, ${step}`).join(', ')}, 86400)`;
+}
+/*
+ * Pas automatique d’un histogramme de nombres : Kibana lit d’abord le minimum et le maximum, puis prend une puissance de
+ * dix, son double ou son quintuple, pour tenir dans le nombre de barres demandé.
+ */
+function numberStep(ctx, name, f, auto) {
+  const n = `pas_${rawAlias(name)}`;
+  const spread = `etendue_${rawAlias(name)}`;
+  const t = fieldType(ctx, auto.field);
+  ctx.constants.set(
+    spread,
+    // Le résultat d’une sous-requête est Nullable ; un pas de WITH FILL ne peut pas l’être
+    `assumeNotNull((\n${sqlSelect({ select: [`toFloat64(max(${f}) - min(${f}))`], from: ctx.table, where: ctx.baseWhere || [] }, '        ')}\n    ))`
+  );
+  const low = `exp10(floor(log10(${spread} / ${auto.maxBars})))`;
+  const integer = !!t && t.kind === 'int';
+  // Pour rejouer le même calcul à côté d’Elasticsearch (kibana-replay.js)
+  ctx.integers.set(auto.field, integer);
+  const small = integer ? `${spread} < ${auto.maxBars}, 1, ` : '';
+  ctx.constants.set(
+    n,
+    `multiIf(${spread} = 0, 1, ${small}${spread} / ${low} <= ${auto.maxBars}, ${low}, ${spread} / ${low} / 2 <= ${auto.maxBars}, ${low} * 2, ${spread} / ${low} / 5 <= ${auto.maxBars}, ${low} * 5, ${low} * 10)`
+  );
+  return n;
+}
+/*
+ * significant_terms : les valeurs nettement plus fréquentes dans les documents retenus que dans toute la table. Le score
+ * est celui d’Elasticsearch (JLH) : (part ici - part partout) × (part ici ÷ part partout). null pour une autre formule.
+ */
+function significance(ctx, name, key, alias, body) {
+  if (body.background_filter) return null;
+  if (['mutual_information', 'chi_square', 'gnd', 'percentage', 'script_heuristic'].some(h => body[h])) return null;
+  const n = rawAlias(name);
+  const pad = '        ';
+  const scalar = q => `(\n${sqlSelect(q, pad)}\n    )`;
+  // Une table des effectifs par valeur, lue ensuite comme valeurs['x']
+  const counts = (value, where) =>
+    scalar({
+      select: ["CAST((groupArray(valeur), groupArray(nombre)), 'Map(String, UInt64)')"],
+      from: `(\n${sqlSelect({ select: [`toString(${value}) AS valeur`, 'count() AS nombre'], from: ctx.table, where, groupBy: ['valeur'], having: ['isNotNull(valeur)'] }, `${pad}    `)}\n${pad})`
+    });
+  // Dans un regroupement, la part se compte dans chaque groupe parent
+  const above = (ctx.levelAncestors || []).flatMap(l => l.keys);
+  const within = (ctx.baseWhere || []).concat((ctx.levelAncestors || []).flatMap(l => l.where));
+  const tuple = list => (list.length > 1 ? `(${list.join(', ')})` : list[0]);
+  ctx.constants.set(
+    `total_${n}`,
+    above.length
+      ? counts(tuple(above.map(k => k.sql)), within)
+      : scalar({ select: ['count()'], from: ctx.table, where: within })
+  );
+  ctx.constants.set(`total_${n}_partout`, scalar({ select: ['count()'], from: ctx.table }));
+  ctx.constants.set(`partout_${n}`, counts(key, []));
+  const here = `count() / total_${n}${above.length ? `[toString(${tuple(above.map(k => k.alias))})]` : ''}`;
+  const everywhere = `partout_${n}[toString(${alias})] / total_${n}_partout`;
+  return `(${here} - ${everywhere}) * (${here}) / (${everywhere})`;
+}
+/*
+ * Groupe « Autre » : Kibana le demande par une seconde requête, sur les documents hors du top. Ici, la clé de ces documents
+ * devient « Autre » avant le regroupement, si bien que les niveaux suivants s’y calculent comme dans un groupe ordinaire.
+ */
+function withOther(ctx, env, path, scope) {
+  if (!path.some(L => L.other)) return path;
+  const out = path.slice();
+  out.forEach((L, i) => {
+    if (!L.other) return;
+    const rank = rankOf(ctx, env, out, i, scope);
+    const parents = keyLevels(out.slice(0, i)).flatMap(l => l.keys.map(k => k.alias));
+    const label = chStr(L.other.label);
+    const text = L.keys.map(k => (k.text ? k.sql : `toString(${k.sql})`));
+    const item = L.keys[0].text ? 'x' : 'toString(x)';
+    const known = own => `has(${rank}, ${groupKey([...parents, ...own])})`;
+    const keys = L.list
+      ? [
+          {
+            alias: L.keys[0].alias,
+            sql: `arrayJoin(if(arrayExists(x -> ${known([item])}, ${L.list}), arrayFilter(x -> ${known(['x'])}, ${L.keys[0].text ? L.list : `arrayMap(x -> toString(x), ${L.list})`}), [${label}]))`
+          }
+        ]
+      : L.keys.map((k, n) => ({ alias: k.alias, sql: `if(${known(text)}, ${text[n]}, ${n ? "''" : label})` }));
+    const at = `indexOf(${rank}, ${groupKey([...parents, ...keys.map(k => k.alias)])})`;
+    let where = L.where;
+    /*
+     * « Autre » réunit tout ce qui n’est pas dans le top, y compris les valeurs que include ou exclude écartent. Kibana ne
+     * le demande que s’il reste au moins une valeur retenue hors du top.
+     */
+    if (L.picked) {
+      const more = chIdent(`reste_${rawAlias(L.name)}`);
+      const q = sqlSelect(
+        { select: ['count() > 0'], from: scope.from, where: [...pathWhere(env, path, i, scope), `NOT ${known(text)}`] },
+        '        '
+      );
+      scope.ctes.push(`(\n${q}\n    ) AS ${more}`);
+      const kept = L.list ? `arrayExists(x -> ${known([item])}, ${L.list})` : L.picked.join(' AND ');
+      where = where.filter(w => !L.picked.includes(w)).concat(`(${kept} OR ${more})`);
+    }
+    out[i] = Object.assign({}, L, {
+      other: null,
+      keys,
+      where: L.list ? where.filter(w => !/^isNotNull\(arrayJoin/.test(w)).concat(`notEmpty(${L.list})`) : where,
+      size: null,
+      limitable: false,
+      order: [
+        { raw: true, by: `${at} = 0` },
+        { raw: true, by: at }
+      ].concat(keys.map(k => ({ raw: true, by: k.alias })))
+    });
+  });
+  return out;
+}
 /*
  * CTE des groupes d’un niveau, dans leur ordre : « top_<nom> » pour un top N, « groupes_<nom> » sinon.
  * bucket_selector et bucket_sort s’appliquent ensuite aux groupes retenus, comme dans Elasticsearch.
@@ -3433,18 +3982,29 @@ function groupsCte(ctx, env, path, j, scope) {
     n === null ? {} : by.length ? { limitBy: { n, offset, by } } : { limit: n, offset: offset || undefined };
   const stage = bucketStage(ctx, L, true);
   const pad = '        ';
+  const byValue = !stage && emptyGroups(ctx, L);
+  const ranking = orderInSub(ctx, L);
+  const deep = stage || byValue ? `${pad}    ` : pad;
+  // La mesure du tri, nommée pour être relue par le second temps
+  const measured = byValue ? L.order.indexOf(byValue) : -1;
+  const rank = aliasOf(`tri_${L.name}`);
+  const value = byValue ? ranking[measured].replace(/ DESC( NULLS FIRST)?$/, '') : null;
+  if (byValue) ranking[measured] = `${rank} DESC NULLS FIRST`;
   let sub = sqlSelect(
     {
-      select: keys.map(selectAs).concat(stage ? ['count() AS doc_count', ...stage.columns] : []),
+      select: keys
+        .map(selectAs)
+        .concat(stage ? ['count() AS doc_count', ...stage.columns] : byValue ? [`${value} AS ${rank}`] : []),
       from: scope.from,
       where,
       groupBy: names,
       having: L.having.map(h => h.replace(/\bdoc_count\b/g, 'count()')),
-      orderBy: orderInSub(ctx, L),
-      ...cut(L.size)
+      orderBy: byValue ? nullsLast(ranking) : ranking,
+      ...cut(byValue ? L.shard : L.size)
     },
-    stage ? `${pad}    ` : pad
+    deep
   );
+  if (byValue) sub = sqlSelect({ select: names, from: `(\n${sub}\n${pad})`, orderBy: ranking, ...cut(L.size) }, pad);
   if (stage)
     sub = sqlSelect(
       {
@@ -3471,7 +4031,9 @@ function groupsCte(ctx, env, path, j, scope) {
 const groupKey = names => (names.length > 1 ? `(${names.join(', ')})` : names[0]);
 function rankOf(ctx, env, path, j, scope) {
   if (scope.ranks.has(j)) return scope.ranks.get(j);
-  const names = keyLevels(path.slice(0, j + 1)).flatMap(l => l.keys.map(k => k.alias));
+  const L = path[j];
+  const names = keyLevels(path.slice(0, j)).flatMap(l => l.keys.map(k => k.alias));
+  names.push(...L.keys.map(k => (L.other && !k.text ? `toString(${k.alias})` : k.alias)));
   const from = groupsCte(ctx, env, path, j, scope);
   const rank = `ordre_${from.replace(/^(top|groupes)_/, '')}`;
   scope.ctes.push(`(SELECT groupArray(${groupKey(names)}) FROM ${from}) AS ${rank}`);
@@ -3500,8 +4062,14 @@ function parentOrdering(ctx, env, path, scope) {
     if (ranked(path, i)) {
       const group = groupKey(keyLevels(path.slice(0, i + 1)).flatMap(l => l.keys.map(x => x.alias)));
       order.push(`indexOf(${rankOf(ctx, env, path, i, scope)}, ${group})`, ...own);
-    } else if (pl.order.some(o => o.raw)) order.push(...pl.order.map(o => o.by));
-    else order.push(...own.map(x => `${x} ${pl.order[0] ? pl.order[0].dir.toUpperCase() : 'ASC'}`));
+    } else if (pl.order.some(o => o.raw)) {
+      // La clé s’ajoute si l’ordre ne la désigne pas déjà,
+      // ou qu’une date suit : WITH FILL ne comble les tranches d’un groupe que si l’ordre nomme ce groupe
+      const filled = path[path.length - 1].fill;
+      const said = x =>
+        pl.order.some(o => o.by === x || o.by.startsWith(`${x} `) || (!filled && o.by.startsWith('indexOf([')));
+      order.push(...pl.order.map(o => o.by), ...own.filter(x => !said(x)));
+    } else order.push(...own.map(x => `${x} ${pl.order[0] ? pl.order[0].dir.toUpperCase() : 'ASC'}`));
   });
   return order;
 }
@@ -3520,12 +4088,35 @@ function parentOrdering(ctx, env, path, scope) {
  * La table est lue une fois, chaque condition est comptée au passage, puis ARRAY JOIN déplie le résultat en
  * une ligne par groupe, groupes vides compris, comme le fait Elasticsearch.
  */
+// Tranches sans document d’un histogramme parent : tous les groupes y sont, vides
+function emptySteps(H, keys, columns) {
+  if (
+    !H ||
+    !H.fill ||
+    H.pipes.length ||
+    !H.keys.length ||
+    !H.order[0] ||
+    H.order[0].by !== '_key' ||
+    H.order[0].dir !== 'asc'
+  )
+    return {};
+  const own = H.keys[H.keys.length - 1].alias;
+  const bounds = `${H.fillFrom ? ` FROM ${H.fillFrom}` : ''}${H.fillTo ? ` TO ${H.fillTo}` : ''}`;
+  const none = v => (/^(count|sum|uniq|round\()/.test(v) ? '0' : /^(arrayMap|quantiles)/.test(v) ? '[NULL]' : 'NULL');
+  return {
+    orderBy: [
+      ...keys.slice(0, -1).map(k => `${k.alias} ASC`),
+      `${own} ASC WITH FILL${bounds} STEP ${H.fill}\n    INTERPOLATE (${columns.map(c => `${c.alias.replace(/`/g, '')}_values AS [${c.values.map(none).join(', ')}]`).join(', ')})`
+    ]
+  };
+}
 function bucketsQuery(ctx, env, path) {
-  const L = path[path.length - 1];
   const k = path.length - 1;
+  const scope = nestedScope(ctx, env, path, k - 1);
+  path = withOther(ctx, env, path, scope);
+  const L = path[k];
   const parentKL = keyLevels(path.slice(0, k));
   const parentKeys = parentKL.flatMap(l => l.keys);
-  const scope = nestedScope(ctx, env, path, k - 1);
   const where = pathWhere(env, path, k - 1, scope).concat(L.where);
   const r = restriction(ctx, env, path, k - 1, scope);
   if (r) where.push(r);
@@ -3544,12 +4135,14 @@ function bucketsQuery(ctx, env, path) {
         ),
       from: scope.from,
       where,
-      groupBy: parentKeys.map(x => x.alias)
+      groupBy: parentKeys.map(x => x.alias),
+      ...emptySteps(path[k - 1], parentKeys, columns)
     },
     '    '
   );
   const lines = [];
-  if (scope.ctes.length) lines.push('WITH', scope.ctes.map(c => `    ${c}`).join(',\n'));
+  const table = tableFor(ctx, path);
+  if (scope.ctes.length && !table) lines.push('WITH', scope.ctes.map(c => `    ${c}`).join(',\n'));
   lines.push(
     'SELECT',
     parentKeys
@@ -3569,21 +4162,159 @@ function bucketsQuery(ctx, env, path) {
       .join(',\n')
   );
   // Sans regroupement parent, les groupes sortent dans l’ordre du tableau
-  if (parentKeys.length) lines.push(`ORDER BY ${parents.concat(levelOrder(ctx, L)).join(', ')}`);
+  if (parentKeys.length && !table) lines.push(`ORDER BY ${parents.concat(levelOrder(ctx, L)).join(', ')}`);
   ctx.notes.add(
     'opt',
     fr`Groupes « ${L.name} » par agrégation conditionnelle`,
     fr`Chaque plage ou filtre est compté par un countIf dans une seule lecture de la table, sans rien construire pour chaque ligne. ARRAY JOIN déplie ensuite le résultat en une ligne par groupe, groupes vides compris, comme le fait Elasticsearch.`
   );
+  if (table) {
+    // L’ordre des filtres et des plages est celui de leur déclaration
+    const rank = `indexOf([${L.buckets.map(b => chStr(b.key)).join(', ')}], ${key})`;
+    return tableQuery(ctx, table, { ctes: scope.ctes, core: lines.join('\n'), path, order: parents.concat(rank) });
+  }
   return lines.join('\n');
 }
+// La table de Kibana porte sur le regroupement le plus profond du panneau
+function tableFor(ctx, path) {
+  const t = ctx.view && ctx.view.table;
+  return t && path.length === t.path.length && path.every((l, i) => l.name === t.path[i]) ? t : null;
+}
+/*
+ * Ce qu’un calcul doit savoir d’une valeur : peut-elle manquer (un comptage ou une somme, jamais), et est-ce une date (max
+ * d’une date, dernière valeur d’une date) ? Kibana la compte alors en millisecondes.
+ */
+function valueTraits(ctx, L, path) {
+  const { steps, count } = parseAggPath(path);
+  let aggs = L.subAggs || {};
+  let type = null;
+  let def = null;
+  for (const n of steps) {
+    def = aggs[n];
+    type = def && aggType(def);
+    if (!type) return { nul: true };
+    aggs = aggChildren(def) || {};
+  }
+  if (count || ['value_count', 'cardinality'].includes(type)) return { nul: false };
+  const b = def[type];
+  const date =
+    type === 'max' || type === 'min'
+      ? typeof b.field === 'string' && isDateField(ctx, b.field)
+      : type === 'top_metrics' && [].concat(b.metrics || []).some(m => m && isDateField(ctx, m.field));
+  const read = type === 'top_metrics' ? ([].concat(b.metrics || [])[0] || {}).field : b.field;
+  const t = !date && typeof read === 'string' && !b.script ? fieldType(ctx, read) : null;
+  return { nul: type !== 'sum', ...(date && { date }), ...(t && t.decimal && { decimal: true }) };
+}
+/*
+ * Colonnes calculées par Kibana, posées sur la requête du regroupement : « lignes » est ce qu’Elasticsearch rend, les
+ * SELECT suivants sont ce que Kibana en fait. from, core : CTE et requête du regroupement ; order : ordre des lignes.
+ */
+function tableQuery(ctx, table, { ctes, core, path, order }) {
+  const levels = keyLevels(path || []);
+  const date = levels.find(l => l.rateInfo);
+  const keys = levels.flatMap(l => l.keys.map(k => k.alias));
+  const last = path && path.length ? path[path.length - 1] : null;
+  const tz = undefined;
+  const [from, to] = [ctx.period.from, ctx.period.to].map(x => dateBoundSQL(ctx, x, tz));
+  const env = {
+    from,
+    to,
+    date: date ? date.keys[0].alias : null,
+    step: date ? date.rateInfo.step : null,
+    by: levels.filter(l => l !== date).flatMap(l => l.keys.map(k => k.alias)),
+    order: order.length ? order : ['1'],
+    name: id => chIdent(rawAlias(`calcul_${id}`)),
+    read: p => {
+      if (p === '_count') return { sql: 'doc_count', nul: false };
+      const t = pathTarget(ctx, last || ctx.rootLevel, p, true);
+      return Object.assign({ sql: t.sql }, valueTraits(ctx, last || ctx.rootLevel, p));
+    }
+  };
+  const { layers, shown } = tableSQL(
+    table,
+    env,
+    table.show.map(x => x.id)
+  );
+  /*
+   * Kibana écarte la première et la dernière tranche quand la période ne les couvre pas en entier, sauf si le graphique
+   * n’en a qu’une.
+   */
+  const only = !date
+    ? null
+    : date.fillFrom && date.fillTo
+      ? `${date.fillFrom} + ${env.step} = ${date.fillTo}`
+      : 'tranches = 1';
+  const where =
+    table.partial && date ? [`((${env.date} >= ${from} AND ${env.date} + ${env.step} <= ${to}) OR ${only})`] : [];
+  if (where.length && only === 'tranches = 1') {
+    const outer = levels.slice(0, levels.indexOf(date)).flatMap(l => l.keys.map(k => k.alias));
+    const many = levels[levels.length - 1] === date ? 'count()' : `uniqExact(${env.date})`;
+    core = core.replace(
+      /^SELECT\n/m,
+      `SELECT\n    ${many} OVER (${outer.length ? `PARTITION BY ${outer.join(', ')}` : ''}) AS tranches,\n`
+    );
+  }
+  let source = 'lignes';
+  const parts = ctes.concat(`lignes AS (\n${indent(core, '        ')}\n    )`);
+  layers.forEach((cols, i) => {
+    const n = `calculs_${i + 1}`;
+    parts.push(
+      `${n} AS (\n${sqlSelect({ select: ['*', ...cols], from: source, where: i ? [] : where }, '        ')}\n    )`
+    );
+    source = n;
+  });
+  const select = keys.concat(
+    table.show.map(({ id, name }) => {
+      const e = shown.get(id);
+      const a = chIdent(rawAlias(name));
+      return e.sql === a ? a : `${e.sql} AS ${a}`;
+    })
+  );
+  const shownFrom = { from: source, where: layers.length ? [] : where };
+  if (!table.folds) return sqlSelect({ with: parts, select, ...shownFrom, orderBy: order });
+  /*
+   * Groupes repliés (« Collapse by » de Lens) : Kibana réunit les lignes affichées, dans l’ordre où il les a reçues. Une
+   * étape par repli ; la première numérote les lignes quand ni une date ni une ligne unique ne donne l’ordre.
+   */
+  const names = table.show.map(x => chIdent(rawAlias(x.name)));
+  const left = ({ by }) => levels.filter(l => by.includes(l.name)).flatMap(l => l.keys.map(k => k.alias));
+  const end = table.folds[table.folds.length - 1];
+  const time = date && end.by.includes(date.name) ? date.keys[0].alias : null;
+  const ranked = end.by.length > 0 && !time;
+  const rank = order.length ? `row_number() OVER (ORDER BY ${order.join(', ')}) AS position` : '1 AS position';
+  let at = 'affichage';
+  parts.push(
+    `${at} AS (\n${sqlSelect({ select: select.concat(ranked ? [rank] : []), ...shownFrom }, '        ')}\n    )`
+  );
+  const step = (f, more) => ({
+    select: left(f).concat(
+      names.map(n => `${f.fn}(${at}.${n}) AS ${n}`),
+      more && ranked ? [`min(${at}.position) AS position`] : []
+    ),
+    from: at,
+    groupBy: left(f),
+    having: f.by.length ? [] : ['count() > 0']
+  });
+  table.folds.slice(0, -1).forEach((f, i) => {
+    const next = `affichage_${i + 2}`;
+    parts.push(`${next} AS (\n${sqlSelect(step(f, true), '        ')}\n    )`);
+    at = next;
+  });
+  const orderBy = time
+    ? [`${time} ASC`, ...left(end).filter(k => k !== time)]
+    : ranked
+      ? [`min(${at}.position)`]
+      : undefined;
+  return sqlSelect({ with: parts, ...step(end, false), orderBy });
+}
 function aggQuery(ctx, env, path) {
-  const L = path[path.length - 1];
   const k = path.length - 1;
-  if (L.buckets && !L.pipes.length) return bucketsQuery(ctx, env, path);
+  if (path[k].buckets && !path[k].pipes.length) return bucketsQuery(ctx, env, path);
+  const scope = nestedScope(ctx, env, path, k - 1);
+  path = withOther(ctx, env, path, scope);
+  const L = path[k];
   const kl = keyLevels(path);
   const keys = kl.flatMap(l => l.keys);
-  const scope = nestedScope(ctx, env, path, k - 1);
   const where = pathWhere(env, path, k, scope);
   const r = restriction(ctx, env, path, k - 1, scope);
   if (r) where.push(r);
@@ -3630,7 +4361,7 @@ function aggQuery(ctx, env, path) {
       if (STAGE_PIPES.has(p.type)) {
         if (stage) ctx.stats.ok++;
       } else if (p.type === 'bucket_script') {
-        let sql = pipeScript(ctx, p, res);
+        let sql = pipeScript(ctx, L, p, res);
         // gap_policy skip, le défaut : un groupe dont une des valeurs manque n’a pas de résultat. Une opération rend déjà
         // NULL sur NULL ; une condition, elle, prendrait la branche « sinon »
         if (/\b(if|multiIf|ifNull)\(/.test(sql) && String(b.gap_policy || 'skip').toLowerCase() === 'skip') {
@@ -3724,11 +4455,51 @@ function aggQuery(ctx, env, path) {
       : partKeys.length
         ? { limitBy: { n, offset, by: partKeys } }
         : { limit: n, offset };
+  const table = tableFor(ctx, path);
+  // Premier temps d’un top N sur une mesure qui peut manquer : les shard_size meilleurs groupes, puis le tri d’Elasticsearch
+  const best = (!stage && emptyGroups(ctx, L)) || null;
+  const pick = q => {
+    if (!best) return sqlSelect(Object.assign({ from: scope.from }, q));
+    // Un tri qui n’est pas une colonne du résultat est nommé : le second temps ne lit plus la table
+    const extra = [];
+    const order = orderBy.map(x => {
+      const m = /^([\s\S]*?)( (?:ASC|DESC)(?: NULLS FIRST)?)$/.exec(x);
+      if (!m || /^(?:\w+|`[^`]+`)(?:\[\d+\])?$/.test(m[1])) return x;
+      const name = aliasOf(`tri_${L.name}${extra.length ? extra.length + 1 : ''}`);
+      extra.push([m[1], name]);
+      return name + m[2];
+    });
+    const first = sqlSelect(
+      {
+        ...q,
+        select: q.select.concat(extra.map(([e, n]) => `${e} AS ${n}`)),
+        from: scope.from,
+        with: undefined,
+        orderBy: nullsLast(order),
+        ...cut(L.shard, 0)
+      },
+      '    '
+    );
+    const all = extra.length ? `* EXCEPT (${extra.map(x => x[1]).join(', ')})` : '*';
+    return sqlSelect({ with: q.with, select: [all], from: `(\n${first}\n)`, orderBy: order, ...cut(L.size, 0) });
+  };
+  if (table && !twoSteps) {
+    const limits = stage ? cut(stage.n, stage.offset) : L.limitable || L.composite ? cut(L.size, 0) : {};
+    const sorted = fills || Object.keys(limits).length;
+    const core = pick({
+      select,
+      where,
+      groupBy: keys.map(x => x.alias),
+      having,
+      orderBy: sorted ? orderBy : [],
+      ...limits
+    });
+    return tableQuery(ctx, table, { ctes: scope.ctes, core, path, order: order.filter(Boolean) });
+  }
   if (!twoSteps)
-    return sqlSelect({
+    return pick({
       with: scope.ctes,
       select,
-      from: scope.from,
       where,
       groupBy: keys.map(x => x.alias),
       having,
@@ -3790,7 +4561,8 @@ function walkAggs(ctx, env, aggs, parentPath, out) {
       continue;
     }
     const path = parentPath.concat([L]);
-    const needSelf = L.metrics.length || L.pipes.length || !L.children.length;
+    // Dans un panneau, seul le regroupement le plus profond s’affiche : la mesure posée plus haut ne sert qu’au tri
+    const needSelf = ctx.view && L.children.length ? false : L.metrics.length || L.pipes.length || !L.children.length;
     if (needSelf && !(t === 'sampler' && !L.metrics.length && L.children.length)) {
       try {
         out.push({
@@ -3976,6 +4748,17 @@ function rootAggs(ctx, env, aggs) {
       ctx.stats.ok++;
     } else rest[name] = def;
   }
+  const table = ctx.view && ctx.view.table && !ctx.view.table.path.length ? ctx.view.table : null;
+  if (table) {
+    ctx.rootLevel = { name: '', metrics, pipes: [], keys: [], subAggs: aggs || {} };
+    const core = sqlSelect({
+      select: ['count() AS doc_count'].concat(metrics.map(m => `${m.render(null, true)} AS ${m.alias}`)),
+      from: env.table,
+      where: env.baseWhere
+    });
+    out.push({ title: fr`Mesures globales`, sql: tableQuery(ctx, table, { ctes: [], core, path: [], order: [] }) });
+    return out;
+  }
   if (metrics.length)
     out.push({
       title: fr`Mesures globales`,
@@ -4087,7 +4870,7 @@ function selectList(ctx, dsl) {
   return cols;
 }
 function sortList(ctx, sort) {
-  if (!sort) return [];
+  if (!sort) return Object.assign([], { keys: [] });
   const arr = Array.isArray(sort) ? sort : [sort];
   const out = [];
   out.keys = [];
@@ -4247,12 +5030,54 @@ function hitsQuery(ctx, env, dsl, where) {
 }
 
 /* ---------- Entrée principale ---------- */
+/*
+ * Une requête sur logs-* qui filtre sur _index ne lit en fait que cet index. S’il a sa propre table dans la configuration,
+ * c’est elle qui est lue, et le filtre n’a plus d’objet.
+ */
+function narrowedTable(ctx, dsl, index) {
+  const map = Object.entries(ctx.cfg.clickhouse.index_mapping || {});
+  const names = new Set();
+  const visit = q => {
+    if (Array.isArray(q)) return q.forEach(visit);
+    if (!isObj(q)) return undefined;
+    if (isObj(q.bool)) return [q.bool.filter, q.bool.must].forEach(visit);
+    for (const t of ['term', 'match', 'match_phrase', 'wildcard']) {
+      const raw = isObj(q[t]) ? q[t]._index : undefined;
+      const v = isObj(raw) ? (raw.value ?? raw.query ?? raw.wildcard) : raw;
+      if (typeof v === 'string') names.add(v);
+    }
+    return undefined;
+  };
+  visit(dsl.query);
+  if (names.size !== 1) return null;
+  const [name] = names;
+  const own = map.find(([pat]) => pat === name);
+  if (!own || own[1] === resolveTable({ cfg: ctx.cfg, notes: { add() {} } }, index).table) return null;
+  ctx.indexRead = name;
+  return { table: own[1], index: name, matched: own[0] };
+}
 export function resolveTable(ctx, index) {
   const ch = ctx.cfg.clickhouse;
-  const idx = String(index || '')
-    .split(',')[0]
-    .trim();
+  const parts = String(index || '')
+    .split(',')
+    .map(x => x.trim())
+    .filter(Boolean);
+  const map = Object.entries(ch.index_mapping || {});
+  // Le motif entier, tel qu’il est écrit dans la configuration, l’emporte sur un motif plus large
+  const whole = parts.join(',');
+  const exact = map.find(([pat]) => pat.replace(/\s/g, '') === whole);
+  if (exact) return { table: exact[1], index: whole, matched: exact[0] };
+  const idx = parts[0] || '';
   if (idx) {
+    const tables = new Set(
+      parts.map(x => (map.find(([pat]) => pat === x || new RegExp(globToRe(pat)).test(x)) || [])[1])
+    );
+    if (tables.size > 1)
+      ctx.notes.add(
+        'warn',
+        fr`Plusieurs index, plusieurs tables`,
+        fr`« ${whole} » réunit des index rangés dans des tables différentes ; le SQL ne lit que la première. Donnez au motif entier sa propre entrée dans clickhouse.index_mapping (une vue qui réunit les tables, ou une table de moteur Merge).`
+      );
     for (const [pat, table] of Object.entries(ch.index_mapping || {})) {
       if (pat === idx || new RegExp(globToRe(pat)).test(idx)) return { table, index: idx, matched: pat };
     }
@@ -4292,8 +5117,18 @@ function withClause(ctx, sql) {
   };
   visit(sql);
   const defs = rts.filter(r => used.has(bare(r))).map(r => `${r.sql} AS ${r.alias}`);
-  if (sql.includes(RUNTIME_COLUMNS))
-    return sql.replace(RUNTIME_COLUMNS, () => defs.map(d => `,\n            ${d}`).join(''));
+  const cites = (s, n) => new RegExp(`(^|[^A-Za-z0-9_.])${n}($|[^A-Za-z0-9_])`).test(s);
+  // Valeurs constantes de la requête (pas automatique) : en tête, chacune avant celles qui la lisent
+  const consts = [...(ctx.constants || [])];
+  const kept = consts.filter(
+    ([n], i) => cites(sql, n) || consts.slice(i + 1).some(([m, x]) => cites(sql, m) && cites(x, n))
+  );
+  const head = kept.map(([n, x]) => `${x} AS ${n}`);
+  if (sql.includes(RUNTIME_COLUMNS)) {
+    sql = sql.replace(RUNTIME_COLUMNS, () => defs.map(d => `,\n            ${d}`).join(''));
+    defs.length = 0;
+  }
+  defs.unshift(...head);
   if (!defs.length) return sql;
   // Une seule clause WITH : les champs runtime d’abord, puis les CTE de la requête
   const list = defs.map(d => `    ${d}`).join(',\n');
@@ -4321,6 +5156,19 @@ function sentence(h) {
   out = out.charAt(0).toUpperCase() + out.slice(1);
   return out.replace(/\s+,/g, ',') + '.';
 }
+
+// Un champ runtime sert s’il est cité ailleurs dans la requête, ou si « fields » demande un motif qui le couvre
+function runtimeUsed(name, dsl) {
+  const others = Object.entries(dsl.runtime_mappings || {}).filter(([k]) => k !== name);
+  const text = JSON.stringify(Object.assign({}, dsl, { runtime_mappings: others }));
+  if (text.includes(name)) return true;
+  return []
+    .concat(dsl.fields || [])
+    .map(f => (isObj(f) ? f.field : f))
+    .some(
+      f => typeof f === 'string' && f.includes('*') && new RegExp(`^${escRe(f).replace(/\\\*/g, '.*')}$`).test(name)
+    );
+}
 export function translateDSL(input, cfg, opts) {
   // Première passe à blanc : elle relève les colonnes citées, que les alias de la seconde passe éviteront
   const columns = new Set();
@@ -4346,6 +5194,10 @@ function translateRequest(input, cfg, opts, columns) {
   const ctx = makeDslCtx(cfg);
   ctx.columns = columns;
   ctx.opts = opts;
+  // Ce que Kibana ajoute à la requête (kibana-table.js) : groupe « Autre », pas automatique, colonnes calculées
+  ctx.view = opts.view || null;
+  ctx.constants = new Map();
+  ctx.integers = new Map();
   let text = String(input || '').trim();
   let index = opts.index || '';
   let endpoint = '_search';
@@ -4376,6 +5228,10 @@ function translateRequest(input, cfg, opts, columns) {
   // Au-delà, la traduction récursive épuiserait la pile ; Elasticsearch limite lui aussi l’imbrication
   if (jsonDepth(dsl) > MAX_DSL_DEPTH)
     return { error: fr`Requête refusée : imbriquée sur plus de ${MAX_DSL_DEPTH} niveaux.` };
+  for (const [, f] of JSON.stringify(dsl.aggs || dsl.aggregations || {}).matchAll(
+    /"(?:geo(?:tile|hash|hex)_grid|geo_centroid|geo_bounds|point)":\{"field":"([^"]+)"/g
+  ))
+    ctx.points.add(f);
   const check = checkDSL(dsl);
   if (check.errors.length) {
     const more = check.errors.length - 1;
@@ -4383,9 +5239,15 @@ function translateRequest(input, cfg, opts, columns) {
       error: fr`Requête refusée, comme Elasticsearch la refuserait : ${check.errors[0]}${more ? fr` (et ${more} autre${more > 1 ? 's' : ''} erreur${more > 1 ? 's' : ''})` : ''}.`
     };
   }
-  const tpl = extractTemplates(dsl);
-  dsl = tpl.dsl;
+  const period = ctx.view ? ctx.view.time || { from: '{{time_from}}', to: '{{time_to}}' } : null;
+  const tpl = extractTemplates(period ? { dsl, period } : dsl);
+  dsl = period ? tpl.dsl.dsl : tpl.dsl;
   ctx.params = tpl.params;
+  if (period) {
+    ctx.period = tpl.dsl.period;
+    // La période ne figure dans le SQL que si un calcul s’en sert
+    for (const v of Object.values(ctx.period)) consumeParam(ctx, v);
+  }
   const fail = msg => ({ error: restoreTemplates(msg, ctx.params) });
   const lost = (opts.lostParams || []).map(p => ({
     kind: 'todo',
@@ -4393,7 +5255,7 @@ function translateRequest(input, cfg, opts, columns) {
     detail: fr`La valeur n’est connue qu’à l’exécution, mais cet emplacement (recherche plein texte, intervalle, taille…) demande une valeur fixée à la traduction.`
   }));
   const guards = applyStrictIssues(ctx, check.issues.concat(tpl.issues, lost));
-  const { table, matched } = resolveTable(ctx, index);
+  const { table, matched } = narrowedTable(ctx, dsl, index) || resolveTable(ctx, index);
   ctx.table = table;
   // Profil de la table visée (clickhouse.tables) : schéma, renommages, attributs
   try {
@@ -4405,7 +5267,16 @@ function translateRequest(input, cfg, opts, columns) {
   ctx.targets = new Map();
   const env = { table, baseWhere: [] };
   // Champs runtime
-  const rtm = dsl.runtime_mappings || {};
+  // Kibana joint à chaque requête tous les champs runtime de la vue de données : ceux que rien ne lit n’y changent rien
+  const all = dsl.runtime_mappings || {};
+  const idle = new Set(Object.keys(all).filter(name => !runtimeUsed(name, dsl)));
+  const rtm = Object.fromEntries(Object.entries(all).filter(([name]) => !idle.has(name)));
+  if (idle.size)
+    ctx.notes.add(
+      'info',
+      idle.size > 1 ? fr`Champs runtime inutilisés` : fr`Champ runtime inutilisé`,
+      fr`${[...idle].join(', ')} : aucune partie de la requête ne lit ce champ calculé, il n’est donc pas traduit.`
+    );
   for (const name of Object.keys(rtm))
     ctx.runtime[name] = { alias: chIdent(rawAlias(name)), type: rtm[name].type, sql: null };
   for (const [name, def] of Object.entries(rtm)) {
@@ -4469,9 +5340,11 @@ function translateRequest(input, cfg, opts, columns) {
       statements.push({ title: fr`Comptage`, sql: sqlSelect({ select: ['count() AS count'], from: table, where }) });
       ctx.human.hits = fr`compte les documents`;
     } else {
-      if (dsl.aggs || dsl.aggregations) {
+      const aggs = dsl.aggs || dsl.aggregations || (ctx.view && ctx.view.table ? {} : null);
+      if (aggs) {
         ctx.aggMode = true;
-        statements.push(...rootAggs(ctx, env, dsl.aggs || dsl.aggregations));
+        ctx.baseWhere = where;
+        statements.push(...rootAggs(ctx, env, aggs));
       }
       let hw = where;
       if (dsl.post_filter) {
@@ -4717,6 +5590,7 @@ function translateRequest(input, cfg, opts, columns) {
     human,
     sentence: sentence(human),
     parameters: params.found,
-    lostParams: params.lost.filter(p => !p.consumed)
+    lostParams: params.lost.filter(p => !p.consumed),
+    integers: ctx.integers
   };
 }

@@ -904,7 +904,7 @@ check(
   'kibana --out : rapports et fichiers SQL',
   `code ${c.status} ${c.stderr}`
 );
-c = cli('kibana', 'examples/kibana/supervision_web.ndjson', '--fail-on', 'todo');
+c = cli('kibana', 'examples/kibana/regles_detection.ndjson', '--fail-on', 'todo');
 check(c.status === 2, 'kibana --fail-on todo : code 2 quand un objet est à reprendre', `code ${c.status}`);
 c = cli('kibana', 'examples/kibana/supervision_web.ndjson', '--format', 'toml');
 check(

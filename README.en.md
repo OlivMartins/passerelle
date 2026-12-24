@@ -39,8 +39,8 @@ The same page can be [downloaded](https://github.com/OlivMartins/passerelle/rele
 **On a Linux x86_64 server**, for the API, the command line and a shared interface:
 
 ```bash
-curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.15.0/passerelle-1.15.0-linux-x86_64.tar.gz
-tar xzf passerelle-1.15.0-linux-x86_64.tar.gz && cd passerelle-1.15.0-linux-x86_64
+curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.16.0/passerelle-1.16.0-linux-x86_64.tar.gz
+tar xzf passerelle-1.16.0-linux-x86_64.tar.gz && cd passerelle-1.16.0-linux-x86_64
 sudo ./install.sh --lang en
 ```
 
@@ -99,7 +99,7 @@ LIMIT 5;
 | You have | Passerelle writes | Command |
 |---|---|---|
 | Elasticsearch queries, Painless scripts included | The ClickHouse SQL, an explanation and suggested indexes | `dsl2sql` |
-| A Kibana export | The dashboards redrawn, the SQL of each panel, an inventory of the objects | `kibana` |
+| A Kibana export (Lens, ES\|QL, TSVB, maps, Vega) | The dashboards redrawn, the SQL of each panel, an inventory of the objects | `kibana` |
 | A Grafana dashboard on Elasticsearch | The same dashboard on ClickHouse | `grafana` |
 | Watcher alerts | The query and its condition in SQL, the schedule as cron, the actions to recreate | `watcher` |
 | Logstash pipelines, Kafka included | A Vector configuration | `ls2vector` |
@@ -112,6 +112,7 @@ In total: 28 query types, 52 aggregations, 25 Logstash filters and 35 ingest pro
 Around the translation:
 
 - **A whole folder at once**: one verdict per file, what to fix first, and an archive with every result.
+- **Tested on Elastic’s public dashboards**: their 16,049 panels are played on Elasticsearch and on ClickHouse, and compared, on every change. [The bench](tests/README.en.md#elastic-dashboards-npm-run-testtableaux)
 - **Proof on your data**: `passerelle verify` replays your queries, dashboards and pipelines on both sides, read-only, and shows the differences.
 - **AI help**, optional: a language model suggests what the engine cannot translate. Passerelle checks the suggestion, and you accept it or not. [Guide](docs/AI-HELP.en.md)
 - **A REST API and an MCP server**, with scoped tokens, an audit log, Prometheus metrics and OpenTelemetry traces.

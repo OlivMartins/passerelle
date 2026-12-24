@@ -246,7 +246,33 @@ passerelle verify dashboards export.ndjson --config passerelle.yaml --last 24h -
 
 Chaque panneau est rejoué sur Elasticsearch et sur ClickHouse, filtres du tableau de bord compris, en lecture seule, et reçoit un état : identique, écart, non concluant. Le rapport HTML les montre côte à côte ; son JSON s’ouvre dans la page (« Vos données »). `--no-es` dessine les tableaux sur ClickHouse seul. Ces fichiers portent vos données : ils ne sont lisibles que par vous.
 
-Courbes, aires, barres, secteurs, chiffres, cartes de chaleur et tableaux sont dessinés (Visualize, Lens, TSVB, Discover). Vega, Maps et les panneaux applicatifs ne le sont pas : le panneau dit pourquoi.
+| Panneau Kibana | Ce qui est traduit | Ce qui ne l’est pas |
+|---|---|---|
+| Lens, Visualize, TSVB, Discover | Les requêtes, y compris le groupe « Autre », les formules, les décalages dans le temps et les valeurs de référence | |
+| ES\|QL | La requête, filtres et variables du tableau compris ([détails](#esql)) | `CATEGORIZE` et `USER_AGENT` sont approchés |
+| Carte | Une requête par couche : grilles, points, trajets, choroplèthes. Le rendu les dessine sur les contours des pays | Le cadrage : Kibana affine la grille au zoom, la requête porte sur le monde entier |
+| Vega | Une requête par source de données, montrée en tableau | Le dessin : la spécification se garde telle quelle dans un outil qui lit Vega |
+| Contrôles (listes, plages) | La requête qui remplit la liste | |
+| Machine learning | La lecture des résultats, si vous copiez `.ml-anomalies-*` | Le calcul des anomalies |
+
+Un panneau qui en cite un autre absent du fichier est dit « absent de l’export » : exportez les objets avec leurs objets liés.
+
+### ES|QL
+
+Les panneaux ES|QL deviennent du SQL ClickHouse, commande par commande : `FROM`, `TS`, `ROW`, `WHERE`, `EVAL`, `STATS`, `INLINE STATS`, `SORT`, `LIMIT … BY`, `KEEP`, `DROP`, `RENAME`, `DISSECT`, `GROK`, `MV_EXPAND`, `LOOKUP JOIN`, `FORK`, `USER_AGENT`. `ENRICH`, `CHANGE_POINT`, `SAMPLE` et `COMPLETION` n’ont pas de traduction : la requête est dite « à reprendre ». Les variables du tableau (`?nom`) deviennent des paramètres.
+
+`TS` calcule ses taux série par série. ClickHouse ne sait pas quelles colonnes identifient une série : le mapping le dit, ou le profil de la table.
+
+```yaml
+clickhouse:
+  tables:
+    metrics.points:
+      dimensions: [host.name, service.name]
+```
+
+### Positions
+
+Un `geo_point` devient une colonne `Point`, longitude d’abord. Un document sans position y vaut `(0, 0)`, valeur par défaut du type : les regroupements par tuile et les centres l’écartent, comme Elasticsearch écarte un champ absent.
 
 ## Requêtes d’alertes et de tableaux de bord
 
@@ -373,7 +399,7 @@ passerelle verify pipelines pipelines/web.conf --sample echantillon.ndjson \
 
 Chaque requête ou pipeline reçoit un état : **identique**, **différent** (avec l’écart et les deux valeurs), **non concluant** (pas de quoi conclure), **non comparé** (traduction à reprendre, point-in-time, pipeline relié à d’autres) ou **en erreur**. Rien n’est jamais « identique » sans preuve : deux résultats vides, une réponse partielle d’Elasticsearch ou un échantillon qui ne produit aucun événement sont signalés comme tels. Pour un rapport qui quitte l’organisation, `--no-values` retire toute valeur des données (clés de groupe, identifiants, champs, nom du cluster) et ne garde que des comptes.
 
-Les deux moteurs ne sont lus qu’en lecture seule : Elasticsearch ne reçoit que `GET /` et `POST /<index>/_search`, ClickHouse que des `SELECT` sous `readonly = 1`. Les comptes conseillés sont décrits dans le [guide d’installation](INSTALL.md#équivalence-sur-vos-données).
+Les deux moteurs ne sont lus qu’en lecture seule : Elasticsearch ne reçoit que `GET /`, `POST /<index>/_search` et `POST /_query` (ES|QL), ClickHouse que des `SELECT` sous `readonly = 1`. Les comptes conseillés sont décrits dans le [guide d’installation](INSTALL.md#équivalence-sur-vos-données).
 
 ## Aide aux cas à reprendre
 

@@ -3,7 +3,7 @@ name: passerelle
 description: Passerelle — Elasticsearch/Logstash to ClickHouse/Vector translation, with AI help (off by default) / traduction Elasticsearch/Logstash vers ClickHouse/Vector
 type: application
 version: 0.1.0
-appVersion: "1.15.0"
+appVersion: "1.16.0"
 home: https://github.com/OlivMartins/passerelle
 sources:
   - https://github.com/OlivMartins/passerelle

@@ -575,7 +575,6 @@ export default catalogue({
   'elasticsearch.endpoint illisible : {0}': 'unreadable elasticsearch.endpoint: {0}',
   'appel Elasticsearch refusé : {0} {1} (lecture seule : GET /, POST /':
     'Elasticsearch call refused: {0} {1} (read-only: GET /, POST /',
-  '/_search et POST /_watcher/_query/watches)': '/_search and POST /_watcher/_query/watches)',
   'clickhouse.endpoint n’est pas configuré': 'clickhouse.endpoint is not configured',
   'réponse illisible de ClickHouse : {0}': 'unreadable response from ClickHouse: {0}',
   'la requête doit être un objet JSON': 'the query must be a JSON object',
@@ -801,5 +800,18 @@ export default catalogue({
   '  {0} {1} : {2}{3}\n': '  {0} {1}: {2}{3}\n',
   '{0} : {1} (passerelle --help)': '{0}: {1} (passerelle --help)',
   '{0} {1} · {2} ({3}) : {4}\n': '{0} {1} · {2} ({3}): {4}\n',
-  '{0} : {1}\n': '{0}: {1}\n'
+  '{0} : {1}\n': '{0}: {1}\n',
+  // src/node/boards.js
+  'Elasticsearch estime ces comptes, à {0} près (doc_count_error_upper_bound) ; ClickHouse les compte tous':
+    'Elasticsearch estimates these counts, within {0} (doc_count_error_upper_bound); ClickHouse counts them all',
+  'SAMPLE tire au hasard, et CATEGORIZE est approché : deux résultats ne se comparent pas ligne à ligne':
+    'SAMPLE draws at random, and CATEGORIZE is approximate: two results cannot be compared row by row',
+  'VALUES n’a pas d’ordre : MV_FIRST et MV_LAST rendent l’une ou l’autre de ses valeurs':
+    'VALUES has no order: MV_FIRST and MV_LAST return any of its values',
+  'LIMIT sans SORT : chaque moteur garde d’autres documents': 'LIMIT without SORT: each engine keeps other documents',
+  'un document par entité, sans ordre : chaque moteur garde le sien':
+    'one document per entity, without order: each engine keeps its own',
+  // src/node/verify.js
+  '/_search, POST /_query et POST /_watcher/_query/watches)':
+    '/_search, POST /_query and POST /_watcher/_query/watches)'
 });

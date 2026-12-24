@@ -274,6 +274,26 @@ export const CASES = [
       }
     }
   })),
+  // Sous une autre agrégation, ou en multi_terms, le shard écarte d’abord les groupes sans valeur : au-delà de shard_size,
+  // ils n’ont pas leur place dans le top N
+  ...[
+    [
+      'imbrique',
+      agg => ({ e: { terms: { field: 'env', size: 5, order: { _key: 'asc' } }, aggs: { svc: agg } } }),
+      { field: 'service' }
+    ],
+    ['remplacement', agg => ({ svc: agg }), { field: 'service', missing: 'aucun' }]
+  ].map(([id, place, on]) => ({
+    id: `agg_terms_tri_vide_${id}`,
+    tol: 0.05,
+    dsl: {
+      size: 0,
+      aggs: place({
+        terms: { ...on, size: 2, shard_size: 2, order: { 'f>m': 'desc' } },
+        aggs: sansApi({ m: LATENCE })
+      })
+    }
+  })),
   { id: 'agg_terms_tri_vide_avg_desc', known: NAN_ES7, dsl: triService({ 'f>m': 'desc' }, sansApi({ m: LATENCE })) },
   {
     id: 'agg_terms_tri_vide_stats_avg_desc',
@@ -2855,6 +2875,112 @@ export const CASES = [
           }
         }
       }
+    }
+  },
+
+  /*
+   * Cartes et termes significatifs, que les tableaux publics d’Elastic demandent : grille de tuiles et centre de chaque
+   * zone, tracé d’une entité, score JLH. L’ordre des zones à égalité ne porte pas de sens.
+   */
+  {
+    id: 'agg_geotile_centre',
+    dsl: {
+      size: 0,
+      aggs: {
+        z: {
+          geotile_grid: { field: 'location', precision: 12 },
+          aggs: { c: { geo_centroid: { field: 'location' } }, lat: LATENCE }
+        }
+      }
+    }
+  },
+  {
+    id: 'agg_geotile_large',
+    dsl: { size: 0, aggs: { z: { geotile_grid: { field: 'location', precision: 3, size: 100 } } } }
+  },
+  {
+    id: 'agg_geo_line',
+    dsl: {
+      size: 0,
+      query: { term: { level: 'ERROR' } },
+      aggs: {
+        h: {
+          terms: { field: 'host', size: 5 },
+          aggs: { l: { geo_line: { point: { field: 'location' }, sort: { field: '@timestamp' } } } }
+        }
+      }
+    }
+  },
+  // Boucles Painless : liste, table, compteur, sortie anticipée, empreinte Java, motif et ses groupes
+  ...[
+    [
+      'boucle_mot_long',
+      `String mieux = '';
+      for (String mot : doc['message.keyword'].value.splitOnToken(' ')) {
+        if (mot.length() < 3) { continue; }
+        if (mot.startsWith('user')) { break; }
+        if (mot.length() > mieux.length()) { mieux = mot; }
+      }
+      emit(mieux);`
+    ],
+    [
+      'boucle_table',
+      `Map vus = new HashMap();
+      String[] mots = doc['message.keyword'].value.toLowerCase().splitOnToken(' ');
+      int n = 0;
+      for (String mot : mots) {
+        if (mot.isEmpty()) continue;
+        if (!vus.containsKey(mot)) { vus.put(mot, mot.contains('e')); n++; }
+      }
+      int avec = 0;
+      for (int i = 0; i < mots.length; i++) {
+        if (vus.containsKey(mots[i]) && vus.get(mots[i])) { avec += 1; }
+      }
+      emit(n + '/' + avec);`
+    ],
+    [
+      'boucle_retour',
+      `if (doc['message.keyword'].size() == 0) { return; }
+      String m = doc['message.keyword'].value;
+      for (String mot : m.splitOnToken(' ')) {
+        int chiffres = 0;
+        while (chiffres < mot.length() && Character.isDigit(mot.charAt(chiffres))) { chiffres++; }
+        if (chiffres > 1) { emit('nombre ' + mot.substring(0, chiffres)); return; }
+      }
+      emit('aucun');`
+    ],
+    [
+      'empreinte_java',
+      `String m = doc['message.keyword'].value;
+      emit(String.valueOf(m.hashCode()).encodeBase64() + ' ' + m.substring(m.lastIndexOf(' ') + 1));`
+    ],
+    [
+      'motif_java',
+      `def motif = /^(\\S+) .*?(\\d+)(ms|s|%)?.*/;
+      def lu = motif.matcher(doc['message.keyword'].value.replaceAll(/\\d/, (c) -> '7'));
+      if (lu.matches()) { emit(lu.group(1) + ' ' + lu.group(2)); } else { emit('rien'); }`
+    ]
+  ].map(([id, script]) => ({
+    id: `runtime_${id}`,
+    dsl: {
+      size: 0,
+      runtime_mappings: { calcul: { type: 'keyword', script } },
+      aggs: { v: { terms: { field: 'calcul', size: 40, order: { _key: 'asc' } } } }
+    }
+  })),
+  {
+    id: 'agg_significant_terms',
+    dsl: {
+      size: 0,
+      query: { term: { level: 'ERROR' } },
+      aggs: { s: { significant_terms: { field: 'service', size: 10 } } }
+    }
+  },
+  {
+    id: 'agg_significant_terms_sous_groupe',
+    dsl: {
+      size: 0,
+      aggs: { e: { terms: { field: 'env' }, aggs: { s: { significant_terms: { field: 'service', size: 3 } } } } }
     }
   },
 

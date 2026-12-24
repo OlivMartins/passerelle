@@ -39,8 +39,8 @@ La même page se [télécharge](https://github.com/OlivMartins/passerelle/releas
 **Sur un serveur Linux x86_64**, pour l’API, la ligne de commande et l’interface partagée :
 
 ```bash
-curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.15.0/passerelle-1.15.0-linux-x86_64.tar.gz
-tar xzf passerelle-1.15.0-linux-x86_64.tar.gz && cd passerelle-1.15.0-linux-x86_64
+curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.16.0/passerelle-1.16.0-linux-x86_64.tar.gz
+tar xzf passerelle-1.16.0-linux-x86_64.tar.gz && cd passerelle-1.16.0-linux-x86_64
 sudo ./install.sh
 ```
 
@@ -99,7 +99,7 @@ LIMIT 5;
 | Vous avez | Passerelle produit | Commande |
 |---|---|---|
 | Des requêtes Elasticsearch, scripts Painless compris | Le SQL ClickHouse, son explication et les index conseillés | `dsl2sql` |
-| Un export Kibana | Les tableaux de bord redessinés, le SQL de chaque panneau, l’inventaire des objets | `kibana` |
+| Un export Kibana (Lens, ES\|QL, TSVB, cartes, Vega) | Les tableaux de bord redessinés, le SQL de chaque panneau, l’inventaire des objets | `kibana` |
 | Un tableau de bord Grafana branché sur Elasticsearch | Le même tableau, branché sur ClickHouse | `grafana` |
 | Des alertes Watcher | La requête et sa condition en SQL, la planification en cron, les actions à recréer | `watcher` |
 | Des pipelines Logstash, Kafka compris | Une configuration Vector | `ls2vector` |
@@ -112,6 +112,7 @@ Au total : 28 types de requêtes, 52 agrégations, 25 filtres Logstash et 35 pro
 Et autour de la traduction :
 
 - **Un dossier entier d’un coup** : un verdict par fichier, ce qu’il faut reprendre en premier, et une archive avec tous les résultats.
+- **Éprouvé sur les tableaux publics d’Elastic** : leurs 16 049 panneaux sont joués sur Elasticsearch et sur ClickHouse, et comparés, à chaque changement. [Le banc](tests/README.md#tableaux-de-bord-delastic--npm-run-testtableaux)
 - **La preuve sur vos données** : `passerelle verify` rejoue vos requêtes, tableaux de bord et pipelines des deux côtés, en lecture seule, et montre les écarts.
 - **AI help**, en option : un modèle de langage propose ce que le moteur ne sait pas traduire. Passerelle contrôle la proposition, vous l’acceptez ou non. [Guide](docs/AI-HELP.md)
 - **Une API REST et un serveur MCP**, avec jetons à portée, journal d’audit, métriques Prometheus et traces OpenTelemetry.

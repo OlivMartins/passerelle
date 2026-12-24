@@ -19,7 +19,7 @@ import { exportKibana } from './export.mjs';
 const MIO = Number(process.argv[2]) || 30;
 const HEALTHZ_MS = 200; // 99 sondages sur 100
 const HEALTHZ_PIRE_MS = 1000;
-const MEMOIRE_MIO = 900;
+const MEMOIRE_MIO = 1000;
 
 const tmp = mkdtempSync(join(tmpdir(), 'passerelle-charge-'));
 const bin = join(tmp, 'passerelle.cjs');

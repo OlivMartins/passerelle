@@ -1,0 +1,33 @@
+# Écarts expliqués entre Elasticsearch et la traduction, sur les tableaux de bord d’Elastic : un panneau par ligne,
+# « tableau/panneau », tabulation, raison. Le banc échoue sur tout écart qui n’est pas ici (voir run.mjs).
+aws_mq-58348442-dc71-4ff3-acd1-b043c350153f/9b5c6374-692e-4019-a899-04ecd1426ba6	Elasticsearch : top_metrics rend 0 pour une mesure absente d’un shard ; la traduction rend une valeur absente
+tychon-1af57010-41b6-11ee-83e4-c92ed141b9e5-networkadapter/b67d31de-03fe-4151-94b5-33ee802a20ae	champ de type version : Elasticsearch départage les ex æquo dans l’ordre des versions, ClickHouse dans l’ordre du texte
+tychon-267716e0-e9d8-11ed-9d4a-9513ae375d2b-epp/426f8706-b652-422d-a763-19eb6a28916f	champ de type version : Elasticsearch départage les ex æquo dans l’ordre des versions, ClickHouse dans l’ordre du texte
+tychon-267716e0-e9d8-11ed-9d4a-9513ae375d2b-epp/469ca4f4-f561-461b-8067-52e9ccdd675d	champ de type version : Elasticsearch départage les ex æquo dans l’ordre des versions, ClickHouse dans l’ordre du texte
+tychon-267716e0-e9d8-11ed-9d4a-9513ae375d2b-epp/5b7f5afe-074d-4b2e-8a81-53c925c2b698	champ de type version : Elasticsearch départage les ex æquo dans l’ordre des versions, ClickHouse dans l’ordre du texte
+tychon-267716e0-e9d8-11ed-9d4a-9513ae375d2b-epp/79fcc1f0-f7d1-4ac5-8b1a-790dcd1ca676	champ de type version : Elasticsearch départage les ex æquo dans l’ordre des versions, ClickHouse dans l’ordre du texte
+tychon-267716e0-e9d8-11ed-9d4a-9513ae375d2b-epp/d0f95b46-cb78-4246-b605-cf764851569e	champ de type version : Elasticsearch départage les ex æquo dans l’ordre des versions, ClickHouse dans l’ordre du texte
+tychon-6165bf50-3dbf-11ee-9610-15dee918f31a-host/5a0cbef6-cb66-4850-8dd1-4fc4f81ddaf2	champ de type version : Elasticsearch départage les ex æquo dans l’ordre des versions, ClickHouse dans l’ordre du texte
+tychon-b85e87c0-41ab-11ee-83e4-c92ed141b9e5-epp/21705463-1697-44dc-9a09-62df26148332	champ de type version : Elasticsearch départage les ex æquo dans l’ordre des versions, ClickHouse dans l’ordre du texte
+beyondtrust_isi-21ddadd6-181a-4179-9839-a7e67d9803e1/081aa403-5f43-4847-94c3-49086385728f	le tableau cite un sous-champ .keyword que le paquet ne déclare pas : toujours vide dans Kibana, rempli dans ClickHouse
+beyondtrust_isi-21ddadd6-181a-4179-9839-a7e67d9803e1/35b2b0ff-71be-445f-88fe-d6f97e68e807	le tableau cite un sous-champ .keyword que le paquet ne déclare pas : toujours vide dans Kibana, rempli dans ClickHouse
+beyondtrust_isi-21ddadd6-181a-4179-9839-a7e67d9803e1/72b4bdd7-4ff9-4840-b41f-83c4f99db62f	le tableau cite un sous-champ .keyword que le paquet ne déclare pas : toujours vide dans Kibana, rempli dans ClickHouse
+beyondtrust_isi-21ddadd6-181a-4179-9839-a7e67d9803e1/7508174a-7c66-4ed9-9b52-f204c20ff8da	le tableau cite un sous-champ .keyword que le paquet ne déclare pas : toujours vide dans Kibana, rempli dans ClickHouse
+beyondtrust_isi-21ddadd6-181a-4179-9839-a7e67d9803e1/85b80adc-01df-4b40-a668-c69a3502e52c	le tableau cite un sous-champ .keyword que le paquet ne déclare pas : toujours vide dans Kibana, rempli dans ClickHouse
+tychon-e8482f80-99d6-11ee-a807-b73fc989b238-cipher/62fdafb8-bc3c-450f-a62b-5252e325c0f8	le tableau cite un sous-champ .keyword que le paquet ne déclare pas : toujours vide dans Kibana, rempli dans ClickHouse
+github-e6726e8d-0a94-4917-978a-b5a762b39ee5/46c81c0e-9ce4-4208-b4a0-3b7c1d5c21b0	Elasticsearch 9.5.4 perd le groupe des dates absentes quand BUCKET découpe une date qui n’est pas @timestamp ; la traduction le garde, comme les autres regroupements d’ES|QL
+github-e6726e8d-0a94-4917-978a-b5a762b39ee5/769b42e8-2c9a-4cd2-a300-714ed7c60e13	Elasticsearch 9.5.4 perd le groupe des dates absentes quand BUCKET découpe une date qui n’est pas @timestamp ; la traduction le garde, comme les autres regroupements d’ES|QL
+github-e6726e8d-0a94-4917-978a-b5a762b39ee5/bae11f94-5674-4907-a882-530928470a1a	Elasticsearch 9.5.4 perd le groupe des dates absentes quand BUCKET découpe une date qui n’est pas @timestamp ; la traduction le garde, comme les autres regroupements d’ES|QL
+hackerone-5a10ec73-e781-4842-9a5e-93da0502f42b/94413322-516f-43ad-8208-f53fab768d10	Elasticsearch 9.5.4 perd le groupe des dates absentes quand BUCKET découpe une date qui n’est pas @timestamp ; la traduction le garde, comme les autres regroupements d’ES|QL
+tychon-ae961760-aa58-11ee-a807-b73fc989b238-cipher/50eac4b0-18cf-4ee3-928c-65870f5cac8b	Elasticsearch refuse la requête : top_metrics ne lit pas un champ wildcard
+fortinet_fortimanager-83b4a560-ac62-11ed-990f-852e80bd7ed9/28c887d8-62e2-4c06-bfb6-3433d25e09fe	Elasticsearch refuse la requête : pas d’agrégation sur un champ match_only_text
+dataminr_pulse-3364fad8-deb4-40cf-9dfe-50bf4d5a1824/6be7067a-067e-400c-b008-62820b3892ed	Elasticsearch refuse la requête : le script du paquet lit un champ qui n’existe pas
+aws_elb_metrics_otel-5a9019c8-e8b0-489c-a6b7-35a976e4cd07/gwlb-tbl-instances	Elasticsearch refuse la requête : STATS sur une constante
+beat-90bcd5e0-217c-11ee-9a12-0deba1973572/80e1f499-b73f-4250-b11d-7cffbdb68d88	Elasticsearch coupe la connexion : exception interne en écrivant un top_metrics (InternalTopMetrics, NullPointerException)
+beat-ac1af2a0-252c-11ee-b54d-67eac297b626/08e037c7-57d2-4a66-a4b0-341c01160a8e	Elasticsearch coupe la connexion : exception interne en écrivant un top_metrics (InternalTopMetrics, NullPointerException)
+beat-ac1af2a0-252c-11ee-b54d-67eac297b626/126e9282-fb7f-4913-a271-35c762e611ed	Elasticsearch coupe la connexion : exception interne en écrivant un top_metrics (InternalTopMetrics, NullPointerException)
+beat-ac1af2a0-252c-11ee-b54d-67eac297b626/4510f4d8-c54f-43d7-8925-056490cbe1e4	Elasticsearch coupe la connexion : exception interne en écrivant un top_metrics (InternalTopMetrics, NullPointerException)
+varonis-9e50d608-38eb-4a84-aac7-8a0ed0e8f7b4/2a61b476-2daf-456a-9e29-a9a6eb1ab6aa	Elasticsearch refuse la requête : pas d’agrégation sur _id
+varonis-9e50d608-38eb-4a84-aac7-8a0ed0e8f7b4/e2a0313f-5817-4176-b79c-f8158c20f861	Elasticsearch refuse la requête : pas d’agrégation sur _id
+otel_android_dashboards-4cff90ff-0bd6-48eb-9ea6-57f91391ebce/d55aaf00-9b41-4000-8d20-7666960a3802	Elasticsearch refuse la requête : top_metrics ne lit pas un champ keyword calculé
+tychon-1af57010-41b6-11ee-83e4-c92ed141b9e5-networkadapter/a028776c-7f2e-46e7-b7a0-4b7541293e41	sept groupes sans valeur, à égalité pour trois places : Elasticsearch ne garde pas les premiers par clé

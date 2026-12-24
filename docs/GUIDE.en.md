@@ -246,7 +246,33 @@ passerelle verify dashboards export.ndjson --config passerelle.yaml --last 24h -
 
 Each panel is replayed on Elasticsearch and on ClickHouse, dashboard filters included, read-only, and gets a state: identical, different, inconclusive. The HTML report shows them side by side; its JSON opens in the page (“Your data”). `--no-es` draws the dashboards on ClickHouse alone. These files carry your data: only you can read them.
 
-Lines, areas, bars, pies, numbers, heat maps and tables are drawn (Visualize, Lens, TSVB, Discover). Vega, Maps and application panels are not: the panel says why.
+| Kibana panel | What is translated | What is not |
+|---|---|---|
+| Lens, Visualize, TSVB, Discover | The queries, including the “Other” group, formulas, time shifts and reference values | |
+| ES\|QL | The query, with the filters and variables of the dashboard ([details](#esql)) | `CATEGORIZE` and `USER_AGENT` are approximate |
+| Map | One query per layer: grids, points, tracks, choropleths. The rendering draws them over country outlines | The framing: Kibana refines the grid as you zoom, the query covers the whole world |
+| Vega | One query per data source, shown as a table | The drawing: keep the specification as it is in a tool that reads Vega |
+| Controls (lists, ranges) | The query that fills the list | |
+| Machine learning | Reading the results, if you copy `.ml-anomalies-*` | Computing the anomalies |
+
+A panel that points to an object missing from the file is reported as “missing from the export”: export the objects with their related objects.
+
+### ES|QL
+
+ES|QL panels become ClickHouse SQL, command by command: `FROM`, `TS`, `ROW`, `WHERE`, `EVAL`, `STATS`, `INLINE STATS`, `SORT`, `LIMIT … BY`, `KEEP`, `DROP`, `RENAME`, `DISSECT`, `GROK`, `MV_EXPAND`, `LOOKUP JOIN`, `FORK`, `USER_AGENT`. `ENRICH`, `CHANGE_POINT`, `SAMPLE` and `COMPLETION` have no translation: the query is reported as “to redo”. The variables of the dashboard (`?name`) become parameters.
+
+`TS` computes its rates series by series. ClickHouse does not know which columns identify a series: the mapping says so, or the table profile does.
+
+```yaml
+clickhouse:
+  tables:
+    metrics.points:
+      dimensions: [host.name, service.name]
+```
+
+### Positions
+
+A `geo_point` becomes a `Point` column, longitude first. A document without a position holds `(0, 0)` there, the default value of the type: tile grids and centroids leave it out, just as Elasticsearch leaves out a missing field.
 
 ## Alert and dashboard queries
 
@@ -373,7 +399,7 @@ passerelle verify pipelines pipelines/web.conf --sample sample.ndjson \
 
 Each query or pipeline gets a state: **identical**, **different** (with the difference and both values), **inconclusive** (not enough to conclude), **not compared** (translation to rework, point-in-time, pipeline linked to others) or **failed**. Nothing is ever “identical” without proof: two empty results, a partial answer from Elasticsearch or a sample that produces no event are reported as such. For a report that leaves the organization, `--no-values` removes every value of the data (group keys, identifiers, fields, cluster name) and only keeps counts.
 
-Both engines are only read: Elasticsearch only receives `GET /` and `POST /<index>/_search`, ClickHouse only `SELECT` under `readonly = 1`. The recommended accounts are described in the [installation guide](INSTALL.en.md#equivalence-on-your-data).
+Both engines are only read: Elasticsearch only receives `GET /`, `POST /<index>/_search` and `POST /_query` (ES|QL), ClickHouse only `SELECT` under `readonly = 1`. The recommended accounts are described in the [installation guide](INSTALL.en.md#equivalence-on-your-data).
 
 ## Help with the cases to rework
 

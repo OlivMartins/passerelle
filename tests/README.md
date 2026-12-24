@@ -42,7 +42,7 @@ Il ne prouve pas la traduction : ce sont les bancs, qui demandent Docker, et `pa
 
 `npm test` lance `tests/fuzz/run.mjs` sur 2 000 entrées abîmées au hasard (graine fixe) : une valeur change de type, une clé disparaît, une ligne est coupée. Le moteur doit refuser ou traduire, jamais lever une exception ni durer plus de deux secondes ; avec `CLICKHOUSE_LOCAL`, un SQL annoncé prêt doit s’analyser. La CI de nuit en joue 150 000, avec la graine du jour.
 
-`npm run test:charge` envoie au service un export Kibana de 30 Mio et sonde `/healthz` pendant le calcul : 99 réponses sur 100 en moins de 200 ms, et moins de 900 Mio de mémoire pour le service et son processus de calcul. La CI le joue ; comptez une minute.
+`npm run test:charge` envoie au service un export Kibana de 30 Mio et sonde `/healthz` pendant le calcul : 99 réponses sur 100 en moins de 200 ms, et moins de 1 000 Mio de mémoire pour le service et son processus de calcul. La CI le joue ; comptez une minute.
 
 `npm test` lance aussi `tests/injection/run.mjs`, le banc d’injection. Chaque chaîne et chaque clé des cas DSL, des pipelines et des exemples est remplacée par des charges qui cherchent à sortir d’une chaîne, d’un identifiant ou d’un commentaire. `lexeurs.mjs` relit la sortie sans rien reprendre du moteur : le témoin de la charge ne doit jamais se trouver dans du code SQL ou VRL. `npm test` regroupe les positions de même forme ; la CI les joue toutes (`npm run test:injection -- --tout`, quelques minutes).
 
@@ -150,6 +150,29 @@ Chaque watch de `tests/differential/watches.mjs`, écrite sur le jeu de données
 ```sh
 tests/differential/es.sh up
 CLICKHOUSE_LOCAL="$PWD/clickhouse local" npm run test:watcher
+```
+
+## Tableaux de bord d’Elastic : `npm run test:tableaux`
+
+`tests/elastic/run.mjs` prend tous les tableaux de bord que publie [elastic/integrations](https://github.com/elastic/integrations), fabrique des documents d’après les champs déclarés et les requêtes de chaque paquet, les écrit dans Elasticsearch et dans ClickHouse, puis compare chaque panneau. Le dépôt d’Elastic est lu sur place : rien n’en est copié ici.
+
+```bash
+ES_VERSION=9.5.4 sh tests/differential/es.sh up
+export ELASTIC_INTEGRATIONS=…/integrations ELASTIC_ECS=…/ecs CLICKHOUSE_URL=http://127.0.0.1:8123
+npm run test:tableaux                    # tous les paquets ; ou : npm run test:tableaux -- nginx system
+npm run test:tableaux -- nginx --rapport=rapport/   # les deux côtés, en images, dans un fichier HTML par tableau
+```
+
+Un panneau est **identique**, **différent**, **en erreur** ou **sans conclusion** (deux résultats vides, une estimation d’Elasticsearch, un centile). Les documents viennent d’une graine et d’un instant fixes : deux passages donnent le même bilan. `admis.txt` liste les écarts expliqués, chacun avec sa raison ; tout autre écart fait échouer le banc. La CI le joue en six parts.
+
+Le banc compare la réponse d’Elasticsearch à une requête que Passerelle reconstruit. `tests/elastic/kibana.mjs` vérifie que cette requête est la bonne : il importe les tableaux dans un vrai Kibana, les ouvre, relève les recherches que Kibana envoie et les met en regard. Il se lance à la demande (workflow « Kibana »), et prend des captures.
+
+## ES|QL : `npm run test:esql`
+
+`tests/esql/run.mjs` joue les tests officiels d’ES|QL (dépôt elastic/elasticsearch, fichiers `.csv-spec`) sur ClickHouse, et compare au résultat que ces tests attendent. `admis.txt` liste les écarts connus ; `--admettre` la réécrit.
+
+```bash
+ELASTICSEARCH_SRC=…/elasticsearch CLICKHOUSE_URL=http://127.0.0.1:8123 npm run test:esql
 ```
 
 ## Banc d’équivalence Logstash / Vector : `npm run test:pipelines`
