@@ -44,8 +44,8 @@ const KNOWN = {
 // Même inventaire, par motif d'identifiant
 const KNOWN_RE = [
   [
-    /^geo_(rayon|londres)/,
-    'geo_distance sur un attribut : une position n’est pas un Point dans une Map ou une colonne JSON, la traduction est « à reprendre » (throwIf) au lieu d’un SQL qui échouerait à l’exécution'
+    /^geo_(rayon|londres)|^agg_geo(tile|_line)/,
+    'position dans un attribut : une position n’est pas un Point dans une Map ou une colonne JSON, la traduction est « à reprendre » (throwIf) au lieu d’un SQL qui échouerait à l’exécution'
   ]
 ];
 

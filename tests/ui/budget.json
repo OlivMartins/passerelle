@@ -1,4 +1,4 @@
 {
-  "max_bytes": 1440000,
-  "reason": "1.13.1 : 1 415 550 o (454 Ko compressés), sans les espaces ni les commentaires du script et des styles (−368 Ko), et 24 Ko de marge. La 1.13.0 pesait 1 783 925 o, dont 221 Ko pour l’anglais ; le module d’AI help reste servi à part (/ui/aihelp.js)"
+  "max_bytes": 1690000,
+  "reason": "1.16.0 : 1 660 Ko (532 Ko compressés), contre 1 415 550 o en 1.13.1. Les 240 Ko de plus : la traduction d’ES|QL (95 Ko), les cartes et leurs contours de pays (75 Ko), leurs textes en anglais. Marge de 24 Ko"
 }

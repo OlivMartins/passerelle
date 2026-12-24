@@ -2145,12 +2145,19 @@ function luceneSQL(ctx, n, defFields, leaf) {
  */
 export const GEO_NAME = /(^|[._])(geo[._]?(location|point)|location[._]geo|geoip[._]location|coordinates)$/i;
 export function isPoint(ctx, field) {
+  if (fieldTarget(ctx, field).kind === 'attr') return false;
   const t = fieldType(ctx, field);
   if (t) return !!t.point;
   return ctx.points.has(String(field)) || GEO_NAME.test(String(field));
 }
 // Un document sans position y prend la valeur par défaut de la colonne, (0, 0), sauf si elle accepte NULL
 function located(ctx, field) {
+  const at = fieldTarget(ctx, field);
+  // Un attribut (Map ou JSON) n’est pas un Point : .1 et .2 y échoueraient à l’exécution
+  if (at.kind === 'attr')
+    throw new Error(
+      fr`« ${field} » est un attribut (${at.column}) : une position n’y est pas un Point ClickHouse. Rangez-la dans une colonne Point (lon, lat) ou dans deux colonnes, et adaptez la requête.`
+    );
   const f = mapField(ctx, field);
   const t = fieldType(ctx, field);
   if (t && t.nullable) return `isNotNull(${f})`;
@@ -4404,11 +4411,28 @@ function aggQuery(ctx, env, path) {
   const best = (!stage && emptyGroups(ctx, L)) || null;
   const pick = q => {
     if (!best) return sqlSelect(Object.assign({ from: scope.from }, q));
+    // Un tri qui n’est pas une colonne du résultat est nommé : le second temps ne lit plus la table
+    const extra = [];
+    const order = orderBy.map(x => {
+      const m = /^([\s\S]*?)( (?:ASC|DESC)(?: NULLS FIRST)?)$/.exec(x);
+      if (!m || /^(?:\w+|`[^`]+`)(?:\[\d+\])?$/.test(m[1])) return x;
+      const name = aliasOf(`tri_${L.name}${extra.length ? extra.length + 1 : ''}`);
+      extra.push([m[1], name]);
+      return name + m[2];
+    });
     const first = sqlSelect(
-      { ...q, from: scope.from, with: undefined, orderBy: nullsLast(orderBy), ...cut(L.shard, 0) },
+      {
+        ...q,
+        select: q.select.concat(extra.map(([e, n]) => `${e} AS ${n}`)),
+        from: scope.from,
+        with: undefined,
+        orderBy: nullsLast(order),
+        ...cut(L.shard, 0)
+      },
       '    '
     );
-    return sqlSelect({ with: q.with, select: ['*'], from: `(\n${first}\n)`, orderBy, ...cut(L.size, 0) });
+    const all = extra.length ? `* EXCEPT (${extra.map(x => x[1]).join(', ')})` : '*';
+    return sqlSelect({ with: q.with, select: [all], from: `(\n${first}\n)`, orderBy: order, ...cut(L.size, 0) });
   };
   if (table && !twoSteps) {
     const limits = stage ? cut(stage.n, stage.offset) : L.limitable || L.composite ? cut(L.size, 0) : {};

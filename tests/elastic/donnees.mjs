@@ -833,6 +833,9 @@ export class Maker {
   }
   // Flux de données d’un document, d’après l’index qui le reçoit
   stream(doc) {
+    // Une trace d’exception va avec son type : les scripts des tableaux mobiles lisent l’un sans tester l’autre
+    if (doc['exception.stacktrace'] !== undefined && doc['exception.type'] === undefined)
+      doc['exception.type'] = this.random('exception.type');
     const m = /^(?:\.ds-)?(logs|metrics)-([^-]+)/.exec(doc.__index || '');
     if (!m || /_latest/.test(m[2])) return;
     this.set(doc, 'data_stream.type', m[1]);

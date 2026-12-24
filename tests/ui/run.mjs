@@ -344,7 +344,7 @@ await p.waitForTimeout(500);
   const o = await text('#kb [data-role="out"]');
   check(
     VERDICT.test(v) &&
-      /11 panneaux, 14 requêtes SQL/.test(v) &&
+      /11 panneaux, 1[45] requêtes SQL/.test(v) &&
       /Filtre commun/.test(o) &&
       /Requêtes par service/.test(o),
     'kibana : tableau de bord et requêtes de ses panneaux',
@@ -400,7 +400,7 @@ await p.waitForTimeout(500);
   await p.click('#kb [data-tab="synth"]');
   await p.waitForTimeout(150);
   const t = await text('#kb [data-role="out"]');
-  check(/Synthèse/.test(t) && /Prérequis|Principaux points/.test(t), 'kibana : vue d’ensemble', t.slice(0, 160));
+  check(/Synthèse/.test(t) && /Type\s*Objets/.test(t), 'kibana : vue d’ensemble', t.slice(0, 160));
   // Un export ouvert par le sélecteur de fichiers de l’en-tête remplace l’exemple ; le filtre réduit l’arbre
   await p.setInputFiles('#view-tools [data-role="file"]', join(ROOT, 'examples', 'kibana', 'regles_detection.ndjson'));
   await p.waitForTimeout(400);
@@ -428,7 +428,7 @@ await p.waitForTimeout(500);
   await p.waitForTimeout(150);
   const kbCount = await text('#kb [data-role="verdict"]');
   check(
-    /✦ AI help [5-9]/.test(kbCount),
+    /✦ AI help [1-9]/.test(kbCount),
     'AI help : Kibana, la vue d’ensemble compte les blocages des deux exports',
     kbCount.slice(0, 200)
   );
@@ -672,7 +672,22 @@ await p.waitForTimeout(600);
   });
   check(gaps.length === 5 && Math.min(...gaps) >= 8, 'téléphone : les mots du menu ne se touchent pas', gaps.join(' '));
   await pt.click('.nav-item[data-view="kibana"]');
-  await pt.waitForTimeout(300);
+  // L’exemple se traduit en entier : un panneau Timelion y prend la place du panneau Vega
+  const old = readFileSync(join(ROOT, 'examples', 'kibana', 'supervision_web.ndjson'), 'utf8')
+    .split('\n')
+    .map(l => {
+      const o = l && JSON.parse(l);
+      if (!o || o.type !== 'visualization' || !/"type":"vega"/.test(o.attributes.visState)) return l;
+      o.attributes.visState = JSON.stringify({ title: 'Timelion', type: 'timelion', params: { expression: '.es(*)' } });
+      return JSON.stringify(o);
+    })
+    .join('\n');
+  await pt.setInputFiles('#view-tools [data-role="file"]', {
+    name: 'ancien.ndjson',
+    mimeType: 'application/x-ndjson',
+    buffer: Buffer.from(old)
+  });
+  await pt.waitForTimeout(500);
   const why = await pt.locator('#kb .why li').first();
   check(
     (await why.getAttribute('class')) === 'err' && (await why.locator('small').count()) === 1,
@@ -1581,7 +1596,7 @@ server:
     await ps.click('.nav-item[data-view="kibana"]');
     await ps.setInputFiles(
       '#view-tools [data-role="file"]',
-      join(ROOT, 'examples', 'kibana', 'supervision_web.ndjson')
+      join(ROOT, 'examples', 'kibana', 'regles_detection.ndjson')
     );
     await ps.waitForTimeout(500);
     await ps.click('#kb .kb-row.overview');

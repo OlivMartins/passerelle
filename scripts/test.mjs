@@ -2687,14 +2687,16 @@ check(
 );
 const chHorsListe = chemin(chTri({ 'p.70': 'desc' }, { p: { percentiles: { field: 'latency_ms', percents: [99] } } }));
 check(
-  chHorsListe.sql.includes('quantilesTDigest(0.7)(latency_ms))[1] DESC NULLS FIRST, svc ASC'),
+  chHorsListe.sql.includes('quantilesTDigest(0.7)(latency_ms))[1] AS tri_svc') &&
+    chHorsListe.sql.includes('ORDER BY tri_svc DESC NULLS FIRST, svc ASC'),
   'chemin de tri : un centile absent de la liste est calculé pour le tri, comme le fait Elasticsearch'
 );
 const chRangHorsListe = chemin(
   chTri({ 'r.700': 'desc' }, { r: { percentile_ranks: { field: 'latency_ms', values: [500] } } })
 );
 check(
-  /ORDER BY round\(100 \* countIf\(latency_ms <= 700\)/.test(chRangHorsListe.sql),
+  /round\(100 \* countIf\(latency_ms <= 700\)[^\n]* AS tri_svc/.test(chRangHorsListe.sql) &&
+    chRangHorsListe.sql.includes('ORDER BY tri_svc DESC NULLS FIRST, svc ASC'),
   'chemin de tri : un rang absent de la liste est calculé pour le tri'
 );
 const chTop = chemin(
