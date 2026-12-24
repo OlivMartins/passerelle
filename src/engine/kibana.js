@@ -1786,7 +1786,11 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
             p.interval,
             env,
             p.includeEmptyRows || (p.includeEmptyRows === undefined && !since(obj, 8, 2))
-              ? { min_doc_count: 0, extended_bounds: { min: TIME_FROM, max: TIME_TO } }
+              ? // Une date qui ignore la période ne s’étend pas jusqu’à ses bornes
+                Object.assign(
+                  { min_doc_count: 0 },
+                  p.ignoreTimeRange ? {} : { extended_bounds: { min: TIME_FROM, max: TIME_TO } }
+                )
               : { min_doc_count: 1 },
             name
           )
@@ -1980,6 +1984,12 @@ const durationOf = v => {
   const m = /^(\d+)(s|m|h|d|w|M|y)$/.exec(String(v || ''));
   return m ? +m[1] * { s: 1, m: 60, h: 3600, d: 86400, w: 604800, M: 2592000, y: 31536000 }[m[2]] : null;
 };
+// Versions d’un panneau par valeur : la sienne, sinon celles du tableau de bord
+const versionsOf = (p, o) => ({
+  migrationVersion: typeof p.version === 'string' ? { panneau: p.version } : o.migrationVersion,
+  coreMigrationVersion: typeof p.version === 'string' ? undefined : o.coreMigrationVersion,
+  typeMigrationVersion: typeof p.version === 'string' ? undefined : o.typeMigrationVersion
+});
 // L’objet a-t-il été enregistré, ou migré, par Kibana « major.minor » ou une version plus récente ?
 function since(obj, major, minor) {
   const v = [
@@ -2541,7 +2551,7 @@ function searchSourceOf(o, a, prefix, views, issues) {
   return { view, viewId, query: ss.query, filters: ss.filter || [], ss };
 }
 // Liste de valeurs d’un contrôle (liste d’options, curseur) : la requête d’une variable de tableau de bord
-function controlQueries(entry, controls, o, base, views, cfg, board, prefix) {
+function controlQueries(entry, controls, o, base, views, cfg, board, how = {}) {
   const vars = esqlVars(controls);
   for (const c of controls) {
     const field = c.fieldName;
@@ -2596,7 +2606,7 @@ function controlQueries(entry, controls, o, base, views, cfg, board, prefix) {
       });
       continue;
     }
-    const ref = c.ref ? refOf(o, c.ref, prefix) : null;
+    const ref = c.ref ? refOf(o, c.ref, how.prefix) : null;
     const viewId = (ref && ref.id) || c.dataViewId || null;
     const view = viewId ? views.get(viewId) : null;
     if (viewId && !view) entry.issues.push(missingView(viewId));
@@ -2610,7 +2620,7 @@ function controlQueries(entry, controls, o, base, views, cfg, board, prefix) {
       {
         title: fr`Contrôle « ${title} »`,
         pattern: env.pattern,
-        dsl: searchBody(env, { queries: [], filters: [], extra: { size: 0, aggs } }),
+        dsl: searchBody(env, { queries: [], filters: [], noTime: how.noTime, extra: { size: 0, aggs } }),
         shape: range
           ? {
               dims: [],
@@ -2830,7 +2840,9 @@ function analyzeVisualization(o, ctx, opts) {
       ref: c.indexPatternRefName,
       dataViewId: c.indexPattern
     }));
-    controlQueries(e, controls, o, base, ctx.views, ctx.cfg, ctx.board, opts.prefix);
+    // Ces anciens contrôles ne suivent la période du tableau que si on le leur demande
+    const noTime = params.useTimeFilter !== true;
+    controlQueries(e, controls, o, base, ctx.views, ctx.cfg, ctx.board, { prefix: opts.prefix, noTime });
     return [e];
   }
   if (type === 'metrics') {
@@ -3270,6 +3282,7 @@ function analyzeDashboard(o, ctx) {
       config: cfgP
     };
     const synth = (t, attrs, refs) => ({
+      ...versionsOf(p, o),
       type: t,
       id: key,
       attributes: attrs,
@@ -3764,6 +3777,7 @@ export function kibanaBoard(text, cfg, opts) {
         const sv = cp.savedVis;
         const data = (isObj(sv) && sv.data) || {};
         obj = {
+          ...versionsOf(p, o),
           type: type === 'DASHBOARD_MARKDOWN' ? 'markdown' : type || 'other',
           id: `${o.id}/${prefix}`,
           references: ((isObj(cp.attributes) && cp.attributes.references) || []).concat(o.references || []),

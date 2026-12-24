@@ -2011,8 +2011,8 @@ const kbRun = (...list) => E.kibanaInventory(kbObjs(...list), kibanaCfg, {});
     'Kibana, vue propre au panneau Lens : son index et son champ de temps sont lus'
   );
   check(
-    c1.queries[0].pattern === 'logs-controle-*' && /"ts":\{"gte"/.test(JSON.stringify(c1.queries[0].dsl)),
-    'Kibana, contrôle posé dans un panneau : sa vue vient des références du tableau'
+    c1.queries[0].pattern === 'logs-controle-*' && !/"ts"/.test(JSON.stringify(c1.queries[0].dsl)),
+    'Kibana, contrôle posé dans un panneau : sa vue vient des références, et il ne suit pas la période'
   );
   check(
     b1.chart === 'none' && b1.queries.length === 0 && b1.issues.some(i => i.label === 'panneau absent de l’export'),

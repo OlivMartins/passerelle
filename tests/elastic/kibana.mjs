@@ -23,6 +23,13 @@ const { chromium } = createRequire(process.env.PLAYWRIGHT_FROM || import.meta.ur
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /* ---------- Forme canonique d’une recherche ---------- */
+const UNIT = { s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5 };
+// « 2026-12-15T10:07:00.000Z||-120s » : Kibana envoie la date déjà calculée
+const instant = v => {
+  const [at, shift] = v.split('||');
+  const m = /^([-+])(\d+)([smhdw])$/.exec(shift || '');
+  return Date.parse(at) + (m ? (m[1] === '-' ? -1 : 1) * m[2] * UNIT[m[3]] : 0);
+};
 const sorted = v =>
   Array.isArray(v)
     ? v.map(sorted)
@@ -54,13 +61,7 @@ function clause(q) {
     const [f] = Object.keys(b);
     const { format, boost, time_zone, ...r } = b[f];
     const at = v =>
-      typeof v !== 'string'
-        ? v
-        : /^\d{4}-\d\d-\d\dT/.test(v)
-          ? Date.parse(v)
-          : /^-?\d+(\.\d+)?$/.test(v)
-            ? Number(v)
-            : v;
+      typeof v !== 'string' ? v : /^\d{4}-\d\d-\d\dT/.test(v) ? instant(v) : /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v;
     return [text({ range: { [f]: Object.fromEntries(Object.entries(r).map(([x, v]) => [x, at(v)])) } })];
   }
   if (/^(match_phrase|match|term)$/.test(k)) {
@@ -109,6 +110,9 @@ function agg(raw) {
   for (const k of ['shard_size', 'time_zone', 'format', 'keyed', 'precision_threshold', 'value_type']) delete b[k];
   if (b.extended_bounds)
     for (const k of ['min', 'max']) b.extended_bounds[k] = Date.parse(b.extended_bounds[k]) || b.extended_bounds[k];
+  // 600s et 10m sont le même pas
+  const step = /^(\d+)([smhdw])$/.exec(b.fixed_interval || '');
+  if (step) b.fixed_interval = step[1] * UNIT[step[2]];
   // Valeurs par défaut : 1 pour un terms, 0 pour un histogramme
   if (b.min_doc_count === (/histogram$/.test(t) ? 0 : 1)) delete b.min_doc_count;
   if (t === 'top_metrics') b.metrics = [].concat(b.metrics);
@@ -140,6 +144,12 @@ export function canonical(dsl) {
 }
 
 /* ---------- Kibana ---------- */
+const recent = v => {
+  const [a, b] = String(v || '0.0')
+    .split('.')
+    .map(Number);
+  return a > 8 || (a === 8 && b >= 8);
+};
 async function importAll(pkg) {
   const list = objects(process.env.ELASTIC_INTEGRATIONS, pkg).map(o => {
     const { id, type, attributes, references, coreMigrationVersion, typeMigrationVersion, migrationVersion } = o;
@@ -152,8 +162,10 @@ async function importAll(pkg) {
       attributes: a,
       references: references || [],
       coreMigrationVersion,
-      typeMigrationVersion,
-      migrationVersion
+      // Les deux formes de version ensemble : l’import refuse l’ancienne
+      typeMigrationVersion:
+        typeMigrationVersion || (recent(coreMigrationVersion) && (migrationVersion || {})[type]) || undefined,
+      migrationVersion: recent(coreMigrationVersion) ? undefined : migrationVersion
     });
   });
   const form = new FormData();
