@@ -6,7 +6,7 @@
 
 | Version | Correctifs de sécurité |
 |---|---|
-| 1.17.x | Oui |
+| 1.18.x | Oui |
 | < 1.13 | Non : mettez à jour vers 1.13 |
 
 ## Signaler une vulnérabilité

@@ -87,7 +87,9 @@ for (const [file, { inv, boards }] of [
   const wrong = [];
   for (const b of boards)
     for (const width of [370, 1180])
-      if (/NaN|undefined|Infinity/.test(E.boardGrid(b, { width, data: p => E.boardSample(b, p, Date.now()) })))
+      if (
+        /NaN|undefined|Infinity|bd-broken/.test(E.boardGrid(b, { width, data: p => E.boardSample(b, p, Date.now()) }))
+      )
         wrong.push(`${b.title} (${width})`);
   check(!wrong.length, `${file} : dessiné en grand et en petit, sans coordonnée illisible`, wrong.join(', '));
 }
@@ -198,6 +200,7 @@ async function play() {
     writeFileSync(join(OUT, 'clickhouse.html'), report(false));
     if (ES) writeFileSync(join(OUT, 'avant-apres.html'), report(true));
   }
+  check(!/class="bd-none bd-broken"/.test(report(!!ES)), 'aucun panneau impossible à dessiner');
   if (KB) await look(win);
 }
 

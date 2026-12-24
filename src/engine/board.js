@@ -966,6 +966,8 @@ function drawXY(pic, colors, o) {
     const piles = { 1: keys.map(() => 0), '-1': keys.map(() => 0) };
     const area = mark === 'area';
     for (const [j, s] of series.entries()) {
+      // Empilée et toujours nulle : son trait cacherait celui de la série du dessous
+      if (stack && drawn[j].every(v => !v)) continue;
       const c = colors(s.name);
       const floor = drawn[j].map((v, i) => (stack ? piles[v < 0 ? -1 : 1][i] : 0));
       const pts = drawn[j].map((v, i) => (v === null ? null : v + floor[i]));
@@ -1595,14 +1597,15 @@ function drawSpark(pic, w, h, plain) {
   );
 }
 // Avant et après : côte à côte, ou l’un sous l’autre quand la place manque
-const sideWidth = (o, sides) => {
+// Un graphique garde 120 pixels au moins ; un chiffre tient dans ce qu’il a
+const sideWidth = (o, sides, least = 120) => {
   const n = o.pile ? 1 : sides.length;
-  return Math.max(120, Math.floor((o.w - (n - 1) * 16) / n));
+  return Math.max(least, Math.floor((o.w - (n - 1) * 16) / n));
 };
 const sidesOf = (o, list) =>
   `<div class="bd-sides${o.pile && list.length > 1 ? ' bd-stack' : ''}">${list.join('')}</div>`;
 function kpiPanel(panel, drawn, sides, o, none) {
-  const w = sideWidth(o, sides);
+  const w = sideWidth(o, sides, 40);
   const h = Math.floor(o.h) - (sides.length > 1 ? 21 : 0);
   const main = drawn.filter(x => !x.q.shape.trend);
   const trend = drawn.find(x => x.q.shape.trend);
@@ -1838,7 +1841,7 @@ export function boardPanel(panel, data, o) {
   const xy = panel.chart === 'xy';
   const extent = xy ? (drawn.find(x => x.q.shape.extent) || { q: { shape: {} } }).q.shape.extent : undefined;
   const n = cells.length;
-  const w = sideWidth(o, sides);
+  const w = sideWidth(o, sides, panel.chart === 'metric' ? 40 : 120);
   const parts = cells.map(({ title, trend, errors, pics }) => {
     alignDates(pics);
     const list = Object.values(pics);
@@ -2089,8 +2092,10 @@ export function boardSample(board, panel, end) {
           const out = Object.assign({}, row, { doc_count: Math.round(900 * k * wave) });
           sh.values.forEach((v, i) => {
             const c = columnOf(v.path);
-            const x =
-              unitOf(v.format) === 'percent' || /(^|\W)(ratio|taux|rate)\b/i.test(v.label)
+            const top = scaleOf(v, sh);
+            const x = top
+              ? top * (0.18 + 0.62 * wave * Math.min(1, 0.45 + k) + 0.3 * rnd())
+              : unitOf(v.format) === 'percent' || /(^|\W)(ratio|taux|rate)\b/i.test(v.label)
                 ? 0.02 + 0.04 * wave * rnd()
                 : 420 * k * wave;
             if (c === 'doc_count') return;
@@ -2104,7 +2109,9 @@ export function boardSample(board, panel, end) {
               ? fr`/exemple`
               : /distinct/i.test(v.label)
                 ? Math.ceil(x / 40)
-                : x * (1 + i * 0.9);
+                : top
+                  ? x
+                  : x * (1 + i * 0.9);
             if (v.index === undefined) out[c] = last;
             else (out[c] = out[c] || [])[v.index] = last;
           });
@@ -2113,6 +2120,15 @@ export function boardSample(board, panel, end) {
       };
     })
   };
+}
+// Un panneau à seuils dit l’ordre de grandeur de ses valeurs : borne de l’axe, dernière couleur, ligne la plus haute
+function scaleOf(v, sh) {
+  if (Array.isArray(sh.extent)) return sh.extent[1] / (sh.stacked ? sh.values.length : 1);
+  if (sh.gauge && sh.gauge.max) return sh.gauge.max;
+  const marks = (v.paint && !v.paint.share ? v.paint.bands.map(b => b[0]) : []).concat(
+    (sh.refs || []).map(r => r.value)
+  );
+  return Math.max(0, ...marks.filter(x => x !== null));
 }
 // Définition d’une agrégation le long des dimensions : { type: corps }
 function aggOf(aggs, dims, d) {
@@ -2145,6 +2161,14 @@ function tallOf(p, d, w) {
     return Math.min(420, Math.ceil(rows.length / Math.min(q.shape.tiles, Math.max(1, Math.floor(w / 96)))) * 52);
   const pic = pictureOf(p, q, rows);
   return pic.type === 'heat' ? Math.min(560, pic.y.length * 15 + 70) : 0;
+}
+// Un panneau qui échoue ne prive pas des autres : il dit pourquoi, à sa place
+function panelBody(p, d, o) {
+  try {
+    return boardPanel(p, d, o);
+  } catch (e) {
+    return `<p class="bd-none bd-broken">${escHTML(fr`Panneau impossible à dessiner : ${e.message}`)}</p>`;
+  }
 }
 export function boardGrid(board, o) {
   const narrow = o.width < 560;
@@ -2199,7 +2223,7 @@ export function boardGrid(board, o) {
         const own = p.period
           ? `<span class="bd-own" title="${escHTML(fr`Période propre au panneau`)}">${escHTML(`${p.period.from} → ${p.period.to}`)}</span>`
           : '';
-        return `<article class="bd-card${!name && h <= 3 ? ' bd-thin' : ''}"${pos}>${name ? `<header><i class="dot v-${p.verdict}" role="img" aria-label="${VERDICTS[p.verdict] || ''}" title="${VERDICTS[p.verdict] || ''}"></i>${title}${own}${state}${o.actions === false ? '' : act}</header>` : ''}<div class="bd-body">${boardPanel(p, d, { w: px, h: Math.max(40, py), tz: o.tz || board.tz, side: o.side, table, span: o.span, pile: narrow && both })}</div>${why}${spent}</article>`;
+        return `<article class="bd-card${!name && h <= 3 ? ' bd-thin' : ''}"${pos}>${name ? `<header><i class="dot v-${p.verdict}" role="img" aria-label="${VERDICTS[p.verdict] || ''}" title="${VERDICTS[p.verdict] || ''}"></i>${title}${own}${state}${o.actions === false ? '' : act}</header>` : ''}<div class="bd-body">${panelBody(p, d, { w: px, h: Math.max(40, py), tz: o.tz || board.tz, side: o.side, table, span: o.span, pile: narrow && both })}</div>${why}${spent}</article>`;
       });
       return `${g.title ? `<h3 class="bd-sec">${escHTML(g.title)}</h3>` : ''}<div class="bd-grid48${narrow || both ? ' bd-flow' : ''}">${cards.join('')}</div>`;
     })
@@ -2310,7 +2334,7 @@ h1{font-size:25px;line-height:1.2;margin:0 0 6px}h2{font-size:18px;margin:22px 0
 export const BOARD_CSS = `:root{${vars(0)}}@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){${vars(1)}}}:root[data-theme="dark"]{${vars(1)}}
 .bd-grid48{display:grid;grid-template-columns:repeat(48,minmax(0,1fr));grid-auto-rows:20px}.bd-grid48.bd-flow{display:flex;flex-direction:column}
 .bd-card{container-type:inline-size;position:relative;display:flex;flex-direction:column;min-width:0;margin:4px;padding:9px 13px 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);overflow:hidden}
-.bd-flow .bd-card{margin:0 0 10px}.bd-thin{padding:3px 13px}.bd-thin .bd-text p{margin:0}
+.bd-flow .bd-card{margin:0 0 10px}.bd-thin{padding:3px 13px}.bd-thin .bd-text{overflow:visible}.bd-thin .bd-text p{margin:0}
 .bd-card>header{display:flex;align-items:center;gap:8px;min-height:24px;margin-bottom:5px;padding:0;max-width:none}
 .bd-title{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;background:none;padding:0;font:600 13.5px/1.4 inherit;font-family:inherit;color:var(--ink);text-align:left}
 button.bd-title{cursor:pointer}button.bd-title:hover{text-decoration:underline;text-underline-offset:3px}
@@ -2331,9 +2355,9 @@ button.bd-title{cursor:pointer}button.bd-title:hover{text-decoration:underline;t
 .bd-nums{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;align-content:center;height:100%}.bd-nums b{display:block;font-size:var(--n);line-height:1.1;letter-spacing:-.02em}.bd-nums span{font-size:13px;color:var(--ink-2)}.bd-nums .bd-also b{font-size:calc(var(--n)*.66)}
 .bd-low>div{display:flex;align-items:baseline;gap:8px;min-width:0}.bd-low span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bd-low>.bd-also{flex-direction:column-reverse;align-items:flex-start;gap:0}.bd-low>.bd-also b{font-size:14px;line-height:1.25}.bd-low>.bd-also span{font-size:11.5px;line-height:1.25}.bd-low{flex-wrap:nowrap}.bd-flat{gap:10px 16px}.bd-flat>.bd-also{flex-direction:row;align-items:baseline;gap:6px}.bd-kpi{display:flex;align-items:center;gap:18px;height:100%;min-height:0}.bd-kpi .bd-nums{flex:none;max-width:60%}.bd-kpi .bd-svg{flex:1 1 0;min-width:0}
 .bd-tiles{display:grid;gap:6px;height:100%;overflow:auto}.bd-tile{position:relative;display:flex;flex-direction:column;min-width:0;padding:8px 11px;border-radius:8px;background:var(--line-2);color:var(--ink);overflow:hidden}.bd-tile>*{position:relative}.bd-tile p{margin:0;font-size:12.5px;font-weight:600;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bd-tile small{font-size:11.5px;line-height:1.3;opacity:.8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bd-tile b{margin-top:auto;text-align:right;font-size:var(--n);line-height:1.1;letter-spacing:-.02em;white-space:nowrap}
-.bd-tile.bd-low{flex-direction:row;align-items:center;gap:8px;flex-wrap:nowrap}.bd-tile.bd-low p{flex:1;min-width:0}.bd-tile.bd-low small{display:none}.bd-tile.bd-low b{margin:0}.bd-tile svg{position:absolute;left:0;right:0;bottom:0;width:100%;max-width:none}.bd-tile.bd-low .bd-bar{position:absolute;left:0;right:0;bottom:0;margin:0;border-radius:0}
-.bd-tile.bd-tight{padding:5px 9px}.bd-tight .bd-bar{position:absolute;left:0;right:0;bottom:0;margin:0;border-radius:0}
-.bd-sa{fill:currentColor;opacity:.13}.bd-sl{stroke:currentColor;fill:none;opacity:.4}.bd-bar{display:block;height:6px;margin-top:6px;border-radius:3px;background:color-mix(in srgb,currentColor 16%,transparent);overflow:hidden}.bd-bar i{display:block;height:100%;background:var(--bd0)}
+.bd-tile.bd-low{flex-direction:row;align-items:center;gap:8px;flex-wrap:nowrap}.bd-tile.bd-low p{flex:1;min-width:0}.bd-tile.bd-low small{display:none}.bd-tile.bd-low b{margin:0}.bd-tile svg{position:absolute;left:0;right:0;bottom:0;width:100%;max-width:none}.bd-tile.bd-low .bd-prog{position:absolute;left:0;right:0;bottom:0;margin:0;border-radius:0}
+.bd-tile.bd-tight{padding:5px 9px}.bd-tight .bd-prog{position:absolute;left:0;right:0;bottom:0;margin:0;border-radius:0}
+.bd-sa{fill:currentColor;opacity:.13}.bd-sl{stroke:currentColor;fill:none;opacity:.4}.bd-prog{display:block;height:6px;margin-top:6px;border-radius:3px;background:color-mix(in srgb,currentColor 16%,transparent);overflow:hidden}.bd-prog i{display:block;height:100%;background:var(--bd0)}
 .bd-gauges{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}.bd-track{fill:var(--line-2)}.bd-goal{stroke:var(--ink);stroke-width:2;fill:none}.bd-svg .bd-gn{fill:var(--ink);font-weight:700;letter-spacing:-.02em}
 .bd-svg .bd-faint{stroke-width:1.2;opacity:.75}.bd-ref{stroke-width:1.5;fill:none}.bd-svg .bd-rl{font-size:11px;font-weight:600;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round}
 .bd-badge{display:inline-block;padding:0 7px;border-radius:999px}.bd-tw td[style]{padding-left:9px}.bd-stack{flex-direction:column}

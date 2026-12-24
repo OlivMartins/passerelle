@@ -1,4 +1,4 @@
 {
-  "max_bytes": 1815000,
-  "reason": "1.17.0 : 1 794 Ko, contre 1 740 Ko en 1.16.1. Les 54 Ko de plus : le rapport sans données (masquage des requêtes et ses vocabulaires publics), la clé de tri et la vitesse dans les rapports, avec leurs textes en anglais. Marge de 21 Ko"
+  "max_bytes": 1840000,
+  "reason": "1.18.0 : 1 818 Ko, contre 1 794 Ko en 1.17.0. Les 24 Ko de plus : seuils, couleurs selon la valeur, jauges et tuiles dans le rendu des tableaux de bord. Marge de 21 Ko"
 }

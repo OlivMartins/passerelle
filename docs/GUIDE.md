@@ -255,6 +255,10 @@ Chaque panneau est rejoué sur Elasticsearch et sur ClickHouse, filtres du table
 | Contrôles (listes, plages) | La requête qui remplit la liste | |
 | Machine learning | La lecture des résultats, si vous copiez `.ml-anomalies-*` | Le calcul des anomalies |
 
+Le rendu reprend ce qui se lit d’un coup d’œil dans un panneau Lens : lignes de référence, couleurs selon la valeur, jauges, tuiles, bornes de l’axe, tri des tableaux. Les teintes par défaut, elles, sont les siennes, choisies pour rester distinctes en cas de daltonisme. Les annotations ne sont pas dessinées.
+
+Seize tableaux prêts à l’emploi pour superviser des machines physiques et des VM sont dans [`examples/supervision`](../examples/supervision/README.md).
+
 Un panneau qui en cite un autre absent du fichier est dit « absent de l’export » : exportez les objets avec leurs objets liés.
 
 ### ES|QL

@@ -4,6 +4,36 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.18.0] - 2026-12-24
+
+**Superviser ses machines, dans Kibana comme sur ClickHouse.** Seize tableaux de bord pour SRE, et un rendu qui montre enfin les seuils : ce qui est rouge dans Kibana est rouge dans Passerelle.
+
+### Ajouté
+
+- **Tableaux de supervision** ([`examples/supervision`](examples/supervision/README.md)) : 140 panneaux sur le processeur, la mémoire, le disque, la charge, le réseau et les processus de machines physiques et de VM. L’export Kibana (français et anglais), la table ClickHouse, la configuration de Passerelle, la collecte par Vector, et un parc fabriqué de seize machines avec ses pannes.
+- **Rendu des panneaux Lens** : lignes de référence, couleurs selon la valeur (chiffres, tableaux, cartes de chaleur), couleurs choisies pour une série, jauges en arc ou en barre, une tuile par groupe, barre de progression, bornes de l’axe, tri choisi dans l’en-tête d’un tableau.
+- **Formats** : le texte qui suit un nombre (« /s », « ms ») et les durées (« 1 j 2 h »).
+- **Rapport de `verify dashboards`** : un sommaire quand il y a plusieurs tableaux, et une mise en page pour téléphone.
+
+### Modifié
+
+- Une ligne de référence à valeur fixe n’est plus une requête à part, dessinée dans son propre graphique : elle se pose sur la courbe. Elle devient une information, et ne met plus le panneau « à vérifier ».
+- Au-delà de huit courbes, les suivantes sont dessinées en gris. Elles manquaient, avec la mention « non dessinées ».
+- Une légende trop longue passe à la ligne au lieu d’être coupée.
+
+### Corrigé
+
+- `verify dashboards` s’arrêtait sans écrire de rapport quand un graphique en barres horizontales n’avait aucune ligne. Un panneau impossible à dessiner le dit maintenant à sa place, et les autres restent.
+
+### Ce que cela ne dit pas
+
+- Les tableaux n’ont été essayés que sur le parc fabriqué, pas sur de vraies machines. Les seuils sont un point de départ.
+- Les annotations de Lens ne sont toujours pas dessinées, ni les couleurs choisies valeur par valeur pour un découpage.
+
+### Bancs
+
+- `npm run test:supervision` : les 140 panneaux rendent le même résultat sur Elasticsearch et sur ClickHouse, et les 162 requêtes reconstruites sont exactement celles que Kibana envoie, en 8.19 et en 9.5.
+
 ## [1.17.0] - 2026-12-24
 
 **Signaler un problème sans montrer ses données, et savoir si le SQL traduit sera rapide.** Cette version prépare un essai sur de vraies données : un rapport qui peut sortir de l’entreprise, la vitesse mesurée des deux côtés, et une clé de tri choisie d’après vos requêtes.

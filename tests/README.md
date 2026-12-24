@@ -171,6 +171,12 @@ Un panneau est **identique**, **différent**, **en erreur** ou **sans conclusion
 
 Le banc compare la réponse d’Elasticsearch à une requête que Passerelle reconstruit. `tests/elastic/kibana.mjs` vérifie que cette requête est la bonne : il importe les tableaux dans un vrai Kibana, les ouvre, relève les recherches que Kibana envoie et les met en regard. Il se lance à la demande (workflow « Kibana »), et prend des captures.
 
+## Supervision des machines : `npm run test:supervision`
+
+`tests/supervision/run.mjs` prend les tableaux de `examples/supervision`. Seul, il vérifie qu’ils se traduisent et se dessinent, en français et en anglais, et qu’ils correspondent à `scripts/supervision.mjs`. Avec `CLICKHOUSE_URL` et `ES_URL`, il écrit le parc fabriqué des deux côtés et compare chaque panneau. Avec `KIBANA_URL`, il importe l’export, ouvre chaque tableau, le photographie et compare les requêtes. `--sortie=DOSSIER` garde les rapports et les images. Le workflow « Tableaux dans Kibana » le joue sur 8.19 et 9.5 dès que ces tableaux ou le rendu changent.
+
+`parc.mjs` vide `metrics.systeme` avant de la remplir : ne visez pas une base qui sert.
+
 ## ES|QL : `npm run test:esql`
 
 `tests/esql/run.mjs` joue les tests officiels d’ES|QL (dépôt elastic/elasticsearch, fichiers `.csv-spec`) sur ClickHouse, et compare au résultat que ces tests attendent. Bilan de la 1.17.0 : 3 858 résultats identiques, 123 écarts expliqués, 1 872 requêtes refusées (« à reprendre »), et 2 255 tests qui ne se comparent pas ici, faute de jeu de données ou de résultat attendu. `admis.txt` liste les écarts, chacun avec le verdict annoncé et sa raison : le banc échoue sur un écart nouveau, sans raison, ou dont le verdict change. `--admettre` ajoute les nouveaux et retire les disparus, sans toucher aux raisons.

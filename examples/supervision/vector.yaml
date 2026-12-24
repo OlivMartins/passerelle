@@ -1,0 +1,38 @@
+# Les métriques de Metricbeat dans la table metrics.systeme, par Vector :
+#   Metricbeat (modules system et linux, output.logstash: vector:5044) → Vector → ClickHouse
+# CLICKHOUSE_USER et CLICKHOUSE_PASSWORD : un compte qui n’a que INSERT sur metrics.systeme. Vector 0.59 ne lit ces
+# variables que si VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION=true est posée au démarrage.
+# L’écoute se limite ici à la machine même : pour des agents distants, ouvrez l’adresse avec tls (certificats des deux côtés).
+sources:
+  agents:
+    type: logstash
+    address: 127.0.0.1:5044
+
+transforms:
+  mesures:
+    type: remap
+    inputs: [agents]
+    source: |
+      # { system: { cpu: { … } } } devient « system.cpu.… » : une colonne par champ
+      . = flatten(.)
+      .timestamp = del(."@timestamp") || now()
+      # L’espace sous un point de montage virtuel ne se surveille pas
+      if includes(["tmpfs", "devtmpfs", "overlay", "squashfs"], ."system.filesystem.type") { abort }
+
+sinks:
+  clickhouse:
+    type: clickhouse
+    inputs: [mesures]
+    endpoint: http://localhost:8123
+    database: metrics
+    table: systeme
+    # L’agent envoie d’autres champs (agent.*, ecs.version…) : ceux que la table n’a pas sont laissés
+    skip_unknown_fields: true
+    date_time_best_effort: true
+    auth:
+      strategy: basic
+      user: "${CLICKHOUSE_USER}"
+      password: "${CLICKHOUSE_PASSWORD}"
+    batch:
+      max_events: 20000
+      timeout_secs: 5

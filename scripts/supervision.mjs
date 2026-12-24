@@ -1866,7 +1866,8 @@ function suite({ c, machine, hotes, partitions, disques, vms, physiques, modes, 
               'min(system.uptime.duration.ms) / 3600000',
               T('Allumée depuis', 'Up for'),
               { id: 'number', params: { decimals: 1, suffix: ' h' } },
-              quand
+              // Metricbeat ne relève l’allumage que tous les quarts d’heure
+              { last: '30m' }
             ),
             { palette: reserve(24, 1), tendance: false }
           )

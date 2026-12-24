@@ -170,7 +170,7 @@ export function drawTiles(tiles, o) {
     const also = [o.subtitle, ...(t.also || []).map(a => `${a.name} ${boardNumber(a.value, a.format)}`)].filter(
       Boolean
     );
-    return `<div class="bd-tile${back ? ' bd-full' : ''}${low ? ' bd-low' : pile ? ' bd-tight' : ''}"${back ? ` style="background:${c};color:${inkOn(c)}"` : ''} ${tipAttr(t.name, [['', text]].concat((t.also || []).map(a => [a.name, boardNumber(a.value, a.format)])))}>${o.spark ? o.spark(w, Math.min(h * 0.42, 70)) : ''}<p>${escHTML(label)}</p>${also.length && !pile ? `<small>${escHTML(also.join(' · '))}</small>` : ''}<b${c && on === 'text' ? ` style="color:${c}"` : ''}>${escHTML(text)}</b>${share === null ? '' : `<i class="bd-bar"><i style="width:${f1(share * 100)}%${c ? `;background:${c}` : ''}"></i></i>`}</div>`;
+    return `<div class="bd-tile${back ? ' bd-full' : ''}${low ? ' bd-low' : pile ? ' bd-tight' : ''}"${back ? ` style="background:${c};color:${inkOn(c)}"` : ''} ${tipAttr(t.name, [['', text]].concat((t.also || []).map(a => [a.name, boardNumber(a.value, a.format)])))}>${o.spark ? o.spark(w, Math.min(h * 0.42, 70)) : ''}<p>${escHTML(label)}</p>${also.length && !pile ? `<small>${escHTML(also.join(' · '))}</small>` : ''}<b${c && on === 'text' ? ` style="color:${c}"` : ''}>${escHTML(text)}</b>${share === null ? '' : `<i class="bd-prog"><i style="width:${f1(share * 100)}%${c ? `;background:${c}` : ''}"></i></i>`}</div>`;
   };
   return `<div class="bd-tiles" style="grid-template-columns:repeat(${cols},minmax(0,1fr));grid-auto-rows:${f1(h)}px;--n:${size}px">${tiles.map(one).join('')}</div>`;
 }
@@ -249,12 +249,20 @@ export function drawGauge(item, g, o) {
       `<path class="bd-goal" d="M${f1(cx + (R - rim - thick - 6) * Math.cos(a))} ${f1(cy + (R - rim - thick - 6) * Math.sin(a))}L${f1(cx + (R + 2) * Math.cos(a))} ${f1(cy + (R + 2) * Math.sin(a))}"/>`
     );
   }
-  const size = Math.max(14, Math.min(R * 0.42, ((R - rim - thick) * 1.75) / (text.length * 0.6)));
+  const low = cy + under * R + 14;
+  // Le nombre au creux de l’arc ; trop petit pour lui, il passe dessous, à la place des bornes
+  const hollow = ((R - rim - thick) * 1.75) / (text.length * 0.6);
+  if (hollow < 13) {
+    out.push(
+      `<text class="bd-gn" x="${f1(cx)}" y="${f1(low + 4)}" text-anchor="middle" style="font-size:${f1(Math.min(18, w / (text.length * 0.62)))}px">${escHTML(text)}</text>`
+    );
+    return svg(w, h, [`<g class="bd-hit" ${tip}><rect width="${w}" height="${h}"/></g>`, ...out], label);
+  }
+  const size = Math.max(13, Math.min(R * 0.42, hollow));
   const base = cy + (under ? size * 0.3 : -2);
   out.push(
     `<text class="bd-gn" x="${f1(cx)}" y="${f1(base)}" text-anchor="middle" style="font-size:${f1(size)}px">${escHTML(text)}</text>`
   );
-  const low = cy + under * R + 14;
   const side = under ? R * 0.62 : R - thick / 2 - rim;
   out.push(
     `<text class="bd-ax" x="${f1(cx - side)}" y="${f1(low)}" text-anchor="middle">${escHTML(boardNumber(lo, item.format))}</text><text class="bd-ax" x="${f1(cx + side)}" y="${f1(low)}" text-anchor="middle">${escHTML(boardNumber(hi, item.format))}</text>`

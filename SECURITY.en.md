@@ -6,7 +6,7 @@
 
 | Version | Security fixes |
 |---|---|
-| 1.17.x | Yes |
+| 1.18.x | Yes |
 | < 1.13 | No: upgrade to 1.13 |
 
 ## Reporting a vulnerability

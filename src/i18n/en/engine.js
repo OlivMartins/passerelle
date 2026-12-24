@@ -3325,5 +3325,7 @@ export default catalogue({
   'toute valeur': 'any value',
   // src/engine/kibana.js
   'Le rendu les dessine ; dans Grafana, elles se recréent en seuils du panneau.':
-    'The rendering draws them; in Grafana, recreate them as panel thresholds.'
+    'The rendering draws them; in Grafana, recreate them as panel thresholds.',
+  // src/engine/board.js
+  'Panneau impossible à dessiner : {0}': 'This panel cannot be drawn: {0}'
 });

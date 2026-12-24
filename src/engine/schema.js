@@ -909,7 +909,7 @@ function buildTable(cfg, src, opts) {
   const lines = cols.map(columnSQL).concat(indexes);
   const sql =
     [
-      `-- ${chComment(fr`Table tirée ${src.kind === 'index_template' ? fr`du modèle d’index` : src.kind === 'legacy' ? fr`du modèle d’index hérité` : fr`de l’index`} ${src.name || src.patterns.join(', ')}${src.patterns.length && src.patterns.join(', ') !== src.name ? ` (${src.patterns.join(', ')})` : ''}`)}`,
+      `-- ${chComment(fr`Table tirée ${src.kind === 'index_template' ? fr`du modèle d’index` : src.kind === 'legacy' ? fr`du modèle d’index hérité` : fr`de l’index`} ${src.name || src.patterns.join(', ')}${src.patterns.length && src.patterns.join(', ') !== src.name ? ` (${src.patterns.join(', ')})` : ''}`.trim())}`,
       `CREATE TABLE IF NOT EXISTS ${table}${cluster}`,
       '(',
       lines.map((l, i) => `    ${l}${i < lines.length - 1 ? ',' : ''}`).join('\n'),
