@@ -6,7 +6,7 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ## [1.16.0] - 2026-12-24
 
-**Tous les tableaux de bord publics d’Elastic, comparés à un vrai Elasticsearch.** Les 1 476 tableaux des intégrations Elastic (16 049 panneaux) se traduisent, et chaque panneau est joué des deux côtés sur les mêmes documents. @@BILAN_FR@@
+**Tous les tableaux de bord publics d’Elastic, comparés à un vrai Elasticsearch.** Les 1 476 tableaux des intégrations Elastic (16 049 panneaux) se traduisent, et chaque panneau est joué des deux côtés sur les mêmes documents. 13 867 panneaux rendent le même résultat des deux côtés et 1 884 sont du texte. Pour 265, on ne peut pas conclure : centiles sur très peu de documents, ou panneau vide des deux côtés. 29 s’écartent pour une raison relue et listée, et 4 citent un objet qu’Elastic n’a pas publié. Les documents sont fabriqués : ils remplissent les panneaux, ils n’imitent pas une vraie production.
 
 ### À retraduire
 
@@ -52,8 +52,8 @@ Le rendu a été repris en le posant à côté de captures d’un vrai Kibana 9.
 ### Bancs
 
 - `npm run test:tableaux` joue les tableaux d’Elastic sur Elasticsearch 9.5 et ClickHouse, en CI. Tout écart non expliqué le fait échouer.
-- `npm run test:esql` joue les tests officiels d’ES|QL : 2 739 résultats identiques, 733 écarts connus et listés, 2 488 tests hors de portée de la traduction.
-- Un banc à la demande ouvre les tableaux dans un vrai Kibana et compare les requêtes qu’il envoie à celles que Passerelle traduit. @@KIBANA_FR@@
+- `npm run test:esql` joue les tests officiels d’ES|QL : 2 740 résultats identiques, 732 écarts connus et listés, 2 488 tests hors de portée de la traduction.
+- Un banc à la demande ouvre les tableaux dans un vrai Kibana et compare les requêtes qu’il envoie à celles que Passerelle traduit. Sur 1 463 tableaux ouverts, 10 980 requêtes sur 11 138 sont exactement celles de Kibana. Les autres sont surtout des panneaux que Kibana n’a pas demandés.
 
 ## [1.15.0] - 2026-12-23
 

@@ -1836,10 +1836,12 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
             p.interval,
             env,
             p.includeEmptyRows || (p.includeEmptyRows === undefined && !since(obj, 8, 2))
-              ? // Une date qui ignore la période ne s’étend pas jusqu’à ses bornes
+              ? // Une date qui ignore la période ne s’étend pas jusqu’à ses bornes ; celle de la vue la suit toujours
                 Object.assign(
                   { min_doc_count: 0 },
-                  p.ignoreTimeRange ? {} : { extended_bounds: { min: TIME_FROM, max: TIME_TO } }
+                  p.ignoreTimeRange && c.sourceField !== env.timeField
+                    ? {}
+                    : { extended_bounds: { min: TIME_FROM, max: TIME_TO } }
                 )
               : { min_doc_count: 1 },
             name

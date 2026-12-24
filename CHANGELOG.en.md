@@ -6,7 +6,7 @@ The notable changes of Passerelle. The format follows [Keep a Changelog](https:/
 
 ## [1.16.0] - 2026-12-24
 
-**Every public Elastic dashboard, compared to a real Elasticsearch.** The 1,476 dashboards of the Elastic integrations (16,049 panels) translate, and each panel is played on both sides over the same documents. @@BILAN_EN@@
+**Every public Elastic dashboard, compared to a real Elasticsearch.** The 1,476 dashboards of the Elastic integrations (16,049 panels) translate, and each panel is played on both sides over the same documents. 13,867 panels return the same result on both sides and 1,884 are text. For 265, no conclusion is possible: percentiles over very few documents, or a panel empty on both sides. 29 differ for a reason that was reviewed and listed, and 4 refer to an object Elastic did not publish. The documents are made up: they fill the panels, they do not imitate a real production.
 
 ### To translate again
 
@@ -52,8 +52,8 @@ The rendering was reworked by placing it next to captures of a real Kibana 9.5, 
 ### Benches
 
 - `npm run test:tableaux` plays the Elastic dashboards on Elasticsearch 9.5 and ClickHouse, in CI. Any unexplained difference makes it fail.
-- `npm run test:esql` plays the official ES|QL tests: 2,739 identical results, 733 known and listed differences, 2,488 tests out of reach of the translation.
-- An on-demand bench opens the dashboards in a real Kibana and compares the queries it sends with those Passerelle translates. @@KIBANA_EN@@
+- `npm run test:esql` plays the official ES|QL tests: 2,740 identical results, 732 known and listed differences, 2,488 tests out of reach of the translation.
+- An on-demand bench opens the dashboards in a real Kibana and compares the queries it sends with those Passerelle translates. Over 1,463 opened dashboards, 10,980 queries out of 11,138 are exactly Kibana’s. The others are mostly panels Kibana did not ask for.
 
 ## [1.15.0] - 2026-12-23
 

@@ -30,3 +30,4 @@ beat-ac1af2a0-252c-11ee-b54d-67eac297b626/4510f4d8-c54f-43d7-8925-056490cbe1e4	E
 varonis-9e50d608-38eb-4a84-aac7-8a0ed0e8f7b4/2a61b476-2daf-456a-9e29-a9a6eb1ab6aa	Elasticsearch refuse la requête : pas d’agrégation sur _id
 varonis-9e50d608-38eb-4a84-aac7-8a0ed0e8f7b4/e2a0313f-5817-4176-b79c-f8158c20f861	Elasticsearch refuse la requête : pas d’agrégation sur _id
 otel_android_dashboards-4cff90ff-0bd6-48eb-9ea6-57f91391ebce/d55aaf00-9b41-4000-8d20-7666960a3802	Elasticsearch refuse la requête : top_metrics ne lit pas un champ keyword calculé
+tychon-1af57010-41b6-11ee-83e4-c92ed141b9e5-networkadapter/a028776c-7f2e-46e7-b7a0-4b7541293e41	sept groupes sans valeur, à égalité pour trois places : Elasticsearch ne garde pas les premiers par clé
