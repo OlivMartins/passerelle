@@ -191,7 +191,7 @@ FORMAT TSVRaw
 
 Sans `columns`, Passerelle suppose que chaque colonne peut être `NULL` : le SQL est juste dans les deux cas, un peu plus long. Une remarque « à vérifier » reste là où le type change le résultat (présence d’un champ, champs multivalués). Dans la page, « Ajouter le mapping » lit la réponse de `GET mon-index/_mapping` et règle le tout.
 
-Une adresse IP rangée dans une colonne `String` se déclare dans `ip_fields: [client_ip]` d’un profil de table (`clickhouse.tables`), ou vient du mapping : `10.0.0.0/8` est alors lu comme un réseau.
+Une adresse IP rangée dans une colonne `String` se déclare dans `ip_fields: [client_ip]` d’un profil de table (`clickhouse.tables`), ou vient du mapping : `10.0.0.0/8` est alors lu comme un réseau, et les tris suivent l’ordre des adresses. Un champ `version` se déclare de même dans `version_fields` : `1.10.0` se range après `1.9.0`.
 
 Si vos colonnes de texte ne sont pas `Nullable` et qu’une chaîne vide y représente un champ absent, ajoutez `empty_as_missing: true` : `exists` devient `colonne != ''`, et les regroupements ignorent les chaînes vides.
 
@@ -269,6 +269,13 @@ clickhouse:
     metrics.points:
       dimensions: [host.name, service.name]
 ```
+
+Dans ces cas, ClickHouse rend une autre valeur qu’Elasticsearch **sans que la requête soit signalée**. Ils sont rares, et `tests/esql/admis.txt` les liste avec leur raison :
+
+- **Somme ou calcul au-delà d’un entier de 64 bits** : Elasticsearch rend `null`, ClickHouse repart de l’autre bout. `sum` et `avg` d’une requête DSL sont concernés aussi. Une durée en nanosecondes y arrive après 292 ans cumulés : sommez alors `toFloat64(colonne)`.
+- **Dates hors limites** : avant 1970 pour un champ `date_nanos`, avant 1900 ou après 2299 pour les autres.
+- **Liste rangée dans un champ `flattened`** : dans une `Map(String, String)`, elle est un seul texte.
+- **`REVERSE` sur un émoji composé, texte en base64 ou en URL mal encodé.**
 
 ### Positions
 

@@ -12,7 +12,7 @@ import { french } from '../i18n/index.js';
 const CODES = [
   /* Requêtes : schéma et types */
   ['SCHEMA_MISSING', /^Schéma des colonnes non fourni/],
-  ['COLUMN_UNKNOWN', /^Colonnes? absentes? du schéma/],
+  ['COLUMN_UNKNOWN', /^Colonnes? (?:absentes?|inconnues?) du schéma/],
   ['INDEX_UNMAPPED', /^Index sans correspondance/],
   ['INDEX_FIELD', /^_index lu dans/],
   ['MULTIPLE_TABLES', /^Plusieurs index, plusieurs tables/],
@@ -27,7 +27,10 @@ const CODES = [
   ['OPTION_NOT_TRANSLATED', /^Option.* : à reprendre$/],
   ['OPTION_NOT_APPLIED', /^Option.* non appliquée$/],
   ['OPTION_WITHOUT_EFFECT', /^Options sans effet/],
-  ['SCORE_IGNORED', /score ignoré|partie négative ignorée|^Clauses should ignorées|^Tri par _score/],
+  [
+    'SCORE_IGNORED',
+    /score ignoré|partie négative ignorée|^Clauses should ignorées|^Tri par _score|^Documents choisis par pertinence/
+  ],
   ['HIGHLIGHT_IGNORED', /^highlight ignoré/],
   ['TERMINATE_AFTER', /^terminate_after/],
   ['POST_FILTER', /^post_filter/],
@@ -45,6 +48,7 @@ const CODES = [
   ['FIELD_PATTERN', /^Champs à motif|^Motif de champs/],
   ['MULTI_PATTERN_SEARCH', /^Liste de motifs/],
   ['ALL_FIELDS_SEARCH', /^Recherche sur tous les champs/],
+  ['WORDS_WITHOUT_OPERATOR', /^Mots sans opérateur sur/],
   ['LEADING_WILDCARD', /^Joker en tête/],
   ['TEXT_INDEX', /^Index plein texte sur|^Index text sur|^Champs wildcard/],
   /* Requêtes : agrégations */
@@ -62,7 +66,7 @@ const CODES = [
   ['GEO_POINT_ABSENT', /^position absente/],
   ['GEO_CENTROID', /^geo_centroid →/],
   ['GEO_LINE', /^geo_line →/],
-  ['SAMPLING_IGNORED', /sampler ignoré$/],
+  ['SAMPLING_IGNORED', /sampler ignoré$|^Mesures exactes au lieu d’approchées/],
   ['GLOBAL_AGGREGATION', /^Agrégation global$/],
   ['NESTED_OBJECTS', /^Requête nested|^Agrégation (?:reverse_)?nested|champ nested|sous-champ nested/],
   ['COMPOSITE_PAGINATION', /^composite/],
@@ -72,6 +76,7 @@ const CODES = [
     'SINGLE_PASS',
     /^Filtre « .* » fusionné|^Groupes « |^bucket_selector|^top_hits|^collapse|^Top N imbriqués|^Filtre sur « /
   ],
+  ['JOIN_NUMERIC_TYPES', /^Jointure entre deux types numériques/],
   /* Scripts */
   ['SCRIPT_DIVISION', /^Division dans un script|^Painless : division/],
   ['SCRIPT_CONTAINS_KEY', /^doc\.containsKey/],

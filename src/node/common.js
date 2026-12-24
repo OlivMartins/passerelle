@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fr } from '../i18n/index.js';
 
-export const VERSION = '1.16.0';
+export const VERSION = '1.16.1';
 export function log(level, msg, extra) {
   const line = Object.assign({ ts: new Date().toISOString(), level, msg }, extra || {});
   (level === 'error' || level === 'warn' ? process.stderr : process.stdout).write(JSON.stringify(line) + '\n');
@@ -89,3 +89,8 @@ export function ingestInputs(files) {
     return { name, text: fs.readFileSync(target, 'utf8') };
   });
 }
+/*
+ * Le délai d’une recherche (« timeout ») devient SETTINGS max_execution_time à la fin du SQL. Sous readonly = 1, ClickHouse
+ * refuse toute la requête pour cette clause : elle est retirée, et c’est le délai de l’appel qui vaut.
+ */
+export const withoutDelay = sql => String(sql).replace(/\s+SETTINGS max_execution_time = \d+(\s*;?\s*)$/, '$1');

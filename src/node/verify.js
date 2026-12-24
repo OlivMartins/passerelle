@@ -34,7 +34,7 @@ import {
   verdictOf
 } from '../engine/index.js';
 import { verifyDashboards } from './boards.js';
-import { collect, expand, fail, outDir, VERSION } from './common.js';
+import { collect, expand, fail, outDir, VERSION, withoutDelay } from './common.js';
 import { loadCfgOrFail } from './config.js';
 import { fr } from '../i18n/index.js';
 
@@ -155,7 +155,12 @@ function clickhouseReader(cfg) {
     }
     let r;
     try {
-      r = await fetch(url, { method: 'POST', headers, body: sql, signal: AbortSignal.timeout(timeout * 1000 + 5000) });
+      r = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: withoutDelay(sql),
+        signal: AbortSignal.timeout(timeout * 1000 + 5000)
+      });
     } catch (e) {
       return {
         error: fr`ClickHouse injoignable : ${e.name === 'TimeoutError' ? fr`délai dépassé` : (e.cause && (e.cause.code || e.cause.message)) || e.message}`

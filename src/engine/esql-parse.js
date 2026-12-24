@@ -303,7 +303,7 @@ export function esqlParse(text) {
     if (op('-') || op('+')) {
       const neg = T[p++].v === '-';
       const a = deeper(unary);
-      if (a.t === 'num') return mk(start, { t: 'num', v: neg ? `-${a.v}` : a.v });
+      if (a.t === 'num') return mk(start, { t: 'num', v: !neg ? a.v : a.v[0] === '-' ? a.v.slice(1) : `-${a.v}` });
       return neg ? mk(start, { t: 'neg', a }) : a;
     }
     return postfix();
@@ -554,7 +554,8 @@ export function esqlParse(text) {
     let end = null;
     const s = from();
     while (T[p] && (end === null || T[p].from === end)) end = T[p++].to;
-    return { indices: src.slice(s, end) };
+    // LOOKUP JOIN "table" ou """table"""
+    return { indices: src.slice(s, end).replace(/^"+|"+$/g, '') };
   }
   function pipeline() {
     const out = [command()];

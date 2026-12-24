@@ -1135,14 +1135,15 @@ check(
   let ready = 0;
   for (const c of CASES) {
     // Un tableau hors convention ECS ne se devine pas : ClickHouse refuse alors la requête (voir sansSchema dans cases.mjs)
-    if (c.config || /"(tags|nums|location)"/.test(JSON.stringify(c.dsl))) continue;
+    if (c.config || c.sansSchema || /"(tags|nums|notes|location)"|\bnotes:/.test(JSON.stringify(c.dsl))) continue;
     const a = E.translateDSL(JSON.stringify(c.dsl), blindCfg, { index: INDEX });
     const b = E.translateDSL(JSON.stringify(c.dsl), fullCfg, { index: INDEX });
     if (E.verdictOf(a) !== 'ready' || b.error) continue;
     ready++;
     // Une adresse se lit dans le texte tant que rien ne dit que la colonne est IPv4 : même valeur, autre écriture
-    if (a.sql.replace(/toIPv6OrNull\(toString\((\w+)\)\)/g, '$1').replaceAll('toIPv6(', 'toIPv4(') !== b.sql)
-      wrong.push(c.id);
+    const plain = s =>
+      s.replace(/toIPv6OrNull\(toString\((\w+)\)\)|toIPv6OrNull\((\w+)\)/g, '$1$2').replaceAll('toIPv6(', 'toIPv4(');
+    if (plain(a.sql) !== plain(b.sql)) wrong.push(c.id);
   }
   check(
     ready > 200 && !wrong.length,

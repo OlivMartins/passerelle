@@ -19,6 +19,12 @@ import { fr, lazy } from '../i18n/index.js';
 const always = () => true;
 const notDefault = def => v => String(v).toLowerCase() !== def;
 const positive = v => Number(v) > 0;
+// Elasticsearch s’arrête à 50 mots par défaut ; en dessous, il en écarte que la traduction trouve
+const few = v => Number(v) < 50;
+// Un seuil par shard écarte des groupes d’après leur répartition, que ClickHouse n’a pas
+const perShard = { shard_min_doc_count: positive };
+// Script de valeur ou de clé : seuls terms et les mesures le traduisent
+const noScript = { script: always };
 
 /* ---------- Corps de la recherche ---------- */
 const BODY_TRANSLATED = new Set([
@@ -128,7 +134,7 @@ export const QUERY_SPECS = {
   match_phrase_prefix: {
     field: true,
     params: ['query', 'slop', 'zero_terms_query', 'analyzer', 'max_expansions'],
-    review: { analyzer: always, slop: positive }
+    review: { analyzer: always, slop: positive, max_expansions: few }
   },
   match_bool_prefix: {
     field: true,
@@ -144,7 +150,7 @@ export const QUERY_SPECS = {
       'fuzzy_rewrite'
     ],
     todo: { operator: notDefault('or'), minimum_should_match: always, fuzziness: notDefault('0') },
-    review: { analyzer: always }
+    review: { analyzer: always, max_expansions: few }
   },
   multi_match: {
     params: [
@@ -208,9 +214,11 @@ export const QUERY_SPECS = {
       'use_dis_max',
       'split_on_whitespace'
     ],
-    todo: { minimum_should_match: always },
+    // type : phrase, cross_fields… changent ce qui est cherché ; best_fields et most_fields, le seul score
+    todo: { minimum_should_match: always, type: v => !/^(best|most)_fields$/.test(String(v)), escape: v => v === true },
     review: {
       analyzer: always,
+      allow_leading_wildcard: v => v === false,
       quote_analyzer: always,
       quote_field_suffix: always,
       phrase_slop: positive,
@@ -335,7 +343,8 @@ export const AGG_SPECS = {
       'collect_mode',
       'show_term_doc_count_error',
       'format'
-    ]
+    ],
+    review: perShard
   },
   multi_terms: {
     params: [
@@ -347,7 +356,8 @@ export const AGG_SPECS = {
       'shard_min_doc_count',
       'show_term_doc_count_error',
       'collect_mode'
-    ]
+    ],
+    review: perShard
   },
   rare_terms: { params: ['field', 'max_doc_count', 'precision', 'include', 'exclude', 'missing'] },
   significant_terms: {
@@ -367,7 +377,8 @@ export const AGG_SPECS = {
       'gnd',
       'percentage',
       'script_heuristic'
-    ]
+    ],
+    review: perShard
   },
   significant_text: {
     params: [
@@ -387,7 +398,8 @@ export const AGG_SPECS = {
       'gnd',
       'percentage',
       'script_heuristic'
-    ]
+    ],
+    review: perShard
   },
   date_histogram: {
     params: [
@@ -405,10 +417,12 @@ export const AGG_SPECS = {
       'keyed',
       'missing',
       'order'
-    ]
+    ],
+    todo: noScript
   },
   auto_date_histogram: {
     params: ['field', 'script', 'buckets', 'format', 'time_zone', 'minimum_interval', 'missing'],
+    todo: noScript,
     review: { minimum_interval: always }
   },
   histogram: {
@@ -424,11 +438,12 @@ export const AGG_SPECS = {
       'missing',
       'order',
       'format'
-    ]
+    ],
+    todo: noScript
   },
-  range: { params: ['field', 'script', 'ranges', 'keyed', 'format', 'missing'] },
-  date_range: { params: ['field', 'script', 'ranges', 'keyed', 'format', 'missing', 'time_zone'] },
-  ip_range: { params: ['field', 'script', 'ranges', 'keyed', 'missing'] },
+  range: { params: ['field', 'script', 'ranges', 'keyed', 'format', 'missing'], todo: noScript },
+  date_range: { params: ['field', 'script', 'ranges', 'keyed', 'format', 'missing', 'time_zone'], todo: noScript },
+  ip_range: { params: ['field', 'script', 'ranges', 'keyed', 'missing'], todo: noScript },
   filter: { query: true },
   filters: { params: ['filters', 'other_bucket', 'other_bucket_key', 'keyed'] },
   missing: { params: ['field'] },
@@ -441,6 +456,7 @@ export const AGG_SPECS = {
   sampler: { params: ['shard_size'] },
   diversified_sampler: {
     params: ['field', 'script', 'shard_size', 'max_docs_per_value', 'execution_hint'],
+    todo: noScript,
     review: { max_docs_per_value: always }
   },
   bucket_selector: { params: ['buckets_path', 'script', 'gap_policy'], review: gapPolicy },

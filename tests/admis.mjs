@@ -64,6 +64,12 @@ export const ADMIS = {
       variante: 'D',
       cas: [
         'agg_terms_chaine_vide',
+        'suite_valeur_absente',
+        'histogramme_absents',
+        'plages_absents',
+        'plages_sans_borne',
+        'multi_terms_absents',
+        'composite_histogramme_absent',
         'agg_metriques_globales',
         'agg_rate_tranche_fixe',
         'filtre_exists',

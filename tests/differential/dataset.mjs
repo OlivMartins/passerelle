@@ -95,7 +95,27 @@ export function dataset() {
       location:
         i % 97 === 3
           ? { lat: 51.5074, lon: -0.1278 }
-          : { lat: 48.8566 + (((i * 37) % 201) - 100) * 0.0005, lon: 2.3522 + (((i * 53) % 199) - 99) * 0.0007 }
+          : { lat: 48.8566 + (((i * 37) % 201) - 100) * 0.0005, lon: 2.3522 + (((i * 53) % 199) - 99) * 0.0007 },
+      // Mot-clé de plusieurs mots, absent d’un document sur sept
+      poste: ['Support Engineer', 'Tech Lead', 'Support', 'Engineer', 'support engineer', 'Lead', undefined][i % 7],
+      // Adresse rangée en texte (le type que le mapping donne par défaut) : 10.0.0.9 y passe après 10.0.0.10
+      pair_ip: i % 11 === 6 ? undefined : i % 11 === 7 ? '2001:db8::7' : `192.168.${i % 3}.${(i * 7) % 23}`,
+      // Version : 1.10.0 après 1.9.0, la préversion avant la version
+      release: ['1.9.0', '1.10.0', '1.10.0-beta', '2.0.0', '1.2.11', '10.0.1', undefined][(i * 3) % 7],
+      // Date sans rapport avec les événements, souvent d’avant 1970
+      embauche:
+        i % 13 === 5
+          ? undefined
+          : new Date(Date.UTC(1948 + (i % 60), (i * 5) % 12, 1 + (i % 28), i % 24, 30)).toISOString(),
+      // Texte à plusieurs valeurs
+      notes: [
+        undefined,
+        ['payment refused'],
+        ['card expired', 'Payment retried'],
+        [],
+        ['disk failed'],
+        ['retry payment later', 'ok']
+      ][i % 6]
     });
   }
   return docs;
@@ -124,7 +144,12 @@ export const ES_INDEX = {
       client_ip: { type: 'ip' },
       sale: { type: 'keyword' },
       delta: { type: 'long' },
-      location: { type: 'geo_point' }
+      location: { type: 'geo_point' },
+      poste: { type: 'keyword' },
+      pair_ip: { type: 'ip' },
+      release: { type: 'version' },
+      embauche: { type: 'date' },
+      notes: { type: 'text' }
     }
   }
 };
@@ -164,7 +189,12 @@ export function columns(variant) {
     client_ip: 'Nullable(IPv4)',
     sale: variant !== 'D' ? 'Nullable(String)' : 'String',
     delta: 'Int64',
-    location: 'Point'
+    location: 'Point',
+    poste: variant !== 'D' ? 'Nullable(String)' : 'String',
+    pair_ip: 'Nullable(String)',
+    release: 'Nullable(String)',
+    embauche: "Nullable(DateTime64(3, 'UTC'))",
+    notes: 'Array(String)'
   };
 }
 
@@ -187,7 +217,9 @@ export function configOverride(variant = 'N') {
     clickhouse: {
       default_table: TABLE,
       time_field: 'timestamp',
-      text_fields: ['message', 'title'],
+      text_fields: ['message', 'title', 'notes'],
+      ip_fields: ['pair_ip'],
+      version_fields: ['release'],
       index_mapping: { 'logs-*': TABLE },
       field_mapping: { '@timestamp': 'timestamp' },
       columns: columns(variant),

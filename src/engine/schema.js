@@ -919,6 +919,8 @@ function buildTable(cfg, src, opts) {
   // Une adresse est rangée en String : le profil garde ce que dit le mapping, pour lire « 10.0.0.0/8 » comme un réseau
   const ips = ipFields(cols);
   if (ips.length) profile.ip_fields = ips;
+  const versions = versionFields(cols);
+  if (versions.length) profile.version_fields = versions;
   if (Object.keys(mc.fieldMap).length) profile.field_mapping = mc.fieldMap;
   // Champs qui identifient une série temporelle : ES|QL (TS) calcule ses taux série par série
   if (mc.dimensions.length) profile.dimensions = mc.dimensions;
@@ -932,6 +934,7 @@ function buildTable(cfg, src, opts) {
   stats.ok++;
   return { table, sql, profile, notes, stats, patterns: src.patterns, source: { kind: src.kind, name: src.name } };
 }
+const versionFields = cols => [...new Set(cols.filter(c => c.esType === 'version').map(c => c.field || c.name))];
 const ipFields = cols => [
   ...new Set(cols.filter(c => c.esType === 'ip' || c.esType === 'runtime ip').map(c => c.field || c.name))
 ];
@@ -1087,6 +1090,8 @@ function buildOtelTable(cfg, src, opts) {
   const profile = { preset };
   const ips = ipFields(mc.cols);
   if (ips.length) profile.ip_fields = ips;
+  const versions = versionFields(mc.cols);
+  if (versions.length) profile.version_fields = versions;
   if (!json && Object.keys(attrTypes).length) profile.attribute_types = attrTypes;
   const cols = {};
   if (json && typed.length) cols.LogAttributes = jsonType;
