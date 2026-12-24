@@ -218,6 +218,8 @@ const bare = text =>
     .replace(/(log\.parse\.error"[\s,=]+)"[^"]*"/g, '$1""')
     .replace(/- name: '(?:reconnue : |recognized: |non reconnue : |unrecognized: )/g, "- name: '")
     .replace(/throwIf\(1, '(?:[^'\\]|\\.)*'/g, "throwIf(1, ''")
+    // Groupe des valeurs hors du top : Kibana le nomme lui aussi dans sa langue
+    .replace(/'(?:Autre|Other)'/g, "'Autre'")
     .replace(/"(?:[^"\\]|\\.)*"/g, s =>
       FRENCH.test(s) || / (?:expected|than|cannot|unrecognized|sort of)|^"ligne non reconnue/.test(s) ? '""' : s
     )

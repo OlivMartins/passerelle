@@ -19,7 +19,7 @@ import { fieldType, indent, makeDslCtx, mapField, rawAlias, resolveTable, sqlSel
 import { bindParams, extractTemplates, paramsInSQL, restoreDeep, restoreSQL } from './dsl-params.js';
 import { EsqlError, esqlParse, esqlUnit } from './esql-parse.js';
 import { kqlTranslate } from './kql.js';
-import { fr } from '../i18n/index.js';
+import { fr, french } from '../i18n/index.js';
 
 /*
  * translateESQL(texte, cfg, opts) → même forme que translateDSL, avec « columns » : les colonnes du résultat, dans l’ordre.
@@ -1980,7 +1980,7 @@ export function translateESQL(text, cfg, opts) {
       sql = sql.startsWith('WITH\n') ? `WITH\n${pre},\n${sql.slice(5)}` : `WITH\n${pre}\n${sql}`;
     }
   } catch (e) {
-    if (e instanceof EsqlError || /motif grok/.test(e.message)) return { unsupported: e.message, table, matched, index };
+    if (e instanceof EsqlError || /motif grok/.test(french(e.message))) return { unsupported: e.message, table, matched, index };
     if (e instanceof RangeError) return { error: fr`Requête trop imbriquée pour être traduite.` };
     return { unsupported: e.message, table, matched, index };
   }

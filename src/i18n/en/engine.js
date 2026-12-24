@@ -608,8 +608,6 @@ export default catalogue({
   'chemin « {0} » : la mesure {1} se lit par l’une de ses valeurs (nom.clé)':
     'path “{0}”: metric {1} is read through one of its values (name.key)',
   'Groupes sans valeur en tête du tri ({0})': 'Groups without a value sorted first ({0})',
-  'Un groupe sans aucune valeur pour {0} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Pour l’écarter, filtrez les documents qui ont le champ.':
-    'A group without any value for {0} comes first, as in Elasticsearch 8 and 9; version 7 puts it last. To leave it out, filter on the documents that have the field.',
   'sens de tri inconnu pour {0} : {1}': 'unknown sort direction for {0}: {1}',
   'valeurs rares de {0}': 'rare values of {0}',
   'Les valeurs sans document ne peuvent pas apparaître via GROUP BY : il faudrait une jointure avec la liste des valeurs attendues.':
@@ -659,8 +657,6 @@ export default catalogue({
   'composite : une lecture par page': 'composite: one read per page',
   'Chaque page relit et regroupe les lignes situées après le curseur. Pour parcourir tous les groupes, clickhouse.composite_mode: stream produit une seule requête sans pagination. Si les sources suivent l’ordre de la clé de tri de la table, le curseur écarte d’emblée les blocs déjà parcourus, et optimize_aggregation_in_order = 1 laisse ClickHouse regrouper au fil de la lecture.':
     'Each page reads and groups again the rows located after the cursor. To go through all the groups, clickhouse.composite_mode: stream produces a single query without pagination. If the sources follow the order of the table’s sorting key, the cursor skips the blocks already read, and optimize_aggregation_in_order = 1 lets ClickHouse group as it reads.',
-  'Traduit en geohashEncode sur une colonne Point (lon, lat) ; les tuiles geotile diffèrent des geohash.':
-    'Translated to geohashEncode on a Point column (lon, lat); geotile tiles differ from geohashes.',
   'tri sur « {0} » : Elasticsearch le refuse dans un tri (HTTP 400). Le nombre de documents d’un filtre s’y écrit « {1} » ou « {2}.doc_count » ; « _count » ne s’écrit que dans un pipeline.':
     'sort on “{0}”: Elasticsearch refuses it in a sort (HTTP 400). The document count of a filter is written “{1}” or “{2}.doc_count” there; “_count” is only valid in a pipeline.',
   'Filtre « {0} » fusionné': 'Filter “{0}” merged',
@@ -1387,12 +1383,6 @@ export default catalogue({
     'Geographic metrics are rewritten with ClickHouse functions (min and max of the coordinates, average).',
   'La mesure « {0} » de Kibana n’a pas de traduction automatique.':
     'Kibana’s “{0}” metric has no automatic translation.',
-  'groupe « Autres »': '“Other” group',
-  'Kibana ajoute le groupe des valeurs hors du top par une seconde requête (filters) ; la traduction renvoie le top seul.':
-    'Kibana adds the group of values outside the top with a second query (filters); the translation returns the top only.',
-  'histogramme à pas automatique': 'histogram with an automatic step',
-  'Kibana règle le pas selon les valeurs ; la traduction retient un pas fixe, à ajuster.':
-    'Kibana sets the step from the values; the translation uses a fixed step, to be adjusted.',
   'Le regroupement par préfixe d’adresse IP{0} n’a pas de traduction automatique : la clé se calcule avec IPv4CIDRToRange (ou IPv6CIDRToRange) et la longueur de préfixe. Le niveau est absent du SQL produit.':
     'Grouping by IP address prefix{0} has no automatic translation: the key is computed with IPv4CIDRToRange (or IPv6CIDRToRange) and the prefix length. The level is missing from the SQL produced.',
   'Le regroupement par série temporelle (identifiant _tsid d’un index en mode time series) n’a pas de traduction automatique : sur ClickHouse, regroupez par les colonnes qui identifient une série (les dimensions de la clé de tri). Le niveau est absent du SQL produit.':
@@ -1483,53 +1473,17 @@ export default catalogue({
   'carte choroplèthe': 'choropleth map',
   mosaïque: 'mosaic',
   'fonction de formule « {0} » sans traduction automatique': 'formula function “{0}” without an automatic translation',
-  'Lens en ES|QL': 'ES|QL Lens',
-  'Une visualisation ES|QL se réécrit en SQL ClickHouse : la traduction automatique lit KQL, Lucene et le DSL.{0}':
-    'An ES|QL visualization has to be rewritten in ClickHouse SQL: the automatic translation reads KQL, Lucene and the DSL.{0}',
   ' Requête : {0}': ' Query: {0}',
   'Lens sans couche de données': 'Lens without a data layer',
   'L’état de la visualisation ne contient aucune couche formBased ou indexpattern.':
     'The state of the visualization contains no formBased or indexpattern layer.',
   'colonne Lens « {0} »': 'Lens column “{0}”',
-  'dernière valeur multivaluée': 'multivalued last value',
-  'Lens affiche toutes les valeurs du dernier document ; la traduction en garde une.':
-    'Lens shows all the values of the last document; the translation keeps one.',
-  'nombre de valeurs distinctes': 'number of distinct values',
-  'Elasticsearch l’estime (HyperLogLog++, exact jusqu’à 3 000 valeurs) ; ClickHouse le calcule selon la configuration (uniqExact exact, uniq approché).':
-    'Elasticsearch estimates it (HyperLogLog++, exact up to 3,000 values); ClickHouse computes it according to the configuration (exact uniqExact, approximate uniq).',
   '« {0} » demande un histogramme de dates': '“{0}” requires a date histogram',
   'formule sans arbre de calcul (tinymathAst)': 'formula without a computation tree (tinymathAst)',
-  '{0} : la valeur sur l’ensemble des groupes se calcule par une fonction de fenêtre sur tout le résultat':
-    '{0}: the value over all the groups is computed by a window function over the whole result',
   'opération « {0} » sans traduction automatique': 'operation “{0}” without an automatic translation',
   'décalage temporel (time shift)': 'time shift',
   '« {0} » compare à la période décalée de {1} : une seconde requête sur cette période est nécessaire.':
     '“{0}” compares with the time range shifted by {1}: a second query over that range is needed.',
-  'valeur fixe': 'fixed value',
-  '« {0} » vaut toujours {1} et n’est pas dans le SQL : posez-la dans le panneau, comme ligne de seuil.':
-    '“{0}” is always {1} and is not in the SQL: set it in the panel, as a threshold line.',
-  'plage de temps réduite': 'reduced time range',
-  '« {0} » ne lit que les dernières {1} de la période : à reprendre.':
-    '“{0}” only reads the last {1} of the time range: to rework.',
-  'mesure par {0}': 'metric per {0}',
-  'Lens ramène « {0} » à l’unité de temps : {1}.': 'Lens scales “{0}” to the unit of time: {1}.',
-  'divisez la valeur par la durée de la tranche': 'divide the value by the length of the bucket',
-  'divisez la valeur par la durée de la période affichée': 'divide the value by the length of the displayed time range',
-  'taux par unité de temps aux bords': 'rate per unit of time at the edges',
-  'Lens ramène les deux tranches des bords de la période à leur partie affichée ; rate divise par la tranche entière : seules ces deux tranches diffèrent.':
-    'Lens scales the two buckets at the edges of the time range to their displayed part; rate divides by the whole bucket: only these two buckets differ.',
-  'tri des groupes personnalisé': 'custom sort of the groups',
-  '« {0} » est trié par une mesure qui n’est pas affichée ; la traduction trie par nombre de documents.':
-    '“{0}” is sorted by a metric that is not displayed; the translation sorts by document count.',
-  'Lens ajoute le groupe des valeurs hors du top par une seconde requête ; la traduction renvoie le top seul.':
-    'Lens adds the group of values outside the top with a second query; the translation returns the top only.',
-  'tranches partielles écartées': 'partial buckets dropped',
-  'Lens masque les tranches incomplètes aux bords de la période ; le SQL les renvoie.':
-    'Lens hides incomplete buckets at the edges of the time range; the SQL returns them.',
-  'pas de l’histogramme Lens': 'step of the Lens histogram',
-  'Lens choisit le pas pour obtenir au plus {0} barres ; la traduction retient un pas fixe, à ajuster.':
-    'Lens chooses the step to get at most {0} bars; the translation uses a fixed step, to be adjusted.',
-  'une centaine de': 'about a hundred',
   '« {0} » n’a pas de traduction automatique.': '“{0}” has no automatic translation.',
   'Couche {0}': 'Layer {0}',
   'regroupement sur plusieurs champs': 'grouping on several fields',
@@ -1579,9 +1533,6 @@ export default catalogue({
   'Le curseur de temps se remplace par le sélecteur de période de l’outil cible.':
     'The time slider is replaced by the time range picker of the target tool.',
   'contrôle ES|QL « {0} »': 'ES|QL control “{0}”',
-  'Les valeurs d’un contrôle ES|QL viennent d’une requête ES|QL à réécrire en SQL.{0}{1}':
-    'The values of an ES|QL control come from an ES|QL query to rewrite in SQL.{0}{1}',
-  ' Variable : {0}.': ' Variable: {0}.',
   'contrôle {0}': 'control {0}',
   'sans type': 'without a type',
   'Type de contrôle sans traduction automatique{0} : à recréer avec une variable de l’outil cible.':
@@ -1598,13 +1549,10 @@ export default catalogue({
   'sans champ de temps': 'without a time field',
   'Champs calculés ({0})': 'Computed fields ({0})',
   ', {0} champs': ', {0} fields',
-  'Une recherche ES|QL se réécrit en SQL ClickHouse.{0}': 'An ES|QL search has to be rewritten in ClickHouse SQL.{0}',
   'Onglet « {0} »': 'Tab “{0}”',
   'requête sans vue de données': 'query without a data view',
   'Une requête enregistrée s’applique à la vue de données de l’écran qui la charge : la table par défaut est utilisée pour la vérifier.':
     'A saved query applies to the data view of the screen that loads it: the default table is used to check it.',
-  'Une spécification Vega embarque ses propres requêtes Elasticsearch : le graphique se recrée dans l’outil cible et ses requêtes se réécrivent en SQL.':
-    'A Vega specification embeds its own Elasticsearch queries: recreate the chart in the target tool and rewrite its queries in SQL.',
   'L’expression se réécrit en SQL (une requête par série) : {0}':
     'The expression has to be rewritten in SQL (one query per series): {0}',
   'recherche enregistrée absente de l’export': 'saved search missing from the export',
@@ -1652,7 +1600,6 @@ export default catalogue({
     'The panel{0} ({1} {2}) is not in the file. Export the objects with their related objects.',
   'Panneau {0}': 'Panel {0}',
   'panneau {0}': 'panel {0}',
-  'Contenu statique (texte, image, liens) à recréer.': 'Static content (text, image, links) to recreate.',
   'panneau {0} au format non lu': 'panel {0} in a format that is not read',
   'La configuration du panneau ({0}) n’a pas l’objet « {1} » d’un export d’objets sauvegardés : elle est écrite dans le format aplati de l’API (« as code ») ou dans un format que Passerelle ne lit pas encore, et sa requête n’est pas lue. Le panneau est à recréer.':
     'The configuration of the panel ({0}) does not have the “{1}” object of a saved objects export: it is written in the flattened format of the API (“as code”) or in a format Passerelle does not read yet, and its query is not read. The panel has to be recreated.',
@@ -1663,8 +1610,6 @@ export default catalogue({
   'Le tableau de bord ajoute sa requête et ses filtres à chaque panneau. Ils sont inclus dans le SQL des panneaux par valeur ; pour les panneaux par référence, ajoutez la condition ci-dessous à leur requête (ou recréez-la en variable).':
     'The dashboard adds its query and its filters to each panel. They are included in the SQL of panels by value; for panels by reference, add the condition below to their query (or recreate it as a variable).',
   'Filtre commun': 'Common filter',
-  'Une carte de l’application Maps (couches, documents, grilles, jointures) se recrée dans l’outil cible (Geomap de Grafana) ; ses requêtes se réécrivent en SQL.':
-    'A map of the Maps application (layers, documents, grids, joins) has to be recreated in the target tool (Grafana Geomap); its queries have to be rewritten in SQL.',
   'fichier {0}': 'file {0}',
   'Les éléments Canvas (expressions, requêtes essql et esdocs) se recréent dans l’outil cible.':
     'Canvas elements (expressions, essql and esdocs queries) have to be recreated in the target tool.',
@@ -2391,8 +2336,6 @@ export default catalogue({
   'Colonne Array(Float32){0}. La recherche kNN se réécrit avec L2Distance ou cosineDistance, accélérée par un index vector_similarity.':
     'Array(Float32) column{0}. The kNN search is rewritten with L2Distance or cosineDistance, sped up by a vector_similarity index.',
   ' de {0} dimensions': ' with {0} dimensions',
-  'Rangé en Tuple(values, counts) ; les agrégations qui le lisent (percentiles pré-agrégés) se réécrivent à la main.':
-    'Stored as Tuple(values, counts); the aggregations that read it (pre-aggregated percentiles) have to be rewritten by hand.',
   'Rangé en Tuple ; une table AggregatingMergeTree est souvent le meilleur équivalent.':
     'Stored as a Tuple; an AggregatingMergeTree table is often the best equivalent.',
   '{0} : type {1} non traduit': '{0}: type {1} not translated',
@@ -2865,7 +2808,6 @@ export default catalogue({
   avril: 'April',
   calcule: 'computes',
   carte: 'map',
-  'carte (Maps)': 'map (Maps)',
   'carte {0}': '{0} map',
   'classeur Canvas': 'Canvas workpad',
   'compte {0}': 'account {0}',
@@ -3033,5 +2975,205 @@ export default catalogue({
   '{0} : {1}{2}{3}{4}': '{0}: {1}{2}{3}{4}',
   '- **{0}** ({1} watch{2}) : {3}': '- **{0}** ({1} watch{2}): {3}',
   '` ; `': '`; `',
-  '<b>Condition</b> : {0}': '<b>Condition</b>: {0}'
+  '<b>Condition</b> : {0}': '<b>Condition</b>: {0}',
+  // src/engine/board.js
+  '{0} {1} : ES {2} / CH {3}': '{0} {1}: ES {2} / CH {3}',
+  '{0} : valeurs différentes': '{0}: different values',
+  '{0} valeurs différentes': '{0} different values',
+  'ordre différent à partir de la ligne {0} : ES {1} / CH {2}': 'different order from row {0}: ES {1} / CH {2}',
+  'colonnes absentes côté CH : {0}': 'columns missing on the CH side: {0}',
+  '{0} lignes différentes, ex. ES {1} / CH {2}': '{0} different rows, e.g. ES {1} / CH {2}',
+  '{0} lignes différentes': '{0} different rows',
+  'Carte, {0} marques': 'Map, {0} marks',
+  // src/engine/dsl.js
+  'Recherche sur tous les champs': 'Search across all fields',
+  'La recherche ne nomme pas de champ. Elasticsearch regarde les {0} colonnes de texte de la table ; le SQL se limite aux champs texte déclarés ({1}). Nommez le champ dans la requête pour un résultat exact.':
+    'The search names no field. Elasticsearch looks at the table’s {0} text columns; the SQL keeps to the declared text fields ({1}). Name the field in the query for an exact result.',
+  'filtre sur _index': 'filter on _index',
+  '« {0} » désigne un index : la table ne garde pas l’index d’origine de ses lignes. Ajoutez une colonne qui le porte, ou filtrez sur un champ qui distingue ces documents.':
+    '“{0}” names an index: the table does not keep the index its rows came from. Add a column that holds it, or filter on a field that tells these documents apart.',
+  '_index lu dans data_stream.*': '_index read in data_stream.*',
+  'La table ne garde pas l’index d’origine de ses lignes : le filtre sur {0} porte sur les champs data_stream.* du document. Il est juste pour un flux de données ; un index de destination (transform, _latest) porte un autre nom que son jeu de données : donnez-lui sa table dans clickhouse.index_mapping.':
+    'The table does not keep the index its rows came from: the filter on {0} applies to the document’s data_stream.* fields. This is right for a data stream; a destination index (transform, _latest) has another name than its dataset: give it its own table in clickhouse.index_mapping.',
+  'position absente : (0, 0)': 'missing position: (0, 0)',
+  'Une colonne Point ne garde pas l’absence : un document sans position y prend la valeur par défaut, (0, 0), que le SQL écarte. Un vrai point à la longitude 0 et à la latitude 0 le serait aussi ; une colonne Nullable(Point) lève l’ambiguïté.':
+    'A Point column does not keep absence: a document without a position gets the default value, (0, 0), which the SQL leaves out. A real point at longitude 0 and latitude 0 would be left out too; a Nullable(Point) column removes the ambiguity.',
+  'Moyenne des longitudes et moyenne des latitudes, comme Elasticsearch pour des points. Le résultat est une paire (longitude, latitude).':
+    'Mean of the longitudes and mean of the latitudes, as Elasticsearch does for points. The result is a (longitude, latitude) pair.',
+  'Les positions de l’entité, triées : le tracé est un tableau de paires (longitude, latitude).':
+    'The positions of the entity, sorted: the track is an array of (longitude, latitude) pairs.',
+  'chemin « {0} » : top_metrics se lit par le nom de sa mesure ({1}[{2}])':
+    'path “{0}”: top_metrics is read by the name of its metric ({1}[{2}])',
+  'Un groupe sans aucune valeur pour {0} sort en premier, comme dans Elasticsearch 8 et 9 ; la version 7 le met en dernier. Au-delà de {1} groupes (shard_size), ceux qui ont une valeur passent d’abord. Pour écarter les autres, filtrez les documents qui ont le champ.':
+    'A group without any value for {0} comes first, as in Elasticsearch 8 and 9; version 7 puts it last. Beyond {1} groups (shard_size), those with a value go first. To leave the others out, filter on documents that have the field.',
+  'par tranche dont la durée suit la période': 'by bucket whose length follows the time range',
+  'Même grille hexagonale H3 qu’Elasticsearch. Les arguments de geoToH3 sont (latitude, longitude, précision) depuis ClickHouse 25.5 ; avant, la longitude vient en premier.':
+    'Same H3 hexagonal grid as Elasticsearch. The arguments of geoToH3 are (latitude, longitude, resolution) since ClickHouse 25.5; before that, longitude comes first.',
+  'Même découpage que ClickHouse, mais ce regroupement n’a pas été comparé à Elasticsearch : contrôlez-le sur vos données.':
+    'Same split as ClickHouse, but this grouping has not been compared with Elasticsearch: check it on your data.',
+  'par zone de {0}': 'by zone of {0}',
+  'Plusieurs index, plusieurs tables': 'Several indices, several tables',
+  '« {0} » réunit des index rangés dans des tables différentes ; le SQL ne lit que la première. Donnez au motif entier sa propre entrée dans clickhouse.index_mapping (une vue qui réunit les tables, ou une table de moteur Merge).':
+    '“{0}” covers indices stored in different tables; the SQL reads only the first one. Give the whole pattern its own entry in clickhouse.index_mapping (a view that joins the tables, or a Merge table).',
+  // src/engine/esql-parse.js
+  'chaîne non fermée': 'unclosed string',
+  'échappement « \\{0} » inconnu': 'unknown escape “\\{0}”',
+  'nom entre accents graves non fermé': 'unclosed backquoted name',
+  'caractère « {0} » inattendu': 'unexpected character “{0}”',
+  ' près de « {0} »': ' near “{0}”',
+  ' à la fin': ' at the end',
+  'expression trop imbriquée': 'expression nested too deeply',
+  'nom de champ attendu{0}': 'field name expected{0}',
+  'nom de paramètre attendu{0}': 'parameter name expected{0}',
+  'expression attendue{0}': 'expression expected{0}',
+  'motif attendu{0}': 'pattern expected{0}',
+  'nom d’index attendu{0}': 'index name expected{0}',
+  'commande « {0} » inconnue': 'unknown command “{0}”',
+  'une requête commence par FROM, TS ou ROW, pas par {0}': 'a query starts with FROM, TS or ROW, not with {0}',
+  'texte inattendu{0}': 'unexpected text{0}',
+  // src/engine/esql.js
+  'colonne « {0} » inconnue à cette étape': 'column “{0}” unknown at this stage',
+  'la variable ??{0} désigne un champ ou une fonction, et le tableau de bord ne donne pas sa valeur':
+    'variable ??{0} stands for a field or a function, and the dashboard does not give its value',
+  'un motif LIKE lu dans une variable': 'a LIKE pattern read from a variable',
+  'une expression régulière à options': 'a regular expression with options',
+  'l’opérateur « : » sur une expression': 'the “:” operator on an expression',
+  'expression « {0} »': 'expression “{0}”',
+  'la recherche plein texte sur une valeur calculée': 'full-text search on a computed value',
+  'une opération entre deux durées': 'an operation between two durations',
+  'Histogramme lu en valeurs et poids': 'Histogram read as values and weights',
+  '{0} est attendu en Tuple(values Array(Float64), counts Array(UInt64)) : pour un histogramme exponentiel, une valeur par tranche non vide et son nombre d’observations. Les histogrammes d’une même tranche de temps s’additionnent (temporalité delta).':
+    '{0} is expected as Tuple(values Array(Float64), counts Array(UInt64)): for an exponential histogram, one value per non-empty bucket and its number of observations. Histograms of the same time bucket add up (delta temporality).',
+  'la conversion vers {0}': 'conversion to {0}',
+  'une tranche automatique sans début ni fin': 'an automatic bucket without start or end',
+  'un nombre de tranches calculé': 'a computed number of buckets',
+  'des bornes de tranche calculées': 'computed bucket bounds',
+  'une tranche de plusieurs mois ou années': 'a bucket of several months or years',
+  'une limite lue dans une variable': 'a limit read from a variable',
+  'la commande {0}': 'the {0} command',
+  'un index et une sous-requête dans le même FROM': 'an index and a subquery in the same FROM',
+  'STATS sans mesure ni regroupement': 'STATS without metric or grouping',
+  'la mesure {0} hors de STATS': 'metric {0} outside STATS',
+  'la fonction {0}': 'function {0}',
+  'TS suivi d’une limite avant STATS': 'TS followed by a limit before STATS',
+  'deux tranches de temps dans un même STATS': 'two time buckets in the same STATS',
+  'la fenêtre glissante de {0}': 'the sliding window of {0}',
+  'une mesure de série sans mesure d’ensemble ({0})': 'a per-series metric without an overall metric ({0})',
+  'plusieurs motifs GROK': 'several GROK patterns',
+  'une clé de DISSECT lue dans le texte': 'a DISSECT key read from the text',
+  'USER_AGENT approché': 'Approximate USER_AGENT',
+  'Elasticsearch lit l’en-tête avec la base de ua-parser ; la traduction reconnaît les navigateurs et les systèmes courants par leurs marques. Pour une base complète, chargez ua-parser dans un dictionnaire regexp_tree de ClickHouse.':
+    'Elasticsearch reads the header with the ua-parser database; the translation recognizes common browsers and systems by their marks. For a full database, load ua-parser into a ClickHouse regexp_tree dictionary.',
+  'des branches dont une seule choisit ses colonnes': 'branches of which only one selects its columns',
+  'une jointure sur une condition': 'a join on a condition',
+  'LOOKUP JOIN sans schéma': 'LOOKUP JOIN without schema',
+  'Les colonnes de {0}, chargée avec les documents de l’index {1}, ne sont pas connues : toutes sont ajoutées. Un champ présent des deux côtés est ambigu ; déclarez clickhouse.tables.{2}.columns pour que celui de la table de référence l’emporte, comme dans ES|QL.':
+    'The columns of {0}, loaded with the documents of index {1}, are not known: all of them are added. A field present on both sides is ambiguous; declare clickhouse.tables.{2}.columns so that the one from the lookup table wins, as in ES|QL.',
+  'LOOKUP JOIN sans le schéma de la table de référence (clickhouse.tables.{0}.columns)':
+    'LOOKUP JOIN without the schema of the lookup table (clickhouse.tables.{0}.columns)',
+  'La table de référence {0} remplace l’index {1} : chargez-y ses documents.':
+    'Lookup table {0} replaces index {1}: load its documents into it.',
+  'la mesure {0} d’un histogramme': 'metric {0} of a histogram',
+  'un centile calculé': 'a computed percentile',
+  'ST_CENTROID_AGG sur un champ dont la colonne n’est pas un Point':
+    'ST_CENTROID_AGG on a field whose column is not a Point',
+  'TOP qui rend un autre champ': 'TOP that returns another field',
+  'un arrondi à un nombre de décimales calculé': 'rounding to a computed number of decimals',
+  'REPLACE avec un motif calculé': 'REPLACE with a computed pattern',
+  'FIELD_EXTRACT avec une clé calculée': 'FIELD_EXTRACT with a computed key',
+  'CATEGORIZE : regroupement approché': 'CATEGORIZE: approximate grouping',
+  'Elasticsearch réunit les messages dont les mots se ressemblent à 70 %. Le SQL réunit ceux qui ont les mêmes mots, dans le même ordre, une fois ôtés ceux qui portent un chiffre : des catégories plus fines, sous la même forme de motif.':
+    'Elasticsearch groups messages whose words are 70% alike. The SQL groups those that have the same words, in the same order, once those containing a digit are removed: finer categories, in the same pattern form.',
+  'DATE_TRUNC avec une durée calculée': 'DATE_TRUNC with a computed duration',
+  'DATE_DIFF en « {0} »': 'DATE_DIFF in “{0}”',
+  'DATE_FORMAT avec un format calculé': 'DATE_FORMAT with a computed format',
+  'DATE_EXTRACT de « {0} »': 'DATE_EXTRACT of “{0}”',
+  'MV_SLICE avec des bornes calculées': 'MV_SLICE with computed bounds',
+  'une durée calculée': 'a computed duration',
+  'Requête ES|QL illisible : {0}.': 'Unreadable ES|QL query: {0}.',
+  'Division sans type connu': 'Division without a known type',
+  'ES|QL rend un entier quand il divise deux entiers. Sans schéma, la traduction divise en décimal : fournissez le mapping de l’index pour qu’elle suive le type réel.':
+    'ES|QL returns an integer when it divides two integers. Without a schema, the translation divides as decimal: provide the index mapping so that it follows the real type.',
+  'Série temporelle lue dans _tsid': 'Time series read in _tsid',
+  'TS calcule une mesure par série temporelle, et rien ne dit quelles colonnes de {0} identifient une série. La traduction lit une colonne _tsid. Fournissez le mapping de l’index (time_series_dimension) ou clickhouse.tables.{1}.dimensions pour qu’elle nomme les dimensions, ou ajoutez cette colonne.':
+    'TS computes one metric per time series, and nothing says which columns of {0} identify a series. The translation reads a _tsid column. Provide the index mapping (time_series_dimension) or clickhouse.tables.{1}.dimensions so that it names the dimensions, or add this column.',
+  'Dimensions des séries non déclarées': 'Series dimensions not declared',
+  'TS calcule une mesure par série temporelle. La table ne dit pas quelles colonnes identifient une série : toutes ses colonnes de texte sont prises. Déclarez-les dans clickhouse.tables.{0}.dimensions (time_series_dimension dans le mapping).':
+    'TS computes one metric per time series. The table does not say which columns identify a series: all its text columns are taken. Declare them in clickhouse.tables.{0}.dimensions (time_series_dimension in the mapping).',
+  // src/engine/hjson.js
+  'spécification illisible, ligne {0} : {1}': 'unreadable specification, line {0}: {1}',
+  "texte ''' non fermé": "unclosed ''' text",
+  'clé attendue': 'key expected',
+  'trop imbriquée': 'nested too deeply',
+  'liste non fermée': 'unclosed list',
+  'objet non fermé': 'unclosed object',
+  '« : » attendu après {0}': '“:” expected after {0}',
+  // src/engine/kibana-panels.js
+  Documents: 'Documents',
+  Position: 'Position',
+  Zone: 'Zone',
+  Destination: 'Destination',
+  'Zone source': 'Source zone',
+  'Position source': 'Source position',
+  'carte, couche « {0} »': 'map, layer “{0}”',
+  'Les tracés par série temporelle (time_series) ne sont pas traduits : choisissez le champ qui identifie chaque entité.':
+    'Tracks by time series (time_series) are not translated: choose the field that identifies each entity.',
+  Tracé: 'Track',
+  'Source de carte {0} sans traduction automatique : à recréer.':
+    'Map source {0} has no automatic translation: rebuild it.',
+  'Jointure {0} sans traduction automatique : à recréer.': 'Join {0} has no automatic translation: rebuild it.',
+  'cadrage de la carte': 'map view',
+  'Kibana ne demande que ce que montre la fenêtre de la carte, et affine la grille quand on zoome. La requête traduite porte sur le monde entier, au zoom enregistré ({0}).':
+    'Kibana only asks for what the map window shows, and refines the grid when you zoom. The translated query covers the whole world, at the saved zoom level ({0}).',
+  'carte sans données': 'map without data',
+  'Aucune couche de cette carte ne lit Elasticsearch : il n’y a pas de requête à traduire.':
+    'No layer of this map reads Elasticsearch: there is no query to translate.',
+  'La spécification n’est pas dans l’export.': 'The specification is not in the export.',
+  'Source {0}': 'Source {0}',
+  'source Vega « {0} »': 'Vega source “{0}”',
+  'Source de type {0} : elle ne lit pas Elasticsearch, à recréer.':
+    'Source of type {0}: it does not read Elasticsearch, rebuild it.',
+  'dessin Vega': 'Vega drawing',
+  'Les données de la spécification sont traduites, une requête par source. Le dessin lui-même se garde tel quel dans un outil qui lit Vega (Grafana, avec le greffon Vega) : remplacez chaque source « url » par le résultat de sa requête. Le rendu de Passerelle montre les données, pas le dessin.':
+    'The data of the specification is translated, one query per source. The drawing itself stays as it is in a tool that reads Vega (Grafana, with the Vega plugin): replace each “url” source with the result of its query. Passerelle’s rendering shows the data, not the drawing.',
+  'dessin Vega sans données': 'Vega drawing without data',
+  'La spécification ne lit pas Elasticsearch : il n’y a pas de requête à traduire.':
+    'The specification does not read Elasticsearch: there is no query to translate.',
+  'contenu libre': 'custom content',
+  'Requête {0}': 'Query {0}',
+  'gabarit HTML': 'HTML template',
+  'Les données du panneau sont traduites ; son gabarit HTML (Liquid) se recrée dans l’outil cible (panneau Text ou HTML de Grafana). Le rendu de Passerelle montre les données en tableau.':
+    'The panel’s data is translated; its HTML template (Liquid) is to be rebuilt in the target tool (Grafana’s Text or HTML panel). Passerelle’s rendering shows the data as a table.',
+  'Image{0}{1}': 'Image{0}{1}',
+  'anomalies (apprentissage automatique)': 'anomalies (machine learning)',
+  'Scores d’anomalie': 'Anomaly scores',
+  'Score d’anomalie': 'Anomaly score',
+  'résultats d’apprentissage automatique': 'machine learning results',
+  'Le panneau lit les résultats que les tâches {0} d’Elastic écrivent dans .ml-anomalies-*. La lecture est traduite, si vous copiez cet index ; le calcul des anomalies, lui, n’a pas d’équivalent dans ClickHouse et se remplace par votre propre détection.':
+    'The panel reads the results that Elastic’s jobs {0} write to .ml-anomalies-*. Reading them is translated, if you copy that index; computing the anomalies has no equivalent in ClickHouse and is to be replaced with your own detection.',
+  'motifs de journaux': 'log patterns',
+  'Motifs de {0}': 'Patterns of {0}',
+  'débit des journaux': 'log rate',
+  'Documents par tranche': 'Documents per bucket',
+  'analyse du débit': 'log rate analysis',
+  'Le débit des journaux est traduit. La recherche des champs qui expliquent un pic, que Kibana lance à la demande, ne l’est pas.':
+    'The log rate is translated. The search for the fields that explain a spike, which Kibana runs on demand, is not.',
+  // src/engine/kibana.js
+  'Au-delà de trois jours affichés, les tranches automatiques s’alignent sur le jour, découpé ici en UTC ; Kibana le découpe dans le fuseau de son paramètre dateFormat:tz, absent de l’export. Indiquez-le avec l’option --timezone.':
+    'Beyond three days on screen, automatic buckets align on the day, cut here in UTC; Kibana cuts it in the time zone of its dateFormat:tz setting, missing from the export. Give it with the --timezone option.',
+  'colonne citée introuvable': 'referenced column not found',
+  '{0}, période décalée de {1}': '{0}, time range shifted by {1}',
+  'requête ES|QL à reprendre': 'ES|QL query to rework',
+  '{0} Requête : {1}': '{0} Query: {1}',
+  'Ses valeurs viennent d’ES|QL, mais sa requête n’est pas dans l’export : à recréer avec une variable de l’outil cible.':
+    'Its values come from ES|QL, but its query is not in the export: rebuild it with a variable of the target tool.',
+  Minimum: 'Minimum',
+  Maximum: 'Maximum',
+  'La recherche n’a pas de requête lisible.': 'The search has no readable query.',
+  // src/engine/schema.js
+  'Rangé en Tuple(values, counts) : des valeurs et leur poids, que lisent les mesures traduites (centiles, moyenne, somme, comptage). Pour un histogramme exponentiel, écrivez une valeur par tranche non vide.':
+    'Stored as Tuple(values, counts): values and their weight, which the translated metrics read (percentiles, average, sum, count). For an exponential histogram, write one value per non-empty bucket.',
+  'Colonnes à plusieurs valeurs renommées': 'Multi-value columns renamed',
+  '{0} : ClickHouse prend des colonnes Array ou Map de même préfixe pour une seule structure Nested, et refuse une ligne où leurs tailles diffèrent. Le profil garde la correspondance : les requêtes traduites et la configuration Vector écrivent dans la bonne colonne.':
+    '{0}: ClickHouse takes Array or Map columns that share a prefix for a single Nested structure, and refuses a row where their sizes differ. The profile keeps the mapping: translated queries and the Vector configuration write to the right column.'
 });
