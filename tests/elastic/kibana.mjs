@@ -235,7 +235,11 @@ async function visit(page, b, win, png) {
     still = n === last && (n >= total || i > 12) ? still + 1 : 0;
     last = n;
   }
-  if (png) await page.screenshot({ path: png, type: 'jpeg', quality: 72 });
+  if (png) {
+    // Les messages de Kibana (sécurité, version) cachent des panneaux
+    await page.addStyleTag({ content: '[data-test-subj="globalToastList"],.euiToast{display:none!important}' });
+    await page.screenshot({ path: png, type: 'jpeg', quality: 72 });
+  }
   page.off('request', listen);
   return seen;
 }
@@ -264,16 +268,24 @@ for (const [pkg, ids] of wanted) {
   const now = Math.floor(Date.now() / 60000) * 60000;
   // Un navigateur neuf par paquet : Kibana y garde la liste des champs d’une vue, et ignorerait ceux du paquet suivant
   const page = await browser.newPage({
-    viewport: { width: 1500, height: 1700 },
+    viewport: { width: 1500, height: 3000 },
     locale: 'fr-FR',
     timezoneId: 'UTC'
   });
+  const taken = new Map();
   try {
     await runPackage(pkg, now, null, {
-      naming: pattern =>
-        pattern
+      // Deux motifs qui donneraient le même nom : le second index effacerait le premier
+      naming: pattern => {
+        const name = pattern
           ? pattern.split(',')[0].replace(/\*+/g, pkg.replace(/_/g, '')).toLowerCase()
-          : `logs-${pkg.replace(/_/g, '')}`,
+          : `logs-${pkg.replace(/_/g, '')}`;
+        const free = [name, ...Array.from({ length: 50 }, (_, i) => `${name}-${i + 2}`)].find(
+          x => !taken.has(x) || taken.get(x) === pattern
+        );
+        taken.set(free, pattern);
+        return free;
+      },
       ready: () => importAll(pkg),
       board: async (b, p) => {
         const id = b.key.replace(/^dashboard:/, '');

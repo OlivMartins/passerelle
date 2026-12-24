@@ -1561,6 +1561,12 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     if (!view) base.issues.push(missingView(viewId));
     const env = envFor(base, view);
     const cols = Object.assign({}, layer.columns);
+    if (Number(layer.sampling) > 0 && Number(layer.sampling) < 1)
+      env.issues.push({
+        kind: 'info',
+        label: fr`échantillonnage`,
+        detail: fr`Kibana lit ici ${Number(layer.sampling) * 100} % des documents et estime le total. Le SQL les lit tous : ses valeurs sont exactes, un peu différentes de celles de Kibana.`
+      });
     // Les colonnes de calcul d’une formule sont refaites d’après son texte, comme Kibana le fait à l’ouverture
     for (const [id, c] of Object.entries(cols)) {
       const text = c.operationType === 'formula' ? String((c.params || {}).formula || '') : '';
@@ -2876,10 +2882,16 @@ function analyzeVisualization(o, ctx, opts) {
   const extra = { queries: opts.queries || [], filters: opts.filters || [] };
   if (type === 'markdown') return [e];
   if (type === 'vega') {
+    // La visualisation peut porter sa requête et ses filtres : Kibana les joint à ceux du tableau de bord
+    const own = searchSourceOf(o, a, opts.prefix, ctx.views, []);
     return analyzeVega(
       o,
       ctx,
-      Object.assign({}, opts, { title: e.title }),
+      Object.assign({}, opts, {
+        title: e.title,
+        queries: extra.queries.concat(queryDSL(own.query, base, e.issues) || []),
+        filters: extra.filters.concat(own.filters.map(f => filterDSL(f, e.issues)).filter(Boolean))
+      }),
       kit,
       params.spec !== undefined ? params.spec : a.spec
     );

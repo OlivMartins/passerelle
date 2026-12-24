@@ -404,6 +404,22 @@ console.log('B. Rendu');
     ),
     'tableau : le nombre entier, pas « 9 M »'
   );
+  const wideTable = {
+    chart: 'table',
+    key: 'k',
+    queries: [
+      {
+        dsl: {},
+        shape: { dims: Array.from({ length: 12 }, (_, i) => cat(`champ${i}`)), values: [val('_count')] }
+      }
+    ]
+  };
+  const sample = E.boardSample({ seconds: 900 }, wideTable, END).queries[0].ch;
+  check(
+    sample.length > 0 && sample.length <= 2000 && 'champ11' in sample[0],
+    'données fictives : douze regroupements ne font pas des millions de lignes',
+    String(sample.length)
+  );
   const flat = draw('xy', { dims: [cat('x', 'x'), cat('y', 'by')], values: [val('n')], mark: 'hbar' }, nested);
   check(
     (flat.match(/<rect class="bd-s/g) || []).length === 3,

@@ -1696,18 +1696,23 @@ export function boardSample(board, panel, end) {
       for (const d of sh.dims) {
         const keys = keysOf(d);
         const weight = keys.map((_, i) => (d.kind === 'category' ? 1 / (i + 1.4) + rnd() * 0.15 : 1));
-        rows = rows.flatMap(r =>
-          keys.map((k, i) => ({
-            row: Object.assign(
-              {},
-              r.row,
-              d.fields
-                ? Object.fromEntries(d.fields.map((f, j) => [`${d.name}_${rawAlias(f)}`, j ? fr`exemple` : k]))
-                : { [d.name]: k }
-            ),
-            k: r.k * weight[i],
-            t: d.kind === 'time' ? i / keys.length : r.t
-          }))
+        // Un tableau à dix colonnes de regroupement n’a pas toutes leurs combinaisons : deux mille lignes au plus
+        const room = Math.max(1, Math.floor(2000 / rows.length));
+        const some = n => (keys.length > room ? Array.from({ length: room }, (_, j) => (n + j) % keys.length) : null);
+        rows = rows.flatMap((r, n) =>
+          (some(n) || keys.map((_, i) => i))
+            .map(i => ({ i, k: keys[i] }))
+            .map(({ k, i }) => ({
+              row: Object.assign(
+                {},
+                r.row,
+                d.fields
+                  ? Object.fromEntries(d.fields.map((f, j) => [`${d.name}_${rawAlias(f)}`, j ? fr`exemple` : k]))
+                  : { [d.name]: k }
+              ),
+              k: r.k * weight[i],
+              t: d.kind === 'time' ? i / keys.length : r.t
+            }))
         );
       }
       return {

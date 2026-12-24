@@ -3213,5 +3213,9 @@ export default catalogue({
   'et {0} autre{1}': 'and {0} more',
   '{0} parts, total {1}': '{0} slices, total {1}',
   'Tendance, {0} points, maximum {1}': 'Trend, {0} points, maximum {1}',
-  '{0} autre{1}': '{0} more'
+  '{0} autre{1}': '{0} more',
+  // src/engine/kibana.js
+  échantillonnage: 'sampling',
+  'Kibana lit ici {0} % des documents et estime le total. Le SQL les lit tous : ses valeurs sont exactes, un peu différentes de celles de Kibana.':
+    'Kibana reads {0}% of the documents here and estimates the total. The SQL reads them all: its values are exact, and slightly different from Kibana’s.'
 });

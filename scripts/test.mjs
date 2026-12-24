@@ -2071,6 +2071,55 @@ const kbRun = (...list) => E.kibanaInventory(kbObjs(...list), kibanaCfg, {});
     'Rejeu, période propre à un panneau : calculée à l’instant du rejeu, arrondi compris'
   );
   check(f6.verdict === 'todo', 'Kibana, formule illisible et sans colonnes : à reprendre');
+  const sampled = JSON.parse(JSON.stringify(inner));
+  sampled.state.datasourceStates.formBased.layers.l1.sampling = 0.1;
+  const b4 = E.kibanaBoard(
+    [
+      kbObjs({
+        type: 'dashboard',
+        id: 'tdb-vega',
+        attributes: {
+          title: 'Vega',
+          panelsJSON: JSON.stringify([
+            {
+              type: 'visualization',
+              panelIndex: 'v',
+              gridData: { i: 'v' },
+              embeddableConfig: {
+                savedVis: {
+                  title: 'Dessin',
+                  type: 'vega',
+                  params: {
+                    spec: JSON.stringify({ data: { url: { '%context%': true, index: 'logs-v', body: { size: 0 } } } })
+                  },
+                  data: {
+                    aggs: [],
+                    searchSource: {
+                      query: { query: 'zone: nord', language: 'kuery' },
+                      filter: [{ meta: { disabled: false }, query: { match_phrase: { jeu: 'ventes' } } }]
+                    }
+                  }
+                }
+              }
+            },
+            { type: 'lens', panelIndex: 's', gridData: { i: 's' }, embeddableConfig: { attributes: sampled } }
+          ])
+        },
+        references: []
+      })
+    ],
+    kibanaCfg,
+    { key: 'dashboard:tdb-vega', seconds: 3600 }
+  );
+  const [g1, g2] = b4.groups[0].panels;
+  check(
+    /"jeu":"ventes"/.test(JSON.stringify(g1.queries[0].dsl)) && /"zone"/.test(JSON.stringify(g1.queries[0].dsl)),
+    'Kibana, Vega : la requête et les filtres de la visualisation rejoignent ceux du tableau'
+  );
+  check(
+    g2.issues.some(x => /échantillonnage/.test(x.label)),
+    'Kibana, Lens échantillonné : le SQL lit tout, et le panneau le dit'
+  );
   check(
     /"cree_le":\{"gte":"\{\{time_from/.test(q1) && !/horodatage/.test(q1),
     'Kibana, histogramme sur une autre date : la période porte sur elle, comme dans Lens'
