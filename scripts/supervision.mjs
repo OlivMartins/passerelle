@@ -81,8 +81,9 @@ const reserve = (attention, alerte) =>
     [JAUNE, alerte],
     [VERT, attention]
   ]);
+// Les deux premières teintes sont transparentes : le calme se fond dans la page, claire ou sombre
 const chaleur = (...bornes) =>
-  palette(['#E6F1EC', '#AADDC6', JAUNE, '#F9A66C', '#E7584C'].map((c, i) => [c, i ? bornes[i - 1] : null]));
+  palette([`${VERT}26`, `${VERT}73`, JAUNE, '#F9A66C', '#E7584C'].map((c, i) => [c, i ? bornes[i - 1] : null]));
 
 /* ---------- Colonnes Lens ---------- */
 const F = {
@@ -1887,7 +1888,7 @@ function suite({ c, machine, hotes, partitions, disques, vms, physiques, modes, 
             m('count', null, T('Mesures', 'Samples'), F.n0),
             palette([
               ['#E7584C', null],
-              ['#AADDC6', 1]
+              [`${VERT}73`, 1]
             ])
           )
         ),

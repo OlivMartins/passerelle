@@ -133,7 +133,7 @@ async function play() {
     search: ES ? (index, dsl) => ask(`/${encodeURIComponent(index)}/_search?ignore_unavailable=true`, dsl) : null,
     esql: ES ? body => ask('/_query', body) : null,
     sql: async s => {
-      const q = 'readonly=1&output_format_json_quote_64bit_integers=0';
+      const q = 'readonly=1&output_format_json_quote_64bit_integers=0&date_time_output_format=iso';
       const r = await fetch(`${CH}/?${q}`, { method: 'POST', body: `${s}\nFORMAT JSON` });
       const text = await r.text();
       return r.ok ? { rows: JSON.parse(text).data } : { error: text.slice(0, 600) };
@@ -212,6 +212,13 @@ async function look(win) {
     });
     const name = b.key.replace(/^dashboard:/, '');
     const seen = await visiter(page, KB, b, win, join(OUT, `${name}.kibana.jpg`), { quality: 88 });
+    // Rien de demandé : le tableau ne s’est pas ouvert. La page dit pourquoi
+    if (!seen.length)
+      check(
+        false,
+        `${b.title} : s’ouvre dans Kibana`,
+        await page.evaluate(() => `${location.href}\n    ${document.body.innerText.replace(/\s+/g, ' ').slice(0, 900)}`)
+      );
     // Un panneau que Kibana ne sait pas dessiner montre une erreur à la place du graphique
     const errors = await page.evaluate(() =>
       [

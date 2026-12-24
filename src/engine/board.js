@@ -13,7 +13,7 @@ import {
   escHTML,
   f1,
   fullNumber,
-  heatLegend,
+  heatScale,
   svg,
   tipAttr,
   tintOf,
@@ -1302,7 +1302,7 @@ function drawHeat(pic, o) {
   );
   pic.y.forEach((s, i) =>
     out.push(
-      `<text class="bd-lb" x="${f1(L - 8)}" y="${f1(2 + i * ch + ch / 2 + 3)}" text-anchor="end">${escHTML(clip(s, Math.floor((w * 0.35) / 6.6)))}</text>`
+      `<text class="bd-lb"${ch < 12 ? ` style="font-size:${f1(Math.max(7, ch))}px"` : ''} x="${f1(L - 8)}" y="${f1(2 + i * ch + ch / 2 + 3)}" text-anchor="end">${escHTML(clip(s, Math.floor((w * 0.35) / 6.6)))}</text>`
     )
   );
   for (let i = Math.floor((every - 1) / 2); i < pic.x.keys.length; i += every)
@@ -1851,15 +1851,28 @@ export function boardPanel(panel, data, o) {
         : drawnAll
           ? fr`${colors.more} autre${colors.more > 1 ? 's' : ''}`
           : fr`+ ${colors.more} non dessinée${colors.more > 1 ? 's' : ''}`;
-    // Une légende qui déborde cache des séries : elle prend les lignes qu’il lui faut, dans un tiers du panneau
-    const lines = named ? legendLines(colors.kept.concat(rest || []), o.w, Math.max(1, Math.floor(o.h / 60))) : 1;
-    const legend = named
-      ? `<ul class="bd-legend"${lines > 1 ? ` style="max-height:${lines * 20}px"` : ''}>${colors.kept.map((name, i) => `<li><i class="bd-k${i}"></i>${escHTML(name)}</li>`).join('')}${rest ? `<li>${drawnAll ? '<i class="bd-k8"></i>' : ''}${rest}</li>` : ''}</ul>`
-      : '';
     const heat = list[0] && list[0].type === 'heat' && list[0].paint && !o.table && o.h > 150 ? list[0] : null;
-    const cells = heat ? list.flatMap(p => p.cells.map(c => c.value)).filter(v => v !== null) : [];
-    const scale =
-      heat && cells.length ? heatLegend(heat.paint, heat.format, Math.min(...cells), Math.max(...cells)) : '';
+    const seen = heat ? list.flatMap(p => p.cells.map(c => c.value)).filter(v => v !== null) : [];
+    // Légende : [pastille, texte]
+    const keys = named
+      ? colors.kept
+          .map((name, i) => [`class="bd-k${i}"`, name])
+          .concat(rest ? [[drawnAll ? 'class="bd-k8"' : null, rest]] : [])
+      : seen.length
+        ? heatScale(heat.paint, heat.format, Math.min(...seen), Math.max(...seen)).map(x => [
+            `style="background:${x.color}"`,
+            x.text
+          ])
+        : [];
+    // Une légende qui déborde cache des séries : elle prend les lignes qu’il lui faut, dans un tiers du panneau
+    const lines = legendLines(
+      keys.map(k => k[1]),
+      o.w,
+      Math.max(1, Math.floor(o.h / 60))
+    );
+    const legend = keys.length
+      ? `<ul class="bd-legend"${lines > 1 ? ` style="max-height:${lines * 20}px"` : ''}>${keys.map(([k, text]) => `<li>${k ? `<i ${k}></i>` : ''}${escHTML(text)}</li>`).join('')}</ul>`
+      : '';
     const refs = Object.fromEntries(sides.map(s => [s, xy ? refsOf(s) : []]));
     const marks = Object.values(refs).flatMap(l => l.map(r => r.value));
     const max = Math.max(0, ...list.map(topOf), ...marks);
@@ -1867,7 +1880,7 @@ export function boardPanel(panel, data, o) {
     const h = Math.max(
       44,
       Math.floor((o.h - 8 * (n - 1)) / n) -
-        (legend || scale ? 2 + 20 * lines : 0) -
+        (legend ? 2 + 20 * lines : 0) -
         (heads ? 21 : 0) -
         (sides.length > 1 ? 21 : 0)
     );
@@ -1883,7 +1896,7 @@ export function boardPanel(panel, data, o) {
         : none(errors[s] || fr`Pas de résultat.`);
       return `<div class="bd-side" style="max-height:${h + (sides.length > 1 ? 21 : 0)}px">${head}${body}</div>`;
     };
-    return `<div class="bd-part"${tintsOf(list, colors)}>${heads && !trend ? `<p class="bd-h">${escHTML(title)}</p>` : ''}${o.table ? '' : legend || scale}${sidesOf(o, sides.map(col))}</div>`;
+    return `<div class="bd-part"${tintsOf(list, colors)}>${heads && !trend ? `<p class="bd-h">${escHTML(title)}</p>` : ''}${o.table ? '' : legend}${sidesOf(o, sides.map(col))}</div>`;
   });
   return parts.join('');
 }
@@ -2122,6 +2135,17 @@ const ICON = {
  * o : { width, data(panneau) → données, tz, side, span: { from, to } la période montrée, tables: Set des panneaux montrés en tableau, open: lien vers le détail }
  * Au-dessous de 560 pixels, les panneaux passent l’un sous l’autre, dans l’ordre de lecture.
  */
+// Hauteur que demandent, hors de la grille, des tuiles ou une carte de chaleur : leurs lignes doivent rester lisibles
+function tallOf(p, d, w) {
+  const q = p.queries.find(x => x.shape && !x.shape.trend);
+  const got = (d.queries || [])[p.queries.indexOf(q)] || {};
+  const rows = got.ch || got.es;
+  if (!q || !Array.isArray(rows) || !(q.shape.tiles || p.chart === 'heat')) return 0;
+  if (q.shape.tiles)
+    return Math.min(420, Math.ceil(rows.length / Math.min(q.shape.tiles, Math.max(1, Math.floor(w / 96)))) * 52);
+  const pic = pictureOf(p, q, rows);
+  return pic.type === 'heat' ? Math.min(560, pic.y.length * 15 + 70) : 0;
+}
 export function boardGrid(board, o) {
   const narrow = o.width < 560;
   const both = o.side === 'both';
@@ -2138,10 +2162,15 @@ export function boardGrid(board, o) {
         const small = p.chart === 'text' || p.chart === 'metric';
         const px = narrow || both ? o.width - 28 : Math.floor(w * unit) - 36;
         // Hors de la grille, la hauteur suit le nombre de graphiques ; dedans, celle de Kibana fait foi
-        const more = Math.max(0, p.queries.filter(q => q.shape).length - 1) * (small ? 70 : 200);
+        const more =
+          Math.max(0, p.queries.filter(q => q.shape && !q.shape.trend && !q.shape.reference).length - 1) *
+          (small ? 70 : 200);
         // Un titre long passe sur deux lignes dans un panneau étroit
         const lines = !narrow && !both && px < 175 && (name || '').length * 7 > px - 60 ? 15 : 0;
-        const py = narrow || both ? (small ? 90 : both ? 230 : 210) + more : h * ROW - 58 - lines;
+        const py =
+          narrow || both
+            ? Math.max((small ? 90 : both ? 230 : 210) + more, tallOf(p, d, both && !narrow ? px / 2 : px))
+            : h * ROW - 58 - lines;
         const pos =
           narrow || both ? '' : ` style="grid-column:${x + 1}/span ${Math.min(w, 48 - x)};grid-row:${y + 1}/span ${h}"`;
         const state = d.state

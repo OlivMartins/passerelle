@@ -121,24 +121,18 @@ export function tintOf(paint, value, lo, hi) {
   const c = paintAt(paint, value, lo, hi);
   return c ? ` style="background:${c};color:${inkOn(c)}"` : '';
 }
-// Légende d’une carte de chaleur : ce que vaut chaque couleur
-export function heatLegend(paint, format, lo, hi) {
-  if (!paint) return '';
+// Légende d’une carte de chaleur : ce que vaut chaque couleur. [{ color, text }]
+export function heatScale(paint, format, lo, hi) {
   const real = v => (v === null ? null : paint.share ? lo + (v / 100) * (hi - lo) : v);
-  const items = paint.bands.map(([from, color], i) => {
+  return paint.bands.map(([from, color], i) => {
     const a = real(from);
     const b = i + 1 < paint.bands.length ? real(paint.bands[i + 1][0]) : null;
-    const text =
-      a === null && b === null
-        ? fr`toute valeur`
-        : a === null
-          ? `< ${boardNumber(b, format)}`
-          : b === null
-            ? `≥ ${boardNumber(a, format)}`
-            : `${boardNumber(a, format)} – ${boardNumber(b, format)}`;
-    return `<li><i style="background:${color}"></i>${escHTML(text)}</li>`;
+    const [x, y] = [a, b].map(v => boardNumber(v, format));
+    return {
+      color,
+      text: a === null && b === null ? fr`toute valeur` : a === null ? `< ${y}` : b === null ? `≥ ${x}` : `${x} – ${y}`
+    };
   });
-  return `<ul class="bd-legend">${items.join('')}</ul>`;
 }
 
 /* ---------- Tuiles ---------- */
