@@ -399,7 +399,7 @@ passerelle verify pipelines pipelines/web.conf --sample echantillon.ndjson \
 
 Chaque requête ou pipeline reçoit un état : **identique**, **différent** (avec l’écart et les deux valeurs), **non concluant** (pas de quoi conclure), **non comparé** (traduction à reprendre, point-in-time, pipeline relié à d’autres) ou **en erreur**. Rien n’est jamais « identique » sans preuve : deux résultats vides, une réponse partielle d’Elasticsearch ou un échantillon qui ne produit aucun événement sont signalés comme tels. Pour un rapport qui quitte l’organisation, `--no-values` retire toute valeur des données (clés de groupe, identifiants, champs, nom du cluster) et ne garde que des comptes.
 
-Les deux moteurs ne sont lus qu’en lecture seule : Elasticsearch ne reçoit que `GET /` et `POST /<index>/_search`, ClickHouse que des `SELECT` sous `readonly = 1`. Les comptes conseillés sont décrits dans le [guide d’installation](INSTALL.md#équivalence-sur-vos-données).
+Les deux moteurs ne sont lus qu’en lecture seule : Elasticsearch ne reçoit que `GET /`, `POST /<index>/_search` et `POST /_query` (ES|QL), ClickHouse que des `SELECT` sous `readonly = 1`. Les comptes conseillés sont décrits dans le [guide d’installation](INSTALL.md#équivalence-sur-vos-données).
 
 ## Aide aux cas à reprendre
 

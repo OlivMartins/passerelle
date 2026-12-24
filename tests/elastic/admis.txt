@@ -27,8 +27,6 @@ beat-90bcd5e0-217c-11ee-9a12-0deba1973572/80e1f499-b73f-4250-b11d-7cffbdb68d88	E
 beat-ac1af2a0-252c-11ee-b54d-67eac297b626/08e037c7-57d2-4a66-a4b0-341c01160a8e	Elasticsearch coupe la connexion : exception interne en écrivant un top_metrics (InternalTopMetrics, NullPointerException)
 beat-ac1af2a0-252c-11ee-b54d-67eac297b626/126e9282-fb7f-4913-a271-35c762e611ed	Elasticsearch coupe la connexion : exception interne en écrivant un top_metrics (InternalTopMetrics, NullPointerException)
 beat-ac1af2a0-252c-11ee-b54d-67eac297b626/4510f4d8-c54f-43d7-8925-056490cbe1e4	Elasticsearch coupe la connexion : exception interne en écrivant un top_metrics (InternalTopMetrics, NullPointerException)
-sailpoint_identity_sc-7b41587a-7abc-44f3-901e-1501ef78520e/b29b6055-c8bb-4b65-b326-091287edd4dc	Elasticsearch coupe la connexion : exception interne en écrivant un top_metrics (InternalTopMetrics, NullPointerException)
 varonis-9e50d608-38eb-4a84-aac7-8a0ed0e8f7b4/2a61b476-2daf-456a-9e29-a9a6eb1ab6aa	Elasticsearch refuse la requête : pas d’agrégation sur _id
 varonis-9e50d608-38eb-4a84-aac7-8a0ed0e8f7b4/e2a0313f-5817-4176-b79c-f8158c20f861	Elasticsearch refuse la requête : pas d’agrégation sur _id
-gcp-76c9e920-e890-11ea-bf8c-d13ebf358a78/991e60a8-68eb-4c2b-ac9a-b553e90dd49d	groupe dont aucun document ne porte la date : Elasticsearch lui donne des tranches vides, la traduction ne le montre pas
 otel_android_dashboards-4cff90ff-0bd6-48eb-9ea6-57f91391ebce/d55aaf00-9b41-4000-8d20-7666960a3802	Elasticsearch refuse la requête : top_metrics ne lit pas un champ keyword calculé

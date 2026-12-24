@@ -4,6 +4,41 @@
 
 Toutes les évolutions notables de Passerelle sont consignées ici. Le format s’inspire de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et les versions suivent le [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.16.0] - 2026-12-24
+
+**Tous les tableaux de bord publics d’Elastic, comparés à un vrai Elasticsearch.** Les 1 476 tableaux des intégrations Elastic (16 049 panneaux) se traduisent, et chaque panneau est joué des deux côtés sur les mêmes documents. @@BILAN_FR@@
+
+### À retraduire
+
+Si vous avez traduit un export Kibana avec une version précédente, refaites-le. Ces panneaux étaient faux, ou incomplets, sans que ce soit toujours signalé :
+
+- **Vue de données propre au panneau** (Lens, « ad hoc ») : elle n’était pas reconnue. La requête lisait la table par défaut, sans filtre de temps.
+- **Histogramme sur une autre date que `@timestamp`** (Lens) : la période s’applique à cette date, comme dans Kibana.
+- **Choix enregistrés dans les contrôles** du tableau : ils filtrent maintenant chaque panneau.
+- **Couche qui ignore les filtres globaux** : elle ne reçoit plus ceux du tableau.
+- **Top N trié par une mesure** : au-delà de `shard_size` groupes, ceux qui n’ont pas de valeur ne prennent plus la place des autres.
+- **`top_hits` sans tri** : la requête échouait dans ClickHouse.
+- **`hashCode()`** en Painless : l’empreinte de Java, et non une autre.
+
+### Kibana
+
+- **ES|QL** : les panneaux, les recherches et les contrôles ES|QL deviennent du SQL ClickHouse, séries temporelles (`TS`) comprises. `ENRICH`, `CHANGE_POINT`, `SAMPLE` et `COMPLETION` restent à reprendre.
+- **Cartes** : une requête par couche, et le rendu les dessine sur les contours des pays.
+- **Vega** : une requête par source de données. Le dessin se garde tel quel dans un outil qui lit Vega.
+- **Groupe « Autre »**, formules, décalages dans le temps, valeurs cumulées, courbe de tendance d’un chiffre, contrôles, liens, images : traduits et dessinés.
+- **Champs runtime que rien ne lit** : Kibana les joint à toutes ses requêtes ; ils ne bloquent plus un panneau.
+
+### Requêtes
+
+- **Boucles Painless** (`for`, `while` à compteur, `break`, `continue`, `return`), `HashMap`, listes, motifs Java : traduits en `arrayFold()`. Le SQL est juste, mais long.
+- **Positions** : `geotile_grid`, `geohex_grid`, `geo_centroid`, `geo_line`. Un `geo_point` devient une colonne `Point`.
+
+### Bancs
+
+- `npm run test:tableaux` joue les tableaux d’Elastic sur Elasticsearch 9.5 et ClickHouse, en CI. Tout écart non expliqué le fait échouer.
+- `npm run test:esql` joue les tests officiels d’ES|QL : 2 739 résultats identiques, 733 écarts connus et listés, 2 488 tests hors de portée de la traduction.
+- Un banc à la demande ouvre les tableaux dans un vrai Kibana et compare les requêtes qu’il envoie à celles que Passerelle traduit. @@KIBANA_FR@@
+
 ## [1.15.0] - 2026-12-23
 
 **Kibana comparé panneau par panneau, et `top_hits` neuf fois plus rapide.**
@@ -1002,6 +1037,7 @@ Banc différentiel Elasticsearch / ClickHouse et correctifs de fiabilité, contr
 - Configuration `passerelle.yaml` versionnable, secrets par variables d’environnement.
 - Paquet Linux x86_64 : binaire unique, unité systemd durcie, script d’installation.
 
+[1.16.0]: https://github.com/OlivMartins/passerelle/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/OlivMartins/passerelle/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/OlivMartins/passerelle/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/OlivMartins/passerelle/compare/v1.13.0...v1.13.1

@@ -399,7 +399,7 @@ passerelle verify pipelines pipelines/web.conf --sample sample.ndjson \
 
 Each query or pipeline gets a state: **identical**, **different** (with the difference and both values), **inconclusive** (not enough to conclude), **not compared** (translation to rework, point-in-time, pipeline linked to others) or **failed**. Nothing is ever “identical” without proof: two empty results, a partial answer from Elasticsearch or a sample that produces no event are reported as such. For a report that leaves the organization, `--no-values` removes every value of the data (group keys, identifiers, fields, cluster name) and only keeps counts.
 
-Both engines are only read: Elasticsearch only receives `GET /` and `POST /<index>/_search`, ClickHouse only `SELECT` under `readonly = 1`. The recommended accounts are described in the [installation guide](INSTALL.en.md#equivalence-on-your-data).
+Both engines are only read: Elasticsearch only receives `GET /`, `POST /<index>/_search` and `POST /_query` (ES|QL), ClickHouse only `SELECT` under `readonly = 1`. The recommended accounts are described in the [installation guide](INSTALL.en.md#equivalence-on-your-data).
 
 ## Help with the cases to rework
 
