@@ -2891,6 +2891,63 @@ export const CASES = [
       }
     }
   },
+  // Boucles Painless : liste, table, compteur, sortie anticipée, empreinte Java, motif et ses groupes
+  ...[
+    [
+      'boucle_mot_long',
+      `String mieux = '';
+      for (String mot : doc['message.keyword'].value.splitOnToken(' ')) {
+        if (mot.length() < 3) { continue; }
+        if (mot.startsWith('user')) { break; }
+        if (mot.length() > mieux.length()) { mieux = mot; }
+      }
+      emit(mieux);`
+    ],
+    [
+      'boucle_table',
+      `Map vus = new HashMap();
+      String[] mots = doc['message.keyword'].value.toLowerCase().splitOnToken(' ');
+      int n = 0;
+      for (String mot : mots) {
+        if (mot.isEmpty()) continue;
+        if (!vus.containsKey(mot)) { vus.put(mot, mot.contains('e')); n++; }
+      }
+      int avec = 0;
+      for (int i = 0; i < mots.length; i++) {
+        if (vus.containsKey(mots[i]) && vus.get(mots[i])) { avec += 1; }
+      }
+      emit(n + '/' + avec);`
+    ],
+    [
+      'boucle_retour',
+      `if (doc['message.keyword'].size() == 0) { return; }
+      String m = doc['message.keyword'].value;
+      for (String mot : m.splitOnToken(' ')) {
+        int chiffres = 0;
+        while (chiffres < mot.length() && Character.isDigit(mot.charAt(chiffres))) { chiffres++; }
+        if (chiffres > 1) { emit('nombre ' + mot.substring(0, chiffres)); return; }
+      }
+      emit('aucun');`
+    ],
+    [
+      'empreinte_java',
+      `String m = doc['message.keyword'].value;
+      emit(String.valueOf(m.hashCode()).encodeBase64() + ' ' + m.substring(m.lastIndexOf(' ') + 1));`
+    ],
+    [
+      'motif_java',
+      `def motif = /^(\\S+) .*?(\\d+)(ms|s|%)?.*/;
+      def lu = motif.matcher(doc['message.keyword'].value.replaceAll(/\\d/, (c) -> '7'));
+      if (lu.matches()) { emit(lu.group(1) + ' ' + lu.group(2)); } else { emit('rien'); }`
+    ]
+  ].map(([id, script]) => ({
+    id: `runtime_${id}`,
+    dsl: {
+      size: 0,
+      runtime_mappings: { calcul: { type: 'keyword', script } },
+      aggs: { v: { terms: { field: 'calcul', size: 40, order: { _key: 'asc' } } } }
+    }
+  })),
   {
     id: 'agg_significant_terms',
     dsl: {

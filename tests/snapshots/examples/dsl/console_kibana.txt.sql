@@ -1,4 +1,4 @@
--- Couverture : 10 directs, 0 à vérifier, 0 à reprendre
+-- Couverture : 8 directs, 0 à vérifier, 0 à reprendre
 
 -- Agrégation par_heure
 WITH

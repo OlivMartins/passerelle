@@ -16,7 +16,7 @@
 import '../francais.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import * as E from '../../src/engine/index.js';
@@ -626,6 +626,13 @@ function report(pkg, b, p) {
     })
   );
 }
+// Écarts expliqués, un par panneau : « clé, tabulation, raison ». Ils viennent d’Elasticsearch, du paquet, ou d’un ordre
+// que ClickHouse ne reproduit pas ; tout écart absent de la liste fait échouer le banc
+const accepted = () => {
+  const f = join(dirname(fileURLToPath(import.meta.url)), 'admis.txt');
+  const lines = existsSync(f) ? readFileSync(f, 'utf8').split('\n') : [];
+  return new Map(lines.filter(l => l && !l.startsWith('#')).map(l => l.split('\t')));
+};
 async function main() {
   const names = process.argv.slice(2).filter(a => !a.startsWith('--'));
   let list = names.length ? names : packages(SRC);
@@ -660,6 +667,16 @@ async function main() {
       console.log(`✗ ${pkg} : ${process.env.TRACE ? e.stack : e.message}`);
     }
   }
+  const known = accepted();
+  const stale = [];
+  for (const l of all) {
+    const why = known.get(l.key);
+    if (why && (l.state === 'different' || l.state === 'error')) {
+      l.was = l.state;
+      l.state = 'accepted';
+      l.why = why;
+    } else if (why && l.state === 'identical') stale.push(l.key);
+  }
   if (opt('bilan')) writeFileSync(opt('bilan'), JSON.stringify(all));
   const count = {};
   for (const l of all) count[l.state] = (count[l.state] || 0) + 1;
@@ -672,6 +689,7 @@ async function main() {
   console.log(
     `Bilan : ${all.length} panneaux ${JSON.stringify(count)}${broken.length ? `, ${broken.length} paquets en échec` : ''}`
   );
+  if (stale.length) console.log(`À relire dans admis.txt, sans écart cette fois : ${stale.join(', ')}`);
   process.exit(broken.length || count.different || (count.error && !flag('sans-es')) ? 1 : 0);
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

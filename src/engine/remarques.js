@@ -177,6 +177,7 @@ const CODES = [
   /* En dernier : tout ce qui n’a pas de traduction */
   ['AGGREGATION_NOT_TRANSLATED', /^agrégation .* non traduit/i],
   ['PIPELINE_AGGREGATION_NOT_TRANSLATED', /^pipeline .* non traduit$/],
+  ['RUNTIME_UNUSED', /^Champs? runtime inutilisé/],
   ['SCRIPT_NOT_TRANSLATED', /(?:script\w*|scripté|runtime) .*non traduit|champ runtime non traduit/i],
   ['FILTER_NOT_TRANSLATED', /^Filtre .* non traduit/],
   ['INPUT_OUTPUT_NOT_TRANSLATED', /^(?:Entrée|Sortie) .* non traduit|^cloud_id|^action « |^Mise à jour de documents/],

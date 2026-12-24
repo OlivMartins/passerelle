@@ -906,7 +906,10 @@ export const P_TYPES = new Set([
   'List',
   'Map',
   'ArrayList',
-  'HashMap'
+  'HashMap',
+  'CharSequence',
+  'Matcher',
+  'Pattern'
 ]);
 const P_BIN = {
   '||': 2,
@@ -931,6 +934,17 @@ const P_BIN = {
   '/': 10,
   '%': 10
 };
+// Variables qu’un bloc modifie : affectation, ou méthode qui change une liste ou une table
+const P_MUTATORS = new Set(['put', 'putAll', 'add', 'addAll', 'remove', 'clear']);
+function passigned(n, out) {
+  if (Array.isArray(n)) for (const x of n) passigned(x, out);
+  else if (isObj(n)) {
+    if (n.k === 'let' && !n.decl) out.add(n.name);
+    if (n.k === 'mcall' && P_MUTATORS.has(n.name) && n.obj.k === 'id') out.add(n.obj.v);
+    for (const x of Object.values(n)) if (x && typeof x === 'object') passigned(x, out);
+  }
+  return out;
+}
 function pparse(src) {
   const toks = ptokens(src);
   let p = 0;
@@ -987,7 +1001,35 @@ function pparse(src) {
       endStmt();
       return { k: 'ret', v };
     }
-    if (t.t === 'id' && ['for', 'while', 'do', 'try', 'throw', 'switch'].includes(t.v))
+    if (t.t === 'id' && (t.v === 'continue' || t.v === 'break') && (is(';', 1) || is('}', 1))) {
+      next();
+      endStmt();
+      return { k: t.v };
+    }
+    if (t.t === 'id' && t.v === 'while' && is('(', 1)) {
+      p += 2;
+      const c = expr(0);
+      expect(')');
+      return { k: 'while', c, body: stmt() };
+    }
+    if (t.t === 'id' && t.v === 'for' && is('(', 1)) {
+      p += 2;
+      // for (String x : liste) et for (x in liste)
+      const each = forEach();
+      if (each) {
+        const list = expr(0);
+        expect(')');
+        return { k: 'each', name: each, list, body: stmt() };
+      }
+      const init = is(';') ? { k: 'nop' } : stmt();
+      if (is(';')) next();
+      const c = is(';') ? { k: 'id', v: 'true' } : expr(0);
+      expect(';');
+      const up = is(')') ? { k: 'nop' } : stmt();
+      expect(')');
+      return { k: 'block', body: [init, { k: 'while', c, body: stmt(), up }] };
+    }
+    if (t.t === 'id' && ['do', 'try', 'throw', 'switch'].includes(t.v))
       throw new Error(fr`instruction « ${t.v} » non prise en charge`);
     if (t.t === 'id' && P_TYPES.has(t.v)) {
       let k = 1;
@@ -1010,7 +1052,7 @@ function pparse(src) {
           v = expr(0);
         }
         endStmt();
-        return { k: 'let', name, v };
+        return { k: 'let', name, v, decl: true };
       }
     }
     if (t.t === 'id' && is('=', 1)) {
@@ -1027,9 +1069,34 @@ function pparse(src) {
       endStmt();
       return { k: 'let', name, v: { k: 'bin', op, l: { k: 'id', v: name }, r } };
     }
+    // i++, ++i et i-- posés seuls : une affectation
+    const step = [0, 1].find(k => (is('++', k) || is('--', k)) && peek(1 - k) && peek(1 - k).t === 'id');
+    if (step !== undefined && (!peek(2) || is(';', 2) || is(')', 2) || is('}', 2))) {
+      const op = peek(step).v[0];
+      const name = peek(1 - step).v;
+      p += 2;
+      endStmt();
+      return {
+        k: 'let',
+        name,
+        v: { k: 'bin', op, l: { k: 'id', v: name }, r: { k: 'num', v: '1', int: true } }
+      };
+    }
     const e = expr(0);
     endStmt();
     return { k: 'expr', e };
+  }
+  // « String x : » ou « x in » en tête d’un for : le nom de la variable, sinon rien n’est lu
+  function forEach() {
+    for (let k = 0; k < 12 && peek(k); k++) {
+      if (is(':', k) || (is('in', k) && peek(k).t === 'id')) {
+        const name = peek(k - 1).v;
+        p += k + 1;
+        return name;
+      }
+      if (is(';', k) || is('=', k) || is('(', k)) return null;
+    }
+    return null;
   }
   function expr(min) {
     let l = unary();
@@ -1088,6 +1155,12 @@ function pparse(src) {
     if (t.t === 'str') return { k: 'str', v: t.v };
     if (t.t === 're') return { k: 're', v: t.v };
     if (t.t === 'op' && t.v === '(') {
+      // Fonction fléchée à un paramètre : (s) -> …
+      if (peek() && peek().t === 'id' && is(')', 1) && is('->', 2)) {
+        const name = next().v;
+        p += 2;
+        return { k: 'arrow', name, body: expr(0) };
+      }
       const e = expr(0);
       expect(')');
       return e;
@@ -1104,7 +1177,25 @@ function pparse(src) {
       return { k: 'list', items };
     }
     if (t.t === 'id') {
-      if (t.v === 'new') throw new Error(fr`« new » non pris en charge`);
+      if (t.v === 'new') {
+        const type = next();
+        while (type && is('<')) {
+          let d = 0;
+          do {
+            d += is('<') ? 1 : -P_ANG(peek());
+            p++;
+          } while (d > 0 && p < toks.length);
+        }
+        if (type && /^(Linked)?HashMap$|^ArrayList$/.test(type.v) && is('(') && is(')', 1)) {
+          p += 2;
+          return { k: 'new', type: type.v === 'ArrayList' ? 'arr' : 'map' };
+        }
+        throw new Error(fr`« new » non pris en charge`);
+      }
+      if (is('->')) {
+        next();
+        return { k: 'arrow', name: t.v, body: expr(0) };
+      }
       if (is('(')) {
         next();
         return { k: 'call', name: t.v, args: args() };
@@ -1160,7 +1251,8 @@ const P_CLASSES = new Set([
   'TextStyle',
   'Locale',
   'Objects',
-  'Boolean'
+  'Boolean',
+  'Character'
 ]);
 /*
  * Valeurs numériques d’un script. « int » dit si la valeur est entière au sens de Java : true, false,
@@ -1341,20 +1433,39 @@ function pconv(ctx, n, env, o) {
         if (pat.lit === undefined) throw new Error(fr`${n.name}() attend un motif littéral`);
         return { kind: 'pat', type: n.name, pattern: pat.lit };
       }
+      // $('champ', défaut) : la valeur du champ, sinon le défaut
+      if (n.name === '$' && n.args.length === 2) {
+        const f = pconv(ctx, n.args[0], env, o);
+        if (f.lit === undefined) throw new Error(fr`nom de champ dynamique non pris en charge`);
+        const v = pval(ctx, { kind: 'field', field: f.lit });
+        const d = pval(ctx, pconv(ctx, n.args[1], env, o));
+        return d.ty === 'null'
+          ? v
+          : { sql: `ifNull(${v.sql}, ${d.sql})`, ty: v.ty === 'any' ? d.ty : v.ty, int: v.int };
+      }
       if (n.name === 'emit') throw new Error(fr`emit() imbriqué dans une expression`);
       throw new Error(fr`fonction « ${n.name}() » non prise en charge`);
     }
     case 'mcall':
       return pmcall(ctx, n, env, o);
+    // Table ou liste vide : le type des valeurs se fixe au premier put() ou add()
+    case 'new':
+      return { sql: n.type === 'map' ? 'map()' : '[]', ty: n.type, of: { ty: null } };
+    case 'arrow':
+      return { kind: 'arrow', name: n.name, body: n.body };
     case 'un': {
       const e = pval(ctx, pconv(ctx, n.e, env, o));
-      if (n.op === '!') return pBool(`NOT ${pArg(e.sql)}`);
+      if (n.op === '!') return pBool(e.sql === '1' ? '0' : e.sql === '0' ? '1' : `NOT ${pArg(e.sql)}`);
       if (n.op === '-') return { sql: `-${pArg(e.sql)}`, ty: 'num', int: e.int };
       if (n.op === '~') return pInt(`bitNot(${e.sql})`);
       return e;
     }
     case 'cast': {
       const e = pval(ctx, pconv(ctx, n.e, env, o));
+      if (n.type === 'char' && e.ty === 'num') {
+        const lit = /^\d+$/.test(e.sql) ? String.fromCharCode(+e.sql) : null;
+        return lit === null ? pStr(`char(${e.sql})`) : { sql: chStr(lit), ty: 'str', lit };
+      }
       const m = {
         int: 'toInt32',
         Integer: 'toInt32',
@@ -1430,8 +1541,12 @@ function pbin(ctx, n, env, o) {
     case '&&':
       if (l.sql === '1') return r;
       if (r.sql === '1') return l;
+      if (l.sql === '0' || r.sql === '0') return pBool('0');
       return pBool(`${paren(l.sql, 'AND')} AND ${paren(r.sql, 'AND')}`);
     case '||':
+      if (l.sql === '0') return r;
+      if (r.sql === '0') return l;
+      if (l.sql === '1' || r.sql === '1') return pBool('1');
       return pBool(`${paren(l.sql, 'OR')} OR ${paren(r.sql, 'OR')}`);
     case '=~':
       return pBool(`match(${l.sql}, ${r.sql})`);
@@ -1557,6 +1672,12 @@ function pmcall(ctx, n, env, o) {
     if (c === 'Instant' && name === 'ofEpochMilli')
       return { sql: `fromUnixTimestamp64Milli(toInt64(${a[0].sql}))`, ty: 'date' };
     if (c === 'Instant' && name === 'ofEpochSecond') return { sql: `toDateTime(${a[0].sql})`, ty: 'date' };
+    if (c === 'Character' && a[0]) {
+      const cls = { isDigit: '\\p{Nd}', isLetter: '\\p{L}', isLetterOrDigit: '[\\p{L}\\p{Nd}]', isWhitespace: '\\s' }[
+        name
+      ];
+      if (cls) return pBool(`match(${a[0].sql}, ${chStr(`^${cls}$`)})`);
+    }
     if (c === 'Objects' && name === 'equals') return pBool(`${pArg(a[0].sql)} = ${pArg(a[1].sql)}`);
     if (c === 'Objects' && name === 'isNull') return pBool(`isNull(${a[0].sql})`);
     if (c === 'Objects' && name === 'nonNull') return pBool(`isNotNull(${a[0].sql})`);
@@ -1581,9 +1702,32 @@ function pmcall(ctx, n, env, o) {
       return pBool(`${pval(ctx, obj).sql} = ${a[0].sql}`);
     }
   }
+  if (obj.kind === 'matcher') {
+    // Un motif Java : le point ne prend pas la fin de ligne, sauf (?s)
+    if (name === 'matches') return pBool(`match(${obj.src}, ${chStr(`^(?:${obj.re})$`)})`);
+    if (name === 'find') return pBool(`match(${obj.src}, ${chStr(obj.re)})`);
+    if (name === 'group') {
+      const g = n.args.length ? pconv(ctx, n.args[0], env, o).sql : '0';
+      if (!/^\d+$/.test(g)) throw new Error(fr`argument littéral attendu pour ${name}()`);
+      return pStr(`extractGroups(${obj.src}, ${chStr(`(${obj.re})`)})[${+g + 1}]`);
+    }
+  }
   const v = pval(ctx, obj);
   const s = v.sql;
   const a = () => A();
+  if (v.ty === 're' && name === 'matcher') return { kind: 'matcher', re: `(?-s)${v.lit}`, src: a()[0].sql };
+  if (v.ty === 'map') {
+    if (name === 'containsKey') return pBool(`mapContains(${s}, ${a()[0].sql})`);
+    if (name === 'get') {
+      const k = a()[0].sql;
+      return {
+        sql: `if(mapContains(${s}, ${k}), ${s}[${k}], NULL)`,
+        ty: (v.of && v.of.ty) || 'any',
+        int: v.of && v.of.int
+      };
+    }
+    if (name === 'isEmpty') return pBool(`empty(${s})`);
+  }
   const intervalOp = (sign, unit) => {
     const x = a()[0];
     return { sql: `${s} ${sign} INTERVAL ${x.sql} ${unit}`, ty: 'date', zoned: v.zoned };
@@ -1703,6 +1847,19 @@ function pmcall(ctx, n, env, o) {
     }
     case 'indexOf':
       return pInt(`(positionUTF8(${s}, ${a()[0].sql}) - 1)`);
+    // Dernière position : la première dans le texte renversé
+    case 'lastIndexOf': {
+      const x = a()[0];
+      const len = x.lit !== undefined ? String([...x.lit].length) : `lengthUTF8(${x.sql})`;
+      const rev = x.lit !== undefined ? chStr([...x.lit].reverse().join('')) : `reverseUTF8(${x.sql})`;
+      return pInt(
+        `if(position(${s}, ${x.sql}) = 0, -1, toInt64(lengthUTF8(${s})) - ${len} - positionUTF8(reverseUTF8(${s}), ${rev}) + 1)`
+      );
+    }
+    case 'encodeBase64':
+      return pStr(`base64Encode(${s})`);
+    case 'decodeBase64':
+      return pStr(`base64Decode(${s})`);
     case 'contains': {
       const x = a()[0];
       return pBool(v.ty === 'arr' ? `has(${s}, ${x.sql})` : `positionUTF8(${s}, ${x.sql}) > 0`);
@@ -1722,6 +1879,13 @@ function pmcall(ctx, n, env, o) {
     case 'replaceAll':
     case 'replaceFirst': {
       const re = lit(0);
+      // replaceAll(/motif/, m -> "texte") : une fonction qui rend toujours le même texte
+      const fn = pconv(ctx, n.args[1], env, o);
+      if (fn.kind === 'arrow') {
+        const to = pconv(ctx, fn.body, env, o);
+        if (to.lit === undefined) throw new Error(fr`argument littéral attendu pour ${name}()`);
+        return pStr(`replaceRegexpAll(${s}, ${chStr(`(?-s)${re}`)}, ${chStr(to.lit.replace(/\\/g, '\\\\'))})`);
+      }
       const rep = lit(1).replace(/\$(\d)/g, '\\$1');
       return pStr(
         `${name === 'replaceAll' ? 'replaceRegexpAll' : 'replaceRegexpOne'}(${s}, ${chStr(re)}, ${chStr(rep)})`
@@ -1744,8 +1908,10 @@ function pmcall(ctx, n, env, o) {
     }
     case 'getValue':
       return v;
+    // String.hashCode() de Java, calculé sur les unités UTF-16 du texte
     case 'hashCode':
-      return pInt(`cityHash64(${s})`);
+      if (v.ty === 'num' || v.ty === 'date') break;
+      return pInt(`javaHashUTF16LE(convertCharset(${s}, 'UTF-8', 'UTF-16LE'))`);
   }
   throw new Error(fr`méthode « .${name}() » non prise en charge`);
 }
@@ -1769,19 +1935,44 @@ function pexec(ctx, stmts, env, o) {
     if (s.k === 'nop') continue;
     if (s.k === 'block') return pexec(ctx, s.body.concat(rest), env, o);
     if (s.k === 'let') {
-      env = Object.assign({}, env, { [s.name]: s.v ? pconv(ctx, s.v, env, o) : { sql: 'NULL', ty: 'null' } });
+      const v = s.v ? pconv(ctx, s.v, env, o) : { sql: 'NULL', ty: 'null' };
+      // Dans une boucle, une valeur calculée porte un nom : elle sert souvent plusieurs fois
+      if (o.fresh && v.sql && v.sql.length > 24 && v.lit === undefined && !v.kind && countId(rest, s.name) > 1) {
+        const ref = o.fresh(s.name);
+        const body = pexec(
+          ctx,
+          rest,
+          Object.assign({}, env, { [s.name]: Object.assign({}, v, { sql: ref, concat: null }) }),
+          o
+        );
+        return body.k === 'none' ? body : { k: 'with', name: ref, sql: v.sql, body };
+      }
+      env = Object.assign({}, env, { [s.name]: v });
       continue;
+    }
+    if (s.k === 'each' || s.k === 'while') return ploop(ctx, s, rest, env, o);
+    if (s.k === 'continue' || s.k === 'break') {
+      if (!o.loop) throw new Error(fr`instruction « ${s.k} » non prise en charge`);
+      return { k: 'state', out: s.k === 'break' ? 1 : 0, env };
     }
     if (s.k === 'if') {
       const c = pval(ctx, pconv(ctx, s.c, env, o));
+      if (c.sql === '0' || c.sql === '1') {
+        const only = c.sql === '1' ? s.th : s.el;
+        return pexec(ctx, (only ? [only] : []).concat(rest), env, o);
+      }
       const t = pexec(ctx, [s.th].concat(rest), env, o);
       const e = pexec(ctx, (s.el ? [s.el] : []).concat(rest), env, o);
       if (t.k === 'none' && e.k === 'none') return P_NONE;
       return { k: 'if', c: c.sql, t, e };
     }
-    if (s.k === 'ret') return s.v ? { k: 'val', v: pval(ctx, pconv(ctx, s.v, env, o)) } : P_NONE;
+    if (s.k === 'ret') return s.v ? { k: 'val', v: pval(ctx, pconv(ctx, s.v, env, o)) } : o.loop ? P_STOP : P_NONE;
     if (s.k === 'expr') {
       const e = s.e;
+      if (e.k === 'mcall' && P_MUTATORS.has(e.name) && e.obj.k === 'id' && isObj(env[e.obj.v]) && env[e.obj.v].of) {
+        env = Object.assign({}, env, { [e.obj.v]: pmutate(ctx, e, env, o) });
+        continue;
+      }
       if (e.k === 'call' && e.name === 'emit') {
         // geo_point : emit(latitude, longitude) → la paire (longitude, latitude) d’une colonne Point
         if (o.rtType === 'geo_point' && e.args.length === 2) {
@@ -1800,11 +1991,176 @@ function pexec(ctx, stmts, env, o) {
       if (o.mode === 'expr' && !rest.some(x => x.k !== 'nop')) return { k: 'val', v: pval(ctx, pconv(ctx, e, env, o)) };
     }
   }
-  return P_NONE;
+  return o.loop ? { k: 'state', out: 0, env } : P_NONE;
 }
+const P_STOP = { k: 'stop' };
+// Décale les lignes d’une expression, sans toucher à celles qu’une chaîne contient
+const pindent = t => `    ${t.replace(/'(?:[^'\\]|\\.)*'|\n/g, m => (m === '\n' ? '\n    ' : m))}`;
+// Appel écrit sur une ligne, ou un argument par ligne quand il est long
+const pcall = (name, args) => {
+  const one = `${name}(${args.join(', ')})`;
+  return one.length <= 100 && !one.includes('\n') ? one : `${name}(\n${args.map(pindent).join(',\n')}\n)`;
+};
+// Une valeur nommée : ClickHouse n’a pas de variable locale, une liste d’un élément en tient lieu
+const pwith = (r, body) => `${pcall('arrayMap', [`${r.name} -> ${body}`, `[${r.sql}]`])}[1]`;
+// Nombre de fois où la suite du script cite une variable
+function countId(n, name) {
+  if (Array.isArray(n)) return n.reduce((k, x) => k + countId(x, name), 0);
+  if (!isObj(n)) return 0;
+  if (n.k === 'id' && n.v === name) return 1;
+  return Object.values(n).reduce((k, x) => k + (x && typeof x === 'object' ? countId(x, name) : 0), 0);
+}
+// put() et add() : la table ou la liste d’après, dont les valeurs ont le type de la première rangée
+function pmutate(ctx, e, env, o) {
+  const at = env[e.obj.v];
+  const args = e.args.map(x => pval(ctx, pconv(ctx, x, env, o)));
+  const v = args[args.length - 1];
+  if (!at.of.ty && v && v.ty !== 'null') Object.assign(at.of, { ty: v.ty, int: v.int });
+  const next = sql => Object.assign({}, at, { sql });
+  if (at.ty === 'map' && e.name === 'put')
+    return next(
+      `mapUpdate(${at.sql}, CAST(map(${args[0].sql}, ${v.sql}), ${chStr(P_CH(at) || 'Map(String, String)')}))`
+    );
+  if (at.ty === 'arr' && e.name === 'add' && args.length === 1) return next(`arrayPushBack(${at.sql}, ${v.sql})`);
+  throw new Error(fr`méthode « .${e.name}() » non prise en charge`);
+}
+/*
+ * Une boucle devient arrayFold() : l’état est un tuple des variables que le corps modifie, suivi de la sortie demandée
+ * (0 continuer, 1 break, 2 return ou emit) et de la valeur émise. Le corps est compilé deux fois : la première fixe le
+ * type des variables, la seconde écrit le SQL.
+ */
+const P_CH = v => {
+  if (v.ty === 'str' || v.ty === 're') return 'Nullable(String)';
+  if (v.ty === 'bool') return 'Nullable(Bool)';
+  if (v.ty === 'num') return v.int === true ? 'Nullable(Int64)' : 'Nullable(Float64)';
+  if (v.ty === 'map') return `Map(String, ${P_CH(v.of && v.of.ty ? v.of : { ty: 'str' })})`;
+  if (v.ty === 'arr') return `Array(${P_CH(v.of && v.of.ty ? v.of : { ty: 'str' })})`;
+  if (v.ty === 'date') return "Nullable(DateTime64(3, 'UTC'))";
+  return null;
+};
+// Tours d’un « while » : il s’arrête quand un compteur qui avance d’un en un atteint une borne que la condition nomme
+function pturns(ctx, s, env, o) {
+  const conds = [];
+  const flat = n => (n.k === 'bin' && n.op === '&&' ? [n.l, n.r].forEach(flat) : conds.push(n));
+  flat(s.c);
+  const moved = passigned([s.body, s.up || null], new Set());
+  const steps = JSON.stringify([s.body, s.up || null]);
+  for (const c of conds) {
+    if (c.k !== 'bin' || !/^[<>]=?$/.test(c.op)) continue;
+    const up = c.op[0] === '<';
+    for (const [i, end, rise] of [
+      [c.l, c.r, up],
+      [c.r, c.l, !up]
+    ]) {
+      const inc = `{"k":"let","name":${JSON.stringify(i.v)},"v":{"k":"bin","op":"${rise ? '+' : '-'}","l":{"k":"id","v":${JSON.stringify(i.v)}}`;
+      if (i.k !== 'id' || !moved.has(i.v) || !steps.includes(inc) || [...moved].some(m => countId(end, m))) continue;
+      const a = pval(ctx, pconv(ctx, i, env, o)).sql;
+      const b = pval(ctx, pconv(ctx, end, env, o)).sql;
+      return `range(toUInt32(greatest(0, ifNull(${rise ? `${pArg(b)} - ${pArg(a)}` : `${pArg(a)} - ${pArg(b)}`}, 0) + 1)))`;
+    }
+  }
+  throw new Error(fr`boucle « while » sans borne lisible (un compteur comparé à une limite)`);
+}
+function ploop(ctx, s, rest, env, o) {
+  const vars = [...passigned([s.body, s.up || null], new Set())].filter(v => Object.hasOwn(env, v));
+  for (const v of vars) if (env[v].kind) throw new Error(fr`variable « ${v} » modifiée dans une boucle`);
+  const turns = s.k === 'each' ? pval(ctx, pconv(ctx, s.list, env, o)) : { sql: pturns(ctx, s, env, o), ty: 'arr' };
+  if (turns.ty !== 'arr') throw new Error(fr`boucle sur autre chose qu’une liste`);
+  const state = o.fresh('etat');
+  const item = o.fresh(s.k === 'each' ? s.name : 'tour');
+  const [OUT, VAL] = [vars.length + 1, vars.length + 2];
+  const types = new Map(vars.map(v => [v, Object.assign({}, env[v])]));
+  let value = null;
+  const inner = Object.assign({}, o, { loop: true });
+  const compile = () => {
+    const at = Object.assign({}, env);
+    vars.forEach((v, i) => {
+      at[v] = Object.assign({}, types.get(v), { sql: `${state}.${i + 1}`, concat: null, lit: undefined });
+    });
+    if (s.k === 'each') at[s.name] = { sql: item, ty: turns.of && turns.of.ty ? turns.of.ty : 'str' };
+    const body =
+      s.k === 'each'
+        ? [s.body]
+        : [{ k: 'if', c: s.c, th: { k: 'block', body: [s.body].concat(s.up || []) }, el: { k: 'break' } }];
+    const tree = pexec(ctx, body, at, inner);
+    o.steps = inner.steps;
+    const leaf = r => {
+      if (r.k === 'if') {
+        leaf(r.t);
+        leaf(r.e);
+      } else if (r.k === 'with') leaf(r.body);
+      else if (r.k === 'state')
+        for (const v of vars) {
+          const t = types.get(v);
+          const x = r.env[v];
+          if ((t.ty === 'null' || t.ty === 'any') && x.ty !== 'null') types.set(v, Object.assign({}, x));
+          else if (t.ty === 'num' && t.int === true && x.int !== true)
+            types.set(v, Object.assign({}, t, { int: false }));
+        }
+      else if (r.k === 'val' && r.v.ty !== 'null') value = value || r.v;
+    };
+    leaf(tree);
+    return tree;
+  };
+  const before = new Set(o.names);
+  compile();
+  // Second passage : les mêmes noms
+  o.names.clear();
+  for (const x of before) o.names.add(x);
+  const tree = compile();
+  const kinds = vars.map(v => {
+    const t = P_CH(types.get(v));
+    if (!t) throw new Error(fr`variable « ${v} » modifiée dans une boucle`);
+    return t;
+  });
+  const out = value && P_CH(value);
+  if (value && !out) throw new Error(fr`valeur émise d’un type non pris en charge dans une boucle`);
+  const type = chStr(`Tuple(${kinds.concat('UInt8', out || 'UInt8').join(', ')})`);
+  const none = out ? 'NULL' : '0';
+  const tuple = (list, code, val) => `(${list.concat(String(code), val).join(', ')})`;
+  const kept = vars.map((_, i) => `${state}.${i + 1}`);
+  const render = r => {
+    if (r.k === 'if') return pcall('if', [r.c, render(r.t), render(r.e)]);
+    if (r.k === 'with') return pwith(r, render(r.body));
+    if (r.k === 'val') return tuple(kept, 2, r.v.sql);
+    if (r.k === 'state')
+      return tuple(
+        vars.map(v => pval(ctx, r.env[v]).sql),
+        r.out,
+        none
+      );
+    return tuple(kept, 2, none);
+  };
+  const start = tuple(
+    vars.map(v => pval(ctx, env[v]).sql),
+    0,
+    none
+  );
+  const step = pcall('CAST', [pcall('if', [`${state}.${OUT} != 0`, state, render(tree)]), type]);
+  const sql = pcall('arrayFold', [`(${state}, ${item}) -> ${step}`, turns.sql, `CAST(${start}, ${type})`]);
+  const ref = o.fresh('fin');
+  const after = Object.assign({}, env);
+  vars.forEach((v, i) => {
+    after[v] = Object.assign({}, types.get(v), { sql: `${ref}.${i + 1}`, concat: null, lit: undefined });
+  });
+  const next = pexec(ctx, rest, after, o);
+  const done = value
+    ? { k: 'val', v: Object.assign({}, value, { sql: `${ref}.${VAL}`, concat: null, lit: undefined }) }
+    : null;
+  // Un « return » sans valeur dans la boucle arrête tout le script
+  const stop = o.loop ? P_STOP : P_NONE;
+  const body = { k: 'if', c: `${ref}.${OUT} = 2`, t: done || stop, e: next };
+  return { k: 'with', name: ref, sql, body: hasStop(tree) ? body : next };
+}
+const hasStop = r =>
+  r.k === 'val' ||
+  r.k === 'stop' ||
+  (r.k === 'if' && (hasStop(r.t) || hasStop(r.e))) ||
+  (r.k === 'with' && hasStop(r.body));
 function prender(r, none = 'NULL') {
   if (r.k === 'none') return none;
   if (r.k === 'val') return r.v.sql;
+  if (r.k === 'with') return pwith(r, prender(r.body, none));
   const parts = [];
   let cur = r;
   while (cur.k === 'if') {
@@ -1816,6 +2172,7 @@ function prender(r, none = 'NULL') {
 }
 function prType(r) {
   if (r.k === 'val') return r.v.ty;
+  if (r.k === 'with') return prType(r.body);
   if (r.k === 'if') {
     const a = prType(r.t);
     return a && a !== 'null' ? a : prType(r.e);
@@ -1825,9 +2182,23 @@ function prType(r) {
 export function painlessToSQL(ctx, src, o) {
   o = o || {};
   const prog = pparse(String(src));
+  // Noms donnés aux valeurs d’un script à boucles, une fois chacun
+  if (/"k":"(each|while)"/.test(JSON.stringify(prog))) {
+    const names = (o.names = new Set());
+    o.fresh = base => {
+      const name = String(base).replace(/\W/g, '_');
+      let n = name;
+      for (let i = 2; names.has(n); i++) n = `${name}_${i}`;
+      names.add(n);
+      return n;
+    };
+  }
   const r = pexec(ctx, prog, {}, o);
   // tree : l’arbre de décision du script (conditions et valeurs émises), dont un filtre peut remonter les branches
-  return { sql: prender(r, o.rtType === 'geo_point' ? '(0., 0.)' : 'NULL'), ty: prType(r), tree: r };
+  const sql = prender(r, o.rtType === 'geo_point' ? '(0., 0.)' : 'NULL');
+  // Une boucle ne se découpe pas en branches : le script entier est une seule valeur
+  const tree = o.fresh ? { k: 'val', v: { sql, ty: prType(r) } } : r;
+  return { sql, ty: prType(r), tree };
 }
 
 /* ---------- Lucene (query_string) ---------- */

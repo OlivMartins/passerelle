@@ -165,8 +165,14 @@ export function useDSL(u, dsl) {
     if (r.type === 'long')
       for (const m of String((r.script && r.script.source) || '').matchAll(/emit\(doc\[['"]([^'"]+)['"]\]\.value\)/g))
         u.longs.add(bare(m[1]));
+  // long dur = doc['x'][0] : le script échoue sur un nombre à virgule
   for (const r of Object.values(dsl.runtime_mappings || {}))
-    for (const m of String((r.script && r.script.source) || '').matchAll(/doc\[['"]([^'"]+)['"]\]/g))
+    for (const m of String((r.script && r.script.source) || '').matchAll(/\blong \w+ = doc\[['"]([^'"]+)['"]\]/g))
+      u.longs.add(bare(m[1]));
+  for (const r of Object.values(dsl.runtime_mappings || {}))
+    for (const m of String((r.script && r.script.source) || '').matchAll(
+      /(?:doc\[|\$\(|containsKey\()['"]([^'"]+)['"]/g
+    ))
       u.want(
         m[1],
         /long|double/.test(r.type) && !/\.(length|contains|equals)\(|== *['"]/.test(r.script.source) ? 'num' : null
@@ -202,7 +208,36 @@ const PLACES = [
   [-99.13, 19.43]
 ];
 // Valeurs plausibles, pour des graphiques lisibles
+// Traces d’exception, dans les deux formes que lisent les scripts des tableaux mobiles : Java, et rapport d’iOS
+const APPS = ['Panier', 'Compte', 'Carte é'];
+const TRACES = [
+  ...APPS.flatMap((a, i) => [
+    `java.lang.IllegalStateException: échec ${i}\n\tat fr.exemple.${a}.lit(${a}.java:${40 + i})\n\tat fr.exemple.Main.run(Main.java:12)\nCaused by: java.io.IOException: fermé\n\t... 3 more`,
+    `java.lang.NullPointerException: null\n\tat fr.exemple.${a}.ouvre(${a}.kt:${7 * i + 3})\n\t... 1 more`
+  ]),
+  'java.lang.Error: sans pile',
+  ...APPS.flatMap((a, i) =>
+    ['Last Exception Backtrace:', 'Thread 3 Crashed:'].map((title, k) =>
+      [
+        'Incident Identifier: 1',
+        ...(k ? [] : ['Thread 0 Crashed:', '0   UIKitCore                0x00000001a1 0x00000001a0 + 8', '']),
+        title,
+        '0   CoreFoundation           0x0000000180 0x0000000170 + 164',
+        `1   ${a}                   0x00000001049f 0x0000000104 + ${1200 + i}`,
+        '2   UIKitCore                0x00000001a2 0x00000001a0 + 72',
+        '',
+        'Binary Images:',
+        `       0x104000000 -        0x104ffffff +${a} arm64  <0a1b${i}> /private/var/containers/${a}.app/${a}`,
+        '       0x170000000 -        0x17fffffff CoreFoundation arm64  <1c2d> /System/Library/Frameworks/CoreFoundation',
+        '       0x1a0000000 -        0x1afffffff UIKitCore arm64  <3e4f> /System/Library/PrivateFrameworks/UIKitCore'
+      ].join('\n')
+    )
+  ),
+  'Thread 1 Crashed:\n0   libsystem_kernel.dylib   0x01 0x00 + 8\n\nBinary Images:\n0x00 - 0x0f libsystem_kernel.dylib arm64  <ff> /usr/lib/system/libsystem_kernel.dylib'
+];
 const LEXICON = [
+  [/exception\.stacktrace$/, TRACES],
+  [/exception\.type$/, ['java.lang.IllegalStateException', 'NSInvalidArgumentException', 'EXC_BAD_ACCESS']],
   [/country(_iso_code|[._]code|_iso|_code2)$/i, ['US', 'FR', 'DE', 'BR', 'IN', 'GB', 'JP', 'AU', 'ZA', 'CA']],
   [
     /country(_name|\.name)?$/i,

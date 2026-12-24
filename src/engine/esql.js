@@ -997,7 +997,8 @@ class Query {
       if (
         direct &&
         direct.t === 'field' &&
-        !l.cols.has(direct.v) &&
+        // Un KEEP cite la colonne telle quelle ; un EVAL la calcule, et ce n’est plus la mesure
+        (!l.cols.has(direct.v) || this.field(l, direct.v).sql === this.source(direct.v).sql) &&
         direct.v !== (this.opts.timeField || '@timestamp')
       ) {
         const v = this.field(l, direct.v);
@@ -2339,6 +2340,8 @@ export function translateESQL(text, cfg, opts) {
   try {
     ast = esqlParse(src);
   } catch (e) {
+    if (e.command)
+      return { unsupported: fr`la commande ${e.command}`, table: '', matched: null, index: opts.index || '' };
     if (e instanceof EsqlError) return { error: fr`Requête ES|QL illisible : ${e.message}.` };
     throw e;
   }

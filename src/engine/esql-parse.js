@@ -11,6 +11,9 @@ import { fr } from '../i18n/index.js';
  *   call name args · bin op a b · not a · neg a · in a list neg · isnull a neg · like a list neg kind · cast a type
  */
 export class EsqlError extends Error {}
+const OTHER_COMMANDS = new Set(
+  'change_point completion fuse highlight insist metrics_info mmr promql rerank sample score show ts_info'.split(' ')
+);
 
 const UNITS = new Map(
   Object.entries({
@@ -541,6 +544,9 @@ export function esqlParse(text) {
         return done({ policy, on, fields });
       }
       default:
+        // Une commande d’ES|QL que Passerelle ne traduit pas n’est pas une faute de frappe
+        if (OTHER_COMMANDS.has(String(t.v).toLowerCase()))
+          throw Object.assign(new EsqlError(String(t.v)), { command: String(t.v).toUpperCase() });
         throw new EsqlError(fr`commande « ${t.v} » inconnue`);
     }
   }

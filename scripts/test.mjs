@@ -1899,6 +1899,65 @@ const kbDashOf = (panels, refs) => ({
   references: refs || []
 });
 const kbRun = (...list) => E.kibanaInventory(kbObjs(...list), kibanaCfg, {});
+// Vue de données propre au panneau : elle est nommée dans l’état de Lens (internalReferences), pas dans les références
+{
+  const layer = {
+    columnOrder: ['n'],
+    columns: {
+      n: { label: 'n', operationType: 'count', dataType: 'number', isBucketed: false, sourceField: '___records___' }
+    }
+  };
+  const inner = {
+    title: 'Interne',
+    visualizationType: 'lnsMetric',
+    references: [],
+    state: {
+      datasourceStates: { formBased: { layers: { l1: layer } } },
+      adHocDataViews: { 'vue interne': { id: 'vue interne', title: 'logs-interne-*', timeFieldName: 'horodatage' } },
+      internalReferences: [{ type: 'index-pattern', id: 'vue interne', name: 'indexpattern-datasource-layer-l1' }],
+      visualization: { layerId: 'l1', metricAccessor: 'n' },
+      query: { query: '', language: 'kuery' },
+      filters: []
+    }
+  };
+  const control = {
+    type: 'input_control_vis',
+    params: { controls: [{ fieldName: 'host.name', type: 'list', indexPatternRefName: 'control_c_0_index_pattern' }] },
+    data: { aggs: [], searchSource: {} }
+  };
+  const board = {
+    type: 'dashboard',
+    id: 'tdb-interne',
+    attributes: {
+      title: 'Vues internes',
+      panelsJSON: JSON.stringify([
+        { type: 'lens', panelIndex: 'a', gridData: { i: 'a' }, embeddableConfig: { attributes: inner } },
+        { type: 'visualization', panelIndex: 'c', gridData: { i: 'c' }, embeddableConfig: { savedVis: control } },
+        { type: 'search', panelIndex: 'b', gridData: { i: 'b' }, panelRefName: 'panel_b', embeddableConfig: {} }
+      ])
+    },
+    references: [{ type: 'index-pattern', id: 'dv-controle', name: 'c:control_c_0_index_pattern' }]
+  };
+  const view = {
+    type: 'index-pattern',
+    id: 'dv-controle',
+    attributes: { title: 'logs-controle-*', timeFieldName: 'ts' }
+  };
+  const b = E.kibanaBoard([kbObjs(view, board)], kibanaCfg, { key: 'dashboard:tdb-interne', seconds: 3600 });
+  const [a1, c1, b1] = b.groups[0].panels;
+  check(
+    a1.queries[0].pattern === 'logs-interne-*' && /"horodatage":\{"gte"/.test(JSON.stringify(a1.queries[0].dsl)),
+    'Kibana, vue propre au panneau Lens : son index et son champ de temps sont lus'
+  );
+  check(
+    c1.queries[0].pattern === 'logs-controle-*' && /"ts":\{"gte"/.test(JSON.stringify(c1.queries[0].dsl)),
+    'Kibana, contrôle posé dans un panneau : sa vue vient des références du tableau'
+  );
+  check(
+    b1.chart === 'none' && b1.queries.length === 0 && b1.issues.some(i => i.label === 'panneau absent de l’export'),
+    'Kibana, panneau dont la référence n’existe pas : dit absent, jamais traduit au hasard'
+  );
+}
 // Panneaux qui citent un objet : savedObjectId et ref_id dans la configuration, id et type de la forme 6.x
 const kbCited = kbRun(
   kbSearch('s1', 'Recherche S1'),

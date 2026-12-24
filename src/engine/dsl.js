@@ -5083,6 +5083,19 @@ function sentence(h) {
   out = out.charAt(0).toUpperCase() + out.slice(1);
   return out.replace(/\s+,/g, ',') + '.';
 }
+
+// Un champ runtime sert s’il est cité ailleurs dans la requête, ou si « fields » demande un motif qui le couvre
+function runtimeUsed(name, dsl) {
+  const others = Object.entries(dsl.runtime_mappings || {}).filter(([k]) => k !== name);
+  const text = JSON.stringify(Object.assign({}, dsl, { runtime_mappings: others }));
+  if (text.includes(name)) return true;
+  return []
+    .concat(dsl.fields || [])
+    .map(f => (isObj(f) ? f.field : f))
+    .some(
+      f => typeof f === 'string' && f.includes('*') && new RegExp(`^${escRe(f).replace(/\\\*/g, '.*')}$`).test(name)
+    );
+}
 export function translateDSL(input, cfg, opts) {
   // Première passe à blanc : elle relève les colonnes citées, que les alias de la seconde passe éviteront
   const columns = new Set();
@@ -5181,7 +5194,16 @@ function translateRequest(input, cfg, opts, columns) {
   ctx.targets = new Map();
   const env = { table, baseWhere: [] };
   // Champs runtime
-  const rtm = dsl.runtime_mappings || {};
+  // Kibana joint à chaque requête tous les champs runtime de la vue de données : ceux que rien ne lit n’y changent rien
+  const all = dsl.runtime_mappings || {};
+  const idle = new Set(Object.keys(all).filter(name => !runtimeUsed(name, dsl)));
+  const rtm = Object.fromEntries(Object.entries(all).filter(([name]) => !idle.has(name)));
+  if (idle.size)
+    ctx.notes.add(
+      'info',
+      idle.size > 1 ? fr`Champs runtime inutilisés` : fr`Champ runtime inutilisé`,
+      fr`${[...idle].join(', ')} : aucune partie de la requête ne lit ce champ calculé, il n’est donc pas traduit.`
+    );
   for (const name of Object.keys(rtm))
     ctx.runtime[name] = { alias: chIdent(rawAlias(name)), type: rtm[name].type, sql: null };
   for (const [name, def] of Object.entries(rtm)) {

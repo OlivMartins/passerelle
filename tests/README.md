@@ -152,6 +152,29 @@ tests/differential/es.sh up
 CLICKHOUSE_LOCAL="$PWD/clickhouse local" npm run test:watcher
 ```
 
+## Tableaux de bord d’Elastic : `npm run test:tableaux`
+
+`tests/elastic/run.mjs` prend tous les tableaux de bord que publie [elastic/integrations](https://github.com/elastic/integrations), fabrique des documents d’après les champs déclarés et les requêtes de chaque paquet, les écrit dans Elasticsearch et dans ClickHouse, puis compare chaque panneau. Le dépôt d’Elastic est lu sur place : rien n’en est copié ici.
+
+```bash
+ES_VERSION=9.5.4 sh tests/differential/es.sh up
+export ELASTIC_INTEGRATIONS=…/integrations ELASTIC_ECS=…/ecs CLICKHOUSE_URL=http://127.0.0.1:8123
+npm run test:tableaux                    # tous les paquets ; ou : npm run test:tableaux -- nginx system
+npm run test:tableaux -- nginx --rapport=rapport/   # les deux côtés, en images, dans un fichier HTML par tableau
+```
+
+Un panneau est **identique**, **différent**, **en erreur** ou **sans conclusion** (deux résultats vides, une estimation d’Elasticsearch, un centile). Les documents viennent d’une graine et d’un instant fixes : deux passages donnent le même bilan. `admis.txt` liste les écarts expliqués, chacun avec sa raison ; tout autre écart fait échouer le banc. La CI le joue en six parts.
+
+Le banc compare la réponse d’Elasticsearch à une requête que Passerelle reconstruit. `tests/elastic/kibana.mjs` vérifie que cette requête est la bonne : il importe les tableaux dans un vrai Kibana, les ouvre, relève les recherches que Kibana envoie et les met en regard. Il se lance à la demande (workflow « Kibana »), et prend des captures.
+
+## ES|QL : `npm run test:esql`
+
+`tests/esql/run.mjs` joue les tests officiels d’ES|QL (dépôt elastic/elasticsearch, fichiers `.csv-spec`) sur ClickHouse, et compare au résultat que ces tests attendent. `admis.txt` liste les écarts connus ; `--admettre` la réécrit.
+
+```bash
+ELASTICSEARCH_SRC=…/elasticsearch CLICKHOUSE_URL=http://127.0.0.1:8123 npm run test:esql
+```
+
 ## Banc d’équivalence Logstash / Vector : `npm run test:pipelines`
 
 Le pendant du banc différentiel pour les pipelines. Chaque cas est un bloc de filtres Logstash et quelques événements : Logstash joue le pipeline, Vector sa traduction, et le banc compare les événements produits, champ par champ et types compris.

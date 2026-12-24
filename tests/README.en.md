@@ -172,6 +172,29 @@ tests/differential/es.sh up
 CLICKHOUSE_LOCAL="$PWD/clickhouse local" npm run test:watcher
 ```
 
+## Elastic dashboards: `npm run test:tableaux`
+
+`tests/elastic/run.mjs` takes every dashboard published by [elastic/integrations](https://github.com/elastic/integrations), makes up documents from the declared fields and the queries of each package, writes them to Elasticsearch and to ClickHouse, then compares each panel. The Elastic repository is read in place: nothing from it is copied here.
+
+```bash
+ES_VERSION=9.5.4 sh tests/differential/es.sh up
+export ELASTIC_INTEGRATIONS=…/integrations ELASTIC_ECS=…/ecs CLICKHOUSE_URL=http://127.0.0.1:8123
+npm run test:tableaux                    # every package; or: npm run test:tableaux -- nginx system
+npm run test:tableaux -- nginx --rapport=report/    # both sides, drawn, in one HTML file per dashboard
+```
+
+A panel is **identical**, **different**, **in error** or **inconclusive** (two empty results, an Elasticsearch estimate, a percentile). The documents come from a fixed seed and a fixed instant: two runs give the same tally. `admis.txt` lists the explained differences, each with its reason; any other difference fails the bench. CI runs it in six parts.
+
+The bench compares the answer of Elasticsearch to a query that Passerelle rebuilds. `tests/elastic/kibana.mjs` checks that this query is the right one: it imports the dashboards into a real Kibana, opens them, records the searches that Kibana sends and sets them side by side. It runs on demand (“Kibana” workflow), and takes screenshots.
+
+## ES|QL: `npm run test:esql`
+
+`tests/esql/run.mjs` plays the official ES|QL tests (elastic/elasticsearch repository, `.csv-spec` files) on ClickHouse, and compares with the result those tests expect. `admis.txt` lists the known differences; `--admettre` rewrites it.
+
+```bash
+ELASTICSEARCH_SRC=…/elasticsearch CLICKHOUSE_URL=http://127.0.0.1:8123 npm run test:esql
+```
+
 ## Logstash / Vector equivalence bench: `npm run test:pipelines`
 
 The counterpart of the differential bench for pipelines. Each case is a block of Logstash filters and a few events: Logstash plays the pipeline, Vector its translation, and the bench compares the events produced, field by field and types included.

@@ -21,6 +21,8 @@
     "test:ai-help:local": "node tests/aihelp/local.mjs",
     "test:update": "node scripts/test.mjs --update",
     "test:diff": "node tests/differential/run.mjs",
+    "test:tableaux": "node tests/elastic/run.mjs --require --ecarts",
+    "test:esql": "node tests/esql/run.mjs --require --ecarts",
     "test:chaine": "node tests/chaine/run.mjs",
     "test:watcher": "node tests/differential/watcher.mjs",
     "test:assist": "node tests/assist/ruby.mjs --require",

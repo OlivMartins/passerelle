@@ -3175,5 +3175,16 @@ export default catalogue({
     'Stored as Tuple(values, counts): values and their weight, which the translated metrics read (percentiles, average, sum, count). For an exponential histogram, write one value per non-empty bucket.',
   'Colonnes à plusieurs valeurs renommées': 'Multi-value columns renamed',
   '{0} : ClickHouse prend des colonnes Array ou Map de même préfixe pour une seule structure Nested, et refuse une ligne où leurs tailles diffèrent. Le profil garde la correspondance : les requêtes traduites et la configuration Vector écrivent dans la bonne colonne.':
-    '{0}: ClickHouse takes Array or Map columns that share a prefix for a single Nested structure, and refuses a row where their sizes differ. The profile keeps the mapping: translated queries and the Vector configuration write to the right column.'
+    '{0}: ClickHouse takes Array or Map columns that share a prefix for a single Nested structure, and refuses a row where their sizes differ. The profile keeps the mapping: translated queries and the Vector configuration write to the right column.',
+  // src/engine/base.js
+  'boucle « while » sans borne lisible (un compteur comparé à une limite)':
+    '“while” loop without a readable bound (a counter compared to a limit)',
+  'variable « {0} » modifiée dans une boucle': 'variable “{0}” modified inside a loop',
+  'boucle sur autre chose qu’une liste': 'loop over something other than a list',
+  'valeur émise d’un type non pris en charge dans une boucle': 'value of an unsupported type emitted inside a loop',
+  // src/engine/dsl.js
+  'Champs runtime inutilisés': 'Unused runtime fields',
+  'Champ runtime inutilisé': 'Unused runtime field',
+  '{0} : aucune partie de la requête ne lit ce champ calculé, il n’est donc pas traduit.':
+    '{0}: no part of the query reads this computed field, so it is not translated.'
 });
