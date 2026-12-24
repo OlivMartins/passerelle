@@ -255,6 +255,10 @@ Each panel is replayed on Elasticsearch and on ClickHouse, dashboard filters inc
 | Controls (lists, ranges) | The query that fills the list | |
 | Machine learning | Reading the results, if you copy `.ml-anomalies-*` | Computing the anomalies |
 
+The rendering keeps what a Lens panel shows at a glance: reference lines, colors by value, gauges, tiles, axis bounds, table sorting. Its default hues are its own, chosen to stay distinct for color-blind readers. Annotations are not drawn.
+
+Sixteen ready-to-use dashboards to monitor physical machines and VMs are in [`examples/supervision`](../examples/supervision/README.en.md).
+
 A panel that points to an object missing from the file is reported as “missing from the export”: export the objects with their related objects.
 
 ### ES|QL

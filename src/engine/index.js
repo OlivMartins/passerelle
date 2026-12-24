@@ -21,6 +21,8 @@ export * from './hjson.js';
 export * from './kibana.js';
 export * from './kibana-panels.js';
 export * from './monde.js';
+export * from './board-chiffres.js';
+export * from './kibana-look.js';
 export * from './board.js';
 export * from './kibana-formula.js';
 export * from './kibana-table.js';

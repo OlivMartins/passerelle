@@ -39,8 +39,8 @@ La même page se [télécharge](https://github.com/OlivMartins/passerelle/releas
 **Sur un serveur Linux x86_64**, pour l’API, la ligne de commande et l’interface partagée :
 
 ```bash
-curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.17.0/passerelle-1.17.0-linux-x86_64.tar.gz
-tar xzf passerelle-1.17.0-linux-x86_64.tar.gz && cd passerelle-1.17.0-linux-x86_64
+curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.18.0/passerelle-1.18.0-linux-x86_64.tar.gz
+tar xzf passerelle-1.18.0-linux-x86_64.tar.gz && cd passerelle-1.18.0-linux-x86_64
 sudo ./install.sh
 ```
 
@@ -108,6 +108,8 @@ LIMIT 5;
 | Un mapping Elasticsearch | Le `CREATE TABLE` ClickHouse, analyseurs compris | `schema` |
 
 Au total : 28 types de requêtes, 52 agrégations, 25 filtres Logstash et 35 processeurs d’ingestion. Le [détail et les limites](docs/COUVERTURE.md) disent aussi ce qui est comparé au moteur d’origine.
+
+**Un cas complet** : [seize tableaux de bord Kibana pour superviser des machines physiques et des VM](examples/supervision/README.md), et les mêmes sur ClickHouse.
 
 Et autour de la traduction :
 

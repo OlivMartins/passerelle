@@ -448,6 +448,22 @@ await p.waitForTimeout(500);
     'kibana : un second export s’ajoute au premier',
     `${chips} puces || ${both.slice(0, 120)}`
   );
+  // Un tableau à seuils : ses tuiles et ses jauges, sans rien prendre aux styles de la page
+  await p.setInputFiles('#view-tools [data-role="file"]', join(ROOT, 'examples', 'supervision', 'tableaux.ndjson'));
+  await p.waitForTimeout(1500);
+  await p.click('#kb .kb-row:has-text("SRE · Détail d’une machine")');
+  await p.waitForTimeout(500);
+  const look = await p.evaluate(() => ({
+    bar: document.querySelector('#kb .bd-bar').getBoundingClientRect().height,
+    gauges: document.querySelectorAll('#kb .bd-gauges .bd-track').length,
+    refs: document.querySelectorAll('#kb .bd-ref').length,
+    broken: document.querySelectorAll('#kb .bd-broken').length
+  }));
+  check(
+    look.bar >= 28 && look.gauges === 5 && look.refs >= 2 && !look.broken,
+    'kibana : jauges et seuils dessinés, la barre du rendu garde sa hauteur',
+    JSON.stringify(look)
+  );
   // Zone de dépôt : c’est celle du banc affiché qui s’illumine
   await p.evaluate(() => {
     const dt = new DataTransfer();

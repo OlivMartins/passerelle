@@ -492,6 +492,126 @@ console.log('B. Rendu');
   );
 }
 
+/* ---------- Apparence : couleurs, seuils, jauges ---------- */
+console.log('B bis. Apparence d’un panneau Lens');
+{
+  const at = (p, v, lo, hi) => E.paintAt(E.paintOf({ params: p }, 'cell'), v, lo, hi);
+  // Palette « custom » : colorStops dit où chaque couleur commence
+  const own = {
+    rangeType: 'number',
+    rangeMin: null,
+    rangeMax: null,
+    continuity: 'all',
+    colorStops: [
+      { color: '#00aa00', stop: null },
+      { color: '#ffcc00', stop: 0.7 },
+      { color: '#ff0000', stop: 0.9 }
+    ],
+    stops: [
+      { color: '#00aa00', stop: 0.7 },
+      { color: '#ffcc00', stop: 0.9 },
+      { color: '#ff0000', stop: null }
+    ]
+  };
+  check(
+    [-3, 0.69, 0.7, 0.899, 0.9, 40].map(v => at(own, v)).join() === '#00aa00,#00aa00,#ffcc00,#ffcc00,#ff0000,#ff0000' &&
+      at(own, null) === null,
+    'palette par valeur : la borne appartient à la couleur du dessus'
+  );
+  const some = { ...own, continuity: 'above', rangeMin: 0.7, colorStops: own.colorStops.slice(1).map(x => ({ ...x })) };
+  check(at(some, 0.5) === null && at(some, 0.7) === '#ffcc00', 'sous la première borne : aucune couleur');
+  const under = { ...own, continuity: 'below', rangeMax: 1 };
+  check(at(under, 1.1) === null && at(under, 0.95) === '#ff0000', 'au-dessus de la dernière : aucune couleur');
+  // Palettes nommées : « stops » y est une borne haute, ou basse, selon la version de Kibana
+  const upper = [2, 4, 6].map((stop, i) => ({ color: `#00000${i}`, stop }));
+  const lower = [0, 2, 4].map((stop, i) => ({ color: `#00000${i}`, stop }));
+  const named = { rangeType: 'number', rangeMin: 0, rangeMax: null, continuity: 'above', colorStops: [] };
+  check(
+    [1, 3, 5].every(
+      (v, i) => at({ ...named, stops: upper }, v) === `#00000${i}` && at({ ...named, stops: lower }, v) === `#00000${i}`
+    ),
+    'palette nommée : bornes hautes et bornes basses, mêmes couleurs'
+  );
+  check(
+    at({ ...named, rangeType: 'percent', stops: lower.map(x => ({ ...x, stop: x.stop * 20 })) }, 50, 0, 100) ===
+      '#000001',
+    'palette en parts : rapportée à l’étendue des valeurs'
+  );
+  check(E.inkOn('#FCD883') === '#101a20' && E.inkOn('#1b2a33') === '#ffffff', 'encre lisible sur chaque fond');
+  check(
+    [
+      [0.123, 'percent.1'],
+      [2048, 'bytes~/s'],
+      [12.5, 'number.1~ ms'],
+      [93780, 'duration:seconds'],
+      [4500000, 'duration:nanoseconds']
+    ]
+      .map(([v, f]) => E.boardNumber(v, f).replace(/[\u00a0\u202f]/g, ' '))
+      .join(' | ') === '12,3 % | 2 Kio/s | 12,5 ms | 1 j 2 h | 4,5 ms',
+    'formats de Lens : décimales, texte après le nombre, durées'
+  );
+}
+{
+  // Un tableau de bord qui a tout : l’exemple de supervision, avec des valeurs choisies
+  const text = rd('examples/supervision/tableaux.ndjson');
+  const conf = E.mergeConfig(E.DEFAULT_CONFIG, E.parseYAMLConfig(rd('examples/supervision/passerelle.yaml')));
+  const board = key => E.kibanaBoard([text], conf, { key: `dashboard:sre-${key}`, seconds: 86400 });
+  const panel = (b, t) => panelsOf(b).find(p => p.title === t);
+  const draw = (p, rows, o) =>
+    E.boardPanel(p, { queries: rows.map(ch => ({ ch })) }, { w: 500, h: 220, tz: 'UTC', side: 'ch', ...o });
+  const cpu = panel(board('cpu'), 'Les dix machines les plus occupées');
+  const sh = cpu.queries[0].shape;
+  check(
+    cpu.queries.length === 1 && sh.refs.map(r => r.value).join() === '0.7,0.9' && sh.extent.join() === '0,1',
+    'lignes de référence à valeur fixe : aucune requête de plus ; bornes de l’axe lues'
+  );
+  const [by, x] = [sh.dims.find(d => d.role === 'by').name, sh.dims.find(d => d.role === 'x').name];
+  const rows = Array.from({ length: 12 }, (_, i) =>
+    Array.from({ length: 10 }, (_, k) => ({
+      [by]: `h${k}`,
+      [x]: `2026-12-24 0${Math.floor(i / 2)}:${i % 2 ? '3' : '0'}0:00`,
+      [sh.values[0].path]: 0.1 + k / 40
+    }))
+  ).flat();
+  const svg = draw(cpu, [rows]);
+  check(
+    (svg.match(/class="bd-ref"/g) || []).length === 2 &&
+      />Alerte</.test(svg) &&
+      />100 %</.test(svg.replace(/[\u00a0\u202f]/g, ' ')),
+    'les deux seuils et l’axe jusqu’à 100 %'
+  );
+  check(
+    (svg.match(/bd-faint/g) || []).length === 2 && /2 autres/.test(svg),
+    'au-delà de huit courbes : les suivantes en gris, et la légende les compte'
+  );
+  const state = panel(board('parc'), 'État de chaque machine sur la période');
+  const q = state.queries[0].shape;
+  const line = (host, p95) =>
+    Object.fromEntries([
+      ...q.dims.map(d => [d.name, host]),
+      ...q.values.map(v => [v.path.split('.')[0], v.label === 'Processeur, p95' ? p95 : 0.05])
+    ]);
+  const table = draw(state, [[line('calme', 0.2), line('chaude', 0.95), line('vide', null), line('tiede', 0.75)]]);
+  check(
+    [...table.matchAll(/<tr><td>(\w+)/g)].map(m => m[1]).join() === 'chaude,tiede,calme,vide',
+    'tableau rangé par la colonne choisie dans son en-tête, les cases vides en bas'
+  );
+  check(
+    /<td class="n" style="background:#F6726A;color:#101a20">95/.test(table) &&
+      (table.match(/background:/g) || []).length === 2,
+    'cases colorées au-dessus des seuils, et elles seules',
+    table.match(/<td class="n" style[^<]*/g)
+  );
+  const gauge = panel(board('machine'), 'Processeur');
+  const g = draw(gauge, [[{ [gauge.queries[0].shape.values[0].path]: 0.93 }]], { w: 180, h: 120 });
+  check(
+    gauge.queries[0].shape.gauge.max === 1 && /style="fill:#F6726A"/.test(g) && /class="bd-track"/.test(g),
+    'jauge : ses bornes, ses bandes, la couleur de la valeur'
+  );
+  const nothing = draw(panel(board('espace'), 'Les partitions les plus pleines'), [[]]);
+  check(/bd-none/.test(nothing), 'barres horizontales sans aucune ligne : un message, pas une erreur');
+}
+
 /* ---------- C. Avant / après ---------- */
 console.log(`C. Avant / après (${ES ? `Elasticsearch ${ES}` : 'doublure d’Elasticsearch'})`);
 const [CH_BIN, ...CH_PRE] = (process.env.CLICKHOUSE_LOCAL || 'clickhouse-local').split(' ');

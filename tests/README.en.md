@@ -195,6 +195,12 @@ A panel is **identical**, **different**, **in error** or **inconclusive** (two e
 
 The bench compares the answer of Elasticsearch to a query that Passerelle rebuilds. `tests/elastic/kibana.mjs` checks that this query is the right one: it imports the dashboards into a real Kibana, opens them, records the searches that Kibana sends and sets them side by side. It runs on demand (“Kibana” workflow), and takes screenshots.
 
+## Host monitoring: `npm run test:supervision`
+
+`tests/supervision/run.mjs` takes the dashboards of `examples/supervision`. On its own, it checks that they translate and draw, in French and in English, and that they match `scripts/supervision.mjs`. With `CLICKHOUSE_URL` and `ES_URL`, it writes the made-up fleet on both sides and compares every panel. With `KIBANA_URL`, it imports the export, opens every dashboard, takes a picture of it and compares the queries. `--sortie=FOLDER` keeps the reports and the pictures. The workflow “Tableaux dans Kibana” plays it on 8.19 and 9.5 as soon as these dashboards or the rendering change.
+
+`parc.mjs` empties `metrics.systeme` before filling it: do not point it at a database in use.
+
 ## ES|QL: `npm run test:esql`
 
 `tests/esql/run.mjs` plays the official ES|QL tests (elastic/elasticsearch repository, `.csv-spec` files) on ClickHouse, and compares with the result those tests expect. Tally for 1.17.0: 3,858 identical results, 123 explained differences, 1,872 refused queries (“to redo”), and 2,255 tests that cannot be compared here, for lack of a dataset or of an expected result. `admis.txt` lists the differences, each with the announced verdict and its reason: the bench fails on a difference that is new, without a reason, or whose verdict changes. `--admettre` adds the new ones and removes those that disappeared, without touching the reasons.

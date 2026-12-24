@@ -39,8 +39,8 @@ The same page can be [downloaded](https://github.com/OlivMartins/passerelle/rele
 **On a Linux x86_64 server**, for the API, the command line and a shared interface:
 
 ```bash
-curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.17.0/passerelle-1.17.0-linux-x86_64.tar.gz
-tar xzf passerelle-1.17.0-linux-x86_64.tar.gz && cd passerelle-1.17.0-linux-x86_64
+curl -LO https://github.com/OlivMartins/passerelle/releases/download/v1.18.0/passerelle-1.18.0-linux-x86_64.tar.gz
+tar xzf passerelle-1.18.0-linux-x86_64.tar.gz && cd passerelle-1.18.0-linux-x86_64
 sudo ./install.sh --lang en
 ```
 
@@ -108,6 +108,8 @@ LIMIT 5;
 | An Elasticsearch mapping | The ClickHouse `CREATE TABLE`, analyzers included | `schema` |
 
 In total: 28 query types, 52 aggregations, 25 Logstash filters and 35 ingest processors. The [coverage page](docs/COUVERTURE.en.md) lists them with their limits, and says which ones are compared with the original engine.
+
+**A complete case**: [sixteen Kibana dashboards to monitor physical machines and VMs](examples/supervision/README.en.md), and the same ones on ClickHouse.
 
 Around the translation:
 

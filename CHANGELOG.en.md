@@ -4,6 +4,36 @@
 
 The notable changes of Passerelle. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [semantic versioning](https://semver.org/). English notes start with 1.13.0; the earlier versions are described in French in [CHANGELOG.md](CHANGELOG.md).
 
+## [1.18.0] - 2026-12-24
+
+**Monitor your hosts, in Kibana and on ClickHouse alike.** Sixteen dashboards for SREs, and a rendering that finally shows thresholds: what is red in Kibana is red in Passerelle.
+
+### Added
+
+- **Monitoring dashboards** ([`examples/supervision`](examples/supervision/README.en.md)): 140 panels on the CPU, memory, disk, load, network and processes of physical machines and VMs. The Kibana export (French and English), the ClickHouse table, the Passerelle configuration, the collection with Vector, and a made-up fleet of sixteen hosts with its failures.
+- **Rendering of Lens panels**: reference lines, colors by value (numbers, tables, heat maps), colors chosen for a series, gauges as arcs or bars, one tile per group, progress bar, axis bounds, sorting chosen in a table header.
+- **Formats**: the text after a number (“/s”, “ms”) and durations (“1 d 2 h”).
+- **Report of `verify dashboards`**: a table of contents when there are several dashboards, and a layout for phones.
+
+### Changed
+
+- A reference line with a fixed value is no longer a separate query drawn in its own chart: it sits on the curve. It becomes an information, and no longer marks the panel “to check”.
+- Beyond eight curves, the next ones are drawn in grey. They were missing, marked “not drawn”.
+- A legend that is too long wraps instead of being cut.
+
+### Fixed
+
+- `verify dashboards` stopped without writing a report when a horizontal bar chart had no rows. A panel that cannot be drawn now says so in its place, and the others remain.
+
+### What this does not say
+
+- The dashboards have only been tried on the made-up fleet, not on real hosts. The thresholds are a starting point.
+- Lens annotations are still not drawn, nor are the colors chosen value by value for a breakdown.
+
+### Benches
+
+- `npm run test:supervision`: the 140 panels give the same result on Elasticsearch and on ClickHouse, and the 162 rebuilt queries are exactly those Kibana sends, on 8.19 and 9.5.
+
 ## [1.17.0] - 2026-12-24
 
 **Report a problem without showing your data, and know whether the translated SQL will be fast.** This version prepares a trial on real data: a report that can leave the company, the speed measured on both sides, and a sorting key chosen from your queries.

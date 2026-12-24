@@ -22,6 +22,7 @@ import {
   linksText
 } from './kibana-panels.js';
 import { formulaColumns } from './kibana-formula.js';
+import { boundIds, constantOf, measureLook, panelLook, referenceLines } from './kibana-look.js';
 import { knownMath } from './kibana-table.js';
 import { esqlSource, translateESQL } from './esql.js';
 import { frDuration } from './schema.js';
@@ -1452,6 +1453,7 @@ function lensLooks(attrs) {
     const rank = layers.length ? [] : named;
     return {
       trend,
+      layer: l,
       // Axe de droite : une autre échelle, donc un autre graphique au rendu
       axis: (l.yConfig || []).some(y => isObj(y) && y.axisMode === 'right') ? 'right' : undefined,
       fit: /^(Zero|Linear|Carry|Lookahead|Nearest|Average)$/.test(viz.fittingFunction)
@@ -1559,9 +1561,23 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
   // Une vue propre au panneau est nommée dans l’état, et non dans les références de l’objet enregistré
   const inner = name =>
     (Array.isArray(st.internalReferences) ? st.internalReferences : []).find(r => isObj(r) && r.name === name);
-  const parts = Object.entries(formBased.layers)
-    .filter(([, l]) => isObj(l) && isObj(l.columns) && Object.keys(l.columns).length)
-    .flatMap(([id, l]) => lensPeriods(l).map(([x, shift]) => [id, x, shift]));
+  const viz = isObj(st.visualization) ? st.visualization : {};
+  const type = attrs.visualizationType;
+  const drawing = Array.isArray(viz.layers) ? viz.layers.filter(isObj) : [];
+  const lines = id => drawing.find(l => l.layerId === id && l.layerType === 'referenceLine');
+  const own = Object.entries(formBased.layers).filter(
+    ([, l]) => isObj(l) && isObj(l.columns) && Object.keys(l.columns).length
+  );
+  // Lignes de référence à valeur fixe : Kibana ne demande rien à la base, elles se posent sur le graphique
+  const refs = [];
+  const asked = own.filter(([id, l]) => {
+    const rl = lines(id);
+    if (!rl || !own.some(([x]) => !lines(x))) return true;
+    const r = referenceLines(rl, l.columns);
+    refs.push(...r.refs);
+    return r.open.length > 0;
+  });
+  const parts = asked.flatMap(([id, l]) => lensPeriods(l).map(([x, shift]) => [id, x, shift]));
   for (const [layerId, layer, shift] of parts) {
     const ref =
       refOf(obj, `indexpattern-datasource-layer-${layerId}`, prefix) ||
@@ -1612,6 +1628,11 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       look.fit ? { fit: look.fit } : {},
       look.axis ? { axis: look.axis } : {}
     );
+    const rl = lines(layerId);
+    if (rl) shape.reference = referenceLines(rl, cols).open;
+    const { sort, ...frame } = look.trend || rl ? {} : panelLook(type, viz, cols);
+    Object.assign(shape, frame);
+    const bounds = look.trend ? [] : boundIds(type, viz, cols);
     const hasHistogram = bucketIds.some(id => cols[id].operationType === 'date_histogram');
     inheritFilters(cols);
     // Colonnes du tableau que Kibana calcule, dans l’ordre où il les calcule : voir kibana-table.js
@@ -1727,7 +1748,10 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       if (path !== '_count') metrics[name] = def;
       step(id, { op: 'path', path, empty });
     }
-    for (const id of order) resolve(id);
+    // Une borne fixe (minimum d’une jauge) ne se calcule pas dans la base
+    const cited = new Set(Object.values(cols).flatMap(c => c.references || []));
+    const seen = new Set(look.values(order));
+    for (const id of order) if (cited.has(id) || seen.has(id) || constantOf(cols[id]) === null) resolve(id);
     // Lens ramène à l’unité de temps en dernier : une formule qui cite la colonne lit la valeur entière
     const scaled = new Map();
     for (const id of order)
@@ -1745,7 +1769,10 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     const partial = bucketIds.some(
       id => cols[id].operationType === 'date_histogram' && (cols[id].params || {}).dropPartials
     );
-    const shownIds = look.values(order).filter(id => ids.has(id));
+    const shownIds = look
+      .values(order)
+      .concat(bounds.map(([, id]) => id))
+      .filter((id, i, l) => ids.has(id) && l.indexOf(id) === i);
     const table = partial || look.folds.length > 0 || steps.some(x => x.op !== 'path');
     const byId = new Map(steps.map(x => [x.id, x]));
     const show = [];
@@ -1762,7 +1789,11 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
         label: c.label || metricLabel(c.operationType, isRecords(c.sourceField) ? '' : c.sourceField),
         format: formatOf(c),
         approx: approximate(id, cols) || undefined,
-        empty: !table && byId.get(x).empty ? true : undefined
+        empty: !table && byId.get(x).empty ? true : undefined,
+        ...(!look.trend && measureLook(type, viz, look.layer, id)),
+        ...Object.fromEntries(
+          bounds.filter(([, b]) => b === id && !look.values(order).includes(b)).map(([k]) => ['bound', k])
+        )
       });
     }
     // Le SQL garde l’ordre des calculs ; le graphique, celui que le panneau donne à ses mesures
@@ -1891,6 +1922,13 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       dimOf.set(id, shape.dims[0]);
       aggs = { [name]: def };
     }
+    // Tri choisi dans l’en-tête d’un tableau : Kibana range les lignes après la requête
+    if (sort) {
+      const dim = dimOf.get(sort.id);
+      const i = shownIds.indexOf(sort.id);
+      if (dim) shape.sort = { dim: dim.name, desc: sort.desc };
+      else if (i >= 0) shape.sort = { path: [...places.keys()][i].path, desc: sort.desc };
+    }
     if (table)
       env.added.table = { path, date: dateDim, by: path.filter(n => n !== dateDim), partial, cols: steps, show };
     if (look.folds.length) {
@@ -1928,15 +1966,21 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
       view: env.added
     });
   }
+  if (refs.length && out.length) out[0].shape.refs = refs;
   return out;
 }
-// Format choisi pour une colonne : son unité, et ses décimales quand elles ne sont pas les deux de Lens
+/*
+ * Format choisi pour une colonne : son unité, ses décimales quand elles ne sont pas les deux de Lens, et le texte qui suit
+ * le nombre. « percent », « bytes.1~/s », « number.0~ ms », « duration:seconds »
+ */
 function formatOf(c) {
   const f = isObj(c.params) && isObj(c.params.format) ? c.params.format : {};
-  const d =
-    isObj(f.params) && Number.isInteger(f.params.decimals) && f.params.decimals !== 2 ? f.params.decimals : null;
-  if (f.id === 'percent' || f.id === 'bytes') return d === null ? f.id : `${f.id}.${d}`;
-  return f.id === 'number' && d !== null ? `number.${Math.min(d, 20)}` : undefined;
+  const p = isObj(f.params) ? f.params : {};
+  const d = Number.isInteger(p.decimals) && p.decimals !== 2 ? Math.min(p.decimals, 20) : null;
+  const after = typeof p.suffix === 'string' && p.suffix ? `~${p.suffix}` : '';
+  if (f.id === 'duration') return `duration:${String(p.fromUnit || 'seconds').replace(/\W/g, '')}${after}`;
+  if (f.id === 'percent' || f.id === 'bytes') return `${f.id}${d === null ? '' : `.${d}`}${after}`;
+  return f.id === 'number' && (d !== null || after) ? `number${d === null ? '' : `.${d}`}${after}` : undefined;
 }
 /*
  * Forme d’un panneau ES|QL : la visualisation dit quelles colonnes du résultat sont des axes, des séries ou des valeurs.
@@ -1973,7 +2017,8 @@ function esqlShape(layer, layerId, attrs) {
       path: c.fieldName,
       column: c.fieldName,
       label: c.label || c.fieldName,
-      format: formatOf(c)
+      format: formatOf(c),
+      ...measureLook(attrs.visualizationType, viz, l, id)
     });
   };
   if (attrs.visualizationType === 'lnsDatatable') {
@@ -2002,6 +2047,18 @@ function esqlShape(layer, layerId, attrs) {
   }
   // Une visualisation sans accesseurs lisibles : toutes les colonnes, dans l’ordre du résultat
   if (!shape.values.length && !shape.dims.length) shape.all = true;
+  if (l.layerType === 'referenceLine') {
+    shape.reference = referenceLines(l, Object.fromEntries(cols)).open;
+    return shape;
+  }
+  const { sort, ...frame } = panelLook(attrs.visualizationType, viz, Object.fromEntries(cols));
+  Object.assign(shape, frame);
+  const by = sort && cols.get(sort.id);
+  if (by)
+    shape.sort = Object.assign(
+      shape.dims.some(d => d.name === by.fieldName) ? { dim: by.fieldName } : { path: by.fieldName },
+      { desc: sort.desc }
+    );
   return shape;
 }
 // Mesure de Lens → agrégation d’Elasticsearch, et le chemin où lire sa valeur
@@ -3051,9 +3108,9 @@ function analyzeLens(o, ctx, opts) {
     });
   if (Array.isArray(viz.layers) && viz.layers.some(l => l && l.layerType === 'referenceLine'))
     e.issues.push({
-      kind: 'review',
+      kind: 'info',
       label: fr`lignes de référence`,
-      detail: fr`Les lignes de référence se recréent en seuils du panneau.`
+      detail: fr`Le rendu les dessine ; dans Grafana, elles se recréent en seuils du panneau.`
     });
   for (const q of lensLayers(a, o, opts.prefix, ctx.views, base, {
     queries: opts.queries || [],
