@@ -2218,13 +2218,19 @@ function objet(t, tous) {
         type: 'dashboard',
         id: id('machine')
       });
-    for (const v of p.vues) references.push({ name: `${i}:${v}`, type: 'index-pattern', id: VUE });
+    // Kibana 9 lit la vue de données dans le panneau, les versions d’avant dans les références du tableau : les deux
+    const vues = p.vues.map(name => ({ name, type: 'index-pattern', id: VUE }));
+    for (const v of vues) references.push({ ...v, name: `${i}:${v.name}` });
     panneaux.push({
       type: 'lens',
       title: p.title,
       gridData: grille,
       panelIndex: i,
-      embeddableConfig: { attributes: p.attributes, enhancements: actions, ...(p.periode && { timeRange: p.periode }) }
+      embeddableConfig: {
+        attributes: { ...p.attributes, references: vues },
+        enhancements: actions,
+        ...(p.periode && { timeRange: p.periode })
+      }
     });
   };
   pose({ type: 'links' }, 0, 48, 2, 'nav');

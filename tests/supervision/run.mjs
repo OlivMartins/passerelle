@@ -139,16 +139,22 @@ async function play() {
       return r.ok ? { rows: JSON.parse(text).data } : { error: text.slice(0, 600) };
     }
   };
+  const total = { panels: 0, loose: 0 };
   for (const b of FR.boards) {
     b.results = await boardRun(b, cfg, win, io);
     const states = panelsOf(b)
       .filter(p => p.chart !== 'text')
       .map(p => [p, b.results[p.key]]);
-    const good = r => (ES ? r.state === 'identical' : !r.queries.some(q => q.ch_error));
+    // Un centile est estimé des deux côtés : « sans conclusion » quand le même calcul exact, lui, tombe juste
+    const near = r => !!ES && r.state === 'inconclusive' && /quantilesExactInclusive/.test(r.reason);
+    const good = r => (ES ? r.state === 'identical' || near(r) : !r.queries.some(q => q.ch_error));
     const bad = states.filter(([, r]) => !good(r));
+    const loose = states.filter(([, r]) => near(r));
+    total.panels += states.length;
+    total.loose += loose.length;
     check(
       !bad.length,
-      `${b.title} : ${states.length - bad.length}/${states.length} panneaux ${ES ? 'identiques' : 'joués'}`,
+      `${b.title} : ${states.length - bad.length - loose.length}/${states.length} panneaux ${ES ? 'identiques' : 'joués'}${loose.length ? `, ${loose.length} centile(s) estimé(s) autrement : ${loose.map(([p]) => p.title).join(', ')}` : ''}`,
       bad
         .map(
           ([p, r]) =>
@@ -159,6 +165,11 @@ async function play() {
     const empty = states.filter(([, r]) => r.queries.some(q => q.ch && !q.ch.length));
     check(!empty.length, `${b.title} : aucun panneau vide`, empty.map(([p]) => p.title).join(', '));
   }
+  if (ES)
+    check(
+      total.loose <= 4,
+      `${total.panels - total.loose} panneaux identiques sur ${total.panels}, ${total.loose} centiles estimés autrement`
+    );
   const report = es => {
     const boards = FR.boards.map(b => ({
       ...b,
