@@ -13,11 +13,10 @@ WITH
     (SELECT groupArray(s) FROM top_s) AS ordre_s
 SELECT
     service AS s,
-    toStartOfYear(embauche, 'UTC') AS a,
+    makeDate32(toYear(embauche, 'UTC'), 1, 1) AS a,
     count() AS doc_count
 FROM logs.events
 WHERE isNotNull(embauche)
   AND service IN (SELECT arrayJoin(ordre_s))
 GROUP BY s, a
-ORDER BY indexOf(ordre_s, s), s, a ASC
-SETTINGS enable_extended_results_for_datetime_functions = 1;
+ORDER BY indexOf(ordre_s, s), s, a ASC;

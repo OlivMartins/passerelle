@@ -22,6 +22,7 @@ import {
   indent,
   makeDslCtx,
   mapField,
+  oldStart,
   parseDateMath,
   rawAlias,
   resolveTable,
@@ -804,14 +805,16 @@ class Query {
    */
   floor(v, n, unit) {
     const old = v.name !== (this.opts.timeField || '@timestamp');
-    if (old) this.old = true;
-    const stamp = (x, zone) => (old ? `toDateTime64(${x}, 3${zone})` : `toDateTime(${x}${zone})`);
+    const zone = this.zone || 'UTC';
+    const utc = zone === 'UTC';
+    const early = (u, x, every) => `toDateTime64(${oldStart(u, x, zone, every)}, 3, ${chStr(zone)})`;
+    const stamp = (x, z) => `toDateTime(${x}${z})`;
     const tz = this.zone ? `, ${chStr(this.zone)}` : '';
     if (unit === 'auto') {
       const z = tz || ", 'UTC'";
       // Une tranche déjà arrondie est un DateTime, que toStartOfInterval refuse d’arrondir à la milliseconde
       if (!v.col || v.made) v = Object.assign({}, v, { sql: `toDateTime64(${v.sql}, 3${z})` });
-      return `multiIf(${n} <= 86400000, toStartOfInterval(${v.sql}, toIntervalMillisecond(least(${n}, 86400000))${z}), ${n} = 604800000, toDateTime64(toMonday(${v.sql}${z}), 3${z}), ${n} = 2592000000, toDateTime64(toStartOfMonth(${v.sql}${z}), 3${z}), toDateTime64(toStartOfYear(${v.sql}${z}), 3${z}))`;
+      return `multiIf(${n} <= 86400000, toStartOfInterval(${v.sql}, toIntervalMillisecond(least(${n}, 86400000))${z}), ${n} = 604800000, ${old ? early('WEEK', v.sql) : `toDateTime64(toMonday(${v.sql}${z}), 3${z})`}, ${n} = 2592000000, ${old ? early('MONTH', v.sql) : `toDateTime64(toStartOfMonth(${v.sql}${z}), 3${z})`}, ${old ? early('YEAR', v.sql) : `toDateTime64(toStartOfYear(${v.sql}${z}), 3${z})`})`;
     }
     const one = {
       s: 'toStartOfSecond',
@@ -823,6 +826,15 @@ class Query {
       q: 'toStartOfQuarter',
       y: 'toStartOfYear'
     }[unit];
+    // Une date d’avant 1970 (naissance, embauche) : voir oldStart
+    if (old && n === 1 && 'dwMqy'.includes(unit))
+      return early({ d: 'DAY', w: 'WEEK', M: 'MONTH', q: 'QUARTER', y: 'YEAR' }[unit], v.sql);
+    if (old && utc && SECONDS[unit] && !(n === 7 && unit === 'd') && unit !== 'w') {
+      const x = /DateTime64/.test(v.col && !v.made ? this.raw(v.name) : '')
+        ? v.sql
+        : `toDateTime64(${v.sql}, 3, 'UTC')`;
+      return `toStartOfInterval(${x}, toIntervalMillisecond(${n * SECONDS[unit] * 1000}), 'UTC')`;
+    }
     if (n === 1 && 'mh'.includes(unit)) return `${one}(${v.sql}${this.zoned ? tz : ''})`;
     if (n === 1 && 'dwMqy'.includes(unit)) {
       const start = `${one}(${v.sql}${tz || ", 'UTC'"})`;
@@ -834,6 +846,7 @@ class Query {
     if (n > 1 && unit === 'w') return this.floor(v, 7 * n, 'd');
     if (n > 1 && unit === 'q') return this.floor(v, 3 * n, 'M');
     if (n === 3 && unit === 'M') return this.floor(v, 1, 'q');
+    if (old && n > 1 && unit === 'M' && 12 % n === 0) return early('MONTH', v.sql, n);
     if (n > 1 && unit === 'M' && 12 % n === 0)
       return stamp(`toStartOfInterval(${v.sql}, toIntervalMonth(${n})${tz || ", 'UTC'"})`, tz || ", 'UTC'");
     if (n > 1 && 'My'.includes(unit)) unsupported(fr`une tranche de plusieurs mois ou années`);
@@ -1991,12 +2004,7 @@ class Query {
       select.push(
         `${l.order.length ? `dense_rank() OVER (ORDER BY ${l.order.map(o => o.ref + o.way).join(', ')})` : '1'} AS ${PEER}`
       );
-    return this.render(
-      l,
-      select.length ? select : ['1'],
-      this.hidden(l, shown, select),
-      last && this.old ? ['enable_extended_results_for_datetime_functions = 1'] : undefined
-    );
+    return this.render(l, select.length ? select : ['1'], this.hidden(l, shown, select));
   }
   known(name) {
     const type = fieldType(this.ctx, name);

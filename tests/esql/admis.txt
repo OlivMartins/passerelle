@@ -23,7 +23,6 @@ date/convertFromUnsignedLong	prête	dates hors de portée de DateTime64 (avant 1
 date/dateMathArithmeticOverflow	prête	dates hors de portée de DateTime64 (avant 1900 ou après 2299)
 date/dateMathDateException	prête	dates hors de portée de DateTime64 (avant 1900 ou après 2299)
 date/evalDateDiffErrorOutOfIntegerRange	prête	Elasticsearch rend DATE_DIFF en entier de 32 bits et NULL au-delà ; ClickHouse rend la valeur
-date/fieldDateMath	prête	toStartOfDay arrondit au jour suivant une date d’avant 1970 qui a des millisecondes
 date_nanos/date nanos subtraction before 1970	prête	date_nanos va de 1970 à 2262, et Elasticsearch rend NULL en dehors ; DateTime64(9) commence en 1900
 date_nanos/dateMathArithmeticOverflow from addition	prête	date_nanos va de 1970 à 2262, et Elasticsearch rend NULL en dehors ; DateTime64(9) commence en 1900
 date_nanos/dateMathDateException	prête	date_nanos va de 1970 à 2262, et Elasticsearch rend NULL en dehors ; DateTime64(9) commence en 1900

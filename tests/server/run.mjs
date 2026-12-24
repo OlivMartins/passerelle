@@ -320,6 +320,15 @@ try {
     'validation SQL : lecture de dictionnaire refusée',
     `statut ${r.status}`
   );
+  r = await request(prod, 'POST', '/v1/validate/sql', {
+    body: 'SELECT count() FROM logs.events\nSETTINGS max_execution_time = 30;',
+    headers: auth
+  });
+  check(
+    r.status === 200 && r.json.valid && !/SETTINGS/.test(chBodies.at(-1)),
+    'validation SQL : le délai d’une recherche ne fait pas refuser la requête en lecture seule',
+    `statut ${r.status}, ${chBodies.at(-1)}`
+  );
   r = await request(prod, 'POST', '/v1/validate/sql?param_when=2026-10-22&param_x%3By=1', {
     body: 'WITH base AS (SELECT * FROM logs.events) SELECT count() FROM base WHERE timestamp >= {when:String}',
     headers: auth

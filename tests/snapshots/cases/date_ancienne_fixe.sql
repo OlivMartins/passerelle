@@ -2,10 +2,9 @@
 
 -- Agrégation a
 SELECT
-    toStartOfInterval(embauche, INTERVAL 30 DAY, 'UTC') AS a,
+    toStartOfInterval(embauche, toIntervalMillisecond(2592000000), 'UTC') AS a,
     count() AS doc_count
 FROM logs.events
 WHERE isNotNull(embauche)
 GROUP BY a
-ORDER BY a ASC
-SETTINGS enable_extended_results_for_datetime_functions = 1;
+ORDER BY a ASC;

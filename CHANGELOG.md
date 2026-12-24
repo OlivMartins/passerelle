@@ -6,7 +6,7 @@ Toutes les évolutions notables de Passerelle sont consignées ici. Le format s�
 
 ## [1.16.1] - 2026-12-24
 
-**Des requêtes annoncées « prête » rendaient un autre résultat qu’Elasticsearch.** Cette version les corrige, ou les signale. Côté ES|QL, les tests officiels d’Elasticsearch passent de 2 740 à 3 853 résultats identiques, et de 732 à 128 écarts, chacun avec sa raison. Côté DSL, 86 cas de plus sont comparés à Elasticsearch 7.17, 8.19 et 9.5, et rendent le même résultat. Six d’entre eux demandent une colonne `Nullable`.
+**Des requêtes annoncées « prête » rendaient un autre résultat qu’Elasticsearch.** Cette version les corrige, ou les signale. Côté ES|QL, les tests officiels d’Elasticsearch passent de 2 740 à 3 854 résultats identiques, et de 732 à 127 écarts, chacun avec sa raison. Côté DSL, 86 cas de plus sont comparés à Elasticsearch 7.17, 8.19 et 9.5, et rendent le même résultat. Six d’entre eux demandent une colonne `Nullable`.
 
 ### À retraduire
 
@@ -28,6 +28,7 @@ Si une de vos requêtes DSL utilise ce qui suit, traduisez-la de nouveau. Rien n
 - **`fuzziness` dans un `match`** : elle est traduite, « à vérifier ». Elle était ignorée, avec une remarque.
 - Un script dans `histogram`, `date_histogram` ou une plage, et les options `type` et `escape` de `query_string`, sont « à reprendre » : ils étaient ignorés.
 - `term` et `terms` avec une valeur `null` : refusés, comme par Elasticsearch.
+- `passerelle verify` et la validation du SQL échouaient sur toute recherche qui porte un `timeout`.
 
 ### ES|QL
 

@@ -171,7 +171,7 @@ Le banc compare la réponse d’Elasticsearch à une requête que Passerelle rec
 
 ## ES|QL : `npm run test:esql`
 
-`tests/esql/run.mjs` joue les tests officiels d’ES|QL (dépôt elastic/elasticsearch, fichiers `.csv-spec`) sur ClickHouse, et compare au résultat que ces tests attendent. Bilan de la 1.16.1 : 3 853 résultats identiques, 128 écarts expliqués, 1 872 requêtes refusées (« à reprendre »), et 2 255 tests qui ne se comparent pas ici, faute de jeu de données ou de résultat attendu. `admis.txt` liste les écarts, chacun avec le verdict annoncé et sa raison : le banc échoue sur un écart nouveau, sans raison, ou dont le verdict change. `--admettre` ajoute les nouveaux et retire les disparus, sans toucher aux raisons.
+`tests/esql/run.mjs` joue les tests officiels d’ES|QL (dépôt elastic/elasticsearch, fichiers `.csv-spec`) sur ClickHouse, et compare au résultat que ces tests attendent. Bilan de la 1.16.1 : 3 854 résultats identiques, 127 écarts expliqués, 1 872 requêtes refusées (« à reprendre »), et 2 255 tests qui ne se comparent pas ici, faute de jeu de données ou de résultat attendu. `admis.txt` liste les écarts, chacun avec le verdict annoncé et sa raison : le banc échoue sur un écart nouveau, sans raison, ou dont le verdict change. `--admettre` ajoute les nouveaux et retire les disparus, sans toucher aux raisons.
 
 ```bash
 ELASTICSEARCH_SRC=…/elasticsearch CLICKHOUSE_URL=http://127.0.0.1:8123 npm run test:esql

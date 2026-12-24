@@ -6,7 +6,7 @@ The notable changes of Passerelle. The format follows [Keep a Changelog](https:/
 
 ## [1.16.1] - 2026-12-24
 
-**Some queries reported as “ready” returned a result other than Elasticsearch.** This version fixes them, or flags them. On the ES|QL side, the official Elasticsearch tests go from 2,740 to 3,853 identical results, and from 732 to 128 differences, each with its reason. On the DSL side, 86 more cases are compared to Elasticsearch 7.17, 8.19 and 9.5, and return the same result. Six of them need a `Nullable` column.
+**Some queries reported as “ready” returned a result other than Elasticsearch.** This version fixes them, or flags them. On the ES|QL side, the official Elasticsearch tests go from 2,740 to 3,854 identical results, and from 732 to 127 differences, each with its reason. On the DSL side, 86 more cases are compared to Elasticsearch 7.17, 8.19 and 9.5, and return the same result. Six of them need a `Nullable` column.
 
 ### To translate again
 
@@ -28,6 +28,7 @@ If one of your DSL queries uses any of the following, translate it again. Nothin
 - **`fuzziness` in a `match`**: it is translated, “to check”. It used to be ignored, with a remark.
 - A script in `histogram`, `date_histogram` or a range, and the `type` and `escape` options of `query_string`, are “to redo”: they used to be ignored.
 - `term` and `terms` with a `null` value: refused, as Elasticsearch does.
+- `passerelle verify` and the SQL validation failed on any search that carries a `timeout`.
 
 ### ES|QL
 

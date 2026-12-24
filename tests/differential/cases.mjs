@@ -3144,6 +3144,7 @@ export const CASES = [
   },
   {
     id: 'date_ancienne_fixe',
+    sansSchema: 'rien ne dit que embauche est une DateTime64 : la tranche s’arrête alors à 1970',
     dsl: { size: 0, aggs: { a: { date_histogram: { field: 'embauche', fixed_interval: '30d', min_doc_count: 1 } } } }
   },
   {

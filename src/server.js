@@ -41,7 +41,19 @@ import {
   watcherTranslate,
   watchFromSource
 } from './engine/index.js';
-import { collect, ENV_REF, expand, fail, HttpError, ingestInputs, jobs, log, outDir, VERSION } from './node/common.js';
+import {
+  collect,
+  ENV_REF,
+  expand,
+  fail,
+  HttpError,
+  ingestInputs,
+  jobs,
+  log,
+  outDir,
+  VERSION,
+  withoutDelay
+} from './node/common.js';
 import {
   opsActionOf,
   opsAuditOpen,
@@ -427,7 +439,7 @@ async function clickhouseQuery(cfg, body, params) {
 }
 async function validateSQL(cfg, sql, query) {
   if (!expand(cfg.clickhouse.endpoint)) throw new HttpError(503, fr`clickhouse.endpoint n’est pas configuré`);
-  const stmt = String(sql).trim().replace(/;\s*$/, '');
+  const stmt = withoutDelay(String(sql).trim().replace(/;\s*$/, ''));
   const bare = withoutStrings(stmt);
   if (/;/.test(bare)) throw new HttpError(400, fr`une seule requête à la fois`);
   if (!/^\s*(WITH|SELECT)\b/i.test(bare.replace(/^(\s*--[^\n]*\n)*/, '')))

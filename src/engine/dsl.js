@@ -132,20 +132,36 @@ export function dateMathSQL(ctx, dm, tz, roundUp, scale) {
   return e;
 }
 /*
- * Les fonctions d’arrondi de ClickHouse rendent un Date ou un DateTime, qui commencent en 1970. Une autre date que celle des
- * événements (naissance, embauche) peut être plus ancienne : la requête demande alors les types étendus.
+ * toStartOfMonth et ses pareilles rendent un Date ou un DateTime, qui commencent en 1970 : une naissance de 1955 y tomberait au
+ * 1er janvier 1970. Une date qui n’est pas celle des événements, et que rien ne borne, s’arrondit donc en Date32. Le réglage
+ * enable_extended_results_for_datetime_functions ferait de même, mais un compte en lecture seule (readonly = 1) le refuse.
  */
-function mayPredate(ctx, field) {
+function mayPredate(ctx, field, f) {
   const cols = ctx.cfg.clickhouse.columns || {};
   const col = fieldColumn(ctx, field);
   const time = ctx.cfg.clickhouse.time_field;
-  return (
-    !!time &&
-    col !== time &&
-    (!ctx.schema ||
-      fieldTarget(ctx, field).kind === 'attr' ||
-      /DateTime64|Date32/.test(String(cols[`${ctx.table}.${col}`] || cols[col] || '')))
-  );
+  if (!time || col === time || ctx.dateFields.has(f)) return null;
+  const wide =
+    fieldTarget(ctx, field).kind === 'attr' ||
+    /DateTime64|Date32/.test(String(cols[`${ctx.table}.${col}`] || cols[col] || ''));
+  return wide ? 'known' : ctx.schema ? null : 'maybe';
+}
+// Début de la période du calendrier qui contient x, à toute date ; every : nombre de mois d’une tranche
+export function oldStart(unit, x, zone, every) {
+  const tz = zone ? `, ${chStr(zone)}` : '';
+  const month = m => `makeDate32(toYear(${x}${tz}), ${m}, 1)`;
+  switch (unit) {
+    case 'DAY':
+      return `toDate32(${x}${tz})`;
+    case 'WEEK':
+      return `toDate32(${x}${tz}) - toDayOfWeek(${x}, 0${tz || ", 'UTC'"}) + 1`;
+    case 'MONTH':
+      return month(every ? `intDiv(toMonth(${x}${tz}) - 1, ${every}) * ${every} + 1` : `toMonth(${x}${tz})`);
+    case 'QUARTER':
+      return month(`toQuarter(${x}${tz}) * 3 - 2`);
+    default:
+      return month(1);
+  }
 }
 // Champ date_nanos : sa colonne garde neuf décimales, et la valeur comparée aussi
 function dateScale(ctx, field) {
@@ -407,7 +423,6 @@ export function makeDslCtx(cfg) {
     cap: [],
     humanOff: 0,
     dateFields: new Set(),
-    oldDates: new Set(),
     // Champs lus par une agrégation géographique de la requête
     points: new Set(),
     textCols: new Set(),
@@ -3509,7 +3524,7 @@ function buildLevel(ctx, name, def) {
     case 'date_histogram':
     case 'auto_date_histogram': {
       const f = fieldAs(ctx, body.field, 'date');
-      if (mayPredate(ctx, body.field)) ctx.oldDates.add(f);
+      const old = mayPredate(ctx, body.field, f);
       const tz = body.time_zone;
       const tzA = tzArg(ctx.cfg, tz);
       let ci = body.calendar_interval || (body.interval && CAL[body.interval] ? body.interval : null);
@@ -3559,7 +3574,13 @@ function buildLevel(ctx, name, def) {
         L.rateInfo = { kind: 'auto' };
       } else if (ci && CAL[ci]) {
         const [fn, unit, every] = CAL[ci];
-        bucket = x => `${fn}(${x}${tzA})`;
+        const zone = zoneOf(ctx.cfg, tz);
+        bucket =
+          old && !/^(MINUTE|HOUR)$/.test(unit)
+            ? x => (unit === 'DAY' ? `toDateTime64(${oldStart(unit, x, zone)}, 3${tzA})` : oldStart(unit, x, zone))
+            : old === 'known' && (zone || 'UTC') === 'UTC'
+              ? x => `toStartOfInterval(${x}, toIntervalMillisecond(${unit === 'HOUR' ? 3600000 : 60000})${tzA})`
+              : x => `${fn}(${x}${tzA})`;
         step = `INTERVAL 1 ${unit}`;
         hum = fr`par ${every}`;
         L.rateInfo = { kind: 'calendar', unit };
@@ -3575,7 +3596,12 @@ function buildLevel(ctx, name, def) {
           n *= 60;
           u = 'm';
         }
-        bucket = x => `toStartOfInterval(${x}, INTERVAL ${n} ${FIXED_UNIT[u]}${tzA})`;
+        const ms = n * { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 }[u];
+        // À la milliseconde, ClickHouse arrondit aussi avant 1970, mais sans tenir compte du fuseau
+        bucket =
+          old === 'known' && (zoneOf(ctx.cfg, tz) || 'UTC') === 'UTC'
+            ? x => `toStartOfInterval(${x}, toIntervalMillisecond(${ms})${tzA})`
+            : x => `toStartOfInterval(${x}, INTERVAL ${n} ${FIXED_UNIT[u]}${tzA})`;
         step = `INTERVAL ${n} ${FIXED_UNIT[u]}`;
         L.rateInfo = { kind: 'fixed', seconds: n * { ms: 0.001, s: 1, m: 60, h: 3600, d: 86400 }[u] };
       }
@@ -3615,7 +3641,7 @@ function buildLevel(ctx, name, def) {
             !off &&
             !!(ci && CAL[ci]) &&
             /^(toMonday|toStartOfMonth|toStartOfQuarter|toStartOfYear)$/.test(CAL[ci][0]),
-          old: mayPredate(ctx, body.field),
+          old: !!old,
           zone: zoneOf(ctx.cfg, tz)
         }
       });
@@ -5321,11 +5347,6 @@ function sortList(ctx, sort) {
   }
   return out;
 }
-// Une borne sur la date dit déjà qu’elle est récente
-function extended(ctx, sql) {
-  const old = [...ctx.oldDates].some(f => !ctx.dateFields.has(f) && sql.includes(f));
-  return old && !/\bSETTINGS\b/.test(sql) ? `${sql}\nSETTINGS enable_extended_results_for_datetime_functions = 1` : sql;
-}
 // Clauses dont le score départage les documents : du texte cherché, ou plusieurs conditions facultatives. Un filtre n’en a pas
 const SCORED =
   /^(match|match_phrase|match_phrase_prefix|match_bool_prefix|multi_match|combined_fields|query_string|simple_query_string|more_like_this|function_score|script_score|rank_feature|distance_feature|fuzzy|semantic|knn|rrf)$/;
@@ -5899,7 +5920,7 @@ function translateRequest(input, cfg, opts, columns) {
     restoreSQL(grafana ? bindGrafana(s, ctx.params, opts.variables) : bindParams(s, ctx.params), ctx.params);
   const statementsOut = statements.map(s => ({
     title: restoreTemplates(s.title, ctx.params),
-    sql: finish(withClause(ctx, extended(ctx, s.sql)))
+    sql: finish(withClause(ctx, s.sql))
   }));
   // Le titre d’une instruction vient de la requête (nom d’agrégation) : il ne doit pas sortir de son commentaire
   const sql = statementsOut.map(s => `-- ${chComment(s.title)}\n${s.sql};`).join('\n\n');
