@@ -450,6 +450,10 @@ export function useESQL(u, ast, vars) {
         case 'grok':
         case 'dissect': {
           expr(c.e, 'str', s);
+          // Le nom que GROK tire d’une variable se compare ensuite à un champ : il en existe un document
+          if (c.cmd === 'grok' && c.e.t === 'param')
+            for (const w of ast.commands.filter(x => x.cmd === 'where' && x.e.t === 'bin' && x.e.op === '=='))
+              for (const x of [w.e.a, w.e.b]) if (x.t === 'field' && x.v.includes('.')) u.value(x.v, 'instance-a');
           for (const m of c.patterns.join(' ').matchAll(/%\{(?:\w+:)?([\w.@]+)[^}]*\}/g)) add(m[1], null);
           break;
         }
@@ -593,8 +597,14 @@ const AGENTS = [
  * Contrôle à plusieurs valeurs sans sélection enregistrée : le tableau reste vide tant que personne ne choisit. Le banc
  * choisit deux valeurs que les documents portent.
  */
+// « id (libellé) » dans une variable, que la requête découpe par GROK pour retrouver l’identifiant
+const grokked = asts =>
+  asts.flatMap(a =>
+    a.commands.filter(c => c.cmd === 'grok' && c.e.t === 'param' && /\\\(/.test(c.patterns.join(' '))).map(c => c.e.v)
+  );
 export function choose(asts, vars) {
   const out = Object.assign({}, vars);
+  for (const name of grokked(asts)) out[name] = 'instance-a (hote-a)';
   for (const [name, v] of Object.entries(vars)) {
     if (!Array.isArray(v) || v.length) continue;
     let found = null;
@@ -623,6 +633,7 @@ export class Maker {
     this.u = u;
     this.win = win;
     this.multi = multi;
+    this.posed = new WeakMap();
   }
   int(a, b) {
     return a + Math.floor(this.r() * (b - a + 1));
@@ -740,6 +751,44 @@ export class Maker {
     } else x = String(v);
     doc[n] = this.multi.has(n) && /keyword|ip/.test(p.type) ? [x] : x;
   }
+  // Deux conditions sur un même champ multivalué (tags) : le document porte les deux valeurs
+  also(doc, f, v) {
+    const n = bare(f);
+    if (!this.posed.has(doc)) this.posed.set(doc, new Map());
+    const mine = this.posed.get(doc);
+    const before = mine.get(n) || [];
+    this.set(doc, f, v);
+    if (Array.isArray(doc[n])) {
+      doc[n] = [...new Set([...before, ...doc[n]])];
+      mine.set(n, doc[n]);
+    }
+  }
+  // Date constante d’une requête ES|QL : NOW() - 1 month, DATE_TRUNC(1 month, …)
+  instant(e) {
+    if (!e) return null;
+    if (e.t === 'call' && e.name === 'now') return this.win.now;
+    if (e.t === 'bin' && (e.op === '-' || e.op === '+') && e.b.t === 'span') {
+      const at = this.instant(e.a);
+      if (at === null) return null;
+      const n = (e.op === '-' ? -1 : 1) * e.b.n;
+      const d = new Date(at);
+      if (e.b.unit === 'M') return d.setUTCMonth(d.getUTCMonth() + n);
+      if (e.b.unit === 'y') return d.setUTCFullYear(d.getUTCFullYear() + n);
+      const ms = { s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5 }[e.b.unit];
+      return ms ? at + n * ms : null;
+    }
+    if (e.t === 'call' && e.name === 'date_trunc' && e.args[0].t === 'span') {
+      const at = this.instant(e.args[1]);
+      if (at === null) return null;
+      const d = new Date(at);
+      const unit = e.args[0].unit;
+      if (unit === 'M') return Date.UTC(d.getUTCFullYear(), d.getUTCMonth());
+      if (unit === 'y') return Date.UTC(d.getUTCFullYear(), 0);
+      const ms = { m: 6e4, h: 36e5, d: 864e5 }[unit];
+      return ms ? at - (at % ms) : null;
+    }
+    return null;
+  }
   // Filtre sur _index : le document part dans un index de ce nom, et porte le flux de données correspondant
   place(doc, name) {
     const m = /^(?:\.ds-)?(logs|metrics)-([^-]+)/.exec(String(name));
@@ -811,7 +860,7 @@ export class Maker {
             this.place(doc, isObj(b._index) ? (b._index.value ?? b._index.query) : b._index);
           for (const [f, v] of Object.entries(b)) {
             const x = isObj(v) ? (v.value ?? v.query) : v;
-            if (yes) this.set(doc, f, x);
+            if (yes) this.also(doc, f, x);
             else {
               const cur = [].concat(doc[bare(f)] ?? []);
               if (cur.some(y => String(y) === String(x) || /text/.test((this.props[bare(f)] || {}).type)))
@@ -850,6 +899,9 @@ export class Maker {
           for (const [f, v] of Object.entries(b)) if (yes) this.set(doc, f, this.regexp(isObj(v) ? v.value : v));
           break;
         case 'query_string':
+          // Motif sans nom de champ : il porte sur ceux de « fields »
+          if (yes && [].concat(b.fields || []).length && !/[^\\]:/.test(String(b.query)) && !/\s/.test(String(b.query)))
+            this.set(doc, String([].concat(b.fields)[0]).replace(/\^.*/, ''), this.glob(b.query));
           for (const m of String(b.query).matchAll(
             /([A-Za-z_@][\w.@\\-]*)\s*:\s*\(?\s*("(?:[^"\\]|\\.)*"|[^\s()]+)/g
           )) {
@@ -862,6 +914,8 @@ export class Maker {
               this.range(doc, f, { [{ '>': 'gt', '>=': 'gte', '<': 'lt', '<=': 'lte' }[o]]: Number(n) }, yes);
             } else if (yes) this.set(doc, f, this.glob(v));
           }
+          break;
+        case 'simple_query_string':
           break;
         case 'multi_match':
           if (yes) for (const f of (b.fields || []).slice(0, 1)) this.set(doc, String(f).replace(/\^.*/, ''), b.query);
@@ -966,6 +1020,11 @@ export class Maker {
         if (!field(a) && field(b)) [a, b, op] = [b, a, { '<': '>', '<=': '>=', '>': '<', '>=': '<=' }[op] || op];
         const f = field(a);
         const v = lit(b);
+        const when = f && /^date/.test(this.props[f].type) ? this.instant(b) : null;
+        if (when !== null && yes) {
+          if (f !== '@timestamp') doc[f] = new Date(when + (op === '>' ? 1000 : op === '<' ? -1000 : 0)).toISOString();
+          return;
+        }
         if (!f || v === undefined) {
           // Comparaison de deux champs, ou d’un calcul : au moins, que les champs existent
           for (const x of [a, b])
@@ -1013,6 +1072,14 @@ export class Maker {
         return;
       }
       case 'call': {
+        // MV_CONTAINS([…], champ) : le champ vaut l’une des valeurs de la liste
+        if (e.name === 'mv_contains' && yes && e.args[1] && field(e.args[1])) {
+          const x = e.args[0];
+          const l = x.t === 'param' ? [].concat(vars[x.v]) : (x.items || []).map(lit);
+          const w = l.filter(y => y !== undefined);
+          if (w.length) this.set(doc, field(e.args[1]), this.pick(w));
+          return;
+        }
         const f = e.args[0] && field(e.args[0]);
         if (!f) return;
         const v = e.args[1] && lit(e.args[1]);
@@ -1050,7 +1117,11 @@ export class Maker {
           if (i.where) some.push([i.where, new Map(defs)]);
         }
         c.by.forEach(i => cases(i.e));
-        if (c.cmd === 'stats') break;
+        if (c.cmd === 'stats') {
+          // Après le regroupement, seules les clés viennent encore des documents
+          for (const i of c.items) defs.set(i.as || i.text, { t: 'num', v: 0 });
+          for (const i of c.by) if (i.as || i.e.t !== 'field') defs.set(i.as || i.text, i.e);
+        }
       }
     }
     if (some.length && this.r() < 0.8) {
@@ -1068,6 +1139,9 @@ export class Maker {
         if (l.length) this.dsl(this.pick(l), doc, true);
       }
       if (d.filter && this.r() < 0.5) this.dsl(d.filter, doc, true);
+      // Top N réduit à une liste de valeurs : le document en porte une, une fois sur deux
+      if (d.terms && Array.isArray(d.terms.include) && this.r() < 0.5)
+        this.set(doc, d.terms.field, this.pick(d.terms.include));
       if (d.range && Array.isArray(d.range.ranges)) {
         const x = this.pick(d.range.ranges);
         if (x) this.range(doc, d.range.field, { gte: x.from, lt: x.to }, true);

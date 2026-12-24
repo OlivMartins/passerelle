@@ -115,6 +115,81 @@ jobs:
 
   # Sans Elasticsearch : les attributs (Map, JSON) donnent le résultat de la table plate, et ce que Passerelle
   # génère pour ses exemples (schéma, inventaire Kibana) s'exécute sur ClickHouse avec les valeurs attendues
+  # Les tableaux de bord qu’Elastic publie avec ses intégrations, lus sur place et rejoués panneau par panneau sur un vrai
+  # Elasticsearch et sur ClickHouse, avec les mêmes documents. Rien n’en est copié dans ce dépôt
+  tableaux-elastic:
+    name: Tableaux publics d’Elastic, avant / après (${{ matrix.part }}/6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    env:
+      INTEGRATIONS: ec998de916b70ef0ad702606a2813ce2965f296b
+      ECS: 6d26a0bd05cef01a4e820d0c630ea388a40c013d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Elasticsearch 9.5.4
+        run: ES_VERSION=9.5.4 sh tests/differential/es.sh up
+      - name: ClickHouse 26.9
+        run: |
+          sh tests/differential/clickhouse.sh 26.9 ./clickhouse
+          mkdir -p "$RUNNER_TEMP/ch" && cd "$RUNNER_TEMP/ch"
+          nohup "$GITHUB_WORKSPACE/clickhouse" server -- --http_port=8123 --tcp_port=0 --mysql_port=0 --postgresql_port=0 --path="$RUNNER_TEMP/ch/" > server.log 2>&1 &
+          for i in $(seq 30); do curl -s http://127.0.0.1:8123/ping && break; sleep 1; done
+      - name: Lire les intégrations d’Elastic
+        run: |
+          git init -q "$RUNNER_TEMP/integrations" && cd "$RUNNER_TEMP/integrations"
+          git remote add origin https://github.com/elastic/integrations
+          git sparse-checkout set --no-cone '/packages/*/kibana/' '/packages/**/fields/' '/packages/*/manifest.yml'
+          git fetch -q --depth 1 --filter=blob:none origin "$INTEGRATIONS" && git checkout -q FETCH_HEAD
+          git init -q "$RUNNER_TEMP/ecs" && cd "$RUNNER_TEMP/ecs"
+          git remote add origin https://github.com/elastic/ecs
+          git sparse-checkout set --no-cone '/generated/csv/'
+          git fetch -q --depth 1 --filter=blob:none origin "$ECS" && git checkout -q FETCH_HEAD
+      - name: Comparer chaque panneau
+        env:
+          ELASTIC_INTEGRATIONS: ${{ runner.temp }}/integrations
+          ELASTIC_ECS: ${{ runner.temp }}/ecs
+          CLICKHOUSE_URL: http://127.0.0.1:8123
+          ES_URL: http://127.0.0.1:9200
+        run: node tests/elastic/run.mjs --require --ecarts --part=${{ matrix.part }}/6
+
+  # Les tests ES|QL d’Elasticsearch lui-même, rejoués par la traduction
+  esql:
+    name: Tests ES|QL officiels d’Elasticsearch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: ClickHouse 26.9
+        run: |
+          sh tests/differential/clickhouse.sh 26.9 ./clickhouse
+          mkdir -p "$RUNNER_TEMP/ch" && cd "$RUNNER_TEMP/ch"
+          nohup "$GITHUB_WORKSPACE/clickhouse" server -- --http_port=8123 --tcp_port=0 --mysql_port=0 --postgresql_port=0 --path="$RUNNER_TEMP/ch/" > server.log 2>&1 &
+          for i in $(seq 30); do curl -s http://127.0.0.1:8123/ping && break; sleep 1; done
+      - name: Lire les tests d’Elasticsearch 9.5.4
+        run: |
+          git init -q "$RUNNER_TEMP/es" && cd "$RUNNER_TEMP/es"
+          git remote add origin https://github.com/elastic/elasticsearch
+          git sparse-checkout set --no-cone '/x-pack/plugin/esql/qa/testFixtures/src/main/resources/'
+          git fetch -q --depth 1 --filter=blob:none origin tag v9.5.4 && git checkout -q v9.5.4
+      - name: Comparer aux résultats attendus
+        env:
+          ELASTICSEARCH_SRC: ${{ runner.temp }}/es
+          CLICKHOUSE_URL: http://127.0.0.1:8123
+        run: node tests/esql/run.mjs --require --ecarts
+
   clickhouse:
     name: Bancs ClickHouse (attributs, schéma, inventaire Kibana, AI help)
     runs-on: ubuntu-latest

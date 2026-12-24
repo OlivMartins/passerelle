@@ -1,0 +1,68 @@
+# Les tableaux publics d’Elastic dans un vrai Kibana : une image de chaque côté, et les requêtes que Kibana envoie. À la
+# demande (Actions > Tableaux dans Kibana > Run workflow) : les images et les rapports sont dans l’archive du passage.
+name: Tableaux dans Kibana
+on:
+  workflow_dispatch:
+    inputs:
+      paquets:
+        description: Intégrations d’Elastic, séparées par des espaces
+        default: auditd nginx system panw
+permissions:
+  contents: read
+jobs:
+  kibana:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      INTEGRATIONS: ec998de916b70ef0ad702606a2813ce2965f296b
+      ECS: 6d26a0bd05cef01a4e820d0c630ea388a40c013d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Elasticsearch et Kibana 9.5.4
+        run: |
+          docker pull -q docker.elastic.co/kibana/kibana:9.5.4 &
+          ES_VERSION=9.5.4 sh tests/differential/es.sh up
+          wait
+          docker run -d --name kibana --network host -e ELASTICSEARCH_HOSTS=http://127.0.0.1:9200 -e SERVER_HOST=127.0.0.1 -e TELEMETRY_ENABLED=false docker.elastic.co/kibana/kibana:9.5.4
+      - name: ClickHouse 26.9
+        run: |
+          sh tests/differential/clickhouse.sh 26.9 ./clickhouse
+          mkdir -p "$RUNNER_TEMP/ch" && cd "$RUNNER_TEMP/ch"
+          nohup "$GITHUB_WORKSPACE/clickhouse" server -- --http_port=8123 --tcp_port=0 --mysql_port=0 --postgresql_port=0 --path="$RUNNER_TEMP/ch/" > server.log 2>&1 &
+          for i in $(seq 30); do curl -s http://127.0.0.1:8123/ping && break; sleep 1; done
+      - name: Navigateur
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Lire les intégrations d’Elastic
+        run: |
+          git init -q "$RUNNER_TEMP/integrations" && cd "$RUNNER_TEMP/integrations"
+          git remote add origin https://github.com/elastic/integrations
+          git sparse-checkout set --no-cone '/packages/*/kibana/' '/packages/**/fields/' '/packages/*/manifest.yml'
+          git fetch -q --depth 1 --filter=blob:none origin "$INTEGRATIONS" && git checkout -q FETCH_HEAD
+          git init -q "$RUNNER_TEMP/ecs" && cd "$RUNNER_TEMP/ecs"
+          git remote add origin https://github.com/elastic/ecs
+          git sparse-checkout set --no-cone '/generated/csv/'
+          git fetch -q --depth 1 --filter=blob:none origin "$ECS" && git checkout -q FETCH_HEAD
+          for i in $(seq 120); do curl -s http://127.0.0.1:5601/api/status | grep -q '"level":"available"' && break; sleep 2; done
+      - name: Ouvrir chaque tableau dans Kibana
+        env:
+          ELASTIC_INTEGRATIONS: ${{ runner.temp }}/integrations
+          ELASTIC_ECS: ${{ runner.temp }}/ecs
+          CLICKHOUSE_URL: http://127.0.0.1:8123
+          ES_URL: http://127.0.0.1:9200
+          KIBANA_URL: http://127.0.0.1:5601
+          PLAYWRIGHT_FROM: ${{ runner.temp }}/pw/
+          PAQUETS: ${{ inputs.paquets }}
+        run: |
+          read -ra liste <<< "$PAQUETS"
+          node tests/elastic/kibana.mjs --sortie="$RUNNER_TEMP/sortie" --rapport="$RUNNER_TEMP/sortie" --ecarts --images=200 "${liste[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tableaux-kibana
+          path: ${{ runner.temp }}/sortie

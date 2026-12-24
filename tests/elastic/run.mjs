@@ -119,7 +119,9 @@ const HEAD =
 export function prepare(pkg, now, naming) {
   const list = objects(SRC, pkg);
   const text = list.map(o => JSON.stringify(o)).join('\n');
-  const seconds = WINDOWS[seedOf(pkg) % WINDOWS.length];
+  // Tranches d’un jour privées de leurs bords (dropPartials) : il n’en reste une que sur plus de deux jours
+  const days = /"dropPartials":true[^{}]*"interval":"1d"|"interval":"1d"[^{}]*"dropPartials":true/.test(text);
+  const seconds = days ? 604800 : WINDOWS[seedOf(pkg) % WINDOWS.length];
   const win = { from: now - seconds * 1000, to: now + 1, now };
   const dashes = list.filter(o => o.type === 'dashboard').map(o => `dashboard:${o.id}`);
   const read = cfg => {

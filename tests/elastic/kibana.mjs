@@ -3,7 +3,7 @@
  * Les mêmes tableaux dans un vrai Kibana : une image de chaque côté, et les requêtes que Kibana envoie vraiment.
  *
  *   ELASTIC_INTEGRATIONS=… CLICKHOUSE_URL=… ES_URL=… KIBANA_URL=… PLAYWRIGHT_FROM=… \
- *     node tests/elastic/kibana.mjs --sortie=<dossier> [--images=N] paquet[/tableau]…
+ *     node tests/elastic/kibana.mjs --sortie=<dossier> [--images=N] [--ecarts] (--part=1/10 | paquet[/tableau]…)
  *
  * run.mjs compare la réponse d’Elasticsearch à une requête que Passerelle reconstruit : ce banc vérifie que cette requête
  * est bien celle de Kibana. Il importe les objets du paquet, ouvre chaque tableau sur la même fenêtre et les mêmes
@@ -13,7 +13,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import * as E from '../../src/engine/index.js';
-import { objects } from './corpus.mjs';
+import { objects, packages } from './corpus.mjs';
 import { runPackage } from './run.mjs';
 
 const opt = n => (process.argv.find(a => a.startsWith(`--${n}=`)) || '').slice(n.length + 3);
@@ -147,7 +147,8 @@ async function importAll(pkg) {
   });
   const b = await r.json();
   const bad = (b.errors || []).map(
-    e => `${e.type}:${e.id} ${e.error.type}${e.error.references ? ` ${e.error.references.map(x => x.id)}` : ''}`
+    e =>
+      `${e.type}:${e.id} ${e.error.type}${e.error.references ? ` ${e.error.references.map(x => x.id)}` : ''}${e.error.message ? ` ${e.error.message.slice(0, 200)}` : ''}`
   );
   console.log(
     `${pkg} : ${b.successCount} objets importés${bad.length ? `, refusés : ${bad.slice(0, 5).join(' ; ')}` : ''}${r.ok ? '' : ` HTTP ${r.status} ${JSON.stringify(b).slice(0, 300)}`}`
@@ -195,7 +196,11 @@ async function visit(page, b, win, png) {
   return seen;
 }
 
-const names = process.argv.slice(2).filter(a => !a.startsWith('--'));
+let names = process.argv.slice(2).filter(a => !a.startsWith('--'));
+if (opt('part')) {
+  const [n, m] = opt('part').split('/').map(Number);
+  names = packages(process.env.ELASTIC_INTEGRATIONS).filter((_, i) => i % m === n - 1);
+}
 const wanted = new Map();
 for (const n of names) {
   const [pkg, id] = n.split('/');
@@ -205,7 +210,7 @@ mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1500, height: 1700 }, locale: 'fr-FR', timezoneId: 'UTC' });
 let images = +(opt('images') || 0);
-const total = { same: 0, missing: 0, esql: 0, esqlSame: 0 };
+const total = { same: 0, missing: 0, esql: 0, esqlSame: 0, boards: 0, apart: [] };
 for (const [pkg, ids] of wanted) {
   const now = Math.floor(Date.now() / 60000) * 60000;
   try {
@@ -238,6 +243,15 @@ for (const [pkg, ids] of wanted) {
         const flat = t => t.replace(/\s+/g, ' ').trim();
         const sent = new Set(seen.filter(x => x.esql).map(x => flat(x.esql)));
         const esqlSame = esql.filter(x => sent.has(flat(x.q.esql)));
+        total.boards++;
+        if (missing.length)
+          total.apart.push({
+            pkg,
+            board: id,
+            searches: seen.length,
+            missing: missing.map(([c, t]) => [t[0], c]),
+            extra
+          });
         total.same += same.length;
         total.missing += missing.length;
         total.esql += esql.length;
@@ -258,5 +272,5 @@ for (const [pkg, ids] of wanted) {
 await browser.close();
 writeFileSync(join(OUT, 'requetes.json'), JSON.stringify(total));
 console.log(
-  `Bilan : ${total.same} requêtes identiques à celles de Kibana, ${total.missing} non retrouvées ; ES|QL ${total.esqlSame}/${total.esql}`
+  `Bilan : ${total.boards} tableaux ouverts, ${total.same} requêtes identiques à celles de Kibana, ${total.missing} non retrouvées ; ES|QL ${total.esqlSame}/${total.esql}`
 );

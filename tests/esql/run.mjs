@@ -370,5 +370,8 @@ if (process.argv.includes('--admettre')) {
   console.log(`admis.txt : ${lines.length} écarts`);
   process.exit(0);
 }
-if (gone.length) console.log(`À retirer de admis.txt (plus d’écart) : ${gone.slice(0, 20).join(', ')}${gone.length > 20 ? ` et ${gone.length - 20} autres` : ''}`);
+if (gone.length)
+  console.log(
+    `À retirer de admis.txt (plus d’écart) : ${gone.slice(0, 20).join(', ')}${gone.length > 20 ? ` et ${gone.length - 20} autres` : ''}`
+  );
 process.exit(sum.ecart || gone.length ? 1 : 0);

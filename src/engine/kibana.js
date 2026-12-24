@@ -1513,12 +1513,16 @@ function lensLayers(attrs, obj, prefix, views, base, extra) {
     return out;
   }
   const adHoc = st.adHocDataViews || {};
+  // Une vue propre au panneau est nommée dans l’état, et non dans les références de l’objet enregistré
+  const inner = name =>
+    (Array.isArray(st.internalReferences) ? st.internalReferences : []).find(r => isObj(r) && r.name === name);
   const parts = Object.entries(formBased.layers)
     .filter(([, l]) => isObj(l) && isObj(l.columns) && Object.keys(l.columns).length)
     .flatMap(([id, l]) => lensPeriods(l).map(([x, shift]) => [id, x, shift]));
   for (const [layerId, layer, shift] of parts) {
     const ref =
       refOf(obj, `indexpattern-datasource-layer-${layerId}`, prefix) ||
+      inner(`indexpattern-datasource-layer-${layerId}`) ||
       refOf(obj, 'indexpattern-datasource-current-indexpattern', prefix);
     const viewId = (ref && ref.id) || layer.indexPatternId;
     const view =
@@ -2512,7 +2516,7 @@ function searchSourceOf(o, a, prefix, views, issues) {
   return { view, viewId, query: ss.query, filters: ss.filter || [], ss };
 }
 // Liste de valeurs d’un contrôle (liste d’options, curseur) : la requête d’une variable de tableau de bord
-function controlQueries(entry, controls, o, base, views, cfg, board) {
+function controlQueries(entry, controls, o, base, views, cfg, board, prefix) {
   const vars = esqlVars(controls);
   for (const c of controls) {
     const field = c.fieldName;
@@ -2567,7 +2571,7 @@ function controlQueries(entry, controls, o, base, views, cfg, board) {
       });
       continue;
     }
-    const ref = c.ref ? refOf(o, c.ref) : null;
+    const ref = c.ref ? refOf(o, c.ref, prefix) : null;
     const viewId = (ref && ref.id) || c.dataViewId || null;
     const view = viewId ? views.get(viewId) : null;
     if (viewId && !view) entry.issues.push(missingView(viewId));
@@ -2801,7 +2805,7 @@ function analyzeVisualization(o, ctx, opts) {
       ref: c.indexPatternRefName,
       dataViewId: c.indexPattern
     }));
-    controlQueries(e, controls, o, base, ctx.views, ctx.cfg, ctx.board);
+    controlQueries(e, controls, o, base, ctx.views, ctx.cfg, ctx.board, opts.prefix);
     return [e];
   }
   if (type === 'metrics') {
@@ -3064,7 +3068,8 @@ function normalizePanel(p, o, i) {
   const type = kbPanelType(p.type);
   const refs = o.references || [];
   let ref;
-  if (p.panelRefName) ref = refOf(o, p.panelRefName, prefix);
+  // Une référence que le tableau de bord ne définit pas : Kibana ne sait pas l’afficher non plus
+  if (p.panelRefName) ref = refOf(o, p.panelRefName, prefix) || { id: p.panelRefName, type };
   else {
     // « <panneau>:savedObjectRef » (versions récentes) ; savedObjectId ou ref_id écrits dans la configuration d’un panneau
     // qui ne porte pas son contenu ; id et type écrits dans le panneau (6.x)
@@ -3073,7 +3078,8 @@ function normalizePanel(p, o, i) {
     ref =
       refs.find(r => r.name === `${prefix}:savedObjectRef`) ||
       (typeof cited === 'string' && cited ? { id: cited, type } : null) ||
-      (!api && p.id && p.type ? { id: p.id, type } : null);
+      (!api && p.id && p.type ? { id: p.id, type } : null) ||
+      (!api && !inline && type === 'search' && !cfg.tabs && !cfg.query ? { id: '?', type } : null);
   }
   return { type: type || (ref && ref.type), cfg, prefix, ref, title: cfg.title || p.title };
 }
